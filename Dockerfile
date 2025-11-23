@@ -21,10 +21,10 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
-COPY trailing_stop_trader.py .
+COPY scripts/trailing_stop_trader.py .
 COPY test_connection.py .
 COPY config.json .
-COPY trade.sh .
+COPY scripts/trade.sh .
 
 # Make shell script executable
 RUN chmod +x trade.sh
@@ -39,7 +39,7 @@ CMD ["--help"]
 
 # Environment variables for IB credentials (optional - overrides config.json)
 # Paper Trading:
-#   IB_PAPER_TRADING_USERNAME - Your IB paper trading username  
+#   IB_PAPER_TRADING_USERNAME - Your IB paper trading username
 #   IB_PAPER_TRADING_PASSWORD - Your IB paper trading password
 # Live Trading:
 #   IB_LIVE_TRADING_USERNAME  - Your IB live trading username

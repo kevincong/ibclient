@@ -8,14 +8,10 @@
   },
   "live_trading": {
     "host": "127.0.0.1", 
-    "port": 7497,
+    "port": 7496,
     "client_id": 2,
     "username": "your_live_username",
     "password": "YOUR_PASSWORD_HERE"
   },
-  "default_mode": "paper_trading",
-  "price_wait_seconds": 2,
-  "order_wait_seconds": 3,
-  "default_target_amount": 1000,
-  "default_trail_percent": 2.0
+  "default_mode": "paper_trading"
 }

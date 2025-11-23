@@ -12,12 +12,11 @@ Usage:
 """
 
 import argparse
-import json
 import sys
 from ib_async import IB
 
 # Import StockTrader from main trading module
-from trailing_stop_trader import StockTrader
+from scripts.trailing_stop_trader import StockTrader
 
 
 class ConnectionTester:
@@ -107,7 +106,12 @@ class ConnectionTester:
                 if orders:
                     print(f"\n   📋 Recent Orders ({len(orders)} total):")
                     for order in orders[:3]:  # Show first 3 orders
-                        print(f"     {order.order.action} {order.order.totalQuantity} {order.contract.symbol} - {order.orderStatus.status}")
+                        # Handle both Trade objects (which have .order) and Order objects (which don't)
+                        action = getattr(order.order, 'action', getattr(order, 'action', 'N/A'))
+                        quantity = getattr(order.order, 'totalQuantity', getattr(order, 'totalQuantity', 'N/A'))
+                        symbol = getattr(order.contract, 'symbol', 'N/A')
+                        status = getattr(order.orderStatus, 'status', 'N/A')
+                        print(f"     {action} {quantity} {symbol} - {status}")
                     if len(orders) > 3:
                         print(f"     ... and {len(orders) - 3} more orders")
                 else:
