@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import './PositionsPanel.css';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, POSITIONS_REFRESH_INTERVAL } from '../config/api';
 
 function PositionsPanel() {
   const [positions, setPositions] = useState([]);
@@ -24,7 +24,7 @@ function PositionsPanel() {
 
   useEffect(() => {
     fetchPositions();
-    const interval = setInterval(fetchPositions, 5000); // Refresh every 5 seconds
+    const interval = setInterval(fetchPositions, POSITIONS_REFRESH_INTERVAL);
     return () => clearInterval(interval);
   }, []);
 

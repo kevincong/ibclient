@@ -3,15 +3,35 @@ import './App.css'
 import SymbolCard from './components/SymbolCard'
 import PositionsPanel from './components/PositionsPanel'
 import AccountInfo from './components/AccountInfo'
-import { API_ENDPOINTS } from './config/api'
+import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL } from './config/api'
 
 function App() {
   const [symbols, setSymbols] = useState([])
+  const [positions, setPositions] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
+  const fetchPositions = async () => {
+    try {
+      const response = await fetch(API_ENDPOINTS.positions)
+      const data = await response.json()
+      if (response.ok && data.success) {
+        const posMap = {}
+        for (const pos of data.data || []) {
+          posMap[pos.symbol] = pos.position
+        }
+        setPositions(posMap)
+      }
+    } catch (err) {
+      // Silently fail - positions will show as 0
+    }
+  }
+
   useEffect(() => {
     fetchWatchlist()
+    fetchPositions()
+    const interval = setInterval(fetchPositions, POSITIONS_REFRESH_INTERVAL)
+    return () => clearInterval(interval)
   }, [])
 
   const fetchWatchlist = async () => {
@@ -57,7 +77,7 @@ function App() {
       {!loading && !error && symbols.length > 0 && (
         <div className="symbols-grid">
           {symbols.map(symbol => (
-            <SymbolCard key={symbol} symbol={symbol} />
+            <SymbolCard key={symbol} symbol={symbol} position={positions[symbol] || 0} />
           ))}
         </div>
       )}

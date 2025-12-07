@@ -3,7 +3,7 @@ import TradingViewWidget from './TradingViewWidget';
 import { API_BASE_URL } from '../config/api';
 import './SymbolCard.css';
 
-function SymbolCard({ symbol }) {
+function SymbolCard({ symbol, position = 0 }) {
   const [formData, setFormData] = useState({
     action: 'BUY',
     quantity: 100,
@@ -114,6 +114,11 @@ function SymbolCard({ symbol }) {
     <div className="symbol-card">
       <div className="symbol-card-header">
         <h3>{symbol}</h3>
+        {position !== 0 && (
+          <span className={`position-badge ${position > 0 ? 'long' : 'short'}`}>
+            {position > 0 ? '+' : ''}{position}
+          </span>
+        )}
       </div>
 
       <div className="symbol-card-chart">
