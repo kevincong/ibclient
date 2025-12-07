@@ -17,4 +17,8 @@ export const API_ENDPOINTS = {
   positions: `${API_BASE_URL}/positions/`,
   closePosition: (symbol) => `${API_BASE_URL}/positions/close/${symbol}`,
   closeAllPositions: `${API_BASE_URL}/positions/close-all`,
+
+  // Watchlist
+  watchlists: `${API_BASE_URL}/watchlist/`,
+  watchlist: (name) => `${API_BASE_URL}/watchlist/${name}`,
 };

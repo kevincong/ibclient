@@ -1,0 +1,152 @@
+.symbol-card {
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.symbol-card-header {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 10px 15px;
+}
+
+.symbol-card-header h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.symbol-card-chart {
+  flex: 1;
+  min-height: 350px;
+}
+
+.symbol-card-order {
+  padding: 12px;
+  background: #f8f9fa;
+  border-top: 1px solid #e9ecef;
+}
+
+.inline-order-form {
+  width: 100%;
+}
+
+.order-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.action-select {
+  padding: 8px 12px;
+  border: 2px solid #ddd;
+  border-radius: 4px;
+  font-weight: 600;
+  min-width: 70px;
+  cursor: pointer;
+}
+
+.action-select.buy {
+  border-color: #28a745;
+  color: #28a745;
+  background: #d4edda;
+}
+
+.action-select.sell {
+  border-color: #dc3545;
+  color: #dc3545;
+  background: #f8d7da;
+}
+
+.quantity-input {
+  width: 70px;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  text-align: center;
+}
+
+.type-select {
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  min-width: 80px;
+  cursor: pointer;
+}
+
+.price-input {
+  width: 80px;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  text-align: right;
+}
+
+.submit-btn {
+  padding: 8px 16px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.submit-btn:hover {
+  opacity: 0.9;
+}
+
+.submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.order-message {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.order-message.success {
+  background: #d4edda;
+  color: #155724;
+}
+
+.order-message.error {
+  background: #f8d7da;
+  color: #721c24;
+}
+
+.dismiss-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-weight: bold;
+  padding: 0 4px;
+}
+
+/* Responsive adjustments */
+@media (max-width: 500px) {
+  .order-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .action-select,
+  .quantity-input,
+  .type-select,
+  .price-input,
+  .submit-btn {
+    width: 100%;
+  }
+}

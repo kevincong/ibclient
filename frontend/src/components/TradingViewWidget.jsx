@@ -1,18 +1,43 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useId } from 'react';
 
-function TradingViewWidget({ symbol = 'AAPL', height = '500' }) {
+// Global script loading state
+let scriptLoaded = false;
+let scriptLoading = false;
+const pendingCallbacks = [];
+
+function loadTradingViewScript(callback) {
+  if (scriptLoaded && window.TradingView) {
+    callback();
+    return;
+  }
+
+  pendingCallbacks.push(callback);
+
+  if (scriptLoading) return;
+
+  scriptLoading = true;
+  const script = document.createElement('script');
+  script.src = 'https://s3.tradingview.com/tv.js';
+  script.async = true;
+  script.onload = () => {
+    scriptLoaded = true;
+    scriptLoading = false;
+    pendingCallbacks.forEach(cb => cb());
+    pendingCallbacks.length = 0;
+  };
+  document.head.appendChild(script);
+}
+
+function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
   const containerRef = useRef(null);
-  const scriptLoadedRef = useRef(false);
+  const widgetRef = useRef(null);
+  const uniqueId = useId().replace(/:/g, '_');
+  const containerId = `tradingview_${symbol}_${uniqueId}`;
 
   useEffect(() => {
-    if (scriptLoadedRef.current) return;
-
-    const script = document.createElement('script');
-    script.src = 'https://s3.tradingview.com/tv.js';
-    script.async = true;
-    script.onload = () => {
-      if (containerRef.current && window.TradingView) {
-        new window.TradingView.widget({
+    loadTradingViewScript(() => {
+      if (containerRef.current && window.TradingView && !widgetRef.current) {
+        widgetRef.current = new window.TradingView.widget({
           autosize: true,
           symbol: symbol,
           interval: 'D',
@@ -22,25 +47,23 @@ function TradingViewWidget({ symbol = 'AAPL', height = '500' }) {
           locale: 'en',
           toolbar_bg: '#f1f3f6',
           enable_publishing: false,
-          allow_symbol_change: true,
-          container_id: containerRef.current.id,
+          allow_symbol_change: false,
+          container_id: containerId,
         });
       }
-    };
-    document.head.appendChild(script);
-    scriptLoadedRef.current = true;
+    });
 
     return () => {
-      if (script.parentNode) {
-        script.parentNode.removeChild(script);
+      if (widgetRef.current) {
+        widgetRef.current = null;
       }
     };
-  }, [symbol]);
+  }, [symbol, containerId]);
 
   return (
     <div
       ref={containerRef}
-      id={`tradingview_${symbol}`}
+      id={containerId}
       style={{ height: `${height}px`, width: '100%' }}
     />
   );

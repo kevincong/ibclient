@@ -7,11 +7,14 @@
     "password": "YOUR_PASSWORD_HERE"
   },
   "live_trading": {
-    "host": "127.0.0.1", 
+    "host": "127.0.0.1",
     "port": 7496,
     "client_id": 2,
     "username": "your_live_username",
     "password": "YOUR_PASSWORD_HERE"
   },
-  "default_mode": "paper_trading"
+  "default_mode": "paper_trading",
+  "watchlists": {
+    "rsi": ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "META", "TSLA"]
+  }
 }
