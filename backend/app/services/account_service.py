@@ -5,14 +5,15 @@ class AccountService:
         ib = ib_connection.get_ib()
         account_values = ib.accountValues()
 
-        summary = {}
+        summary = []
         for value in account_values:
             if value.tag in ['NetLiquidation', 'TotalCashValue', 'BuyingPower', 'GrossPositionValue']:
-                summary[value.tag] = {
-                    'value': value.value,
+                summary.append({
+                    'tag': value.tag,
+                    'value': float(value.value) if value.value else 0.0,
                     'currency': value.currency,
                     'account': value.account
-                }
+                })
 
         return summary
 

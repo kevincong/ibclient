@@ -1,18 +1,25 @@
-# Interactive Brokers Trading API
+# Interactive Brokers Trading Platform
 
-FastAPI-based algorithmic trading platform for Interactive Brokers using ib_async.
+Full-stack algorithmic trading platform for Interactive Brokers with FastAPI backend and React frontend.
 
 ## Features
 
-- FastAPI REST API for IBKR trading operations
+### Backend (FastAPI)
+- REST API for IBKR trading operations
 - Account profile and portfolio information
 - Order placement (market, limit, stop, trailing stop)
 - Position management with bulk exit functionality
+
+### Frontend (React)
 - TradingView widget integration for real-time charts
+- Interactive order entry form
+- Real-time position monitoring
+- One-click close all positions
 
 ## Prerequisites
 
 - Python 3.10+
+- Node.js 16+ (for frontend)
 - Interactive Brokers account (paper or live)
 - TWS (Trader Workstation) or IB Gateway running locally
 
@@ -56,6 +63,16 @@ fastapi dev backend/main.py
 The API will be available at `http://localhost:8000`
 
 API documentation: `http://localhost:8000/docs`
+
+### 6. Run the Frontend (Optional)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend will be available at `http://localhost:5173`
 
 ## Docker
 
@@ -111,6 +128,15 @@ backend/
   │   └── services/         # Business logic
   ├── main.py               # FastAPI application entry point
   └── config.json           # IBKR connection configuration
+frontend/
+  ├── src/
+  │   ├── components/       # React components
+  │   │   ├── TradingViewWidget.jsx
+  │   │   ├── OrderForm.jsx
+  │   │   └── PositionsPanel.jsx
+  │   ├── App.jsx           # Main application
+  │   └── main.jsx          # Entry point
+  └── package.json          # Node dependencies
 requirements.txt            # Python dependencies
 .env                        # Environment variables
 ```
