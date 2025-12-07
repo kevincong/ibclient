@@ -28,10 +28,11 @@ function loadTradingViewScript(callback) {
   document.head.appendChild(script);
 }
 
-function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
+function TradingViewWidget({ symbol = 'AAPL', height = '400', loadDelay = 0 }) {
   const containerRef = useRef(null);
   const widgetRef = useRef(null);
   const [isVisible, setIsVisible] = useState(false);
+  const [isReady, setIsReady] = useState(false);
   const uniqueId = useId().replace(/:/g, '_');
   const containerId = `tradingview_${symbol}_${uniqueId}`;
 
@@ -44,7 +45,7 @@ function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
           observer.disconnect();
         }
       },
-      { rootMargin: '100px' } // Start loading slightly before visible
+      { rootMargin: '100px' }
     );
 
     if (containerRef.current) {
@@ -54,9 +55,20 @@ function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
     return () => observer.disconnect();
   }, []);
 
-  // Load widget only after becoming visible
+  // Staggered loading: wait for delay after becoming visible
   useEffect(() => {
     if (!isVisible) return;
+
+    const timer = setTimeout(() => {
+      setIsReady(true);
+    }, loadDelay);
+
+    return () => clearTimeout(timer);
+  }, [isVisible, loadDelay]);
+
+  // Load widget only after ready (visible + delay passed)
+  useEffect(() => {
+    if (!isReady) return;
 
     loadTradingViewScript(() => {
       if (containerRef.current && window.TradingView && !widgetRef.current) {
@@ -81,7 +93,7 @@ function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
         widgetRef.current = null;
       }
     };
-  }, [isVisible, symbol, containerId]);
+  }, [isReady, symbol, containerId]);
 
   return (
     <div
@@ -89,7 +101,7 @@ function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
       id={containerId}
       style={{ height: `${height}px`, width: '100%' }}
     >
-      {!isVisible && (
+      {!isReady && (
         <div style={{
           display: 'flex',
           alignItems: 'center',

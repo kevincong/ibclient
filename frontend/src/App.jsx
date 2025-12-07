@@ -3,7 +3,7 @@ import './App.css'
 import SymbolCard from './components/SymbolCard'
 import PositionsPanel from './components/PositionsPanel'
 import AccountInfo from './components/AccountInfo'
-import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL } from './config/api'
+import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL, WIDGET_LOAD_DELAY } from './config/api'
 
 function App() {
   const [symbols, setSymbols] = useState([])
@@ -76,8 +76,13 @@ function App() {
 
       {!loading && !error && symbols.length > 0 && (
         <div className="symbols-grid">
-          {symbols.map(symbol => (
-            <SymbolCard key={symbol} symbol={symbol} position={positions[symbol] || 0} />
+          {symbols.map((symbol, index) => (
+            <SymbolCard
+              key={symbol}
+              symbol={symbol}
+              position={positions[symbol] || 0}
+              loadDelay={index * WIDGET_LOAD_DELAY}
+            />
           ))}
         </div>
       )}
