@@ -1,0 +1,30 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from app.api import account, orders, positions
+from app.core.ib_connection import ib_connection
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: Connect to IBKR
+    print("Starting up - connecting to IBKR...")
+    await ib_connection.connect()
+    yield
+    # Shutdown: Disconnect from IBKR
+    print("Shutting down - disconnecting from IBKR...")
+    await ib_connection.disconnect()
+
+
+app = FastAPI(title="IBKR Trading API", version="1.0.0", lifespan=lifespan)
+
+app.include_router(account.router)
+app.include_router(orders.router)
+app.include_router(positions.router)
+
+@app.get("/")
+async def root():
+    return {"message": "IBKR Trading API", "status": "running"}
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy"}

@@ -1,0 +1,61 @@
+from fastapi import APIRouter, HTTPException
+from app.services.order_service import order_service
+from app.models.order_models import (
+    MarketOrderRequest,
+    LimitOrderRequest,
+    StopOrderRequest,
+    TrailingStopOrderRequest
+)
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+@router.post("/market")
+async def place_market_order(order_request: MarketOrderRequest):
+    try:
+        result = await order_service.place_market_order(
+            order_request.symbol,
+            order_request.action,
+            order_request.quantity
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/limit")
+async def place_limit_order(order_request: LimitOrderRequest):
+    try:
+        result = await order_service.place_limit_order(
+            order_request.symbol,
+            order_request.action,
+            order_request.quantity,
+            order_request.limit_price
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/stop")
+async def place_stop_order(order_request: StopOrderRequest):
+    try:
+        result = await order_service.place_stop_order(
+            order_request.symbol,
+            order_request.action,
+            order_request.quantity,
+            order_request.stop_price
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/trailing-stop")
+async def place_trailing_stop_order(order_request: TrailingStopOrderRequest):
+    try:
+        result = await order_service.place_trailing_stop_order(
+            order_request.symbol,
+            order_request.action,
+            order_request.quantity,
+            order_request.trailing_percent
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

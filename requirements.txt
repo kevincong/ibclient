@@ -1,2 +1,2 @@
 ib_async
-
+fastapi[standard]
