@@ -4,16 +4,20 @@ from app.core.ib_connection import ib_connection
 class PositionService:
     async def get_positions(self):
         ib = ib_connection.get_ib()
-        positions = ib.positions()
+        portfolio = ib.portfolio()
 
         position_list = []
-        for position in positions:
+        for item in portfolio:
             position_list.append({
-                'account': position.account,
-                'symbol': position.contract.symbol,
-                'secType': position.contract.secType,
-                'position': position.position,
-                'avgCost': position.avgCost
+                'account': item.account,
+                'symbol': item.contract.symbol,
+                'secType': item.contract.secType,
+                'position': item.position,
+                'avgCost': item.averageCost,
+                'marketPrice': item.marketPrice,
+                'marketValue': item.marketValue,
+                'unrealizedPNL': item.unrealizedPNL,
+                'realizedPNL': item.realizedPNL
             })
 
         return position_list

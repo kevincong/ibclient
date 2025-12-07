@@ -13,7 +13,7 @@ function App() {
 
   // Order: position symbols first, then watchlist (no duplicates)
   const orderedSymbols = useMemo(() => {
-    const positionSymbols = Object.keys(positions).filter(s => positions[s] !== 0)
+    const positionSymbols = Object.keys(positions).filter(s => positions[s]?.position !== 0)
     const positionSet = new Set(positionSymbols)
     const watchlistOnly = watchlistSymbols.filter(s => !positionSet.has(s))
     return [...positionSymbols, ...watchlistOnly]
@@ -26,7 +26,10 @@ function App() {
       if (response.ok && data.success) {
         const posMap = {}
         for (const pos of data.data || []) {
-          posMap[pos.symbol] = pos.position
+          posMap[pos.symbol] = {
+            position: pos.position,
+            unrealizedPNL: pos.unrealizedPNL
+          }
         }
         setPositions(posMap)
       }
@@ -88,7 +91,8 @@ function App() {
             <SymbolCard
               key={symbol}
               symbol={symbol}
-              position={positions[symbol] || 0}
+              position={positions[symbol]?.position || 0}
+              unrealizedPNL={positions[symbol]?.unrealizedPNL || 0}
               loadDelay={index * WIDGET_LOAD_DELAY}
             />
           ))}

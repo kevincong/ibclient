@@ -3,7 +3,7 @@ import TradingViewWidget from './TradingViewWidget';
 import { API_BASE_URL } from '../config/api';
 import './SymbolCard.css';
 
-function SymbolCard({ symbol, position = 0, loadDelay = 0 }) {
+function SymbolCard({ symbol, position = 0, unrealizedPNL = 0, loadDelay = 0 }) {
   const [formData, setFormData] = useState({
     action: 'BUY',
     quantity: 100,
@@ -115,9 +115,14 @@ function SymbolCard({ symbol, position = 0, loadDelay = 0 }) {
       <div className="symbol-card-header">
         <h3>{symbol}</h3>
         {position !== 0 && (
-          <span className={`position-badge ${position > 0 ? 'long' : 'short'}`}>
-            {position > 0 ? '+' : ''}{position}
-          </span>
+          <div className="position-info">
+            <span className={`position-badge ${position > 0 ? 'long' : 'short'}`}>
+              {position > 0 ? '+' : ''}{position}
+            </span>
+            <span className={`pnl-badge ${unrealizedPNL >= 0 ? 'profit' : 'loss'}`}>
+              {unrealizedPNL >= 0 ? '+$' : '-$'}{Math.abs(unrealizedPNL).toFixed(2)}
+            </span>
+          </div>
         )}
       </div>
 
