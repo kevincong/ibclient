@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import './App.css'
 import SymbolCard from './components/SymbolCard'
 import PositionsPanel from './components/PositionsPanel'
@@ -6,10 +6,18 @@ import AccountInfo from './components/AccountInfo'
 import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL, WIDGET_LOAD_DELAY } from './config/api'
 
 function App() {
-  const [symbols, setSymbols] = useState([])
+  const [watchlistSymbols, setWatchlistSymbols] = useState([])
   const [positions, setPositions] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+
+  // Order: position symbols first, then watchlist (no duplicates)
+  const orderedSymbols = useMemo(() => {
+    const positionSymbols = Object.keys(positions).filter(s => positions[s] !== 0)
+    const positionSet = new Set(positionSymbols)
+    const watchlistOnly = watchlistSymbols.filter(s => !positionSet.has(s))
+    return [...positionSymbols, ...watchlistOnly]
+  }, [positions, watchlistSymbols])
 
   const fetchPositions = async () => {
     try {
@@ -42,11 +50,11 @@ function App() {
         throw new Error('Failed to fetch watchlist')
       }
       const data = await response.json()
-      setSymbols(data.symbols || [])
+      setWatchlistSymbols(data.symbols || [])
       setError(null)
     } catch (err) {
       setError(err.message)
-      setSymbols([])
+      setWatchlistSymbols([])
     } finally {
       setLoading(false)
     }
@@ -74,9 +82,9 @@ function App() {
         </div>
       )}
 
-      {!loading && !error && symbols.length > 0 && (
+      {!loading && !error && orderedSymbols.length > 0 && (
         <div className="symbols-grid">
-          {symbols.map((symbol, index) => (
+          {orderedSymbols.map((symbol, index) => (
             <SymbolCard
               key={symbol}
               symbol={symbol}
@@ -87,7 +95,7 @@ function App() {
         </div>
       )}
 
-      {!loading && !error && symbols.length === 0 && (
+      {!loading && !error && orderedSymbols.length === 0 && (
         <div className="empty-message">No symbols in watchlist</div>
       )}
 
