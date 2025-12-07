@@ -1,4 +1,4 @@
-import { useEffect, useRef, useId } from 'react';
+import { useEffect, useRef, useId, useState } from 'react';
 
 // Global script loading state
 let scriptLoaded = false;
@@ -31,10 +31,33 @@ function loadTradingViewScript(callback) {
 function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
   const containerRef = useRef(null);
   const widgetRef = useRef(null);
+  const [isVisible, setIsVisible] = useState(false);
   const uniqueId = useId().replace(/:/g, '_');
   const containerId = `tradingview_${symbol}_${uniqueId}`;
 
+  // Lazy-load: only mark visible once when entering viewport
   useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '100px' } // Start loading slightly before visible
+    );
+
+    if (containerRef.current) {
+      observer.observe(containerRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, []);
+
+  // Load widget only after becoming visible
+  useEffect(() => {
+    if (!isVisible) return;
+
     loadTradingViewScript(() => {
       if (containerRef.current && window.TradingView && !widgetRef.current) {
         widgetRef.current = new window.TradingView.widget({
@@ -58,14 +81,26 @@ function TradingViewWidget({ symbol = 'AAPL', height = '400' }) {
         widgetRef.current = null;
       }
     };
-  }, [symbol, containerId]);
+  }, [isVisible, symbol, containerId]);
 
   return (
     <div
       ref={containerRef}
       id={containerId}
       style={{ height: `${height}px`, width: '100%' }}
-    />
+    >
+      {!isVisible && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100%',
+          color: '#999'
+        }}>
+          Loading {symbol}...
+        </div>
+      )}
+    </div>
   );
 }
 
