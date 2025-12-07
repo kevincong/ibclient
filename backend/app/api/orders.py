@@ -4,7 +4,8 @@ from app.models.order_models import (
     MarketOrderRequest,
     LimitOrderRequest,
     StopOrderRequest,
-    TrailingStopOrderRequest
+    TrailingStopOrderRequest,
+    QuickOrderRequest
 )
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -55,6 +56,17 @@ async def place_trailing_stop_order(order_request: TrailingStopOrderRequest):
             order_request.action,
             order_request.quantity,
             order_request.trailing_percent
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/quick")
+async def place_quick_order(order_request: QuickOrderRequest):
+    try:
+        result = await order_service.place_quick_order(
+            order_request.symbol,
+            order_request.action
         )
         return {"success": True, "data": result}
     except Exception as e:

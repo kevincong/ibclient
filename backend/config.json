@@ -1,4 +1,5 @@
 {
+  "quick_order_amount": 500,
   "paper_trading": {
     "host": "127.0.0.1",
     "port": 7497,

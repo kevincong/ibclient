@@ -13,6 +13,7 @@ function SymbolCard({ symbol }) {
     trailingPercent: ''
   });
   const [loading, setLoading] = useState(false);
+  const [quickLoading, setQuickLoading] = useState(null);
   const [message, setMessage] = useState({ type: '', text: '' });
 
   const handleChange = (e) => {
@@ -79,6 +80,36 @@ function SymbolCard({ symbol }) {
     }
   };
 
+  const handleQuickOrder = async (action) => {
+    setQuickLoading(action);
+    setMessage({ type: '', text: '' });
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/orders/quick`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ symbol, action })
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        const orderInfo = data.data;
+        const orderType = orderInfo.orders[0]?.type || 'executed';
+        setMessage({ type: 'success', text: `Quick ${action}: ${orderType}` });
+        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
+      } else {
+        setMessage({ type: 'error', text: data.detail || 'Failed to place quick order' });
+      }
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message });
+    } finally {
+      setQuickLoading(null);
+    }
+  };
+
   return (
     <div className="symbol-card">
       <div className="symbol-card-header">
@@ -90,6 +121,24 @@ function SymbolCard({ symbol }) {
       </div>
 
       <div className="symbol-card-order">
+        <div className="quick-buttons">
+          <button
+            type="button"
+            className="quick-btn quick-buy"
+            onClick={() => handleQuickOrder('BUY')}
+            disabled={quickLoading !== null}
+          >
+            {quickLoading === 'BUY' ? '...' : 'Quick Buy'}
+          </button>
+          <button
+            type="button"
+            className="quick-btn quick-sell"
+            onClick={() => handleQuickOrder('SELL')}
+            disabled={quickLoading !== null}
+          >
+            {quickLoading === 'SELL' ? '...' : 'Quick Sell'}
+          </button>
+        </div>
         <form onSubmit={handleSubmit} className="inline-order-form">
           <div className="order-row">
             <select
