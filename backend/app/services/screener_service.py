@@ -1,149 +1,58 @@
-import asyncio
-from typing import Optional
-from ib_async import Stock
-from app.core.ib_connection import ib_connection
+"""
+Stock screener service using the tradingview-screener library.
 
-# (duration, bar_size) for each interval key
-INTERVAL_MAP = {
-    "1m":  ("5 D",   "1 min"),
-    "5m":  ("10 D",  "5 mins"),
-    "15m": ("20 D",  "15 mins"),
-    "1h":  ("60 D",  "1 hour"),
-    "4h":  ("200 D", "4 hours"),
-    "1d":  ("300 D", "1 day"),
-    "1W":  ("10 Y",  "1 week"),
+Data freshness
+--------------
+Without a TradingView session cookie the endpoint returns data with a
+~15-minute delay for US exchanges ("delayed_streaming_900").
+To get real-time data, set the TV_SESSION_ID environment variable to the
+value of your TradingView session cookie (logged-in account, free tier is
+enough for most US stocks).  Retrieve it from browser DevTools →
+Application → Cookies → tradingview.com → sessionid.
+"""
+
+import asyncio
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Optional
+
+from tradingview_screener import Column, Query
+
+# ---------------------------------------------------------------------------
+# Interval mapping  →  column suffix used by TradingView screener API
+# ---------------------------------------------------------------------------
+INTERVAL_SUFFIX: dict[str, str] = {
+    "1m":  "|1",
+    "5m":  "|5",
+    "15m": "|15",
+    "30m": "|30",
+    "1h":  "|60",
+    "2h":  "|120",
+    "4h":  "|240",
+    "1d":  "",       # daily is the default; no suffix needed
+    "1W":  "|1W",
+    "1M":  "|1M",
 }
 
-# Limit concurrent IBKR historical-data requests (pacing rule: ~6/s, 60/10m)
-_IB_SEMAPHORE: Optional[asyncio.Semaphore] = None
+# Base indicator column roots (suffix appended at query time)
+_INDICATOR_ROOTS = [
+    "RSI",
+    "MACD.macd",
+    "MACD.signal",
+    "EMA20",
+    "EMA50",
+    "EMA200",
+    "Recommend.All",
+    "volume",
+    "close",
+]
 
-
-def _get_semaphore() -> asyncio.Semaphore:
-    global _IB_SEMAPHORE
-    if _IB_SEMAPHORE is None:
-        _IB_SEMAPHORE = asyncio.Semaphore(3)
-    return _IB_SEMAPHORE
-
-
-# ---------------------------------------------------------------------------
-# Pure indicator math (no external libraries)
-# ---------------------------------------------------------------------------
-
-def _ema(prices: list[float], period: int) -> list[Optional[float]]:
-    """Exponential moving average; returns a list aligned with prices."""
-    result: list[Optional[float]] = [None] * len(prices)
-    if len(prices) < period:
-        return result
-    k = 2.0 / (period + 1)
-    sma = sum(prices[:period]) / period
-    result[period - 1] = sma
-    for i in range(period, len(prices)):
-        result[i] = prices[i] * k + result[i - 1] * (1 - k)
-    return result
-
-
-def _rsi(prices: list[float], period: int = 14) -> Optional[float]:
-    """Wilder-smoothed RSI."""
-    if len(prices) < period + 1:
-        return None
-    changes = [prices[i] - prices[i - 1] for i in range(1, len(prices))]
-    gains = [c if c > 0 else 0.0 for c in changes]
-    losses = [-c if c < 0 else 0.0 for c in changes]
-
-    avg_gain = sum(gains[:period]) / period
-    avg_loss = sum(losses[:period]) / period
-    for i in range(period, len(gains)):
-        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
-        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-
-    if avg_loss == 0:
-        return 100.0
-    rs = avg_gain / avg_loss
-    return round(100.0 - 100.0 / (1 + rs), 2)
-
-
-def _macd_values(
-    prices: list[float], fast: int = 12, slow: int = 26, signal: int = 9
-) -> tuple[Optional[float], Optional[float]]:
-    """Return (macd_line, signal_line) for the last bar."""
-    ema_fast = _ema(prices, fast)
-    ema_slow = _ema(prices, slow)
-
-    macd_line_vals: list[float] = []
-    for f, s in zip(ema_fast, ema_slow):
-        if f is not None and s is not None:
-            macd_line_vals.append(f - s)
-
-    if len(macd_line_vals) < signal:
-        return None, None
-
-    signal_vals = _ema(macd_line_vals, signal)
-    last_macd = macd_line_vals[-1]
-    last_signal = signal_vals[-1]
-    return (
-        round(last_macd, 6) if last_macd is not None else None,
-        round(last_signal, 6) if last_signal is not None else None,
-    )
-
-
-def _derive_recommendation(ind: dict) -> tuple[str, int, int, int]:
-    """
-    Count bull/bear/neutral signals and produce a recommendation string.
-    Signals checked:
-      RSI oversold/overbought, MACD cross, price vs EMA20/50/200, EMA20 vs EMA50
-    """
-    bull = bear = neutral = 0
-
-    rsi = ind.get("RSI")
-    if rsi is not None:
-        if rsi < 30:
-            bull += 1
-        elif rsi > 70:
-            bear += 1
-        else:
-            neutral += 1
-
-    if ind.get("macd_bullish"):
-        bull += 1
-    elif ind.get("macd_bearish"):
-        bear += 1
-    else:
-        neutral += 1
-
-    for flag_bull, flag_bear in [
-        ("above_ema20", "below_ema20"),
-        ("above_ema50", "below_ema50"),
-        ("above_ema200", "below_ema200"),
-        ("ema20_above_ema50", "ema20_below_ema50"),
-    ]:
-        if ind.get(flag_bull):
-            bull += 1
-        elif ind.get(flag_bear):
-            bear += 1
-        else:
-            neutral += 1
-
-    total = bull + bear + neutral
-    if total == 0:
-        rec = "NEUTRAL"
-    elif bull >= total * 0.7:
-        rec = "STRONG_BUY"
-    elif bull > bear:
-        rec = "BUY"
-    elif bear >= total * 0.7:
-        rec = "STRONG_SELL"
-    elif bear > bull:
-        rec = "SELL"
-    else:
-        rec = "NEUTRAL"
-
-    return rec, bull, bear, neutral
-
+_executor = ThreadPoolExecutor(max_workers=4)
 
 # ---------------------------------------------------------------------------
 # Presets
 # ---------------------------------------------------------------------------
-
 PRESETS = [
     {
         "id": "rsi_oversold",
@@ -184,13 +93,13 @@ PRESETS = [
     {
         "id": "strong_buy",
         "name": "Strong Buy",
-        "description": "All computed signals lean bullish (≥70% buy signals)",
+        "description": "TradingView overall recommendation: Strong Buy",
         "criteria": [{"indicator": "recommendation", "operator": "==", "value": "STRONG_BUY"}],
     },
     {
         "id": "strong_sell",
         "name": "Strong Sell",
-        "description": "All computed signals lean bearish (≥70% sell signals)",
+        "description": "TradingView overall recommendation: Strong Sell",
         "criteria": [{"indicator": "recommendation", "operator": "==", "value": "STRONG_SELL"}],
     },
     {
@@ -209,149 +118,204 @@ PRESETS = [
 
 
 # ---------------------------------------------------------------------------
-# Criteria matching
+# Helpers
 # ---------------------------------------------------------------------------
+
+def _clean(v) -> Optional[float]:
+    """Convert NaN / None to Python None."""
+    if v is None:
+        return None
+    try:
+        if math.isnan(float(v)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return float(v)
+
+
+def _bool_cmp(a, b, gt: bool) -> Optional[bool]:
+    if a is None or b is None:
+        return None
+    return (a > b) if gt else (a < b)
+
+
+def _score_to_recommendation(score: Optional[float]) -> str:
+    """Map TradingView's Recommend.All float (−1 … +1) to a label."""
+    if score is None:
+        return "NEUTRAL"
+    if score >= 0.5:
+        return "STRONG_BUY"
+    if score >= 0.1:
+        return "BUY"
+    if score > -0.1:
+        return "NEUTRAL"
+    if score > -0.5:
+        return "SELL"
+    return "STRONG_SELL"
+
+
+def _build_indicators(row: dict, suffix: str, close_val: Optional[float]) -> dict:
+    def g(root: str) -> Optional[float]:
+        return _clean(row.get(f"{root}{suffix}"))
+
+    rsi        = g("RSI")
+    macd       = g("MACD.macd")
+    macd_sig   = g("MACD.signal")
+    ema20      = g("EMA20")
+    ema50      = g("EMA50")
+    ema200     = g("EMA200")
+
+    return {
+        "RSI":          rsi,
+        "MACD":         macd,
+        "MACD_signal":  macd_sig,
+        "EMA20":        ema20,
+        "EMA50":        ema50,
+        "EMA200":       ema200,
+        "close":        close_val,
+        "volume":       _clean(row.get(f"volume{suffix}")),
+        # derived booleans
+        "macd_bullish":      _bool_cmp(macd, macd_sig, gt=True),
+        "macd_bearish":      _bool_cmp(macd, macd_sig, gt=False),
+        "above_ema20":       _bool_cmp(close_val, ema20,  gt=True),
+        "below_ema20":       _bool_cmp(close_val, ema20,  gt=False),
+        "above_ema50":       _bool_cmp(close_val, ema50,  gt=True),
+        "below_ema50":       _bool_cmp(close_val, ema50,  gt=False),
+        "above_ema200":      _bool_cmp(close_val, ema200, gt=True),
+        "below_ema200":      _bool_cmp(close_val, ema200, gt=False),
+        "ema20_above_ema50": _bool_cmp(ema20, ema50, gt=True),
+        "ema20_below_ema50": _bool_cmp(ema20, ema50, gt=False),
+    }
+
+
+def _count_signals(ind: dict, rsi: Optional[float]) -> tuple[int, int, int]:
+    bull_keys   = ["macd_bullish", "above_ema20", "above_ema50", "above_ema200", "ema20_above_ema50"]
+    bear_keys   = ["macd_bearish", "below_ema20",  "below_ema50",  "below_ema200",  "ema20_below_ema50"]
+    bull = sum(1 for k in bull_keys if ind.get(k))
+    bear = sum(1 for k in bear_keys if ind.get(k))
+    neutral = 5 - bull - bear
+    if rsi is not None:
+        if rsi < 30:   bull += 1
+        elif rsi > 70: bear += 1
+        else:          neutral += 1
+    return bull, bear, neutral
+
 
 def _check_criteria(analysis: dict, criteria: list) -> bool:
     ind = analysis["indicators"]
     rec = analysis["recommendation"]
     for c in criteria:
-        indicator = c["indicator"]
-        op = c["operator"]
-        value = c["value"]
-
-        if indicator == "recommendation":
+        key = c["indicator"]
+        op  = c["operator"]
+        val = c["value"]
+        if key == "recommendation":
             actual = rec
-            if op == "==" and actual != value:
-                return False
-            elif op == "in" and actual not in value:
-                return False
+            if op == "==" and actual != val:   return False
+            if op == "in" and actual not in val: return False
         else:
-            actual = ind.get(indicator)
-            if actual is None:
-                return False
-            if op == "<" and not (actual < value):
-                return False
-            elif op == "<=" and not (actual <= value):
-                return False
-            elif op == ">" and not (actual > value):
-                return False
-            elif op == ">=" and not (actual >= value):
-                return False
-            elif op == "==" and actual != value:
-                return False
+            actual = ind.get(key)
+            if actual is None:                    return False
+            if op == "<"  and not (actual < val):  return False
+            if op == "<=" and not (actual <= val): return False
+            if op == ">"  and not (actual > val):  return False
+            if op == ">=" and not (actual >= val): return False
+            if op == "==" and actual != val:       return False
     return True
 
 
 # ---------------------------------------------------------------------------
-# Service
+# Synchronous fetch (runs inside executor)
+# ---------------------------------------------------------------------------
+
+def _fetch_sync(symbols: list[str], interval: str) -> tuple[list[dict], list[dict]]:
+    """
+    Call the TradingView screener API for the given symbols and interval.
+    Returns (results, errors).
+    """
+    suffix  = INTERVAL_SUFFIX.get(interval, "")
+    columns = [f"{root}{suffix}" for root in _INDICATOR_ROOTS]
+
+    # Optional session cookie for real-time data
+    tv_session = os.environ.get("TV_SESSION_ID")
+    cookies    = {"sessionid": tv_session} if tv_session else None
+
+    try:
+        kwargs = {"cookies": cookies} if cookies else {}
+        _count, df = (
+            Query()
+            .select("name", "exchange", *columns)
+            .where(Column("name").isin(symbols))
+            .limit(len(symbols) + 10)
+            .get_scanner_data(**kwargs)
+        )
+    except Exception as exc:
+        # API-level failure — report all symbols as errored
+        return [], [{"symbol": s, "error": str(exc)} for s in symbols]
+
+    returned_symbols: set[str] = set()
+    results: list[dict] = []
+
+    for _, row in df.iterrows():
+        name     = row.get("name")
+        exchange = row.get("exchange", "")
+        close    = _clean(row.get(f"close{suffix}"))
+        rec_score= _clean(row.get(f"Recommend.All{suffix}"))
+        returned_symbols.add(name)
+
+        ind          = _build_indicators(row.to_dict(), suffix, close)
+        rec          = _score_to_recommendation(rec_score)
+        bull, bear, neutral = _count_signals(ind, ind.get("RSI"))
+
+        results.append({
+            "symbol":         name,
+            "exchange":       exchange,
+            "interval":       interval,
+            "recommendation": rec,
+            "recommend_score": rec_score,
+            "summary":        {"buy": bull, "sell": bear, "neutral": neutral},
+            "indicators":     ind,
+        })
+
+    # Symbols not returned by TV → report as errors
+    errors = [
+        {"symbol": s, "error": "No data returned from TradingView screener"}
+        for s in symbols
+        if s not in returned_symbols
+    ]
+    return results, errors
+
+
+# ---------------------------------------------------------------------------
+# Service class
 # ---------------------------------------------------------------------------
 
 class ScreenerService:
 
     async def get_indicators(self, symbol: str, interval: str = "1d") -> dict:
+        """Fetch indicators for a single symbol."""
+        results, errors = await asyncio.get_event_loop().run_in_executor(
+            _executor, _fetch_sync, [symbol], interval
+        )
+        if errors:
+            raise RuntimeError(errors[0]["error"])
+        if not results:
+            raise RuntimeError(f"No data returned for {symbol}")
+        return results[0]
+
+    async def scan(self, symbols: list[str], criteria: list, interval: str = "1d") -> dict:
         """
-        Fetch real-time IBKR bars and compute RSI, MACD, EMA20/50/200.
-        Data is current-bar accurate (no delay beyond normal market data).
+        Fetch indicators for all symbols in one API call, then apply criteria.
+        Criteria are ANDed (all must pass).  Empty criteria → return all.
         """
-        duration, bar_size = INTERVAL_MAP.get(interval, ("300 D", "1 day"))
-        ib = ib_connection.get_ib()
-
-        contract = Stock(symbol, "SMART", "USD")
-        await ib.qualifyContractsAsync(contract)
-
-        async with _get_semaphore():
-            bars = await ib.reqHistoricalDataAsync(
-                contract,
-                endDateTime="",
-                durationStr=duration,
-                barSizeSetting=bar_size,
-                whatToShow="TRADES",
-                useRTH=True,
-                formatDate=1,
-                keepUpToDate=False,
-            )
-
-        if not bars:
-            raise RuntimeError(f"No bar data returned for {symbol}")
-
-        closes = [b.close for b in bars]
-        current_close = closes[-1]
-
-        rsi = _rsi(closes)
-        macd, macd_sig = _macd_values(closes)
-        ema20_vals = _ema(closes, 20)
-        ema50_vals = _ema(closes, 50)
-        ema200_vals = _ema(closes, 200)
-        ema20 = ema20_vals[-1]
-        ema50 = ema50_vals[-1]
-        ema200 = ema200_vals[-1]
-
-        def _bool(a, b, op):
-            if a is None or b is None:
-                return None
-            return a > b if op == ">" else a < b
-
-        ind = {
-            "RSI": rsi,
-            "MACD": macd,
-            "MACD_signal": macd_sig,
-            "EMA20": round(ema20, 4) if ema20 else None,
-            "EMA50": round(ema50, 4) if ema50 else None,
-            "EMA200": round(ema200, 4) if ema200 else None,
-            "close": current_close,
-            "volume": bars[-1].volume,
-            # derived booleans
-            "macd_bullish": _bool(macd, macd_sig, ">"),
-            "macd_bearish": _bool(macd, macd_sig, "<"),
-            "above_ema20": _bool(current_close, ema20, ">"),
-            "below_ema20": _bool(current_close, ema20, "<"),
-            "above_ema50": _bool(current_close, ema50, ">"),
-            "below_ema50": _bool(current_close, ema50, "<"),
-            "above_ema200": _bool(current_close, ema200, ">"),
-            "below_ema200": _bool(current_close, ema200, "<"),
-            "ema20_above_ema50": _bool(ema20, ema50, ">"),
-            "ema20_below_ema50": _bool(ema20, ema50, "<"),
-        }
-
-        rec, bull, bear, neutral = _derive_recommendation(ind)
-
-        return {
-            "symbol": symbol,
-            "exchange": contract.primaryExch or contract.exchange,
-            "interval": interval,
-            "bars_used": len(closes),
-            "recommendation": rec,
-            "summary": {"buy": bull, "sell": bear, "neutral": neutral},
-            "indicators": ind,
-        }
-
-    async def _safe_fetch(self, symbol: str, interval: str) -> dict:
-        try:
-            return await self.get_indicators(symbol, interval)
-        except Exception as e:
-            return {"symbol": symbol, "error": str(e)}
-
-    async def scan(self, symbols: list, criteria: list, interval: str = "1d") -> dict:
-        """
-        Fetch indicators for all symbols concurrently, filter by criteria.
-        Criteria are ANDed (all must pass).
-        """
-        tasks = [self._safe_fetch(s, interval) for s in symbols]
-        results = await asyncio.gather(*tasks)
-
-        matches, errors = [], []
-        for r in results:
-            if "error" in r:
-                errors.append({"symbol": r["symbol"], "error": r["error"]})
-            elif not criteria or _check_criteria(r, criteria):
-                matches.append(r)
-
+        results, errors = await asyncio.get_event_loop().run_in_executor(
+            _executor, _fetch_sync, symbols, interval
+        )
+        matches = [r for r in results if not criteria or _check_criteria(r, criteria)]
         return {
             "scanned": len(symbols),
             "matched": len(matches),
             "matches": matches,
-            "errors": errors,
+            "errors":  errors,
         }
 
     def get_presets(self) -> list:
