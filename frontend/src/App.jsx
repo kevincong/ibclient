@@ -3,6 +3,7 @@ import './App.css'
 import SymbolCard from './components/SymbolCard'
 import PositionsPanel from './components/PositionsPanel'
 import AccountInfo from './components/AccountInfo'
+import Screener from './components/Screener'
 import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL, WIDGET_LOAD_DELAY } from './config/api'
 
 function App() {
@@ -102,6 +103,10 @@ function App() {
       {!loading && !error && orderedSymbols.length === 0 && (
         <div className="empty-message">No symbols in watchlist</div>
       )}
+
+      <div className="screener-panel">
+        <Screener />
+      </div>
 
       <div className="bottom-panel">
         <PositionsPanel />

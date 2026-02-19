@@ -78,6 +78,12 @@
   color: #666;
 }
 
+.screener-panel {
+  padding: 0 20px 20px;
+  max-width: 1800px;
+  margin: 0 auto;
+}
+
 .bottom-panel {
   padding: 0 20px 20px;
   max-width: 1800px;

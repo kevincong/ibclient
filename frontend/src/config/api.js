@@ -23,4 +23,9 @@ export const API_ENDPOINTS = {
   // Watchlist
   watchlists: `${API_BASE_URL}/watchlist/`,
   watchlist: (name) => `${API_BASE_URL}/watchlist/${name}`,
+
+  // Screener
+  screenerPresets: `${API_BASE_URL}/screener/presets`,
+  screenerScan: `${API_BASE_URL}/screener/scan`,
+  screenerIndicators: (symbol) => `${API_BASE_URL}/screener/indicators/${symbol}`,
 };
