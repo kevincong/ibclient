@@ -16,6 +16,6 @@
   },
   "default_mode": "paper_trading",
   "watchlists": {
-    "rsi": ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "META", "TSLA"]
+    "rsi": ["AAPL", "MSFT"]
   }
 }
