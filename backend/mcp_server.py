@@ -38,6 +38,20 @@ mcp = FastMCP(
 )
 
 
+# --- Connection Tools ---
+
+@mcp.tool()
+async def connect() -> str:
+    """Connect or reconnect to IBKR TWS/Gateway."""
+    try:
+        result = await ib_connection.connect()
+        if result and result.isConnected():
+            return json.dumps({"status": "connected"})
+        return json.dumps({"status": "failed", "message": "Could not connect to TWS/Gateway. Make sure it is running."})
+    except Exception as e:
+        return f"Error: {e}"
+
+
 # --- Account Tools ---
 
 @mcp.tool()

@@ -54,14 +54,18 @@ frontend/
 ├── src/
 │   ├── components/
 │   │   ├── TradingViewWidget.jsx    # TradingView chart component
-│   │   ├── OrderForm.jsx             # Order entry form
+│   │   ├── SymbolCard.jsx           # Per-symbol card with chart & controls
+│   │   ├── SymbolCard.css
+│   │   ├── AccountInfo.jsx          # Account summary display
+│   │   ├── AccountInfo.css
+│   │   ├── OrderForm.jsx            # Order entry form
 │   │   ├── OrderForm.css
-│   │   ├── PositionsPanel.jsx        # Positions display & management
+│   │   ├── PositionsPanel.jsx       # Positions display & management
 │   │   └── PositionsPanel.css
-│   ├── App.jsx                        # Main application component
+│   ├── App.jsx                       # Main application component
 │   ├── App.css
-│   ├── index.css                      # Global styles
-│   └── main.jsx                       # Application entry point
+│   ├── index.css                     # Global styles
+│   └── main.jsx                      # Application entry point
 ├── public/
 ├── index.html
 └── package.json
@@ -89,6 +93,8 @@ The frontend connects to the FastAPI backend at `http://localhost:8000` with the
 - `GET /positions/` - Get all positions
 - `POST /positions/close/{symbol}` - Close specific position
 - `POST /positions/close-all` - Close all positions
+- `GET /watchlist/` - List all watchlists
+- `GET /watchlist/{name}` - Get specific watchlist
 
 ## Configuration
 

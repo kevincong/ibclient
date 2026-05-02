@@ -14,8 +14,13 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Python 3.x
 
 **Frontend:**
+- React 19 + Vite
 - TradingView real-time widget integration
 - Support for multiple widgets on one page
+
+**MCP Server:**
+- FastMCP-based server for Claude Code integration
+- Exposes trading operations as MCP tools
 
 ## Project Structure
 
@@ -23,7 +28,10 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 backend/
   ├── app/           # FastAPI application code
   ├── main.py        # FastAPI entry point
+  ├── mcp_server.py  # MCP server for Claude Code
   └── config.json    # IBKR connection settings
+frontend/            # React + Vite frontend
+start.sh             # Start/stop all services
 .env                 # Environment variables (credentials)
 ```
 
@@ -35,6 +43,10 @@ pip install -r requirements.txt
 
 # Run FastAPI development server
 fastapi dev backend/main.py
+
+# Start/stop all services (backend, frontend, MCP server)
+./start.sh start
+./start.sh stop
 ```
 
 ## Configuration

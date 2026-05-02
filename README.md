@@ -108,8 +108,14 @@ Note: `--network host` is used to connect to TWS/Gateway running on localhost.
 - `POST /orders/trailing-stop` - Place trailing stop order
 
 ### Positions
-- `GET /positions` - Get current positions
-- `POST /positions/exit-all` - Close all positions
+- `GET /positions/` - Get current positions
+- `POST /positions/close/{symbol}` - Close specific position
+- `POST /positions/close-all` - Close all positions
+
+### Watchlist
+- `GET /watchlist/` - List all watchlists
+- `GET /watchlist/{name}` - Get specific watchlist
+- `POST /watchlist/reload` - Reload watchlists from IBKR
 
 Full API documentation available at `/docs` when running.
 
@@ -121,29 +127,42 @@ backend/
   │   ├── api/              # API route handlers
   │   │   ├── account.py
   │   │   ├── orders.py
-  │   │   └── positions.py
+  │   │   ├── positions.py
+  │   │   └── watchlist.py
   │   ├── core/             # Core functionality
   │   │   └── ib_connection.py
   │   ├── models/           # Pydantic models
   │   └── services/         # Business logic
   ├── main.py               # FastAPI application entry point
+  ├── mcp_server.py         # MCP server for Claude Code integration
   └── config.json           # IBKR connection configuration
 frontend/
   ├── src/
   │   ├── components/       # React components
   │   │   ├── TradingViewWidget.jsx
+  │   │   ├── SymbolCard.jsx
+  │   │   ├── AccountInfo.jsx
   │   │   ├── OrderForm.jsx
   │   │   └── PositionsPanel.jsx
   │   ├── App.jsx           # Main application
   │   └── main.jsx          # Entry point
   └── package.json          # Node dependencies
+start.sh                    # Start/stop all services
 requirements.txt            # Python dependencies
 .env                        # Environment variables
 ```
 
 ## Development
 
-### Running in Development Mode
+### Start All Services
+
+```bash
+./start.sh start    # Start backend, frontend, and MCP server
+./start.sh stop     # Stop all services
+./start.sh restart  # Restart all services
+```
+
+### Running Individually
 
 ```bash
 fastapi dev backend/main.py
