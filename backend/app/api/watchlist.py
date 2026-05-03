@@ -11,6 +11,21 @@ async def list_watchlists():
     return {"watchlists": names}
 
 
+@router.get("/most-active")
+async def get_most_active(limit: int = 20):
+    """
+    Get IBKR's most-active US stocks via market scanner.
+
+    Args:
+        limit: Maximum number of symbols (default 20).
+    """
+    try:
+        symbols = await watchlist_service.get_most_active(limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Scanner request failed: {e}")
+    return {"name": "most-active", "symbols": symbols}
+
+
 @router.get("/{name}")
 async def get_watchlist(name: str):
     """

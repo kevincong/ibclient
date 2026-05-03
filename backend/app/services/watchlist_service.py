@@ -1,6 +1,10 @@
 import json
 import os
 
+from ib_async import ScannerSubscription
+
+from app.core.ib_connection import ib_connection
+
 
 class WatchlistService:
     def __init__(self):
@@ -35,5 +39,18 @@ class WatchlistService:
     def list_watchlist_names(self) -> list:
         """Get list of available watchlist names."""
         return list(self.config.get('watchlists', {}).keys())
+
+    async def get_most_active(self, limit: int = 20, location: str = "STK.US.MAJOR") -> list:
+        """Fetch IBKR's most-active stocks via market scanner, ordered by ranking."""
+        ib = ib_connection.get_ib()
+        sub = ScannerSubscription(
+            instrument="STK",
+            locationCode=location,
+            scanCode="MOST_ACTIVE",
+            numberOfRows=limit,
+        )
+        scan_data = await ib.reqScannerDataAsync(sub)
+        return list(dict.fromkeys(row.contractDetails.contract.symbol for row in scan_data))
+
 
 watchlist_service = WatchlistService()

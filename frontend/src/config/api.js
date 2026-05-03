@@ -1,6 +1,7 @@
 // API Configuration
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 export const POSITIONS_REFRESH_INTERVAL = 5000;
+export const MOST_ACTIVE_REFRESH_INTERVAL = 60000;
 export const WIDGET_LOAD_DELAY = 2000;
 
 // API Endpoints
@@ -23,4 +24,5 @@ export const API_ENDPOINTS = {
   // Watchlist
   watchlists: `${API_BASE_URL}/watchlist/`,
   watchlist: (name) => `${API_BASE_URL}/watchlist/${name}`,
+  mostActive: `${API_BASE_URL}/watchlist/most-active`,
 };
