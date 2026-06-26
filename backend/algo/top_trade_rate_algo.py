@@ -70,6 +70,7 @@ TRAILING_PCT = 3.0               # 3% trailing stop
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
 COOLDOWN_MINUTES = 30
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
+FLATTEN_BEFORE_CLOSE_MINUTES = 5   # liquidate all open positions ~3:55 PM ET, before the close
 
 # Trading hours (regular US session)
 NY = ZoneInfo("America/New_York")
@@ -229,6 +230,10 @@ class TopTradeRateAlgo:
             return
         await self._post(f"/orders/cancel/{order_id}")
 
+    async def _close_all(self) -> bool:
+        resp = await self._post("/positions/close-all")
+        return bool(resp and resp.get("success"))
+
     # --- gating ---
 
     def _is_rth(self) -> bool:
@@ -243,6 +248,16 @@ class TopTradeRateAlgo:
             hour=RTH_CLOSE.hour, minute=RTH_CLOSE.minute, second=0, microsecond=0
         )
         return now >= close_dt - timedelta(minutes=NO_ENTRY_BEFORE_CLOSE_MINUTES)
+
+    def _time_to_flatten(self) -> bool:
+        """True during the end-of-day liquidation window (~3:55–4:00 PM ET)."""
+        now = now_ny()
+        if now.weekday() >= 5:
+            return False
+        close_dt = now.replace(
+            hour=RTH_CLOSE.hour, minute=RTH_CLOSE.minute, second=0, microsecond=0
+        )
+        return close_dt - timedelta(minutes=FLATTEN_BEFORE_CLOSE_MINUTES) <= now < close_dt
 
     def _in_cooldown(self, symbol: str) -> bool:
         exit_time = self.cooldowns.get(symbol)
@@ -506,8 +521,39 @@ class TopTradeRateAlgo:
 
     # --- position monitoring ---
 
+    async def _flatten_all(self) -> None:
+        """End-of-day liquidation: cancel our protective stops then market-close
+        every open position via the backend's close-all endpoint. Idempotent —
+        re-checks the broker each tick and stops once flat."""
+        positions = await self._positions()
+        open_syms = [s for s, p in positions.items() if (p.get("position") or 0) != 0]
+        if not open_syms:
+            # Already flat; reconcile our tracking and we're done for the day.
+            for symbol, pos in list(self.active_positions.items()):
+                await self._handle_exit(symbol, pos)
+            return
+
+        # Cancel our protective stops first so the closing market orders don't
+        # collide with live SELL stops (which would oversell).
+        for pos in self.active_positions.values():
+            await self._cancel(pos.hard_stop_id)
+            await self._cancel(pos.trailing_id)
+            pos.hard_stop_id = None
+            pos.trailing_id = None
+
+        log(f"end-of-day flatten: closing {len(open_syms)} open position(s) via close-all")
+        if not await self._close_all():
+            log("end-of-day close-all failed; will retry next tick")
+            return
+
+        for symbol, pos in list(self.active_positions.items()):
+            await self._handle_exit(symbol, pos)
+
     async def monitor_positions(self) -> None:
         self._reset_daily_pnl_if_needed()
+        if self._time_to_flatten():
+            await self._flatten_all()
+            return
         portfolio_by_symbol = await self._positions()
 
         for symbol, pos in list(self.active_positions.items()):
