@@ -36,22 +36,22 @@ LONG_SYMBOL = "SOXL"   # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
 
 # Cadence
-CYCLE_SECONDS = 30
+CYCLE_SECONDS = 15
 
-# Momentum signal (computed on SOXL)
-BAR_SIZE = "5 mins"
-BAR_DURATION = "2 D"
-EMA_FAST = 9
-EMA_SLOW = 21
-ROC_LOOKBACK = 6          # bars (~30 min on 5-min bars)
+# Momentum signal (computed on SOXL). 1-min bars cut indicator lag ~5x vs 5-min.
+BAR_SIZE = "1 min"
+BAR_DURATION = "1 D"
+EMA_FAST = 9              # ~9 min on 1-min bars
+EMA_SLOW = 21             # ~21 min on 1-min bars
+ROC_LOOKBACK = 6          # bars (~6 min on 1-min bars)
 ROC_THRESHOLD = 0.004     # 0.4% directional move required to confirm a regime
-SIGNAL_CONFIRM_CYCLES = 2  # require the new regime to persist before switching
+SIGNAL_CONFIRM_CYCLES = 1  # 1 = react immediately (no debounce delay)
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0
 LIMIT_SLIPPAGE_PCT = 0.005   # marketable-limit buffer to cross the spread
 STOP_LOSS_PCT = 0.03         # software stop (-3%); works in every session
-COOLDOWN_MINUTES = 30        # block re-entry after a stop fires
+COOLDOWN_MINUTES = 3         # block re-entry after a stop fires
 
 # Sessions (US Eastern)
 NY = ZoneInfo("America/New_York")
