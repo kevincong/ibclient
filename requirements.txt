@@ -1,3 +1,4 @@
 ib_async
 fastapi[standard]
 mcp[cli]
+httpx

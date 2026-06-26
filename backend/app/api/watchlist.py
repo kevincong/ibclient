@@ -41,16 +41,6 @@ async def get_top_trade_rate(limit: int = 20):
     return {"name": "top-trade-rate", "symbols": symbols}
 
 
-@router.get("/_debug/scan-codes")
-async def list_scan_codes(query: str | None = None):
-    """Temporary: list IBKR scanner codes + display names. Filter by `query`."""
-    try:
-        codes = await watchlist_service.list_scan_codes(query=query)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Scanner parameters request failed: {e}")
-    return {"count": len(codes), "codes": codes}
-
-
 @router.get("/{name}")
 async def get_watchlist(name: str):
     """

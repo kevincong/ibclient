@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-import xml.etree.ElementTree as ET
 
 from ib_async import ScannerSubscription
 
@@ -68,28 +67,6 @@ class WatchlistService:
             )
             scan_data = await ib.reqScannerDataAsync(sub)
             return list(dict.fromkeys(row.contractDetails.contract.symbol for row in scan_data))
-
-    async def list_scan_codes(self, query: str | None = None) -> list:
-        """Temporary helper: dump IBKR scanner codes + display names.
-
-        Args:
-            query: Optional case-insensitive substring filter over the display name.
-        """
-        ib = ib_connection.get_ib()
-        xml_str = await ib.reqScannerParametersAsync()
-        root = ET.fromstring(xml_str)
-        results = []
-        for st in root.findall(".//ScanType"):
-            code_el = st.find("scanCode")
-            name_el = st.find("displayName")
-            if code_el is None or name_el is None:
-                continue
-            code = (code_el.text or "").strip()
-            name = (name_el.text or "").strip()
-            if query and query.lower() not in name.lower() and query.lower() not in code.lower():
-                continue
-            results.append({"code": code, "name": name})
-        return results
 
 
 watchlist_service = WatchlistService()

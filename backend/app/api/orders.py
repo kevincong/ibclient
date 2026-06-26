@@ -29,7 +29,11 @@ async def place_limit_order(order_request: LimitOrderRequest):
             order_request.symbol,
             order_request.action,
             order_request.quantity,
-            order_request.limit_price
+            order_request.limit_price,
+            outside_rth=order_request.outside_rth,
+            tif=order_request.tif,
+            exchange=order_request.exchange,
+            wait_fill=order_request.wait_fill
         )
         return {"success": True, "data": result}
     except Exception as e:
@@ -57,6 +61,22 @@ async def place_trailing_stop_order(order_request: TrailingStopOrderRequest):
             order_request.quantity,
             order_request.trailing_percent
         )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/open")
+async def get_open_orders():
+    try:
+        orders = await order_service.get_open_orders()
+        return {"success": True, "data": orders}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/cancel/{order_id}")
+async def cancel_order(order_id: int):
+    try:
+        result = await order_service.cancel_order(order_id)
         return {"success": True, "data": result}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

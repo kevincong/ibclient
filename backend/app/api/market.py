@@ -1,0 +1,24 @@
+from fastapi import APIRouter, HTTPException
+
+from app.services.market_service import market_service
+
+router = APIRouter(prefix="/market", tags=["market"])
+
+
+@router.get("/price/{symbol}")
+async def get_price(symbol: str):
+    try:
+        price = await market_service.get_price(symbol)
+        return {"success": True, "data": {"symbol": symbol, "price": price}}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/history/{symbol}")
+async def get_history(symbol: str, bar_size: str = "5 mins",
+                      duration: str = "2 D", use_rth: bool = False):
+    try:
+        bars = await market_service.get_history(symbol, bar_size, duration, use_rth)
+        return {"success": True, "data": bars}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

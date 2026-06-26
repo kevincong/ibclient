@@ -2,37 +2,27 @@
 
 Polls IBKR's TOP_TRADE_RATE scanner, applies entry filters, opens guarded
 long positions, and graduates them to a trailing stop once they've earned
-a profit cushion. Designed to run standalone alongside the FastAPI backend
-on a distinct IBKR clientId.
+a profit cushion.
 
-Run:
+This process does NOT open its own IBKR connection. It drives the always-running
+FastAPI backend (which holds the single IB session) over HTTP, so it never
+competes with the backend/UI for the market-data session.
+
+Run (backend must be up):
     python backend/algo/top_trade_rate_algo.py
 """
 
 import asyncio
-import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from ib_async import (
-    IB,
-    Contract,
-    LimitOrder,
-    Order,
-    ScannerSubscription,
-    Stock,
-    StopOrder,
-    Trade,
-)
+import httpx
 
 
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "config.json")
-
-# Distinct clientId so this coexists with the FastAPI server (1/2) and MCP.
-ALGO_CLIENT_ID = 7
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60       # scanner refresh
@@ -52,7 +42,7 @@ TREND_BAR_SIZE = "1 min"
 # when the composite clears MIN_SCORE ("really worth it").
 ACTIVITY_WEIGHT = 0.4            # weight of scanner trade-rate rank
 TREND_WEIGHT = 0.6              # weight of trend strength (distance above VWAP)
-TREND_SCALE = 0.01              # +1% above VWAP saturates the trend sub-score
+TREND_SCALE = 0.01             # +1% above VWAP saturates the trend sub-score
 MIN_VWAP_DISTANCE = 0.003       # must sit >=0.3% above VWAP to qualify
 MIN_MOMENTUM = 0.0             # window return must be positive
 MIN_SCORE = 0.5                # composite quality threshold to enter
@@ -78,9 +68,9 @@ class ActivePosition:
     shares: int
     entry_price: float
     entry_time: datetime
-    contract: Contract  # order-ready (SMART-routed) contract for child orders
-    hard_stop_trade: Optional[Trade] = None
-    trailing_trade: Optional[Trade] = None
+    last_market_price: float = 0.0
+    hard_stop_id: Optional[int] = None
+    trailing_id: Optional[int] = None
     trailing_placed: bool = False
 
 
@@ -94,7 +84,6 @@ class TrendMetrics:
 @dataclass
 class Candidate:
     symbol: str
-    contract: Contract
     price: float
     shares: int
     score: float
@@ -112,8 +101,7 @@ def log(msg: str) -> None:
 
 class TopTradeRateAlgo:
     def __init__(self) -> None:
-        self.ib = IB()
-        self.config = self._load_config()
+        self.http = httpx.AsyncClient(base_url=BACKEND_URL, timeout=30.0)
         self.potential_trading_list: set[str] = set()
         self.active_positions: dict[str, ActivePosition] = {}
         self.cooldowns: dict[str, datetime] = {}
@@ -121,25 +109,77 @@ class TopTradeRateAlgo:
         self._pnl_date = None
         self._running = False
 
-    @staticmethod
-    def _load_config() -> dict:
-        with open(CONFIG_PATH, "r") as f:
-            return json.load(f)
+    async def close(self) -> None:
+        await self.http.aclose()
 
-    async def connect(self) -> None:
-        mode = self.config.get("default_mode", "paper_trading")
-        cfg = self.config[mode]
-        await self.ib.connectAsync(
-            host=cfg["host"],
-            port=cfg["port"],
-            clientId=ALGO_CLIENT_ID,
-            timeout=10,
-        )
-        log(f"connected mode={mode} clientId={ALGO_CLIENT_ID}")
+    # --- backend HTTP ---
 
-    async def disconnect(self) -> None:
-        if self.ib.isConnected():
-            self.ib.disconnect()
+    async def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
+        try:
+            r = await self.http.get(path, params=params)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            log(f"GET {path} failed: {e}")
+            return None
+
+    async def _post(self, path: str, payload: Optional[dict] = None) -> Optional[dict]:
+        try:
+            r = await self.http.post(path, json=payload)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            log(f"POST {path} failed: {e}")
+            return None
+
+    async def fetch_top_trade_rate(self, limit: int = 20) -> list[str]:
+        data = await self._get("/watchlist/top-trade-rate", params={"limit": limit})
+        if not data:
+            return []
+        return list(dict.fromkeys(data.get("symbols", [])))
+
+    async def _get_price(self, symbol: str) -> Optional[float]:
+        data = await self._get(f"/market/price/{symbol}")
+        if not data or not data.get("success"):
+            return None
+        price = data["data"].get("price")
+        return float(price) if price and price > 0 else None
+
+    async def _positions(self) -> dict[str, dict]:
+        data = await self._get("/positions/")
+        if not data or not data.get("success"):
+            return {}
+        return {p["symbol"]: p for p in data.get("data", [])}
+
+    async def _open_orders(self) -> list[dict]:
+        data = await self._get("/orders/open")
+        if not data or not data.get("success"):
+            return []
+        return data.get("data", [])
+
+    async def _place_limit(self, symbol: str, action: str, shares: int, limit_price: float) -> Optional[dict]:
+        resp = await self._post("/orders/limit", {
+            "symbol": symbol, "action": action, "quantity": shares,
+            "limit_price": limit_price, "wait_fill": True,
+        })
+        return resp.get("data") if resp and resp.get("success") else None
+
+    async def _place_stop(self, symbol: str, shares: int, stop_price: float) -> Optional[int]:
+        resp = await self._post("/orders/stop", {
+            "symbol": symbol, "action": "SELL", "quantity": shares, "stop_price": stop_price,
+        })
+        return resp["data"].get("orderId") if resp and resp.get("success") else None
+
+    async def _place_trailing(self, symbol: str, shares: int, trailing_pct: float) -> Optional[int]:
+        resp = await self._post("/orders/trailing-stop", {
+            "symbol": symbol, "action": "SELL", "quantity": shares, "trailing_percent": trailing_pct,
+        })
+        return resp["data"].get("orderId") if resp and resp.get("success") else None
+
+    async def _cancel(self, order_id: Optional[int]) -> None:
+        if order_id is None:
+            return
+        await self._post(f"/orders/cancel/{order_id}")
 
     # --- gating ---
 
@@ -169,132 +209,73 @@ class TopTradeRateAlgo:
             self.daily_pnl = 0.0
             log("daily P&L reset")
 
-    # --- IBKR helpers ---
+    # --- signal helpers ---
 
-    async def fetch_top_trade_rate(self, limit: int = 20) -> list[str]:
-        sub = ScannerSubscription(
-            instrument="STK",
-            locationCode="STK.US",
-            scanCode="TOP_TRADE_RATE",
-            numberOfRows=limit,
+    async def _trend_metrics(self, symbol: str) -> Optional[TrendMetrics]:
+        data = await self._get(
+            f"/market/history/{symbol}",
+            params={"bar_size": TREND_BAR_SIZE, "duration": TREND_DURATION, "use_rth": "true"},
         )
-        rows = await self.ib.reqScannerDataAsync(sub)
-        return list(dict.fromkeys(r.contractDetails.contract.symbol for r in rows))
-
-    async def _qualify(self, symbol: str):
-        contract = Stock(symbol, "SMART", "USD")
-        await self.ib.qualifyContractsAsync(contract)
-        return contract
-
-    async def _get_price(self, contract) -> Optional[float]:
-        ticker = self.ib.reqMktData(contract, "", False, False)
-        try:
-            await asyncio.sleep(1.2)
-            price = ticker.marketPrice()
-            if price is None or price <= 0 or price != price:  # NaN guard
-                price = ticker.last or ticker.close
-            return float(price) if price and price > 0 else None
-        finally:
-            self.ib.cancelMktData(contract)
-
-    async def _trend_metrics(self, contract) -> Optional[TrendMetrics]:
-        bars = await self.ib.reqHistoricalDataAsync(
-            contract,
-            endDateTime="",
-            durationStr=TREND_DURATION,
-            barSizeSetting=TREND_BAR_SIZE,
-            whatToShow="TRADES",
-            useRTH=True,
-            formatDate=1,
-        )
+        if not data or not data.get("success"):
+            return None
+        bars = data.get("data", [])
         if not bars or len(bars) < 3:
             return None
-        total_vol = sum(b.volume for b in bars if b.volume)
+        total_vol = sum(b["volume"] for b in bars if b.get("volume"))
         if total_vol <= 0:
             return None
         vwap = (
-            sum(((b.high + b.low + b.close) / 3.0) * b.volume for b in bars if b.volume)
+            sum(((b["high"] + b["low"] + b["close"]) / 3.0) * b["volume"] for b in bars if b.get("volume"))
             / total_vol
         )
         last, prev, first = bars[-1], bars[-2], bars[0]
-        vwap_dist = (last.close - vwap) / vwap if vwap else 0.0
-        momentum = (last.close - first.close) / first.close if first.close else 0.0
-        passes = last.close > vwap and last.close > prev.high
+        vwap_dist = (last["close"] - vwap) / vwap if vwap else 0.0
+        momentum = (last["close"] - first["close"]) / first["close"] if first["close"] else 0.0
+        passes = last["close"] > vwap and last["close"] > prev["high"]
         return TrendMetrics(passes=passes, vwap_dist=vwap_dist, momentum=momentum)
 
-    @staticmethod
-    def _avg_fill(trade: Optional[Trade]) -> Optional[float]:
-        if not trade:
-            return None
-        price = getattr(trade.orderStatus, "avgFillPrice", None)
-        return float(price) if price else None
-
-    def _held_symbols(self) -> set[str]:
+    async def _held_symbols(self) -> set[str]:
         """Symbols with a live broker position (any client), to block re-entry."""
-        return {p.contract.symbol for p in self.ib.positions() if p.position != 0}
+        return {sym for sym, p in (await self._positions()).items() if (p.get("position") or 0) != 0}
 
-    def _latest_sell_fill_price(self, symbol: str) -> Optional[float]:
-        """Most recent closing sell price for a symbol, for manual-exit P&L."""
-        sells = [
-            f for f in self.ib.fills()
-            if f.contract.symbol == symbol and f.execution.side == "SLD"
-        ]
-        if not sells:
-            return None
-        latest = max(sells, key=lambda f: f.execution.time)
-        price = latest.execution.avgPrice or latest.execution.price
-        return float(price) if price else None
-
-    # --- startup reconciliation (#4) ---
+    # --- startup reconciliation ---
 
     async def _reconcile_existing_positions(self) -> None:
         """Adopt any long positions that already exist at the broker so we don't
         double-buy on restart, and ensure each has a protective stop."""
-        await asyncio.sleep(1.0)  # let account/order sync settle after connect
-        try:
-            await self.ib.reqAllOpenOrdersAsync()
-        except Exception:
-            pass
-        open_trades = self.ib.openTrades()
+        positions = await self._positions()
+        open_orders = await self._open_orders()
 
-        for item in self.ib.portfolio():
-            if item.position <= 0:  # manage longs only
+        for symbol, item in positions.items():
+            if (item.get("position") or 0) <= 0:  # manage longs only
                 continue
-            symbol = item.contract.symbol
-            shares = int(item.position)
-            entry = float(item.averageCost or item.marketPrice or 0.0)
-
-            # Portfolio contracts carry primaryExchange but no exchange; child
-            # orders need SMART routing set explicitly.
-            contract = item.contract
-            contract.exchange = "SMART"
+            shares = int(item["position"])
+            entry = float(item.get("avgCost") or item.get("marketPrice") or 0.0)
 
             stop = next(
                 (
-                    t for t in open_trades
-                    if t.contract.symbol == symbol
-                    and t.order.action == "SELL"
-                    and t.order.orderType in ("STP", "TRAIL")
+                    o for o in open_orders
+                    if o["symbol"] == symbol
+                    and o["action"] == "SELL"
+                    and o["orderType"] in ("STP", "TRAIL")
                 ),
                 None,
             )
-            is_trail = bool(stop and stop.order.orderType == "TRAIL")
+            is_trail = bool(stop and stop["orderType"] == "TRAIL")
             pos = ActivePosition(
                 symbol=symbol,
                 shares=shares,
                 entry_price=entry,
                 entry_time=now_ny(),
-                contract=contract,
-                hard_stop_trade=stop if (stop and not is_trail) else None,
-                trailing_trade=stop if is_trail else None,
+                last_market_price=float(item.get("marketPrice") or entry),
+                hard_stop_id=stop["orderId"] if (stop and not is_trail) else None,
+                trailing_id=stop["orderId"] if is_trail else None,
                 trailing_placed=is_trail,
             )
 
             if stop is None and entry > 0:
                 stop_price = round(entry * (1 - HARD_STOP_PCT), 2)
-                pos.hard_stop_trade = self.ib.placeOrder(
-                    contract, StopOrder("SELL", shares, stop_price)
-                )
+                pos.hard_stop_id = await self._place_stop(symbol, shares, stop_price)
                 log(f"[{symbol}] adopted {shares} @ {entry:.2f}; placed missing hard stop @ {stop_price:.2f}")
             else:
                 kind = "trailing" if is_trail else "stop"
@@ -308,7 +289,7 @@ class TopTradeRateAlgo:
         # Scanner returns rows ranked by trade rate (index 0 = most active).
         rank = {s: i for i, s in enumerate(symbols)}
         n = max(len(symbols), 1)
-        held = self._held_symbols()
+        held = await self._held_symbols()
         for s in symbols:
             if s not in self.active_positions and s not in held:
                 self.potential_trading_list.add(s)
@@ -344,10 +325,10 @@ class TopTradeRateAlgo:
         for cand in scored:
             if len(self.active_positions) >= MAX_CONCURRENT_POSITIONS:
                 break
-            if cand.symbol in self.active_positions or cand.symbol in self._held_symbols():
+            if cand.symbol in self.active_positions or cand.symbol in await self._held_symbols():
                 self.potential_trading_list.discard(cand.symbol)
                 continue
-            await self._open_position(cand.contract, cand.symbol, cand.shares, cand.price)
+            await self._open_position(cand.symbol, cand.shares, cand.price)
             self.potential_trading_list.discard(cand.symbol)
 
     async def _score_candidate(
@@ -356,8 +337,7 @@ class TopTradeRateAlgo:
         """Price/size/trend filter a symbol and, if it clears the quality gate,
         return a scored Candidate. Returns None to skip (and drops from the
         potential list only on hard disqualifiers like price/size)."""
-        contract = await self._qualify(symbol)
-        price = await self._get_price(contract)
+        price = await self._get_price(symbol)
         if price is None:
             return None
         if price < MIN_PRICE:
@@ -369,7 +349,7 @@ class TopTradeRateAlgo:
             self.potential_trading_list.discard(symbol)
             return None
 
-        trend = await self._trend_metrics(contract)
+        trend = await self._trend_metrics(symbol)
         if trend is None or not trend.passes:
             return None  # leave on list — trend may form on a later poll
 
@@ -386,7 +366,6 @@ class TopTradeRateAlgo:
 
         return Candidate(
             symbol=symbol,
-            contract=contract,
             price=price,
             shares=shares,
             score=score,
@@ -394,37 +373,30 @@ class TopTradeRateAlgo:
             trend=trend_score,
         )
 
-    async def _open_position(self, contract, symbol: str, shares: int, ref_price: float) -> None:
-        # Marketable limit caps entry slippage; if it can't cross at +0.5% we skip (#6).
+    async def _open_position(self, symbol: str, shares: int, ref_price: float) -> None:
+        # Marketable limit caps entry slippage; if it can't cross at +0.5% we skip.
         limit_price = round(ref_price * (1 + LIMIT_SLIPPAGE_PCT), 2)
         log(f"[{symbol}] BUY {shares} marketable-limit @ {limit_price:.2f} (ref {ref_price:.2f})")
-        buy_trade = self.ib.placeOrder(contract, LimitOrder("BUY", shares, limit_price))
-
-        for _ in range(30):  # wait up to ~15s for a fill
-            await asyncio.sleep(0.5)
-            if buy_trade.orderStatus.status in ("Filled", "Cancelled", "ApiCancelled"):
-                break
-
-        filled = int(buy_trade.orderStatus.filled or 0)
-        if filled <= 0:
-            log(f"[{symbol}] entry did not fill ({buy_trade.orderStatus.status}); cancelling")
-            try:
-                self.ib.cancelOrder(buy_trade.order)
-            except Exception:
-                pass
+        result = await self._place_limit(symbol, "BUY", shares, limit_price)
+        if result is None:
+            log(f"[{symbol}] entry request failed")
             return
 
-        if buy_trade.orderStatus.status != "Filled":
+        filled = int(result.get("filled") or 0)
+        order_id = result.get("orderId")
+        if filled <= 0:
+            log(f"[{symbol}] entry did not fill ({result.get('status')}); cancelling")
+            await self._cancel(order_id)
+            return
+
+        if filled < shares:
             # Partial fill: cancel the remainder and manage what we got.
-            try:
-                self.ib.cancelOrder(buy_trade.order)
-            except Exception:
-                pass
+            await self._cancel(order_id)
             log(f"[{symbol}] partial fill {filled}/{shares}; managing filled shares")
 
-        fill_price = float(buy_trade.orderStatus.avgFillPrice or ref_price)
+        fill_price = float(result.get("avgFillPrice") or ref_price)
         stop_price = round(fill_price * (1 - HARD_STOP_PCT), 2)
-        stop_trade = self.ib.placeOrder(contract, StopOrder("SELL", filled, stop_price))
+        hard_stop_id = await self._place_stop(symbol, filled, stop_price)
         log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | hard stop @ {stop_price:.2f}")
 
         self.active_positions[symbol] = ActivePosition(
@@ -432,31 +404,33 @@ class TopTradeRateAlgo:
             shares=filled,
             entry_price=fill_price,
             entry_time=now_ny(),
-            contract=contract,
-            hard_stop_trade=stop_trade,
+            last_market_price=fill_price,
+            hard_stop_id=hard_stop_id,
         )
 
     # --- position monitoring ---
 
     async def monitor_positions(self) -> None:
         self._reset_daily_pnl_if_needed()
-        portfolio_by_symbol = {p.contract.symbol: p for p in self.ib.portfolio()}
+        portfolio_by_symbol = await self._positions()
 
         for symbol, pos in list(self.active_positions.items()):
             port = portfolio_by_symbol.get(symbol)
 
-            if port is None or port.position == 0:
-                self._handle_exit(symbol, pos)
+            if port is None or (port.get("position") or 0) == 0:
+                await self._handle_exit(symbol, pos)
                 continue
+
+            market_price = float(port.get("marketPrice") or 0.0)
+            if market_price > 0:
+                pos.last_market_price = market_price
 
             if pos.trailing_placed:
                 continue
-
-            market_price = float(port.marketPrice or 0.0)
             if market_price <= 0:
                 continue
 
-            # P&L from our recorded entry, not IBKR's blended avg cost (#1).
+            # P&L from our recorded entry, not IBKR's blended avg cost.
             unrealized = (market_price - pos.entry_price) * pos.shares
             entry_notional = pos.entry_price * pos.shares
             if entry_notional <= 0:
@@ -467,25 +441,17 @@ class TopTradeRateAlgo:
 
             await self._graduate_to_trailing(pos, unrealized, pnl_pct)
 
-    def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
-        # Robust exit price: our stop fills first, else the latest sell fill (#3).
-        exit_price = (
-            self._avg_fill(pos.trailing_trade)
-            or self._avg_fill(pos.hard_stop_trade)
-            or self._latest_sell_fill_price(symbol)
-        )
-        realized = (exit_price - pos.entry_price) * pos.shares if exit_price else 0.0
+    async def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
+        # No fills endpoint over HTTP; approximate exit at the last observed price.
+        exit_price = pos.last_market_price or pos.entry_price
+        realized = (exit_price - pos.entry_price) * pos.shares
         self.daily_pnl += realized
         self.cooldowns[symbol] = now_ny()
-        shown = f"{exit_price:.2f}" if exit_price else "?"
-        log(f"[{symbol}] exited @ {shown} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}")
+        log(f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}")
 
-        for t in (pos.hard_stop_trade, pos.trailing_trade):
-            if t and not t.isDone():
-                try:
-                    self.ib.cancelOrder(t.order)
-                except Exception:
-                    pass
+        # Best-effort cleanup of any still-live protective orders.
+        await self._cancel(pos.hard_stop_id)
+        await self._cancel(pos.trailing_id)
         self.potential_trading_list.discard(symbol)
         self.active_positions.pop(symbol, None)
 
@@ -494,23 +460,10 @@ class TopTradeRateAlgo:
     ) -> None:
         # Cancel hard stop, then place trailing. Brief unprotected window is the
         # simplest safe transition (two live SELL stops would over-sell).
-        if pos.hard_stop_trade and not pos.hard_stop_trade.isDone():
-            try:
-                self.ib.cancelOrder(pos.hard_stop_trade.order)
-            except Exception:
-                pass
-            for _ in range(10):  # brief wait for cancel ack
-                if pos.hard_stop_trade.isDone():
-                    break
-                await asyncio.sleep(0.2)
+        await self._cancel(pos.hard_stop_id)
+        pos.hard_stop_id = None
 
-        trail = Order(
-            action="SELL",
-            totalQuantity=pos.shares,
-            orderType="TRAIL",
-            trailingPercent=TRAILING_PCT,
-        )
-        pos.trailing_trade = self.ib.placeOrder(pos.contract, trail)
+        pos.trailing_id = await self._place_trailing(pos.symbol, pos.shares, TRAILING_PCT)
         pos.trailing_placed = True
         log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct*100:.2f}%) -> trailing {TRAILING_PCT}% placed")
 
@@ -535,15 +488,14 @@ class TopTradeRateAlgo:
             await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
 
     async def run(self) -> None:
-        await self.connect()
         await self._reconcile_existing_positions()
         self._running = True
         log(
-            f"algo running | max_pos={MAX_CONCURRENT_POSITIONS} "
+            f"algo running via {BACKEND_URL} | max_pos={MAX_CONCURRENT_POSITIONS} "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} target_notional={TARGET_NOTIONAL}"
         )
         # Scanning and monitoring run independently so a slow scan never starves
-        # position monitoring (#5).
+        # position monitoring.
         await asyncio.gather(self._scan_loop(), self._monitor_loop())
 
 
@@ -554,7 +506,7 @@ def main() -> None:
         try:
             await algo.run()
         finally:
-            await algo.disconnect()
+            await algo.close()
 
     try:
         asyncio.run(runner())

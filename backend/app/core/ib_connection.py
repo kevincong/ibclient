@@ -29,6 +29,9 @@ class IBConnection:
                 clientId=config['client_id'],
                 timeout=10
             )
+            # Use delayed-frozen data so price requests still return a value
+            # without a live market-data subscription and outside RTH.
+            self.ib.reqMarketDataType(4)
             return self.ib
         except Exception as e:
             print(f"Failed to connect to TWS/Gateway: {e}")

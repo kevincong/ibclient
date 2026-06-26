@@ -1,3 +1,5 @@
+import asyncio
+
 from ib_async import Stock, Order, MarketOrder, LimitOrder, StopOrder
 from app.core.ib_connection import ib_connection
 from app.core.config import get_quick_order_amount
@@ -21,14 +23,26 @@ class OrderService:
             'status': trade.orderStatus.status
         }
 
-    async def place_limit_order(self, symbol: str, action: str, quantity: int, limit_price: float):
+    async def place_limit_order(self, symbol: str, action: str, quantity: int, limit_price: float,
+                                outside_rth: bool = False, tif: str = 'DAY',
+                                exchange: str = 'SMART', wait_fill: bool = False):
         ib = ib_connection.get_ib()
 
-        contract = Stock(symbol, 'SMART', 'USD')
+        contract = Stock(symbol, exchange, 'USD')
         await ib.qualifyContractsAsync(contract)
+        # qualifyContracts resets exchange to the primary; force the requested route.
+        contract.exchange = exchange
 
         order = LimitOrder(action, quantity, limit_price)
+        order.outsideRth = outside_rth
+        order.tif = tif
         trade = ib.placeOrder(contract, order)
+
+        if wait_fill:
+            for _ in range(40):  # wait up to ~20s for a terminal state
+                await asyncio.sleep(0.5)
+                if trade.orderStatus.status in ('Filled', 'Cancelled', 'ApiCancelled'):
+                    break
 
         return {
             'orderId': trade.order.orderId,
@@ -37,7 +51,12 @@ class OrderService:
             'quantity': quantity,
             'orderType': 'LIMIT',
             'limitPrice': limit_price,
-            'status': trade.orderStatus.status
+            'outsideRth': outside_rth,
+            'tif': tif,
+            'exchange': exchange,
+            'status': trade.orderStatus.status,
+            'filled': int(trade.orderStatus.filled or 0),
+            'avgFillPrice': float(trade.orderStatus.avgFillPrice or 0.0),
         }
 
     async def place_stop_order(self, symbol: str, action: str, quantity: int, stop_price: float):
@@ -83,6 +102,39 @@ class OrderService:
             'status': trade.orderStatus.status
         }
 
+    async def get_open_orders(self):
+        """List live (open) orders so external clients can track/cancel them."""
+        ib = ib_connection.get_ib()
+        try:
+            await ib.reqAllOpenOrdersAsync()
+        except Exception:
+            pass
+        orders = []
+        for t in ib.openTrades():
+            orders.append({
+                'orderId': t.order.orderId,
+                'symbol': t.contract.symbol,
+                'action': t.order.action,
+                'orderType': t.order.orderType,
+                'quantity': t.order.totalQuantity,
+                'status': t.orderStatus.status,
+                'avgFillPrice': float(t.orderStatus.avgFillPrice or 0.0),
+            })
+        return orders
+
+    async def cancel_order(self, order_id: int):
+        """Cancel a live order by its orderId."""
+        ib = ib_connection.get_ib()
+        try:
+            await ib.reqAllOpenOrdersAsync()
+        except Exception:
+            pass
+        for t in ib.openTrades():
+            if t.order.orderId == order_id:
+                ib.cancelOrder(t.order)
+                return {'orderId': order_id, 'cancelled': True}
+        return {'orderId': order_id, 'cancelled': False, 'reason': 'not found in open orders'}
+
     async def _get_qualified_contract(self, symbol: str):
         """Get a qualified stock contract."""
         ib = ib_connection.get_ib()
@@ -90,20 +142,23 @@ class OrderService:
         await ib.qualifyContractsAsync(contract)
         return contract
 
+    @staticmethod
+    def _valid_price(value) -> bool:
+        # Reject None, non-positive, and NaN (nan != nan).
+        return value is not None and value == value and value > 0
+
     async def _get_price_for_contract(self, contract):
         """Get current market price for a qualified contract."""
         ib = ib_connection.get_ib()
         ticker = ib.reqMktData(contract, '', False, False)
-        await ib.sleep(1)
+        await asyncio.sleep(1.5)
         ib.cancelMktData(contract)
 
-        price = ticker.marketPrice()
-        if price is None or price <= 0:
-            price = ticker.last or ticker.close
-        if price is None or price <= 0:
-            raise Exception(f"Could not get price for {contract.symbol}")
+        for candidate in (ticker.marketPrice(), ticker.last, ticker.close):
+            if self._valid_price(candidate):
+                return float(candidate)
 
-        return price
+        raise Exception(f"Could not get price for {contract.symbol}")
 
     async def get_stock_price(self, symbol: str):
         """Get current market price for a stock."""
@@ -115,7 +170,7 @@ class OrderService:
         try:
             ib = ib_connection.get_ib()
             ticker = ib.reqMktData(contract, '236', False, False)
-            await ib.sleep(0.5)
+            await asyncio.sleep(0.5)
             ib.cancelMktData(contract)
 
             if ticker.shortableShares is not None and ticker.shortableShares > 0:
