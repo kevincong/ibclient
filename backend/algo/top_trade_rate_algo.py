@@ -67,10 +67,19 @@ MIN_SCORE = 0.45               # composite quality threshold to enter
 
 # Risk
 HARD_STOP_PCT = 0.015            # initial stop at -1.5%
-PROFIT_TRIGGER_PCT = 0.015       # graduate to trailing at +1.5% unrealized
-TRAILING_PCT = 1.0               # tight 1% trail: bank small profits fast. Trail < trigger, so the
-                                 # trail starts ~+0.5% above entry (trigger - trail) and only ratchets
-                                 # up — a graduated winner locks a small gain instead of giving it back
+PROFIT_TRIGGER_PCT = 0.015       # graduate to a trailing stop at +1.5% unrealized
+# Dynamic trail: the more a winner runs, the wider the trail. Small gains are
+# banked on a tight 1% trail (which, being < the 1.5% trigger, starts ~+0.5%
+# above entry and only ratchets up), while genuine runners get progressively
+# more room. (min_profit_pct, trail_pct), ascending; applied widen-only so the
+# trail never tightens once placed.
+TRAIL_TIERS = [
+    (0.015, 1.0),                # +1.5%: 1.0% trail (locks ~+0.5%)
+    (0.03,  1.5),                # +3%:   1.5%
+    (0.05,  2.0),                # +5%:   2.0%
+    (0.08,  3.0),                # +8%:   3.0%
+    (0.12,  4.0),                # +12%:  4.0%
+]
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
 COOLDOWN_MINUTES = 30
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
@@ -92,6 +101,7 @@ class ActivePosition:
     hard_stop_id: Optional[int] = None
     trailing_id: Optional[int] = None
     trailing_placed: bool = False
+    trail_pct: float = 0.0           # currently-placed trail width; widened as profit grows
 
 
 @dataclass
@@ -357,6 +367,9 @@ class TopTradeRateAlgo:
                 hard_stop_id=stop["orderId"] if (stop and not is_trail) else None,
                 trailing_id=stop["orderId"] if is_trail else None,
                 trailing_placed=is_trail,
+                # Treat an adopted trail as already at the widest tier so we leave
+                # its (unknown) trail width alone rather than re-placing it.
+                trail_pct=TRAIL_TIERS[-1][1] if is_trail else 0.0,
             )
 
             if stop is None and entry > 0:
@@ -575,9 +588,6 @@ class TopTradeRateAlgo:
             market_price = float(port.get("marketPrice") or 0.0)
             if market_price > 0:
                 pos.last_market_price = market_price
-
-            if pos.trailing_placed:
-                continue
             if market_price <= 0:
                 continue
 
@@ -587,10 +597,14 @@ class TopTradeRateAlgo:
             if entry_notional <= 0:
                 continue
             pnl_pct = unrealized / entry_notional
-            if pnl_pct < PROFIT_TRIGGER_PCT:
-                continue
 
-            await self._graduate_to_trailing(pos, unrealized, pnl_pct)
+            if not pos.trailing_placed:
+                if pnl_pct < PROFIT_TRIGGER_PCT:
+                    continue
+                await self._graduate_to_trailing(pos, unrealized, pnl_pct)
+            else:
+                # Already trailing: widen the trail as the winner runs further.
+                await self._maybe_widen_trail(pos, pnl_pct)
 
     async def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
         # No fills endpoint over HTTP; approximate exit at the last observed price.
@@ -606,6 +620,15 @@ class TopTradeRateAlgo:
         self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
 
+    @staticmethod
+    def _trail_pct_for_profit(pnl_pct: float) -> float:
+        """Widest trail whose profit threshold the position has reached."""
+        trail = TRAIL_TIERS[0][1]
+        for threshold, t in TRAIL_TIERS:
+            if pnl_pct >= threshold:
+                trail = t
+        return trail
+
     async def _graduate_to_trailing(
         self, pos: ActivePosition, unrealized: float, pnl_pct: float
     ) -> None:
@@ -614,9 +637,29 @@ class TopTradeRateAlgo:
         await self._cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
 
-        pos.trailing_id = await self._place_trailing(pos.symbol, pos.shares, TRAILING_PCT)
+        trail = self._trail_pct_for_profit(pnl_pct)
+        pos.trailing_id = await self._place_trailing(pos.symbol, pos.shares, trail)
         pos.trailing_placed = True
-        log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct*100:.2f}%) -> trailing {TRAILING_PCT}% placed")
+        pos.trail_pct = trail
+        log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct*100:.2f}%) -> trailing {trail}% placed")
+
+    async def _maybe_widen_trail(self, pos: ActivePosition, pnl_pct: float) -> None:
+        """Widen-only dynamic trail: as the position runs into higher profit tiers,
+        replace the trailing stop with a wider one so genuine runners get room.
+        Never tightens, so it can't shrink the room or lower locked profit on a dip."""
+        target = self._trail_pct_for_profit(pnl_pct)
+        if target <= pos.trail_pct:
+            return
+        # Cancel-then-replace (brief unprotected window, same as graduation).
+        await self._cancel(pos.trailing_id)
+        new_id = await self._place_trailing(pos.symbol, pos.shares, target)
+        if new_id is None:
+            log(f"[{pos.symbol}] widen trail to {target}% failed; will retry next tick")
+            pos.trailing_id = None
+            return
+        log(f"[{pos.symbol}] +{pnl_pct*100:.2f}% -> widen trail {pos.trail_pct:.1f}%->{target:.1f}%")
+        pos.trailing_id = new_id
+        pos.trail_pct = target
 
     # --- main loops ---
 
