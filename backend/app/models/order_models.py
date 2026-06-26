@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel, Field
 
 class MarketOrderRequest(BaseModel):
@@ -26,6 +28,11 @@ class TrailingStopOrderRequest(BaseModel):
     action: str = Field(..., description="BUY or SELL")
     quantity: int = Field(..., gt=0, description="Number of shares")
     trailing_percent: float = Field(..., gt=0, description="Trailing stop percentage")
+    stop_price: Optional[float] = Field(
+        None, gt=0,
+        description="Optional initial stop price (trailStopPrice). For a SELL trail this is the "
+                    "floor the stop starts at and only ratchets up from, never below.",
+    )
 
 class QuickOrderRequest(BaseModel):
     symbol: str = Field(..., description="Stock symbol")

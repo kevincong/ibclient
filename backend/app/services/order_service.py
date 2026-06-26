@@ -1,4 +1,5 @@
 import asyncio
+from typing import Optional
 
 from ib_async import Stock, Order, MarketOrder, LimitOrder, StopOrder
 from app.core.ib_connection import ib_connection
@@ -78,7 +79,8 @@ class OrderService:
             'status': trade.orderStatus.status
         }
 
-    async def place_trailing_stop_order(self, symbol: str, action: str, quantity: int, trailing_percent: float):
+    async def place_trailing_stop_order(self, symbol: str, action: str, quantity: int,
+                                        trailing_percent: float, stop_price: Optional[float] = None):
         ib = ib_connection.get_ib()
 
         contract = Stock(symbol, 'SMART', 'USD')
@@ -89,6 +91,9 @@ class OrderService:
         order.totalQuantity = quantity
         order.orderType = 'TRAIL'
         order.trailingPercent = trailing_percent
+        # Optional fixed stop price: the trail starts here and only ratchets up.
+        if stop_price is not None:
+            order.trailStopPrice = stop_price
 
         trade = ib.placeOrder(contract, order)
 
@@ -99,6 +104,7 @@ class OrderService:
             'quantity': quantity,
             'orderType': 'TRAIL',
             'trailingPercent': trailing_percent,
+            'trailStopPrice': stop_price,
             'status': trade.orderStatus.status
         }
 
