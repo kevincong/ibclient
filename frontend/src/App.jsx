@@ -3,7 +3,7 @@ import './App.css'
 import SymbolCard from './components/SymbolCard'
 import PositionsPanel from './components/PositionsPanel'
 import AccountInfo from './components/AccountInfo'
-import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL, MOST_ACTIVE_REFRESH_INTERVAL, WIDGET_LOAD_DELAY } from './config/api'
+import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL, TOP_TRADE_RATE_REFRESH_INTERVAL, WIDGET_LOAD_DELAY } from './config/api'
 
 function App() {
   const [watchlistSymbols, setWatchlistSymbols] = useState([])
@@ -56,46 +56,30 @@ function App() {
   }
 
   useEffect(() => {
-    const init = async () => {
-      await fetchWatchlist()
-      fetchMostActive()
-    }
-    init()
+    fetchTopTradeRate()
     fetchPositions()
     const posInterval = setInterval(fetchPositions, POSITIONS_REFRESH_INTERVAL)
-    const activeInterval = setInterval(fetchMostActive, MOST_ACTIVE_REFRESH_INTERVAL)
+    const activeInterval = setInterval(fetchTopTradeRate, TOP_TRADE_RATE_REFRESH_INTERVAL)
     return () => {
       clearInterval(posInterval)
       clearInterval(activeInterval)
     }
   }, [])
 
-  const fetchMostActive = async () => {
+  const fetchTopTradeRate = async () => {
     try {
-      const res = await fetch(API_ENDPOINTS.mostActive)
-      if (!res.ok) return
+      setLoading(true)
+      const res = await fetch(API_ENDPOINTS.topTradeRate)
+      if (!res.ok) throw new Error('Failed to fetch Top Trade Rate')
       const { symbols = [] } = await res.json()
       setWatchlistSymbols(prev => {
         const seen = new Set(prev)
         const additions = symbols.filter(s => !seen.has(s))
         return additions.length ? [...prev, ...additions] : prev
       })
-    } catch {
-      // Silently fail - existing watchlist stays intact
-    }
-  }
-
-  const fetchWatchlist = async () => {
-    try {
-      setLoading(true)
-      const res = await fetch(API_ENDPOINTS.watchlist('rsi'))
-      if (!res.ok) throw new Error('Failed to fetch watchlist')
-      const data = await res.json()
-      setWatchlistSymbols(data.symbols || [])
       setError(null)
     } catch (err) {
       setError(err.message)
-      setWatchlistSymbols([])
     } finally {
       setLoading(false)
     }
@@ -105,7 +89,7 @@ function App() {
     <div className="app">
       <header className="app-header">
         <h1>IBKR Trading Platform</h1>
-        <p className="watchlist-name">RSI Watchlist</p>
+        <p className="watchlist-name">Top Trade Rate</p>
       </header>
 
       <div className="top-bar">
@@ -119,7 +103,7 @@ function App() {
       {error && (
         <div className="error-message">
           Error: {error}
-          <button onClick={fetchWatchlist} className="retry-btn">Retry</button>
+          <button onClick={fetchTopTradeRate} className="retry-btn">Retry</button>
         </div>
       )}
 

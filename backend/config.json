@@ -16,6 +16,5 @@
   },
   "default_mode": "paper_trading",
   "watchlists": {
-    "rsi": ["AAPL", "MSFT"]
   }
 }

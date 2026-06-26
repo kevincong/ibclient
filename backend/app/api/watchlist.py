@@ -26,6 +26,31 @@ async def get_most_active(limit: int = 20):
     return {"name": "most-active", "symbols": symbols}
 
 
+@router.get("/top-trade-rate")
+async def get_top_trade_rate(limit: int = 20):
+    """
+    Get IBKR's 'Top Trade Rate' US stocks via market scanner.
+
+    Args:
+        limit: Maximum number of symbols (default 20).
+    """
+    try:
+        symbols = await watchlist_service.get_top_trade_rate(limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Scanner request failed: {e}")
+    return {"name": "top-trade-rate", "symbols": symbols}
+
+
+@router.get("/_debug/scan-codes")
+async def list_scan_codes(query: str | None = None):
+    """Temporary: list IBKR scanner codes + display names. Filter by `query`."""
+    try:
+        codes = await watchlist_service.list_scan_codes(query=query)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Scanner parameters request failed: {e}")
+    return {"count": len(codes), "codes": codes}
+
+
 @router.get("/{name}")
 async def get_watchlist(name: str):
     """

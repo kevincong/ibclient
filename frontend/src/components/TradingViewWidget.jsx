@@ -75,7 +75,7 @@ function TradingViewWidget({ symbol = 'AAPL', height = '400', loadDelay = 0 }) {
         widgetRef.current = new window.TradingView.widget({
           autosize: true,
           symbol: symbol,
-          interval: 'D',
+          interval: '1',
           timezone: 'Etc/UTC',
           theme: 'light',
           style: '1',

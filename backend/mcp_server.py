@@ -234,5 +234,19 @@ async def get_watchlist(name: str) -> str:
         return f"Error: {e}"
 
 
+@mcp.tool()
+async def get_top_trade_rate(limit: int = 20) -> str:
+    """Get IBKR's 'Top Trade Rate' US stocks via market scanner.
+
+    Args:
+        limit: Maximum number of symbols (default 20).
+    """
+    try:
+        symbols = await watchlist_service.get_top_trade_rate(limit=limit)
+        return json.dumps({"name": "top-trade-rate", "symbols": symbols}, indent=2)
+    except Exception as e:
+        return f"Error: {e}"
+
+
 if __name__ == "__main__":
     mcp.run()
