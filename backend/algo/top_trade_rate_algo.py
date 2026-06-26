@@ -68,7 +68,9 @@ MIN_SCORE = 0.45               # composite quality threshold to enter
 # Risk
 HARD_STOP_PCT = 0.015            # initial stop at -1.5%
 PROFIT_TRIGGER_PCT = 0.015       # graduate to trailing at +1.5% unrealized
-TRAILING_PCT = 3.0               # 3% trailing stop
+TRAILING_PCT = 1.0               # tight 1% trail: bank small profits fast. Trail < trigger, so the
+                                 # trail starts ~+0.5% above entry (trigger - trail) and only ratchets
+                                 # up — a graduated winner locks a small gain instead of giving it back
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
 COOLDOWN_MINUTES = 30
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
