@@ -29,29 +29,40 @@ POLL_INTERVAL_SECONDS = 60       # scanner refresh
 MONITOR_INTERVAL_SECONDS = 5     # P&L / exit monitor
 
 # Entry filters
-MIN_PRICE = 5.0
-MIN_SHARES = 5
+MIN_PRICE = 1.0
+MIN_SHARES = 1                    # 1 share is fine; this only guards against 0 (price > notional)
 TARGET_NOTIONAL = 750.0          # midpoint of $500–$1000
 LIMIT_SLIPPAGE_PCT = 0.005       # marketable-limit buffer above reference price
 
-# Trend filter
-TREND_DURATION = "600 S"         # 10 minutes of 1-min bars
+# Trend / momentum signal (computed on 1-min closes).
+# IBKR's reqHistoricalData returns nothing for a "600 S" duration, so request a
+# reliable window and keep only the most recent TREND_WINDOW_BARS for the signal.
+TREND_DURATION = "3600 S"        # 1h request (IBKR-friendly); sliced below
 TREND_BAR_SIZE = "1 min"
+TREND_WINDOW_BARS = 30           # bars used for the indicators (~30 min of 1-min bars)
 
-# Ranking & quality gate — score eligible candidates, enter best-first, and only
-# when the composite clears MIN_SCORE ("really worth it").
-ACTIVITY_WEIGHT = 0.4            # weight of scanner trade-rate rank
-TREND_WEIGHT = 0.6              # weight of trend strength (distance above VWAP)
-TREND_SCALE = 0.01             # +1% above VWAP saturates the trend sub-score
-MIN_VWAP_DISTANCE = 0.003       # must sit >=0.3% above VWAP to qualify
-MIN_MOMENTUM = 0.0             # window return must be positive
-MIN_SCORE = 0.5                # composite quality threshold to enter
+EMA_FAST = 9                     # fast EMA (~9 min)
+EMA_SLOW = 21                    # slow EMA (~21 min)
+RSI_PERIOD = 14
+RSI_MIN = 50.0                   # require bullish momentum...
+RSI_MAX = 85.0                   # ...but skip true blow-off tops
+ROC_LOOKBACK = 5                 # bars (~5 min) for rate-of-change
+ROC_THRESHOLD = 0.002            # >=0.2% move over the lookback to confirm
+
+# Ranking & quality gate — entry requires a genuine uptrend (EMA stack aligned,
+# above VWAP, bullish RSI, positive ROC); eligible candidates are then scored and
+# entered best-first when the composite clears MIN_SCORE.
+ACTIVITY_WEIGHT = 0.3            # scanner trade-rate rank
+TREND_WEIGHT = 0.4              # EMA fast/slow separation (trend strength)
+MOMENTUM_WEIGHT = 0.3          # rate-of-change strength
+EMA_SEP_SCALE = 0.004          # 0.4% fast/slow EMA separation saturates trend score
+ROC_SCALE = 0.006              # 0.6% ROC saturates the momentum score
+MIN_SCORE = 0.45               # composite quality threshold to enter
 
 # Risk
 HARD_STOP_PCT = 0.015            # initial stop at -1.5%
 PROFIT_TRIGGER_PCT = 0.015       # graduate to trailing at +1.5% unrealized
 TRAILING_PCT = 3.0               # 3% trailing stop
-MAX_CONCURRENT_POSITIONS = 3
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
 COOLDOWN_MINUTES = 30
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
@@ -76,9 +87,11 @@ class ActivePosition:
 
 @dataclass
 class TrendMetrics:
-    passes: bool        # basic uptrend: last close > VWAP and > previous high
+    passes: bool        # genuine uptrend (EMA aligned & rising, above VWAP, RSI ok, +ROC)
     vwap_dist: float    # fractional distance of last close above VWAP
-    momentum: float     # fractional return over the lookback window
+    momentum: float     # rate-of-change over ROC_LOOKBACK bars
+    ema_sep: float      # (ema_fast - ema_slow) / ema_slow — trend strength
+    rsi: float          # Wilder RSI of the close series
 
 
 @dataclass
@@ -97,6 +110,33 @@ def now_ny() -> datetime:
 
 def log(msg: str) -> None:
     print(f"[{now_ny().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def ema(values: list[float], period: int) -> float:
+    k = 2 / (period + 1)
+    out = values[0]
+    for v in values[1:]:
+        out = v * k + out * (1 - k)
+    return out
+
+
+def rsi(values: list[float], period: int) -> float:
+    """Wilder's RSI over the close series. Returns 50 (neutral) if too short."""
+    if len(values) <= period:
+        return 50.0
+    deltas = [values[i] - values[i - 1] for i in range(1, len(values))]
+    seed = deltas[:period]
+    avg_gain = sum(d for d in seed if d > 0) / period
+    avg_loss = sum(-d for d in seed if d < 0) / period
+    for d in deltas[period:]:
+        gain = d if d > 0 else 0.0
+        loss = -d if d < 0 else 0.0
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return 100.0 - 100.0 / (1.0 + rs)
 
 
 class TopTradeRateAlgo:
@@ -219,20 +259,39 @@ class TopTradeRateAlgo:
         if not data or not data.get("success"):
             return None
         bars = data.get("data", [])
-        if not bars or len(bars) < 3:
+        bars = bars[-TREND_WINDOW_BARS:]  # most-recent window for the signal
+        closes = [b["close"] for b in bars if b.get("close")]
+        if len(closes) < EMA_SLOW + 1:
             return None
         total_vol = sum(b["volume"] for b in bars if b.get("volume"))
         if total_vol <= 0:
             return None
+
         vwap = (
             sum(((b["high"] + b["low"] + b["close"]) / 3.0) * b["volume"] for b in bars if b.get("volume"))
             / total_vol
         )
-        last, prev, first = bars[-1], bars[-2], bars[0]
-        vwap_dist = (last["close"] - vwap) / vwap if vwap else 0.0
-        momentum = (last["close"] - first["close"]) / first["close"] if first["close"] else 0.0
-        passes = last["close"] > vwap and last["close"] > prev["high"]
-        return TrendMetrics(passes=passes, vwap_dist=vwap_dist, momentum=momentum)
+        last = closes[-1]
+        ema_fast = ema(closes, EMA_FAST)
+        ema_slow = ema(closes, EMA_SLOW)
+        rsi_val = rsi(closes, RSI_PERIOD)
+        ref = closes[-1 - ROC_LOOKBACK]
+        roc = (last - ref) / ref if ref else 0.0
+        vwap_dist = (last - vwap) / vwap if vwap else 0.0
+        ema_sep = (ema_fast - ema_slow) / ema_slow if ema_slow else 0.0
+
+        # Genuine uptrend: EMA stack aligned (fast above slow), price above VWAP,
+        # bullish (not blow-off) RSI, and positive short-term rate-of-change. No
+        # established-trend requirement, so fresh breakouts still qualify.
+        passes = (
+            ema_fast > ema_slow
+            and last > vwap
+            and RSI_MIN <= rsi_val <= RSI_MAX
+            and roc >= ROC_THRESHOLD
+        )
+        return TrendMetrics(
+            passes=passes, vwap_dist=vwap_dist, momentum=roc, ema_sep=ema_sep, rsi=rsi_val
+        )
 
     async def _held_symbols(self) -> set[str]:
         """Symbols with a live broker position (any client), to block re-entry."""
@@ -290,15 +349,24 @@ class TopTradeRateAlgo:
         rank = {s: i for i, s in enumerate(symbols)}
         n = max(len(symbols), 1)
         held = await self._held_symbols()
+        log(f"scanner watchlist ({len(symbols)}): {', '.join(symbols) if symbols else '(empty)'}")
         for s in symbols:
             if s not in self.active_positions and s not in held:
                 self.potential_trading_list.add(s)
+        log(
+            f"pending entry list ({len(self.potential_trading_list)}): "
+            f"{', '.join(sorted(self.potential_trading_list)) or '(none)'} | "
+            f"held={', '.join(sorted(held)) or '(none)'} active={len(self.active_positions)}"
+        )
 
-        if not self._is_rth() or self._too_close_to_close():
+        if not self._is_rth():
+            log("entries paused: outside RTH")
+            return
+        if self._too_close_to_close():
+            log("entries paused: within no-entry window before close")
             return
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
-            return
-        if len(self.active_positions) >= MAX_CONCURRENT_POSITIONS:
+            log(f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})")
             return
 
         # Score every eligible candidate, then enter the best ones first.
@@ -323,8 +391,6 @@ class TopTradeRateAlgo:
             log(f"ranked candidates: {top}")
 
         for cand in scored:
-            if len(self.active_positions) >= MAX_CONCURRENT_POSITIONS:
-                break
             if cand.symbol in self.active_positions or cand.symbol in await self._held_symbols():
                 self.potential_trading_list.discard(cand.symbol)
                 continue
@@ -339,29 +405,42 @@ class TopTradeRateAlgo:
         potential list only on hard disqualifiers like price/size)."""
         price = await self._get_price(symbol)
         if price is None:
+            log(f"[{symbol}] skip: no price")
             return None
         if price < MIN_PRICE:
+            log(f"[{symbol}] drop: price {price:.2f} < MIN_PRICE {MIN_PRICE}")
             self.potential_trading_list.discard(symbol)
             return None
 
         shares = int(TARGET_NOTIONAL // price)
         if shares < MIN_SHARES:
+            log(f"[{symbol}] drop: {shares} shares < MIN_SHARES {MIN_SHARES} @ {price:.2f}")
             self.potential_trading_list.discard(symbol)
             return None
 
         trend = await self._trend_metrics(symbol)
-        if trend is None or not trend.passes:
+        if trend is None:
+            log(f"[{symbol}] skip: not enough bars for signal")
+            return None
+        if not trend.passes:
+            log(
+                f"[{symbol}] skip: no uptrend "
+                f"(ema_sep={trend.ema_sep*100:.2f}% rsi={trend.rsi:.0f} "
+                f"roc={trend.momentum*100:.2f}% vwap_dist={trend.vwap_dist*100:.2f}%)"
+            )
             return None  # leave on list — trend may form on a later poll
 
-        # Quality gate: must be meaningfully above VWAP with positive momentum.
-        if trend.vwap_dist < MIN_VWAP_DISTANCE or trend.momentum < MIN_MOMENTUM:
-            return None
-
-        # Composite score in [0, 1].
+        # Composite score in [0, 1]: scanner activity + trend strength + momentum.
         activity = 1.0 - rank.get(symbol, n) / n
-        trend_score = min(trend.vwap_dist / TREND_SCALE, 1.0)
-        score = ACTIVITY_WEIGHT * activity + TREND_WEIGHT * trend_score
+        trend_score = min(max(trend.ema_sep / EMA_SEP_SCALE, 0.0), 1.0)
+        mom_score = min(max(trend.momentum / ROC_SCALE, 0.0), 1.0)
+        score = (
+            ACTIVITY_WEIGHT * activity
+            + TREND_WEIGHT * trend_score
+            + MOMENTUM_WEIGHT * mom_score
+        )
         if score < MIN_SCORE:
+            log(f"[{symbol}] skip: score {score:.2f} < MIN_SCORE {MIN_SCORE}")
             return None
 
         return Candidate(
@@ -491,7 +570,7 @@ class TopTradeRateAlgo:
         await self._reconcile_existing_positions()
         self._running = True
         log(
-            f"algo running via {BACKEND_URL} | max_pos={MAX_CONCURRENT_POSITIONS} "
+            f"algo running via {BACKEND_URL} | no position cap | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} target_notional={TARGET_NOTIONAL}"
         )
         # Scanning and monitoring run independently so a slow scan never starves
