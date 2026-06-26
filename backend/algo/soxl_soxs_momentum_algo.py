@@ -16,6 +16,16 @@ This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP, so it never
 competes with the backend/UI for the market-data session.
 
+Risk controls:
+  * Orders never rest. Every marketable limit is cancel-replaced — if it doesn't
+    fully fill in the wait window the remainder is cancelled immediately, so an
+    unfilled order can't fill later as an orphan and accumulate the position.
+  * Hard size cap. Entries reconcile the real position first and only top up to
+    the target notional, so the book can never drift to 2-3x the intended size.
+  * Fail-safe pricing. A snapshot 500/None falls back to the last 1-min bar
+    close, then to the last good price, so a price-feed outage neither blinds
+    the exit logic nor silently disables the software stop.
+
 Run (backend must be up):
     python backend/algo/soxl_soxs_momentum_algo.py
 """
@@ -52,6 +62,9 @@ TARGET_NOTIONAL = 1000.0
 LIMIT_SLIPPAGE_PCT = 0.005   # marketable-limit buffer to cross the spread
 STOP_LOSS_PCT = 0.03         # software stop (-3%); works in every session
 COOLDOWN_MINUTES = 3         # block re-entry after a stop fires
+# Orders never rest: an unfilled (or partially filled) limit is cancelled
+# immediately so it can't fill later as an orphan and accumulate the position.
+WORKING_ORDER_STATES = {"Submitted", "PreSubmitted", "PendingSubmit", "ApiPending"}
 
 # Sessions (US Eastern)
 NY = ZoneInfo("America/New_York")
@@ -92,6 +105,9 @@ class SoxlSoxsMomentumAlgo:
         self._pending_count = 0
         self._cooldown_until: Optional[datetime] = None
         self._running = False
+        # Last good price per symbol — fail-safe so a transient price-feed
+        # outage neither blinds the exit logic nor disables the software stop.
+        self._last_price: dict[str, float] = {}
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -116,12 +132,44 @@ class SoxlSoxsMomentumAlgo:
             log(f"POST {path} failed: {e}")
             return None
 
-    async def _price(self, symbol: str) -> Optional[float]:
-        data = await self._get(f"/market/price/{symbol}")
+    async def _last_close(self, symbol: str) -> Optional[float]:
+        """Most recent 1-min bar close — fallback when the snapshot endpoint fails."""
+        data = await self._get(
+            f"/market/history/{symbol}",
+            params={"bar_size": "1 min", "duration": "1 D", "use_rth": "false"},
+        )
         if not data or not data.get("success"):
             return None
-        price = data["data"].get("price")
-        return float(price) if price and price > 0 else None
+        for bar in reversed(data.get("data", [])):
+            close = bar.get("close")
+            if close and close == close and close > 0:  # skip None/NaN/<=0
+                return float(close)
+        return None
+
+    async def _price(self, symbol: str) -> Optional[float]:
+        """Live snapshot, with fallbacks so a 500/None never blinds the algo.
+
+        Order of preference: live snapshot -> last 1-min bar close -> last good
+        price we cached. The cached value keeps the stop and exit logic working
+        through a price-feed outage (the 06-26 run held a position naked for
+        ~8 min when /market/price returned 500 and this fell through to None).
+        """
+        data = await self._get(f"/market/price/{symbol}")
+        if data and data.get("success"):
+            price = data["data"].get("price")
+            if price and price > 0:
+                self._last_price[symbol] = float(price)
+                return float(price)
+
+        bar_close = await self._last_close(symbol)
+        if bar_close:
+            self._last_price[symbol] = bar_close
+            return bar_close
+
+        cached = self._last_price.get(symbol)
+        if cached:
+            log(f"[{symbol}] price feed unavailable; using last good {cached:.2f}")
+        return cached
 
     async def _current_holding(self) -> Optional[Holding]:
         """Source of truth for what we hold: the backend portfolio."""
@@ -202,10 +250,33 @@ class SoxlSoxsMomentumAlgo:
 
     # --- orders ---
 
+    async def _cancel_order(self, order_id) -> None:
+        if order_id is None:
+            return
+        await self._post(f"/orders/cancel/{order_id}", {})
+
+    async def _cancel_working_orders(self, *symbols: str) -> int:
+        """Cancel any still-working orders for the given symbols. Returns count.
+
+        Used to clear orphaned resting limits (the 06-26 run stacked up to 7
+        live SELLs / accumulated to 2-3x the intended notional because unfilled
+        DAY limits filled later)."""
+        data = await self._get("/orders/open")
+        if not data or not data.get("success"):
+            return 0
+        cancelled = 0
+        for o in data.get("data", []):
+            if o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES:
+                await self._cancel_order(o.get("orderId"))
+                cancelled += 1
+        if cancelled:
+            log(f"reconciled {cancelled} stray working order(s) for {','.join(symbols)}")
+        return cancelled
+
     async def _trade(self, symbol: str, action: str, shares: int, session: str) -> Optional[dict]:
         price = await self._price(symbol)
         if price is None:
-            log(f"[{symbol}] no price; skip {action}")
+            log(f"[{symbol}] no price (live+fallback); skip {action}")
             return None
 
         slip = LIMIT_SLIPPAGE_PCT if action == "BUY" else -LIMIT_SLIPPAGE_PCT
@@ -220,7 +291,16 @@ class SoxlSoxsMomentumAlgo:
         }
         log(f"[{symbol}] {action} {shares} limit @ {limit_price:.2f} ({session})")
         resp = await self._post("/orders/limit", payload)
-        return resp.get("data") if resp and resp.get("success") else None
+        data = resp.get("data") if resp and resp.get("success") else None
+        if data is None:
+            return None
+        # Cancel-replace: never leave a resting orphan. If the marketable limit
+        # didn't fully fill in the wait window, kill the remainder now so it
+        # can't fill later and silently accumulate/flip the position.
+        filled = int(data.get("filled", 0))
+        if filled < shares:
+            await self._cancel_order(data.get("orderId"))
+        return data
 
     # --- position transitions ---
 
@@ -228,9 +308,19 @@ class SoxlSoxsMomentumAlgo:
         price = await self._price(symbol)
         if price is None:
             return
-        shares = int(TARGET_NOTIONAL // price)
-        if shares < 1:
+        target_shares = int(TARGET_NOTIONAL // price)
+        if target_shares < 1:
             log(f"[{symbol}] notional too small for 1 share @ {price:.2f}")
+            return
+
+        # Hard size cap: only ever top up to the target notional. Reconciling the
+        # real position before sizing prevents the runaway accumulation seen on
+        # 06-26 (held up to 3x the $1k cap after orphan fills compounded).
+        holding = await self._current_holding()
+        held = holding.shares if (holding and holding.symbol == symbol) else 0
+        shares = target_shares - held
+        if shares < 1:
+            log(f"[{symbol}] already at target size ({held}/{target_shares}); no add")
             return
 
         result = await self._trade(symbol, "BUY", shares, session)
@@ -241,19 +331,26 @@ class SoxlSoxsMomentumAlgo:
         fill_price = float(result.get("avgFillPrice") or price)
         log(f"[{symbol}] entered {filled} @ {fill_price:.2f}")
 
-    async def _exit(self, holding: Holding, reason: str, session: str) -> None:
+    async def _exit(self, holding: Holding, reason: str, session: str) -> bool:
+        """Sell the full real position. Returns True only when flat."""
         result = await self._trade(holding.symbol, "SELL", holding.shares, session)
         filled = int(result.get("filled", 0)) if result else 0
         if filled < holding.shares:
             log(f"[{holding.symbol}] exit partial/unfilled {filled}/{holding.shares} ({reason})")
-            return
+            return False
         exit_price = float(result.get("avgFillPrice") or holding.entry_price)
         pnl = (exit_price - holding.entry_price) * holding.shares
         log(f"[{holding.symbol}] exited @ {exit_price:.2f} pnl={pnl:+.2f} ({reason})")
+        return True
 
     async def _stop_breached(self, holding: Holding) -> bool:
         price = await self._price(holding.symbol)
         if price is None:
+            # Fail-safe: never silently treat "unknown price" as "stop OK".
+            # _price already falls back to last bar / last good price, so this
+            # only fires when we have truly never seen a price for the symbol.
+            log(f"[{holding.symbol}] WARNING: no price (live+fallback); stop "
+                f"UNVERIFIABLE — position currently unprotected")
             return False
         return price <= holding.entry_price * (1 - STOP_LOSS_PCT)
 
@@ -300,8 +397,10 @@ class SoxlSoxsMomentumAlgo:
         if not self._confirm_target(target):
             return
 
-        if holding:
-            await self._exit(holding, "regime-flip", session)
+        if holding and not await self._exit(holding, "regime-flip", session):
+            # Exit didn't fully fill; stay put rather than flip while still
+            # holding. The unfilled remainder was already cancelled in _trade.
+            return
         # Re-enter only if we're flat and not cooling down after a recent stop.
         if target and not await self._current_holding():
             if self._in_cooldown():
@@ -315,6 +414,8 @@ class SoxlSoxsMomentumAlgo:
             f"algo running via {BACKEND_URL} | pair={LONG_SYMBOL}/{SHORT_SYMBOL} "
             f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT*100:.1f}% cooldown={COOLDOWN_MINUTES}m"
         )
+        # Start clean: clear any leftover resting orders from a prior run.
+        await self._cancel_working_orders(LONG_SYMBOL, SHORT_SYMBOL)
         while self._running:
             try:
                 await self._cycle()
