@@ -85,3 +85,63 @@ outright; #2 would have suppressed most of the 08:22–08:42 whipsaw (the source
 > These are recommendations only — the live trading code in
 > `soxl_soxs_momentum_algo.py` was **not** modified. Happy to implement #1 (bid/ask +
 > cancel-replace) on this branch on request.
+
+---
+
+# Part 2 — full-session data (pre-market + RTH open)
+
+![part 2 diagram](./soxl_soxs_2026-06-26_review_part2.png)
+
+A longer log (through 10:25 RTH) was added. It **confirms every earlier finding with
+hard evidence** and surfaces **three new ones**.
+
+## Confirmed (now with proof, not inference)
+
+- **Orphaned resting orders → the position actually accumulated.** Earlier I *inferred*
+  silent resting fills. The new log makes them concrete in the **SELL quantities**: the
+  algo tried to sell **492** then **735** SOXS, and **12** SOXL — yet each entry was only
+  ~243 SOXS / 4 SOXL. "Unfilled" DAY limits (both buys *and* sells) rested and filled
+  later, stacking the position.
+- **Fill failure in wide spreads** — more unfilled sell clusters (09:27–09:30 ×5 at
+  735 sh; 10:09–10:12 ×5 on SOXS).
+- **Whipsaw over-trading** — continues across the EXT→RTH boundary.
+
+## New findings
+
+1. **Runaway accumulation / notional breach (the headline).** Intended size is **$1,000**.
+   Actual holdings hit **$2,007** (492 SOXS), **$2,991** (735 SOXS), and **$2,746**
+   (12 SOXL) — **2–3× uncontrolled leverage**. The algo re-enters on `_current_holding()`
+   without ever capping size or reconciling working orders, so orphan fills compound. This
+   cut both ways: it amplified the **+36.76** SOXL win *and* the downside risk. There is no
+   position cap and no "reconcile before re-entry" guard.
+
+2. **A `/market/price` 500 outage blinds the algo.** From **10:00:15–10:08:39** (~8.5 min,
+   ~30 failed calls) the endpoint returned `500`, so every cycle logged
+   `no price; skip SELL`. The algo wanted out of a 243-share SOXS position (regime-flip)
+   and simply **could not act**.
+
+3. **A price-fetch failure silently disables the stop-loss.** `_stop_breached()` returns
+   `False` when price is `None` (`soxl_soxs_momentum_algo.py:256-257`). So during that same
+   outage the **only downside protection was gone** — 243 shares (~$1,000, and at times the
+   accumulated 2–3×) were held **naked** with neither an exit path nor a stop.
+
+4. **P&L accounting is unreliable** (sub-finding). E.g. SOXS entered 4.12 (09:35) and
+   exited 4.03 (10:12) was logged as **+1.21** — a loss reported as a gain — because the
+   blended `avgCost` from accumulation corrupts the per-trade math.
+
+## What this changes about the fix
+
+It **reinforces recommendation #1** and adds a hard safety requirement:
+
+- **#1 (now even more clearly the top fix): one managed order per leg + reconcile +
+  hard position cap.** Before any entry, reconcile the real position from the backend and
+  **cap shares at the intended notional**; keep at most one working order per symbol
+  (cancel-replace). This single change kills *both* the orphaned-exit mess *and* the
+  2–3× runaway accumulation.
+- **#1b — fail-safe on data outage.** A `None`/`500` price must not silently skip and must
+  not disable the stop: fall back to bid/ask or last bar, and treat "unknown price while
+  holding" as an **alert + protective action**, never as "no stop."
+- **#2/#3/#4** (cost-aware + hysteresis signal, liquidity/size) stand as before.
+
+> Still recommendations only — `soxl_soxs_momentum_algo.py` is unchanged. The accumulation
+> + naked-stop behavior is a real risk-control gap; I'd suggest prioritizing #1/#1b.
