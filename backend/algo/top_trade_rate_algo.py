@@ -30,6 +30,8 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Cadence
 POLL_INTERVAL_SECONDS = 60       # scanner refresh
 MONITOR_INTERVAL_SECONDS = 5     # P&L / exit monitor
+ENTRY_SETTLE_SECONDS = 15        # grace after a fill before the monitor may treat a position as
+                                 # "gone" — the backend's /positions/ can lag a just-filled order
 
 # Entry filters
 MIN_PRICE = 1.0
@@ -560,6 +562,11 @@ class TopTradeRateAlgo:
             port = portfolio_by_symbol.get(symbol)
 
             if port is None or (port.get("position") or 0) == 0:
+                # A just-filled position can be absent from /positions/ for a tick
+                # or two. Don't flag it "gone" (which cancels its stop and abandons
+                # the position) until it has had time to settle at the broker.
+                if (now_ny() - pos.entry_time).total_seconds() < ENTRY_SETTLE_SECONDS:
+                    continue
                 await self._handle_exit(symbol, pos)
                 continue
 
