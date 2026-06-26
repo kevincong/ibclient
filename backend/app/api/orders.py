@@ -59,7 +59,8 @@ async def place_trailing_stop_order(order_request: TrailingStopOrderRequest):
             order_request.symbol,
             order_request.action,
             order_request.quantity,
-            order_request.trailing_percent
+            order_request.trailing_percent,
+            order_request.stop_price
         )
         return {"success": True, "data": result}
     except Exception as e:
