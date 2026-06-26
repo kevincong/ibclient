@@ -39,6 +39,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+import run_logger
+
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
@@ -80,7 +82,9 @@ def now_ny() -> datetime:
 
 
 def log(msg: str) -> None:
-    print(f"[{now_ny().strftime('%m-%d %H:%M:%S')}] {msg}", flush=True)
+    line = f"[{now_ny().strftime('%m-%d %H:%M:%S')}] {msg}"
+    print(line, flush=True)
+    run_logger.write_line("soxl_soxs", line)
 
 
 def ema(values: list[float], period: int) -> float:

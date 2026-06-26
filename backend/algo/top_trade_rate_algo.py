@@ -14,12 +14,15 @@ Run (backend must be up):
 
 import asyncio
 import os
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
 import httpx
+
+import run_logger
 
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
@@ -31,6 +34,7 @@ MONITOR_INTERVAL_SECONDS = 5     # P&L / exit monitor
 # Entry filters
 MIN_PRICE = 1.0
 MIN_SHARES = 1                    # 1 share is fine; this only guards against 0 (price > notional)
+MAX_PENDING = 100                # FIFO cap on the pending entry queue (oldest evicted)
 TARGET_NOTIONAL = 750.0          # midpoint of $500–$1000
 LIMIT_SLIPPAGE_PCT = 0.005       # marketable-limit buffer above reference price
 
@@ -109,7 +113,9 @@ def now_ny() -> datetime:
 
 
 def log(msg: str) -> None:
-    print(f"[{now_ny().strftime('%H:%M:%S')}] {msg}", flush=True)
+    line = f"[{now_ny().strftime('%H:%M:%S')}] {msg}"
+    print(line, flush=True)
+    run_logger.write_line("top_trade_rate", line)
 
 
 def ema(values: list[float], period: int) -> float:
@@ -142,7 +148,9 @@ def rsi(values: list[float], period: int) -> float:
 class TopTradeRateAlgo:
     def __init__(self) -> None:
         self.http = httpx.AsyncClient(base_url=BACKEND_URL, timeout=30.0)
-        self.potential_trading_list: set[str] = set()
+        # Insertion-ordered FIFO set of symbols awaiting an entry; oldest evicted
+        # once it grows past MAX_PENDING.
+        self.potential_trading_list: "OrderedDict[str, None]" = OrderedDict()
         self.active_positions: dict[str, ActivePosition] = {}
         self.cooldowns: dict[str, datetime] = {}
         self.daily_pnl: float = 0.0
@@ -344,6 +352,15 @@ class TopTradeRateAlgo:
 
     # --- entry flow ---
 
+    def _queue_candidate(self, symbol: str) -> None:
+        """Append a symbol to the FIFO pending queue, evicting the oldest once it
+        exceeds MAX_PENDING. Existing entries keep their position."""
+        if symbol in self.potential_trading_list:
+            return
+        self.potential_trading_list[symbol] = None
+        while len(self.potential_trading_list) > MAX_PENDING:
+            self.potential_trading_list.popitem(last=False)  # evict oldest (FIFO)
+
     async def evaluate_candidates(self, symbols: list[str]) -> None:
         # Scanner returns rows ranked by trade rate (index 0 = most active).
         rank = {s: i for i, s in enumerate(symbols)}
@@ -352,7 +369,7 @@ class TopTradeRateAlgo:
         log(f"scanner watchlist ({len(symbols)}): {', '.join(symbols) if symbols else '(empty)'}")
         for s in symbols:
             if s not in self.active_positions and s not in held:
-                self.potential_trading_list.add(s)
+                self._queue_candidate(s)
         log(
             f"pending entry list ({len(self.potential_trading_list)}): "
             f"{', '.join(sorted(self.potential_trading_list)) or '(none)'} | "
@@ -373,7 +390,7 @@ class TopTradeRateAlgo:
         scored: list[Candidate] = []
         for symbol in list(self.potential_trading_list):
             if symbol in self.active_positions or symbol in held:
-                self.potential_trading_list.discard(symbol)
+                self.potential_trading_list.pop(symbol, None)
                 continue
             if self._in_cooldown(symbol):
                 continue
@@ -392,10 +409,10 @@ class TopTradeRateAlgo:
 
         for cand in scored:
             if cand.symbol in self.active_positions or cand.symbol in await self._held_symbols():
-                self.potential_trading_list.discard(cand.symbol)
+                self.potential_trading_list.pop(cand.symbol, None)
                 continue
             await self._open_position(cand.symbol, cand.shares, cand.price)
-            self.potential_trading_list.discard(cand.symbol)
+            self.potential_trading_list.pop(cand.symbol, None)
 
     async def _score_candidate(
         self, symbol: str, rank: dict[str, int], n: int
@@ -409,13 +426,13 @@ class TopTradeRateAlgo:
             return None
         if price < MIN_PRICE:
             log(f"[{symbol}] drop: price {price:.2f} < MIN_PRICE {MIN_PRICE}")
-            self.potential_trading_list.discard(symbol)
+            self.potential_trading_list.pop(symbol, None)
             return None
 
         shares = int(TARGET_NOTIONAL // price)
         if shares < MIN_SHARES:
             log(f"[{symbol}] drop: {shares} shares < MIN_SHARES {MIN_SHARES} @ {price:.2f}")
-            self.potential_trading_list.discard(symbol)
+            self.potential_trading_list.pop(symbol, None)
             return None
 
         trend = await self._trend_metrics(symbol)
@@ -531,7 +548,7 @@ class TopTradeRateAlgo:
         # Best-effort cleanup of any still-live protective orders.
         await self._cancel(pos.hard_stop_id)
         await self._cancel(pos.trailing_id)
-        self.potential_trading_list.discard(symbol)
+        self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
 
     async def _graduate_to_trailing(
