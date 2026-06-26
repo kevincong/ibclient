@@ -28,8 +28,15 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 POLL_INTERVAL_SECONDS = 60       # scanner refresh
 MONITOR_INTERVAL_SECONDS = 5     # P&L / exit monitor
 
-# Entry filters
-MIN_PRICE = 5.0
+# Entry filters — define the tradable price band $2–$150:
+#   * MIN_PRICE floors it at $2. The 06-26 run showed the edge lives in cheap,
+#     volatile names (IVF +136, AMC +40 were both <$2.50); a $5 floor would have
+#     blocked the entire day's profit. Below $2 the spread (as a % of price) and
+#     sub-$1 microstructure get pathological, so don't go lower.
+#   * MIN_SHARES=5 with TARGET_NOTIONAL=750 caps price at ~$150. Above that the
+#     position is 1–4 shares, where fixed slippage/spread dominates and every
+#     such name on 06-26 (WDC 1sh, CBRS 4sh, AAPL/BE 2sh) lost or round-tripped.
+MIN_PRICE = 2.0
 MIN_SHARES = 5
 TARGET_NOTIONAL = 750.0          # midpoint of $500–$1000
 LIMIT_SLIPPAGE_PCT = 0.005       # marketable-limit buffer above reference price
@@ -51,10 +58,19 @@ MIN_SCORE = 0.5                # composite quality threshold to enter
 HARD_STOP_PCT = 0.015            # initial stop at -1.5%
 PROFIT_TRIGGER_PCT = 0.015       # graduate to trailing at +1.5% unrealized
 TRAILING_PCT = 3.0               # 3% trailing stop
-MAX_CONCURRENT_POSITIONS = 3
+# 6 is a middle ground: this strategy's winners are individually unpredictable
+# and often lower-ranked (AMC/GENI came in below the top scores), so a tight cap
+# of 3 starves them — but the uncapped 06-26 run sprawled to 17 names (~$12.7k
+# exposure). 6 holds several runners while capping exposure near $4.5k.
+MAX_CONCURRENT_POSITIONS = 6
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
 COOLDOWN_MINUTES = 30
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
+# Grace before a just-opened position can be booked as an exit. The backend
+# portfolio lags a fill by a second or two; without this, the monitor races the
+# update and books a phantom +0.00 "exit" (06-26: AAPL/BHC/BE/VGZ), orphaning a
+# real position while leaving its hard stop live.
+MONITOR_GRACE_SECONDS = 20
 
 # Trading hours (regular US session)
 NY = ZoneInfo("America/New_York")
@@ -418,6 +434,10 @@ class TopTradeRateAlgo:
             port = portfolio_by_symbol.get(symbol)
 
             if port is None or (port.get("position") or 0) == 0:
+                # Ignore a "missing" position right after entry: it's almost
+                # always the portfolio feed lagging the fill, not a real exit.
+                if now_ny() - pos.entry_time < timedelta(seconds=MONITOR_GRACE_SECONDS):
+                    continue
                 await self._handle_exit(symbol, pos)
                 continue
 
