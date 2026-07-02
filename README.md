@@ -1,20 +1,49 @@
 # Interactive Brokers Trading Platform
 
-Full-stack algorithmic trading platform for Interactive Brokers with FastAPI backend and React frontend.
+Full-stack algorithmic trading platform for Interactive Brokers: a FastAPI
+backend that owns the single IBKR session, a React frontend, standalone
+trading algos that drive the backend over HTTP, and an MCP server for
+Claude Code integration.
+
+## Architecture
+
+```
+┌────────────────┐   ┌─────────────────────┐
+│ React frontend │   │ Trading algos (x4)  │      backend/algo/
+│ localhost:5173 │   │ separate processes  │
+└───────┬────────┘   └──────────┬──────────┘
+        │ HTTP                  │ HTTP
+        ▼                       ▼
+┌───────────────────────────────────────────┐    ┌──────────────┐
+│ FastAPI backend (localhost:8000)          │←──→│ TWS/Gateway  │
+│ holds the ONE IBKR API session            │ IB │ 7497 paper   │
+└───────────────────────────────────────────┘    │ 7496 live    │
+┌───────────────────────────────────────────┐    │              │
+│ MCP server (Claude Code tools)            │←──→│              │
+│ separate process, own IB client id        │    └──────────────┘
+└───────────────────────────────────────────┘
+```
+
+The design rule: **only the backend talks to IBKR** for trading and market
+data. Frontend and algos are HTTP clients, which avoids TWS session conflicts
+and keeps risk state in one place. (The MCP server is an optional separate
+process with its own connection — give it a distinct `client_id` if you run
+it alongside the backend.)
 
 ## Features
 
-### Backend (FastAPI)
-- REST API for IBKR trading operations
-- Account profile and portfolio information
-- Order placement (market, limit, stop, trailing stop)
-- Position management with bulk exit functionality
-
-### Frontend (React)
-- TradingView widget integration for real-time charts
-- Interactive order entry form
-- Real-time position monitoring
-- One-click close all positions
+- **REST API** for account info, orders (market / limit / stop / trailing
+  stop, with outside-RTH and overnight-venue support), positions with bulk
+  exit, live quotes (bid/ask/spread), historical bars, and IBKR market
+  scanners
+- **Four trading algos** (scanner momentum, SOXL/SOXS regime switch, opening
+  range breakout, VWAP mean reversion) — see the
+  [algo runbook](backend/algo/README.md)
+- **React frontend**: TradingView charts, order entry, position monitoring,
+  one-click exit-all
+- **MCP server** exposing trading operations as Claude Code tools
+- **Test suite** that exercises API wiring and full strategy behavior against
+  a mocked backend — no IBKR connection needed
 
 ## Prerequisites
 
@@ -25,66 +54,139 @@ Full-stack algorithmic trading platform for Interactive Brokers with FastAPI bac
 
 ## Quick Start
 
-### 1. Clone and Install Dependencies
+### 1. Clone and install
 
 ```bash
 git clone <repository-url>
 cd ibclient
-pip install -r requirements.txt
+pip install -r requirements.txt      # runtime
+pip install -r requirements-dev.txt  # + test/lint tools (optional)
 ```
 
-### 2. Configure IBKR Connection
+### 2. Configure the IBKR connection
 
-Edit `backend/config.json` with your TWS/Gateway connection details:
-- Paper trading: port 7497 (default)
-- Live trading: port 7496
+Edit `backend/config.json` (paper trading on port 7497 is the default) and
+copy `.env.example` to `.env` if you use credential-based tooling.
 
-### 3. Set Up Environment Variables
+### 3. Start TWS or IB Gateway
 
-```bash
-cp .env.example .env
-```
+Enable API connections: File → Global Configuration → API → Settings →
+"Enable ActiveX and Socket Clients", and confirm the socket port matches
+`config.json` (7497 paper / 7496 live).
 
-Edit `.env` with your IBKR credentials (optional, depending on your setup).
-
-### 4. Start TWS or IB Gateway
-
-Make sure TWS or IB Gateway is running and API connections are enabled:
-- In TWS: File → Global Configuration → API → Settings
-- Enable "Enable ActiveX and Socket Clients"
-- Note the Socket port (7497 for paper, 7496 for live)
-
-### 5. Run the Backend
+### 4. Run the backend
 
 ```bash
 fastapi dev backend/main.py
 ```
 
-The API will be available at `http://localhost:8000`
+API at `http://localhost:8000`, interactive docs at `http://localhost:8000/docs`.
 
-API documentation: `http://localhost:8000/docs`
-
-### 6. Run the Frontend (Optional)
+### 5. Run the frontend (optional)
 
 ```bash
-cd frontend
-npm install
-npm run dev
+cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-The frontend will be available at `http://localhost:5173`
+### 6. Run everything at once
+
+```bash
+./start.sh start    # backend + frontend + MCP server
+./start.sh stop
+./start.sh restart
+```
+
+### 7. Run trading algos (optional)
+
+With the backend up:
+
+```bash
+python backend/algo/top_trade_rate_algo.py
+python backend/algo/soxl_soxs_momentum_algo.py
+python backend/algo/opening_range_breakout_algo.py
+python backend/algo/vwap_reversion_algo.py
+```
+
+Strategy details, risk conventions, and when to turn each algo on/off:
+[backend/algo/README.md](backend/algo/README.md).
+
+## API Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET  | `/health` | Health check |
+| GET  | `/account/profile` | Account summary (net liq, cash, buying power) |
+| GET  | `/account/portfolio` | Portfolio with P&L details |
+| GET  | `/market/price/{symbol}` | Current price (falls back to last bar close) |
+| GET  | `/market/quote/{symbol}` | Live `bid`/`ask`/`last`/`spread_pct` |
+| GET  | `/market/history/{symbol}` | Historical bars (`bar_size`, `duration`, `use_rth`) |
+| POST | `/orders/market` | Place market order |
+| POST | `/orders/limit` | Place limit order (`outside_rth`, `tif`, `exchange`, `wait_fill`) |
+| POST | `/orders/stop` | Place stop order |
+| POST | `/orders/trailing-stop` | Place trailing stop (percent, optional initial stop) |
+| POST | `/orders/quick` | Quick order for the configured dollar amount |
+| GET  | `/orders/open` | List live orders |
+| POST | `/orders/cancel/{order_id}` | Cancel a live order |
+| GET  | `/positions/` | Current positions |
+| POST | `/positions/close/{symbol}` | Close one position (extended-hours aware) |
+| POST | `/positions/close-all` | Close all positions (extended-hours aware) |
+| GET  | `/watchlist/` | List configured watchlists |
+| GET  | `/watchlist/{name}` | Symbols in a watchlist |
+| GET  | `/watchlist/most-active` | IBKR MOST_ACTIVE scanner |
+| GET  | `/watchlist/top-trade-rate` | IBKR TOP_TRADE_RATE scanner |
+| POST | `/watchlist/reload` | Reload watchlists from config |
+
+Full interactive documentation at `/docs` when running.
+
+## Project Structure
+
+```
+backend/
+  ├── app/
+  │   ├── api/           # FastAPI route handlers (thin, one file per domain)
+  │   ├── core/          # config loading, IB connection singleton
+  │   ├── models/        # Pydantic request models
+  │   └── services/      # business logic talking to ib_async
+  ├── algo/              # standalone trading algos (HTTP clients of the API)
+  │   ├── algo_common.py # shared BackendClient, indicators, logging, clock
+  │   ├── analysis/      # post-trade run reviews
+  │   └── README.md      # algo runbook (strategies, risk rules, operations)
+  ├── tests/             # pytest suite (API wiring + strategy behavior)
+  ├── main.py            # FastAPI entry point
+  ├── mcp_server.py      # MCP server for Claude Code
+  └── config.json        # IBKR connection + watchlist config
+frontend/                # React + Vite (see frontend/README.md)
+start.sh                 # start/stop backend, frontend, MCP server
+requirements.txt         # runtime dependencies
+requirements-dev.txt     # test/lint dependencies
+```
+
+## Testing
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite runs without IBKR or a live backend: API tests exercise the real
+FastAPI app over an in-process ASGI transport, and strategy tests drive each
+algo's actual trading loop against a mocked backend REST API
+(`backend/tests/conftest.py`).
+
+Quick manual checks against a running backend:
+
+```bash
+curl http://localhost:8000/health
+curl http://localhost:8000/market/quote/SPY
+curl -X POST http://localhost:8000/orders/market \
+  -H "Content-Type: application/json" \
+  -d '{"symbol": "AAPL", "action": "BUY", "quantity": 10}'
+```
 
 ## Docker
 
-### Build the Image
-
 ```bash
 docker build -t ibkr-api .
-```
-
-### Run with Docker
-
-```bash
 docker run -d \
   --name ibkr-api \
   --network host \
@@ -93,133 +195,37 @@ docker run -d \
   ibkr-api
 ```
 
-Note: `--network host` is used to connect to TWS/Gateway running on localhost.
-
-## API Endpoints
-
-### Account
-- `GET /account/profile` - Get account information
-- `GET /account/portfolio` - Get portfolio positions
-
-### Orders
-- `POST /orders/market` - Place market order
-- `POST /orders/limit` - Place limit order
-- `POST /orders/stop` - Place stop order
-- `POST /orders/trailing-stop` - Place trailing stop order
-
-### Positions
-- `GET /positions/` - Get current positions
-- `POST /positions/close/{symbol}` - Close specific position
-- `POST /positions/close-all` - Close all positions
-
-### Watchlist
-- `GET /watchlist/` - List all watchlists
-- `GET /watchlist/{name}` - Get specific watchlist
-- `POST /watchlist/reload` - Reload watchlists from IBKR
-
-Full API documentation available at `/docs` when running.
-
-## Project Structure
-
-```
-backend/
-  ├── app/
-  │   ├── api/              # API route handlers
-  │   │   ├── account.py
-  │   │   ├── orders.py
-  │   │   ├── positions.py
-  │   │   └── watchlist.py
-  │   ├── core/             # Core functionality
-  │   │   └── ib_connection.py
-  │   ├── models/           # Pydantic models
-  │   └── services/         # Business logic
-  ├── main.py               # FastAPI application entry point
-  ├── mcp_server.py         # MCP server for Claude Code integration
-  └── config.json           # IBKR connection configuration
-frontend/
-  ├── src/
-  │   ├── components/       # React components
-  │   │   ├── TradingViewWidget.jsx
-  │   │   ├── SymbolCard.jsx
-  │   │   ├── AccountInfo.jsx
-  │   │   ├── OrderForm.jsx
-  │   │   └── PositionsPanel.jsx
-  │   ├── App.jsx           # Main application
-  │   └── main.jsx          # Entry point
-  └── package.json          # Node dependencies
-start.sh                    # Start/stop all services
-requirements.txt            # Python dependencies
-.env                        # Environment variables
-```
-
-## Development
-
-### Start All Services
-
-```bash
-./start.sh start    # Start backend, frontend, and MCP server
-./start.sh stop     # Stop all services
-./start.sh restart  # Restart all services
-```
-
-### Running Individually
-
-```bash
-fastapi dev backend/main.py
-```
-
-This enables auto-reload on code changes.
-
-### Testing the API
-
-Use the interactive API docs at `http://localhost:8000/docs` or curl:
-
-```bash
-# Health check
-curl http://localhost:8000/health
-
-# Get account profile
-curl http://localhost:8000/account/profile
-
-# Place a market order
-curl -X POST http://localhost:8000/orders/market \
-  -H "Content-Type: application/json" \
-  -d '{"symbol": "AAPL", "action": "BUY", "quantity": 10}'
-```
+`--network host` lets the container reach TWS/Gateway on localhost.
 
 ## Configuration
 
-### backend/config.json
+`backend/config.json`:
 
 ```json
 {
-  "paper_trading": {
-    "host": "127.0.0.1",
-    "port": 7497,
-    "client_id": 1
-  },
-  "live_trading": {
-    "host": "127.0.0.1",
-    "port": 7496,
-    "client_id": 2
-  },
-  "default_mode": "paper_trading"
+  "quick_order_amount": 500,
+  "paper_trading": { "host": "127.0.0.1", "port": 7497, "client_id": 1 },
+  "live_trading":  { "host": "127.0.0.1", "port": 7496, "client_id": 2 },
+  "default_mode": "paper_trading",
+  "watchlists": {}
 }
 ```
 
 ## Troubleshooting
 
-### Connection Refused
+**Connection refused** — TWS/Gateway not running, API not enabled, or the
+port in `config.json` doesn't match TWS.
 
-- Ensure TWS or IB Gateway is running
-- Verify API connections are enabled in TWS settings
-- Check the port number in `config.json` matches TWS
-- Verify `client_id` is unique if running multiple connections
+**"Client id already in use"** — two processes are connecting with the same
+`client_id` (e.g. backend + MCP server). Give each its own id.
 
-### Permission Denied
+**"TWS session connected from a different IP"** — something besides the
+backend opened an IBKR session. Trading algos must go through the backend
+REST API, never connect directly.
 
-- Check that your IBKR account has API trading permissions
-- For paper trading, ensure you're logged into paper trading account
+**Orders rejected outside RTH** — IBKR rejects plain market orders in
+extended hours. Use limit orders with `outside_rth: true` (the close
+endpoints and algos already handle this).
 
 ## License
 

@@ -12,7 +12,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from matplotlib.patches import Patch
-import numpy as np
 
 SLIP = 0.005
 def last_from_buy(lim):  return lim / (1 + SLIP)

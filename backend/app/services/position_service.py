@@ -47,14 +47,10 @@ class PositionService:
 
     async def close_position(self, symbol: str):
         ib = ib_connection.get_ib()
-        positions = ib.positions()
 
-        position_to_close = None
-        for position in positions:
-            if position.contract.symbol == symbol:
-                position_to_close = position
-                break
-
+        position_to_close = next(
+            (p for p in ib.positions() if p.contract.symbol == symbol), None
+        )
         if not position_to_close:
             raise Exception(f"No position found for symbol: {symbol}")
 
@@ -64,7 +60,11 @@ class PositionService:
         contract = Stock(symbol, 'SMART', 'USD')
         await ib.qualifyContractsAsync(contract)
 
-        order = MarketOrder(action, quantity)
+        # Same market-vs-marketable-limit decision as close_all_positions:
+        # outside RTH a plain market order would be rejected.
+        order, order_type, limit_price = await self._build_close_order(
+            symbol, action, quantity, _is_extended_hours()
+        )
         trade = ib.placeOrder(contract, order)
 
         return {
@@ -72,6 +72,8 @@ class PositionService:
             'symbol': symbol,
             'action': action,
             'quantity': quantity,
+            'orderType': order_type,
+            'limitPrice': limit_price,
             'status': trade.orderStatus.status
         }
 

@@ -26,8 +26,10 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 
 ```
 backend/
-  ├── app/           # FastAPI application code
+  ├── app/           # FastAPI application code (api/ core/ models/ services/)
   ├── algo/          # Standalone trading algos (HTTP clients of the backend)
+  │   └── README.md  # Algo runbook: strategies, risk rules, on/off operations
+  ├── tests/         # pytest suite (API wiring + algo strategy behavior)
   ├── main.py        # FastAPI entry point
   ├── mcp_server.py  # MCP server for Claude Code
   └── config.json    # IBKR connection settings
@@ -39,8 +41,9 @@ start.sh             # Start/stop all services
 ## Development Commands
 
 ```bash
-# Install dependencies
+# Install dependencies (runtime / +dev tooling)
 pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 # Run FastAPI development server
 fastapi dev backend/main.py
@@ -48,6 +51,12 @@ fastapi dev backend/main.py
 # Start/stop all services (backend, frontend, MCP server)
 ./start.sh start
 ./start.sh stop
+
+# Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
+pytest
+
+# Lint
+python -m pyflakes backend/app backend/algo backend/tests backend/main.py
 ```
 
 ## Configuration
