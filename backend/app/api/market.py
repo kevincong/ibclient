@@ -14,6 +14,15 @@ async def get_price(symbol: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/quote/{symbol}")
+async def get_quote(symbol: str):
+    try:
+        quote = await market_service.get_quote(symbol)
+        return {"success": True, "data": quote}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/history/{symbol}")
 async def get_history(symbol: str, bar_size: str = "5 mins",
                       duration: str = "2 D", use_rth: bool = False):
