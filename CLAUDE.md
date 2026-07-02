@@ -87,6 +87,12 @@ IP address" error that occurs when multiple processes open IBKR connections.
 
 Backend positions are each algo's source of truth for what is held.
 
+Shared mechanics live in `algo_common.py`: `BackendClient` (the async HTTP
+wrapper for the backend REST API — market data, positions, orders, cancels,
+closes), `make_logger` (console + per-run file logs under `backend/algo/logs/`),
+the `ema`/`rsi` indicator math, and the `now_ny` US-Eastern clock. Strategy
+logic, session gating, and position management stay in each algo file.
+
 All algos price marketable limits off the live bid/ask (`/market/quote`), skip
 entries when the spread is too wide to pay for, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position).

@@ -1,0 +1,192 @@
+"""Shared plumbing for the standalone trading algos.
+
+Every algo is an HTTP client of the always-running FastAPI backend — none of
+them opens its own IBKR connection (the backend holds the single IB session).
+This module collects what they all share:
+
+  * ``BackendClient`` — thin async wrapper over the backend's REST API with
+    the error handling every algo repeated (log-and-return-None on failure).
+  * ``make_logger`` — console + per-run file logging via ``run_logger``.
+  * ``ema`` / ``rsi`` — the indicator math used by the signals.
+  * ``now_ny`` / ``NY`` — US-Eastern session clock.
+
+Strategy logic, session gating, and position management stay in each algo —
+only mechanics live here.
+"""
+
+import os
+from datetime import datetime
+from typing import Callable, Optional
+from zoneinfo import ZoneInfo
+
+import httpx
+
+import run_logger
+
+
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+
+NY = ZoneInfo("America/New_York")
+
+
+def now_ny() -> datetime:
+    return datetime.now(NY)
+
+
+def make_logger(name: str, time_fmt: str = "%H:%M:%S") -> Callable[[str], None]:
+    """Logger that prints and appends to this run's ``backend/algo/logs`` file."""
+    def log(msg: str) -> None:
+        line = f"[{now_ny().strftime(time_fmt)}] {msg}"
+        print(line, flush=True)
+        run_logger.write_line(name, line)
+    return log
+
+
+def ema(values: list[float], period: int) -> float:
+    k = 2 / (period + 1)
+    out = values[0]
+    for v in values[1:]:
+        out = v * k + out * (1 - k)
+    return out
+
+
+def rsi(values: list[float], period: int) -> float:
+    """Wilder's RSI over the close series. Returns 50 (neutral) if too short."""
+    if len(values) <= period:
+        return 50.0
+    deltas = [values[i] - values[i - 1] for i in range(1, len(values))]
+    seed = deltas[:period]
+    avg_gain = sum(d for d in seed if d > 0) / period
+    avg_loss = sum(-d for d in seed if d < 0) / period
+    for d in deltas[period:]:
+        gain = d if d > 0 else 0.0
+        loss = -d if d < 0 else 0.0
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+class BackendClient:
+    """Async HTTP client for the FastAPI backend.
+
+    All methods log failures through the algo's logger and return None/empty
+    instead of raising, so a transient backend error never kills a trading
+    loop — each algo's cycle decides how to degrade.
+    """
+
+    def __init__(self, log: Callable[[str], None], base_url: str = BACKEND_URL) -> None:
+        self.log = log
+        self.http = httpx.AsyncClient(base_url=base_url, timeout=30.0)
+
+    async def aclose(self) -> None:
+        await self.http.aclose()
+
+    # --- raw verbs ---
+
+    async def get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
+        try:
+            r = await self.http.get(path, params=params)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            self.log(f"GET {path} failed: {e}")
+            return None
+
+    async def post(self, path: str, payload: Optional[dict] = None) -> Optional[dict]:
+        try:
+            r = await self.http.post(path, json=payload)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            self.log(f"POST {path} failed: {e}")
+            return None
+
+    # --- market data ---
+
+    async def quote(self, symbol: str) -> Optional[dict]:
+        """Live bid/ask/last/spread_pct; None when the endpoint fails."""
+        data = await self.get(f"/market/quote/{symbol}")
+        if data and data.get("success"):
+            return data.get("data")
+        return None
+
+    async def price(self, symbol: str) -> Optional[float]:
+        data = await self.get(f"/market/price/{symbol}")
+        if not data or not data.get("success"):
+            return None
+        price = data["data"].get("price")
+        return float(price) if price and price > 0 else None
+
+    async def history(self, symbol: str, bar_size: str, duration: str,
+                      use_rth: bool) -> list[dict]:
+        data = await self.get(
+            f"/market/history/{symbol}",
+            params={
+                "bar_size": bar_size,
+                "duration": duration,
+                "use_rth": "true" if use_rth else "false",
+            },
+        )
+        if not data or not data.get("success"):
+            return []
+        return data.get("data", [])
+
+    # --- account state ---
+
+    async def positions(self) -> dict[str, dict]:
+        """All broker positions keyed by symbol (source of truth for holdings)."""
+        data = await self.get("/positions/")
+        if not data or not data.get("success"):
+            return {}
+        return {p["symbol"]: p for p in data.get("data", [])}
+
+    async def open_orders(self) -> list[dict]:
+        data = await self.get("/orders/open")
+        if not data or not data.get("success"):
+            return []
+        return data.get("data", [])
+
+    # --- orders ---
+
+    async def place_limit(self, symbol: str, action: str, shares: int,
+                          limit_price: float, **flags) -> Optional[dict]:
+        """Marketable limit; ``flags`` passes session fields like outside_rth/
+        tif/exchange. Returns the order result dict (orderId/filled/...) or None."""
+        resp = await self.post("/orders/limit", {
+            "symbol": symbol, "action": action, "quantity": shares,
+            "limit_price": limit_price, "wait_fill": True, **flags,
+        })
+        return resp.get("data") if resp and resp.get("success") else None
+
+    async def place_stop(self, symbol: str, shares: int, stop_price: float) -> Optional[int]:
+        """Protective SELL stop; returns the orderId or None."""
+        resp = await self.post("/orders/stop", {
+            "symbol": symbol, "action": "SELL", "quantity": shares, "stop_price": stop_price,
+        })
+        return resp["data"].get("orderId") if resp and resp.get("success") else None
+
+    async def place_trailing(self, symbol: str, shares: int, trailing_pct: float) -> Optional[int]:
+        """SELL trailing stop; returns the orderId or None."""
+        resp = await self.post("/orders/trailing-stop", {
+            "symbol": symbol, "action": "SELL", "quantity": shares,
+            "trailing_percent": trailing_pct,
+        })
+        return resp["data"].get("orderId") if resp and resp.get("success") else None
+
+    async def cancel(self, order_id: Optional[int]) -> None:
+        if order_id is None:
+            return
+        await self.post(f"/orders/cancel/{order_id}")
+
+    # --- position exits ---
+
+    async def close_symbol(self, symbol: str) -> bool:
+        resp = await self.post(f"/positions/close/{symbol}")
+        return bool(resp and resp.get("success"))
+
+    async def close_all(self) -> bool:
+        resp = await self.post("/positions/close-all")
+        return bool(resp and resp.get("success"))
