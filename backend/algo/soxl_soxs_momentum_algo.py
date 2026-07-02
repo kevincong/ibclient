@@ -26,6 +26,19 @@ Risk controls:
     close, then to the last good price, so a price-feed outage neither blinds
     the exit logic nor silently disables the software stop.
 
+Profitability controls (from the 2026-06-26 run review):
+  * Limits are priced off the live bid/ask, not a stale "last": buys cross the
+    ask, sells cross the bid, with a small buffer. In thin sessions "last" can
+    track the wrong side of a wide book, leaving sells resting above the bid
+    for many minutes.
+  * Spread gate: no NEW entry when the book is wider than MAX_SPREAD_PCT — the
+    round-trip cost would dwarf the momentum edge. Exits are never gated.
+  * Hysteresis + minimum hold: entering a regime requires a stronger momentum
+    reading (ENTER_ROC_THRESHOLD) than staying in it (EXIT_ROC_THRESHOLD), and
+    regime-flip exits are deferred for MIN_HOLD_MINUTES. The stop-loss is
+    exempt from both. This stops the algo paying the spread to trade noise —
+    on 06-26 the one held trade made all the money and every whipsaw lost.
+
 Run (backend must be up):
     python backend/algo/soxl_soxs_momentum_algo.py
 """
@@ -56,12 +69,20 @@ BAR_DURATION = "1 D"
 EMA_FAST = 9              # ~9 min on 1-min bars
 EMA_SLOW = 21             # ~21 min on 1-min bars
 ROC_LOOKBACK = 6          # bars (~6 min on 1-min bars)
-ROC_THRESHOLD = 0.004     # 0.4% directional move required to confirm a regime
-SIGNAL_CONFIRM_CYCLES = 1  # 1 = react immediately (no debounce delay)
+# Hysteresis: the move needed to ENTER a regime must beat the ~round-trip cost
+# (spread + 2x limit buffer), while a held regime persists until momentum
+# genuinely reverses past the (narrower) EXIT threshold. One-threshold logic
+# flipped BULL->NEUTRAL->BULL on snapshot jitter and churned away the edge.
+ENTER_ROC_THRESHOLD = 0.006   # 0.6% directional move to open a regime
+EXIT_ROC_THRESHOLD = 0.002    # held regime survives until momentum < 0.2% against it
+SIGNAL_CONFIRM_CYCLES = 2     # regime must persist 2 cycles (~30s) before acting
+MIN_HOLD_MINUTES = 10         # no regime-flip exit before this age (stop-loss exempt)
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0
-LIMIT_SLIPPAGE_PCT = 0.005   # marketable-limit buffer to cross the spread
+LIMIT_SLIPPAGE_PCT = 0.005   # fallback marketable-limit buffer (no bid/ask available)
+QUOTE_BUFFER_PCT = 0.001     # buffer past the touch when pricing off live bid/ask
+MAX_SPREAD_PCT = 0.003       # skip NEW entries when spread/mid exceeds this (0.3%)
 STOP_LOSS_PCT = 0.03         # software stop (-3%); works in every session
 COOLDOWN_MINUTES = 3         # block re-entry after a stop fires
 # Orders never rest: an unfilled (or partially filled) limit is cancelled
@@ -108,6 +129,7 @@ class SoxlSoxsMomentumAlgo:
         self._pending_target: Optional[str] = None  # "SOXL" | "SOXS" | None
         self._pending_count = 0
         self._cooldown_until: Optional[datetime] = None
+        self._entry_time: Optional[datetime] = None  # for the min-hold gate
         self._running = False
         # Last good price per symbol — fail-safe so a transient price-feed
         # outage neither blinds the exit logic nor disables the software stop.
@@ -148,6 +170,13 @@ class SoxlSoxsMomentumAlgo:
             close = bar.get("close")
             if close and close == close and close > 0:  # skip None/NaN/<=0
                 return float(close)
+        return None
+
+    async def _quote(self, symbol: str) -> Optional[dict]:
+        """Live bid/ask/last from the backend; None when the endpoint fails."""
+        data = await self._get(f"/market/quote/{symbol}")
+        if data and data.get("success"):
+            return data.get("data")
         return None
 
     async def _price(self, symbol: str) -> Optional[float]:
@@ -226,8 +255,14 @@ class SoxlSoxsMomentumAlgo:
 
     # --- momentum signal ---
 
-    async def _signal(self) -> str:
-        """Compute regime from SOXL: BULL | BEAR | NEUTRAL."""
+    async def _signal(self, current: Optional[str]) -> str:
+        """Compute regime from SOXL: BULL | BEAR | NEUTRAL.
+
+        Hysteresis: opening a regime requires the strong ENTER threshold, but a
+        regime we're already holding persists until momentum reverses past the
+        narrower EXIT threshold (or the EMA stack flips). This keeps winners
+        held through snapshot jitter instead of flipping on every 0.4% wiggle.
+        """
         data = await self._get(
             f"/market/history/{LONG_SYMBOL}",
             params={"bar_size": BAR_SIZE, "duration": BAR_DURATION, "use_rth": "false"},
@@ -242,9 +277,22 @@ class SoxlSoxsMomentumAlgo:
         slow = ema(closes, EMA_SLOW)
         roc = (closes[-1] - closes[-1 - ROC_LOOKBACK]) / closes[-1 - ROC_LOOKBACK]
 
-        if fast > slow and roc > ROC_THRESHOLD:
+        if current == LONG_SYMBOL:
+            if fast < slow and roc < -ENTER_ROC_THRESHOLD:
+                return "BEAR"  # full reversal: flip
+            if fast > slow and roc > -EXIT_ROC_THRESHOLD:
+                return "BULL"  # trend intact: stay
+            return "NEUTRAL"
+        if current == SHORT_SYMBOL:
+            if fast > slow and roc > ENTER_ROC_THRESHOLD:
+                return "BULL"
+            if fast < slow and roc < EXIT_ROC_THRESHOLD:
+                return "BEAR"
+            return "NEUTRAL"
+
+        if fast > slow and roc > ENTER_ROC_THRESHOLD:
             return "BULL"
-        if fast < slow and roc < -ROC_THRESHOLD:
+        if fast < slow and roc < -ENTER_ROC_THRESHOLD:
             return "BEAR"
         return "NEUTRAL"
 
@@ -277,14 +325,28 @@ class SoxlSoxsMomentumAlgo:
             log(f"reconciled {cancelled} stray working order(s) for {','.join(symbols)}")
         return cancelled
 
-    async def _trade(self, symbol: str, action: str, shares: int, session: str) -> Optional[dict]:
-        price = await self._price(symbol)
-        if price is None:
-            log(f"[{symbol}] no price (live+fallback); skip {action}")
-            return None
-
-        slip = LIMIT_SLIPPAGE_PCT if action == "BUY" else -LIMIT_SLIPPAGE_PCT
-        limit_price = round(price * (1 + slip), 2)
+    async def _trade(
+        self, symbol: str, action: str, shares: int, session: str,
+        quote: Optional[dict] = None,
+    ) -> Optional[dict]:
+        # Price off the live touch when available: buy crosses the ask, sell
+        # crosses the bid. Pricing off a stale "last" left sells resting above
+        # the bid for ~10 min on 06-26; crossing the touch makes fills
+        # deterministic. Fallback: old last-price +/- slippage buffer.
+        quote = quote or await self._quote(symbol)
+        bid = quote.get("bid") if quote else None
+        ask = quote.get("ask") if quote else None
+        if action == "BUY" and ask:
+            limit_price = round(ask * (1 + QUOTE_BUFFER_PCT), 2)
+        elif action == "SELL" and bid:
+            limit_price = round(bid * (1 - QUOTE_BUFFER_PCT), 2)
+        else:
+            price = await self._price(symbol)
+            if price is None:
+                log(f"[{symbol}] no price (live+fallback); skip {action}")
+                return None
+            slip = LIMIT_SLIPPAGE_PCT if action == "BUY" else -LIMIT_SLIPPAGE_PCT
+            limit_price = round(price * (1 + slip), 2)
         payload = {
             "symbol": symbol,
             "action": action,
@@ -309,7 +371,15 @@ class SoxlSoxsMomentumAlgo:
     # --- position transitions ---
 
     async def _enter(self, symbol: str, session: str) -> None:
-        price = await self._price(symbol)
+        # Spread gate: a wide book means the round-trip cost dwarfs the
+        # momentum edge — don't open a NEW position into it. Exits never gate.
+        quote = await self._quote(symbol)
+        spread = quote.get("spread_pct") if quote else None
+        if spread is not None and spread > MAX_SPREAD_PCT:
+            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            return
+
+        price = (quote or {}).get("ask") or (quote or {}).get("last") or await self._price(symbol)
         if price is None:
             return
         target_shares = int(TARGET_NOTIONAL // price)
@@ -327,12 +397,13 @@ class SoxlSoxsMomentumAlgo:
             log(f"[{symbol}] already at target size ({held}/{target_shares}); no add")
             return
 
-        result = await self._trade(symbol, "BUY", shares, session)
+        result = await self._trade(symbol, "BUY", shares, session, quote=quote)
         filled = int(result.get("filled", 0)) if result else 0
         if filled <= 0:
             log(f"[{symbol}] entry unfilled; no position")
             return
         fill_price = float(result.get("avgFillPrice") or price)
+        self._entry_time = now_ny()
         log(f"[{symbol}] entered {filled} @ {fill_price:.2f}")
 
     async def _exit(self, holding: Holding, reason: str, session: str) -> bool:
@@ -384,6 +455,11 @@ class SoxlSoxsMomentumAlgo:
             return
 
         holding = await self._current_holding()
+        if holding and self._entry_time is None:
+            # Adopted an existing position (e.g. restart): age it from now.
+            self._entry_time = now_ny()
+        if not holding:
+            self._entry_time = None
 
         # Software stop first — protects in every session (no native stops outside RTH).
         if holding and await self._stop_breached(holding):
@@ -393,13 +469,24 @@ class SoxlSoxsMomentumAlgo:
             self._start_cooldown()
             return
 
-        signal = await self._signal()
+        signal = await self._signal(holding.symbol if holding else None)
         target = self._target_for(signal)
         current = holding.symbol if holding else None
         if current == target:
             return
         if not self._confirm_target(target):
             return
+
+        # Minimum hold: don't churn a fresh position on a regime wobble. The
+        # stop-loss above is exempt — this only defers regime-flip exits.
+        if holding and self._entry_time is not None:
+            age_min = (now_ny() - self._entry_time).total_seconds() / 60.0
+            if age_min < MIN_HOLD_MINUTES:
+                log(
+                    f"[{holding.symbol}] regime->{'flat' if target is None else target} "
+                    f"deferred: held {age_min:.1f}m < min {MIN_HOLD_MINUTES}m"
+                )
+                return
 
         if holding and not await self._exit(holding, "regime-flip", session):
             # Exit didn't fully fill; stay put rather than flip while still

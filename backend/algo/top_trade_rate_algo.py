@@ -38,7 +38,10 @@ MIN_PRICE = 1.0
 MIN_SHARES = 1                    # 1 share is fine; this only guards against 0 (price > notional)
 MAX_PENDING = 100                # FIFO cap on the pending entry queue (oldest evicted)
 TARGET_NOTIONAL = 750.0          # midpoint of $500–$1000
-LIMIT_SLIPPAGE_PCT = 0.005       # marketable-limit buffer above reference price
+LIMIT_SLIPPAGE_PCT = 0.005       # fallback limit buffer when no live bid/ask
+QUOTE_BUFFER_PCT = 0.001         # buffer past the ask when pricing off the live quote
+MAX_SPREAD_PCT = 0.004           # skip entries when spread/mid > 0.4% — the round-trip
+                                 # cost would eat most of the 1.5% profit trigger
 
 # Trend / momentum signal (computed on 1-min closes).
 # IBKR's reqHistoricalData returns nothing for a "600 S" duration, so request a
@@ -67,6 +70,9 @@ MIN_SCORE = 0.45               # composite quality threshold to enter
 
 # Risk
 HARD_STOP_PCT = 0.015            # initial stop at -1.5%
+BREAKEVEN_TRIGGER_PCT = 0.008    # ratchet the hard stop to entry at +0.8% — turns
+                                 # would-be -1.5% losers that first showed profit
+                                 # into scratches, before the +1.5% trail kicks in
 PROFIT_TRIGGER_PCT = 0.015       # graduate to a trailing stop at +1.5% unrealized
 # Dynamic trail: the more a winner runs, the wider the trail. Small gains are
 # banked on a tight 1% trail (which, being < the 1.5% trigger, starts ~+0.5%
@@ -82,6 +88,12 @@ TRAIL_TIERS = [
 ]
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
 COOLDOWN_MINUTES = 30
+# Time stop: momentum that hasn't shown up within the window is dead capital —
+# it pays opportunity cost all day and tends to get dumped flat (or worse) at
+# the EOD flatten anyway. Exits positions still below STALL_MAX_PNL_PCT and not
+# yet graduated to a trailing stop.
+STALL_EXIT_MINUTES = 45
+STALL_MAX_PNL_PCT = 0.005
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
 FLATTEN_BEFORE_CLOSE_MINUTES = 5   # liquidate all open positions ~3:55 PM ET, before the close
 
@@ -102,6 +114,7 @@ class ActivePosition:
     trailing_id: Optional[int] = None
     trailing_placed: bool = False
     trail_pct: float = 0.0           # currently-placed trail width; widened as profit grows
+    breakeven_moved: bool = False    # hard stop already ratcheted to entry price
 
 
 @dataclass
@@ -208,6 +221,13 @@ class TopTradeRateAlgo:
         price = data["data"].get("price")
         return float(price) if price and price > 0 else None
 
+    async def _get_quote(self, symbol: str) -> Optional[dict]:
+        """Live bid/ask/last from the backend; None when unavailable."""
+        data = await self._get(f"/market/quote/{symbol}")
+        if data and data.get("success"):
+            return data.get("data")
+        return None
+
     async def _positions(self) -> dict[str, dict]:
         data = await self._get("/positions/")
         if not data or not data.get("success"):
@@ -246,6 +266,10 @@ class TopTradeRateAlgo:
 
     async def _close_all(self) -> bool:
         resp = await self._post("/positions/close-all")
+        return bool(resp and resp.get("success"))
+
+    async def _close_symbol(self, symbol: str) -> bool:
+        resp = await self._post(f"/positions/close/{symbol}")
         return bool(resp and resp.get("success"))
 
     # --- gating ---
@@ -502,8 +526,20 @@ class TopTradeRateAlgo:
         )
 
     async def _open_position(self, symbol: str, shares: int, ref_price: float) -> None:
-        # Marketable limit caps entry slippage; if it can't cross at +0.5% we skip.
-        limit_price = round(ref_price * (1 + LIMIT_SLIPPAGE_PCT), 2)
+        # Price the entry off the live ask (crossing the touch fills
+        # deterministically); fall back to last-price + slippage buffer. A book
+        # wider than MAX_SPREAD_PCT is a hard skip — the round-trip cost there
+        # eats most of the profit trigger.
+        quote = await self._get_quote(symbol)
+        spread = quote.get("spread_pct") if quote else None
+        if spread is not None and spread > MAX_SPREAD_PCT:
+            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            return
+        ask = quote.get("ask") if quote else None
+        if ask:
+            limit_price = round(ask * (1 + QUOTE_BUFFER_PCT), 2)
+        else:
+            limit_price = round(ref_price * (1 + LIMIT_SLIPPAGE_PCT), 2)
         log(f"[{symbol}] BUY {shares} marketable-limit @ {limit_price:.2f} (ref {ref_price:.2f})")
         result = await self._place_limit(symbol, "BUY", shares, limit_price)
         if result is None:
@@ -599,9 +635,12 @@ class TopTradeRateAlgo:
             pnl_pct = unrealized / entry_notional
 
             if not pos.trailing_placed:
-                if pnl_pct < PROFIT_TRIGGER_PCT:
-                    continue
-                await self._graduate_to_trailing(pos, unrealized, pnl_pct)
+                if pnl_pct >= PROFIT_TRIGGER_PCT:
+                    await self._graduate_to_trailing(pos, unrealized, pnl_pct)
+                elif pnl_pct >= BREAKEVEN_TRIGGER_PCT and not pos.breakeven_moved:
+                    await self._ratchet_to_breakeven(pos, pnl_pct)
+                elif await self._is_stalled(pos, pnl_pct):
+                    await self._exit_stalled(symbol, pos, pnl_pct)
             else:
                 # Already trailing: widen the trail as the winner runs further.
                 await self._maybe_widen_trail(pos, pnl_pct)
@@ -619,6 +658,46 @@ class TopTradeRateAlgo:
         await self._cancel(pos.trailing_id)
         self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
+
+    async def _ratchet_to_breakeven(self, pos: ActivePosition, pnl_pct: float) -> None:
+        """At +BREAKEVEN_TRIGGER_PCT, replace the -1.5% hard stop with one at the
+        entry price. From here the trade's worst case is a scratch instead of a
+        full loss — the single cheapest way to improve expectancy per trade.
+        Cancel-then-place (brief unprotected window), same as graduation — two
+        live SELL stops would over-sell."""
+        stop_price = round(pos.entry_price, 2)
+        await self._cancel(pos.hard_stop_id)
+        pos.hard_stop_id = None
+        new_id = await self._place_stop(pos.symbol, pos.shares, stop_price)
+        if new_id is None:
+            # Never leave the position naked: re-arm the original stop level.
+            fallback = round(pos.entry_price * (1 - HARD_STOP_PCT), 2)
+            pos.hard_stop_id = await self._place_stop(pos.symbol, pos.shares, fallback)
+            log(f"[{pos.symbol}] breakeven ratchet failed; re-armed stop @ {fallback:.2f}")
+            return
+        pos.hard_stop_id = new_id
+        pos.breakeven_moved = True
+        log(f"[{pos.symbol}] +{pnl_pct*100:.2f}% -> hard stop ratcheted to breakeven @ {stop_price:.2f}")
+
+    async def _is_stalled(self, pos: ActivePosition, pnl_pct: float) -> bool:
+        age_min = (now_ny() - pos.entry_time).total_seconds() / 60.0
+        return age_min >= STALL_EXIT_MINUTES and pnl_pct < STALL_MAX_PNL_PCT
+
+    async def _exit_stalled(self, symbol: str, pos: ActivePosition, pnl_pct: float) -> None:
+        """Time stop: the momentum thesis expired without paying. Cancel our
+        protective stop first (so the closing order can't collide with a live
+        SELL stop and oversell), then flatten via the backend."""
+        log(f"[{symbol}] stall exit: {STALL_EXIT_MINUTES}m old at {pnl_pct*100:+.2f}%")
+        await self._cancel(pos.hard_stop_id)
+        pos.hard_stop_id = None
+        if not await self._close_symbol(symbol):
+            log(f"[{symbol}] stall close failed; re-placing protective stop")
+            stop_price = round(
+                pos.entry_price if pos.breakeven_moved else pos.entry_price * (1 - HARD_STOP_PCT), 2
+            )
+            pos.hard_stop_id = await self._place_stop(symbol, pos.shares, stop_price)
+            return
+        await self._handle_exit(symbol, pos)
 
     @staticmethod
     def _trail_pct_for_profit(pnl_pct: float) -> float:

@@ -66,7 +66,9 @@ fastapi dev backend/main.py
 - Order tracking: list open orders (`GET /orders/open`) and cancel by id
   (`POST /orders/cancel/{order_id}`)
 - Position management including bulk exit functionality
-- Market data: current price (`GET /market/price/{symbol}`) and historical bars
+- Market data: current price (`GET /market/price/{symbol}`), live bid/ask quote
+  (`GET /market/quote/{symbol}`, returns `bid`/`ask`/`last`/`spread_pct` for
+  marketable-limit pricing and spread gating), and historical bars
   (`GET /market/history/{symbol}`). Price falls back to the latest historical bar
   close when no live/delayed snapshot is available (e.g. outside RTH)
 
@@ -85,17 +87,35 @@ IP address" error that occurs when multiple processes open IBKR connections.
 
 Backend positions are each algo's source of truth for what is held.
 
+All algos price marketable limits off the live bid/ask (`/market/quote`), skip
+entries when the spread is too wide to pay for, and follow a cancel-then-place
+convention for protective stops (never two live SELL stops on one position).
+
 - `top_trade_rate_algo.py` — polls the TOP_TRADE_RATE scanner, ranks candidates
-  (activity + trend/VWAP), opens guarded longs, and graduates them to a trailing
-  stop after a profit cushion. RTH only.
+  (activity + trend/VWAP), opens guarded longs, ratchets the stop to breakeven
+  at +0.8%, graduates to a trailing stop at +1.5%, and time-stops stalled
+  positions after 45 min. RTH only.
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
-  Outside RTH it uses session-configured marketable limit orders (overnight
-  routes to the `OVERNIGHT` venue and requires overnight trading permission).
+  Hysteresis (strong ROC to enter, weaker to stay) plus a 10-min minimum hold
+  keep it from churning the spread on signal noise; the software stop is exempt
+  from both. Outside RTH it uses session-configured marketable limit orders
+  (overnight routes to the `OVERNIGHT` venue and requires overnight permission).
+- `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
+  high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
+  first volume-confirmed breakout above the range high, sizes off fixed dollar
+  risk with the stop at the range midpoint, ratchets to breakeven at +1R and
+  trails at +2R. One attempt per symbol per day; entries end 11:30; flat by 15:55.
+- `vwap_reversion_algo.py` — mean reversion on deep-liquidity index ETFs
+  (`VWAP_SYMBOLS`, default SPY/QQQ): buys closes stretched ≥2σ below the running
+  session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker stop
+  2.5σ below entry, 60-min time stop. Entries 10:00–15:00; flat by 15:55.
 
 Run (backend must be up):
 
 ```bash
 python backend/algo/top_trade_rate_algo.py
 python backend/algo/soxl_soxs_momentum_algo.py
+python backend/algo/opening_range_breakout_algo.py
+python backend/algo/vwap_reversion_algo.py
 ```
