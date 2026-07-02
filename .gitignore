@@ -191,3 +191,6 @@ pnpm-debug.log*
 
 # Algo run logs
 backend/algo/logs/
+
+# start.sh process tracking
+.pids

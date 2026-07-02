@@ -13,8 +13,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
-from matplotlib.patches import Patch
-import numpy as np
 
 def t(hms): return datetime.strptime("2026-06-26 " + hms, "%Y-%m-%d %H:%M:%S")
 TARGET = 1000.0

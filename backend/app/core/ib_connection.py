@@ -1,18 +1,13 @@
-import json
-import os
 from ib_async import IB
 from typing import Optional
+
+from app.core.config import load_config
+
 
 class IBConnection:
     def __init__(self):
         self.ib: Optional[IB] = None
-        self.config = self._load_config()
-
-
-    def _load_config(self) -> dict:
-        config_path = os.path.join(os.path.dirname(__file__), '..', '..', 'config.json')
-        with open(config_path, 'r') as f:
-            return json.load(f)
+        self.config = load_config()
 
     async def connect(self):
         if self.ib and self.ib.isConnected():

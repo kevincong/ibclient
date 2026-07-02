@@ -1,0 +1,131 @@
+"""Shared fixtures: a mocked backend REST API for exercising the algos.
+
+The algos are HTTP clients of the FastAPI backend, so the whole strategy
+surface can be tested without IBKR by swapping the ``BackendClient``'s httpx
+client for one backed by ``httpx.MockTransport``. ``MockBroker`` simulates
+just enough broker state (positions, orders, quotes, history) for the
+strategies' order flows to round-trip.
+"""
+import json
+import os
+import sys
+
+import httpx
+import pytest
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BACKEND_DIR)                        # app.*, main
+sys.path.insert(0, os.path.join(BACKEND_DIR, "algo"))  # algo modules
+
+
+class MockBroker:
+    """In-memory stand-in for the backend REST API.
+
+    Marketable limits fill fully at the limit price (set ``fill_all = False``
+    to simulate unfilled orders). Fills update ``positions`` so the algos'
+    reconcile-from-positions logic is exercised for real.
+    """
+
+    def __init__(self):
+        self.positions = {}   # symbol -> position dict
+        self.orders = []      # placed order payloads, annotated with _kind
+        self.cancelled = []   # order ids
+        self.next_id = 100
+        self.history = {}     # symbol -> list of bar dicts
+        self.quotes = {}      # symbol -> quote dict
+        self.fill_all = True
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+
+        def ok(data):
+            return httpx.Response(200, json={"success": True, "data": data})
+
+        if path.startswith("/market/quote/"):
+            quote = self.quotes.get(path.rsplit("/", 1)[1])
+            return ok(quote) if quote else httpx.Response(500)
+        if path.startswith("/market/price/"):
+            sym = path.rsplit("/", 1)[1]
+            return ok({"symbol": sym, "price": self.quotes.get(sym, {}).get("last")})
+        if path.startswith("/market/history/"):
+            return ok(self.history.get(path.rsplit("/", 1)[1], []))
+        if path == "/positions/":
+            return ok(list(self.positions.values()))
+        if path.startswith("/positions/close/"):
+            sym = path.rsplit("/", 1)[1]
+            self.positions.pop(sym, None)
+            return ok({"closed": sym})
+        if path == "/positions/close-all":
+            self.positions.clear()
+            return ok({"closed": "all"})
+        if path.startswith("/orders/cancel/"):
+            self.cancelled.append(int(path.rsplit("/", 1)[1]))
+            return ok({"cancelled": True})
+        if path == "/orders/open":
+            return ok([])
+        if path in ("/orders/limit", "/orders/stop", "/orders/trailing-stop"):
+            payload = json.loads(request.content or b"{}")
+            self.next_id += 1
+            payload["_kind"] = path.rsplit("/", 1)[1]
+            payload["orderId"] = self.next_id
+            self.orders.append(payload)
+            if path == "/orders/limit":
+                filled = payload["quantity"] if self.fill_all else 0
+                if filled:
+                    self._apply_fill(payload, filled)
+                return ok({
+                    "orderId": self.next_id,
+                    "filled": filled,
+                    "avgFillPrice": payload["limit_price"],
+                    "status": "Filled" if filled else "Submitted",
+                })
+            return ok({"orderId": self.next_id, "status": "Submitted"})
+        return httpx.Response(404)
+
+    def _apply_fill(self, payload, filled):
+        sym = payload["symbol"]
+        pos = self.positions.get(sym, {
+            "symbol": sym, "position": 0,
+            "avgCost": 0.0, "marketPrice": payload["limit_price"],
+        })
+        pos["position"] += filled if payload["action"] == "BUY" else -filled
+        pos["avgCost"] = payload["limit_price"]
+        if pos["position"] == 0:
+            self.positions.pop(sym, None)
+        else:
+            self.positions[sym] = pos
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(self.handler), base_url="http://mock"
+        )
+
+    def orders_of(self, kind: str, action: str = None) -> list:
+        """Placed orders filtered by kind (limit/stop/trailing-stop) and action."""
+        return [
+            o for o in self.orders
+            if o["_kind"] == kind and (action is None or o.get("action") == action)
+        ]
+
+
+@pytest.fixture(autouse=True)
+def no_run_log_files(monkeypatch):
+    """Keep tests from creating per-run log files under backend/algo/logs/."""
+    import run_logger
+    monkeypatch.setattr(run_logger, "write_line", lambda prefix, line: None)
+
+
+@pytest.fixture
+def broker():
+    return MockBroker()
+
+
+def bars_for(day: str, specs) -> list[dict]:
+    """Build 1-min bar dicts from (hour, minute, open, high, low, close, volume)."""
+    return [
+        {
+            "date": f"{day} {h:02d}:{m:02d}:00-04:00",
+            "open": o, "high": hi, "low": lo, "close": c, "volume": v,
+        }
+        for (h, m, o, hi, lo, c, v) in specs
+    ]

@@ -3,14 +3,17 @@ from pathlib import Path
 
 _config = None
 
-def load_config():
+CONFIG_PATH = Path(__file__).parent.parent.parent / "config.json"
+
+
+def load_config(force_reload: bool = False):
     """Load configuration from config.json. Cached after first load."""
     global _config
-    if _config is None:
-        config_path = Path(__file__).parent.parent.parent / "config.json"
-        with open(config_path) as f:
+    if _config is None or force_reload:
+        with open(CONFIG_PATH) as f:
             _config = json.load(f)
     return _config
+
 
 def get_quick_order_amount():
     """Get the quick order amount from config."""
