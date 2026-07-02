@@ -23,6 +23,7 @@ from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, rs
 # Cadence
 POLL_INTERVAL_SECONDS = 60       # scanner refresh
 MONITOR_INTERVAL_SECONDS = 5     # P&L / exit monitor
+SCORE_CONCURRENCY = 4            # parallel candidate scoring (price + history each)
 ENTRY_SETTLE_SECONDS = 15        # grace after a fill before the monitor may treat a position as
                                  # "gone" — the backend's /positions/ can lag a just-filled order
 
@@ -319,29 +320,43 @@ class TopTradeRateAlgo:
             log(f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})")
             return
 
-        # Score every eligible candidate, then enter the best ones first.
-        scored: list[Candidate] = []
+        # Score eligible candidates concurrently (bounded), then enter the best
+        # first. Each score is a price snapshot + a history request; done
+        # sequentially a 20-symbol scan took the better part of a minute, long
+        # enough for the move being scored to be over.
+        eligible = []
         for symbol in list(self.potential_trading_list):
             if symbol in self.active_positions or symbol in held:
                 self.potential_trading_list.pop(symbol, None)
                 continue
-            if self._in_cooldown(symbol):
-                continue
-            try:
-                cand = await self._score_candidate(symbol, rank, n)
-            except Exception as e:
-                log(f"[{symbol}] score error: {e}")
-                continue
-            if cand is not None:
-                scored.append(cand)
+            if not self._in_cooldown(symbol):
+                eligible.append(symbol)
+
+        semaphore = asyncio.Semaphore(SCORE_CONCURRENCY)
+
+        async def bounded_score(symbol: str) -> Optional[Candidate]:
+            async with semaphore:
+                try:
+                    return await self._score_candidate(symbol, rank, n)
+                except Exception as e:
+                    log(f"[{symbol}] score error: {e}")
+                    return None
+
+        results = await asyncio.gather(*(bounded_score(s) for s in eligible))
+        scored = [c for c in results if c is not None]
 
         scored.sort(key=lambda c: c.score, reverse=True)
         if scored:
             top = ", ".join(f"{c.symbol}:{c.score:.2f}" for c in scored[:5])
             log(f"ranked candidates: {top}")
 
+        if not scored:
+            return
+        # One holdings refresh before entering (not one per candidate — the
+        # loop below also tracks its own entries via active_positions).
+        held = await self._held_symbols()
         for cand in scored:
-            if cand.symbol in self.active_positions or cand.symbol in await self._held_symbols():
+            if cand.symbol in self.active_positions or cand.symbol in held:
                 self.potential_trading_list.pop(cand.symbol, None)
                 continue
             await self._open_position(cand.symbol, cand.shares, cand.price)

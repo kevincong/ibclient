@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
-from ib_async import Stock, MarketOrder, LimitOrder
+from ib_async import MarketOrder, LimitOrder
 from app.core.ib_connection import ib_connection
 from app.services.order_service import order_service
 
@@ -57,8 +57,7 @@ class PositionService:
         quantity = abs(position_to_close.position)
         action = 'SELL' if position_to_close.position > 0 else 'BUY'
 
-        contract = Stock(symbol, 'SMART', 'USD')
-        await ib.qualifyContractsAsync(contract)
+        contract = await order_service.get_qualified_contract(symbol)
 
         # Same market-vs-marketable-limit decision as close_all_positions:
         # outside RTH a plain market order would be rejected.
@@ -107,8 +106,7 @@ class PositionService:
             quantity = abs(position.position)
             action = 'SELL' if position.position > 0 else 'BUY'
 
-            contract = Stock(symbol, 'SMART', 'USD')
-            await ib.qualifyContractsAsync(contract)
+            contract = await order_service.get_qualified_contract(symbol)
 
             order, order_type, limit_price = await self._build_close_order(
                 symbol, action, quantity, extended_hours

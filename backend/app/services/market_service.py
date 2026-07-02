@@ -1,9 +1,7 @@
 import asyncio
 
-from ib_async import Stock
-
 from app.core.ib_connection import ib_connection
-from app.services.order_service import order_service
+from app.services.order_service import order_service, SNAPSHOT_TIMEOUT, SNAPSHOT_POLL
 
 
 def _valid(value) -> bool:
@@ -38,15 +36,23 @@ class MarketService:
         close so the quote is never completely empty.
         """
         ib = ib_connection.get_ib()
-        contract = Stock(symbol, "SMART", "USD")
-        await ib.qualifyContractsAsync(contract)
+        contract = await order_service.get_qualified_contract(symbol)
 
+        # Poll the ticker and return as soon as both sides of the book have
+        # arrived (typically a few hundred ms) instead of always paying the
+        # full snapshot timeout. Quote latency sits on every algo order path.
         ticker = ib.reqMktData(contract, "", False, False)
-        await asyncio.sleep(1.5)
-        ib.cancelMktData(contract)
-
-        bid = float(ticker.bid) if _valid(ticker.bid) else None
-        ask = float(ticker.ask) if _valid(ticker.ask) else None
+        bid = ask = None
+        try:
+            deadline = asyncio.get_event_loop().time() + SNAPSHOT_TIMEOUT
+            while asyncio.get_event_loop().time() < deadline:
+                await asyncio.sleep(SNAPSHOT_POLL)
+                bid = float(ticker.bid) if _valid(ticker.bid) else None
+                ask = float(ticker.ask) if _valid(ticker.ask) else None
+                if bid and ask:
+                    break
+        finally:
+            ib.cancelMktData(contract)
         last = next(
             (float(v) for v in (ticker.marketPrice(), ticker.last, ticker.close) if _valid(v)),
             None,
@@ -79,8 +85,7 @@ class MarketService:
                           duration: str = "2 D", use_rth: bool = False) -> list:
         """Historical bars for a symbol, oldest first."""
         ib = ib_connection.get_ib()
-        contract = Stock(symbol, "SMART", "USD")
-        await ib.qualifyContractsAsync(contract)
+        contract = await order_service.get_qualified_contract(symbol)
 
         bars = await ib.reqHistoricalDataAsync(
             contract,

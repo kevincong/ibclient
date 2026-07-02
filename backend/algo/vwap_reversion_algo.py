@@ -272,10 +272,7 @@ class VwapReversionAlgo:
         self.active.pop(pos.symbol, None)
         return True
 
-    async def _monitor(self) -> None:
-        if not self.active:
-            return
-        positions = await self.backend.positions()
+    async def _monitor(self, positions: dict[str, dict]) -> None:
         for symbol, pos in list(self.active.items()):
             port = positions.get(symbol)
             if port is None or (port.get("position") or 0) == 0:
@@ -352,13 +349,18 @@ class VwapReversionAlgo:
             await self._flatten_all()
             return
 
-        await self._monitor()
+        # One positions snapshot per cycle, shared by the monitor and the
+        # entry gate (it was fetched twice before).
+        need_positions = bool(self.active) or self._entry_window()
+        positions = await self.backend.positions() if need_positions else {}
+
+        await self._monitor(positions)
 
         if not self._entry_window():
             return
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
             return
-        held = {s for s, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0}
+        held = {s for s, p in positions.items() if (p.get("position") or 0) != 0}
         for symbol in SYMBOLS:
             if symbol in self.active or symbol in held or self._in_cooldown(symbol):
                 continue
