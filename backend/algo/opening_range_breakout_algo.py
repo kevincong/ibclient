@@ -41,6 +41,8 @@ SYMBOLS = [
 
 # Cadence
 CYCLE_SECONDS = 10
+BREAKOUT_CHECK_DURATION = "1800 S"  # bars fetched per breakout check once the
+                                    # range is built (only the last bar is used)
 
 # Opening range definition (regular session, US Eastern)
 RTH_OPEN = time(9, 30)
@@ -122,8 +124,8 @@ class OpeningRangeBreakoutAlgo:
 
     # --- backend HTTP ---
 
-    async def _today_bars(self, symbol: str) -> list[dict]:
-        bars = await self.backend.history(symbol, "1 min", "1 D", use_rth=True)
+    async def _today_bars(self, symbol: str, duration: str = "1 D") -> list[dict]:
+        bars = await self.backend.history(symbol, "1 min", duration, use_rth=True)
         today = now_ny().strftime("%Y%m%d")
         return [b for b in bars if str(b.get("date", "")).replace("-", "")[:8] == today]
 
@@ -195,7 +197,9 @@ class OpeningRangeBreakoutAlgo:
         if symbol in self.traded_today:
             return
 
-        bars = await self._today_bars(symbol)
+        # Only the latest bar matters once the range exists; a short request
+        # is far cheaper than re-fetching the whole session every cycle.
+        bars = await self._today_bars(symbol, duration=BREAKOUT_CHECK_DURATION)
         if not bars:
             return
         last = bars[-1]
@@ -266,10 +270,7 @@ class OpeningRangeBreakoutAlgo:
 
     # --- position management ---
 
-    async def _monitor(self) -> None:
-        if not self.active:
-            return
-        positions = await self.backend.positions()
+    async def _monitor(self, positions: dict[str, dict]) -> None:
         for symbol, pos in list(self.active.items()):
             port = positions.get(symbol)
             if port is None or (port.get("position") or 0) == 0:
@@ -383,7 +384,12 @@ class OpeningRangeBreakoutAlgo:
             await self._flatten_all()
             return
 
-        await self._monitor()
+        # One positions snapshot per cycle, shared by the monitor and the
+        # entry gate (it was fetched twice before).
+        need_positions = bool(self.active) or self._entry_window()
+        positions = await self.backend.positions() if need_positions else {}
+
+        await self._monitor(positions)
 
         if not self._entry_window():
             return
@@ -391,7 +397,7 @@ class OpeningRangeBreakoutAlgo:
             return
         if len(self.active) >= MAX_CONCURRENT:
             return
-        held = {s for s, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0}
+        held = {s for s, p in positions.items() if (p.get("position") or 0) != 0}
         for symbol in SYMBOLS:
             if len(self.active) >= MAX_CONCURRENT:
                 break
