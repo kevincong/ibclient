@@ -28,14 +28,8 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Optional
-from zoneinfo import ZoneInfo
 
-import httpx
-
-import run_logger
-
-
-BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny
 
 # Liquid, high-beta names where the opening range is well-defined and the
 # spread is a rounding error relative to the range.
@@ -49,7 +43,6 @@ SYMBOLS = [
 CYCLE_SECONDS = 10
 
 # Opening range definition (regular session, US Eastern)
-NY = ZoneInfo("America/New_York")
 RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)
 OR_END = time(9, 45)             # 15-minute opening range
@@ -82,15 +75,7 @@ TRAIL_MAX_PCT = 2.0
 
 ENTRY_SETTLE_SECONDS = 15        # grace before treating a fresh fill as "gone"
 
-
-def now_ny() -> datetime:
-    return datetime.now(NY)
-
-
-def log(msg: str) -> None:
-    line = f"[{now_ny().strftime('%H:%M:%S')}] {msg}"
-    print(line, flush=True)
-    run_logger.write_line("orb", line)
+log = make_logger("orb")
 
 
 @dataclass
@@ -124,7 +109,7 @@ class ActivePosition:
 
 class OpeningRangeBreakoutAlgo:
     def __init__(self) -> None:
-        self.http = httpx.AsyncClient(base_url=BACKEND_URL, timeout=30.0)
+        self.backend = BackendClient(log=log)
         self.ranges: dict[str, OpeningRange] = {}
         self.active: dict[str, ActivePosition] = {}
         self.traded_today: set[str] = set()
@@ -133,77 +118,14 @@ class OpeningRangeBreakoutAlgo:
         self._running = False
 
     async def close(self) -> None:
-        await self.http.aclose()
+        await self.backend.aclose()
 
     # --- backend HTTP ---
 
-    async def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
-        try:
-            r = await self.http.get(path, params=params)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            log(f"GET {path} failed: {e}")
-            return None
-
-    async def _post(self, path: str, payload: Optional[dict] = None) -> Optional[dict]:
-        try:
-            r = await self.http.post(path, json=payload)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            log(f"POST {path} failed: {e}")
-            return None
-
-    async def _quote(self, symbol: str) -> Optional[dict]:
-        data = await self._get(f"/market/quote/{symbol}")
-        if data and data.get("success"):
-            return data.get("data")
-        return None
-
     async def _today_bars(self, symbol: str) -> list[dict]:
-        data = await self._get(
-            f"/market/history/{symbol}",
-            params={"bar_size": "1 min", "duration": "1 D", "use_rth": "true"},
-        )
-        if not data or not data.get("success"):
-            return []
+        bars = await self.backend.history(symbol, "1 min", "1 D", use_rth=True)
         today = now_ny().strftime("%Y%m%d")
-        return [b for b in data.get("data", []) if str(b.get("date", "")).replace("-", "")[:8] == today]
-
-    async def _positions(self) -> dict[str, dict]:
-        data = await self._get("/positions/")
-        if not data or not data.get("success"):
-            return {}
-        return {p["symbol"]: p for p in data.get("data", [])}
-
-    async def _place_limit(self, symbol: str, action: str, shares: int, limit_price: float) -> Optional[dict]:
-        resp = await self._post("/orders/limit", {
-            "symbol": symbol, "action": action, "quantity": shares,
-            "limit_price": limit_price, "wait_fill": True,
-        })
-        return resp.get("data") if resp and resp.get("success") else None
-
-    async def _place_stop(self, symbol: str, shares: int, stop_price: float) -> Optional[int]:
-        resp = await self._post("/orders/stop", {
-            "symbol": symbol, "action": "SELL", "quantity": shares, "stop_price": stop_price,
-        })
-        return resp["data"].get("orderId") if resp and resp.get("success") else None
-
-    async def _place_trailing(self, symbol: str, shares: int, trailing_pct: float) -> Optional[int]:
-        resp = await self._post("/orders/trailing-stop", {
-            "symbol": symbol, "action": "SELL", "quantity": shares, "trailing_percent": trailing_pct,
-        })
-        return resp["data"].get("orderId") if resp and resp.get("success") else None
-
-    async def _cancel(self, order_id: Optional[int]) -> None:
-        if order_id is None:
-            return
-        await self._post(f"/orders/cancel/{order_id}")
-
-    async def _close_symbol(self, symbol: str) -> bool:
-        resp = await self._post(f"/positions/close/{symbol}")
-        return bool(resp and resp.get("success"))
+        return [b for b in bars if str(b.get("date", "")).replace("-", "")[:8] == today]
 
     # --- session gating ---
 
@@ -292,7 +214,7 @@ class OpeningRangeBreakoutAlgo:
         await self._open_position(symbol, rng, close)
 
     async def _open_position(self, symbol: str, rng: OpeningRange, ref_price: float) -> None:
-        quote = await self._quote(symbol)
+        quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
             log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
@@ -318,19 +240,19 @@ class OpeningRangeBreakoutAlgo:
         self.traded_today.add(symbol)
         log(f"[{symbol}] ORB BUY {shares} @ {limit_price:.2f} (stop {stop_price:.2f}, "
             f"risk/share {risk_per_share:.2f})")
-        result = await self._place_limit(symbol, "BUY", shares, limit_price)
+        result = await self.backend.place_limit(symbol, "BUY", shares, limit_price)
         if result is None:
             return
         filled = int(result.get("filled") or 0)
         order_id = result.get("orderId")
         if filled < shares:
-            await self._cancel(order_id)  # never leave a resting orphan
+            await self.backend.cancel(order_id)  # never leave a resting orphan
         if filled <= 0:
             log(f"[{symbol}] entry did not fill ({result.get('status')})")
             return
 
         fill_price = float(result.get("avgFillPrice") or limit_price)
-        stop_id = await self._place_stop(symbol, filled, stop_price)
+        stop_id = await self.backend.place_stop(symbol, filled, stop_price)
         log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | stop @ {stop_price:.2f}")
         self.active[symbol] = ActivePosition(
             symbol=symbol,
@@ -347,7 +269,7 @@ class OpeningRangeBreakoutAlgo:
     async def _monitor(self) -> None:
         if not self.active:
             return
-        positions = await self._positions()
+        positions = await self.backend.positions()
         for symbol, pos in list(self.active.items()):
             port = positions.get(symbol)
             if port is None or (port.get("position") or 0) == 0:
@@ -372,13 +294,13 @@ class OpeningRangeBreakoutAlgo:
     async def _ratchet_to_breakeven(self, pos: ActivePosition, r_multiple: float) -> None:
         # Cancel-then-place (brief unprotected window) — two live SELL stops
         # would over-sell.
-        await self._cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
         stop_price = round(pos.entry_price, 2)
-        new_id = await self._place_stop(pos.symbol, pos.shares, stop_price)
+        new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
         if new_id is None:
             fallback = pos.stop_price
-            pos.hard_stop_id = await self._place_stop(pos.symbol, pos.shares, fallback)
+            pos.hard_stop_id = await self.backend.place_stop(pos.symbol, pos.shares, fallback)
             log(f"[{pos.symbol}] breakeven ratchet failed; re-armed stop @ {fallback:.2f}")
             return
         pos.hard_stop_id = new_id
@@ -388,11 +310,11 @@ class OpeningRangeBreakoutAlgo:
     async def _graduate_to_trailing(self, pos: ActivePosition, r_multiple: float) -> None:
         # Trail width = one R expressed as a percent of price, clamped sane.
         trail_pct = min(max(pos.r_per_share / pos.entry_price * 100.0, TRAIL_MIN_PCT), TRAIL_MAX_PCT)
-        await self._cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
-        trail_id = await self._place_trailing(pos.symbol, pos.shares, round(trail_pct, 2))
+        trail_id = await self.backend.place_trailing(pos.symbol, pos.shares, round(trail_pct, 2))
         if trail_id is None:
-            pos.hard_stop_id = await self._place_stop(
+            pos.hard_stop_id = await self.backend.place_stop(
                 pos.symbol, pos.shares, round(pos.entry_price, 2)
             )
             log(f"[{pos.symbol}] trailing placement failed; re-armed breakeven stop")
@@ -406,8 +328,8 @@ class OpeningRangeBreakoutAlgo:
         realized = (exit_price - pos.entry_price) * pos.shares
         self.daily_pnl += realized
         log(f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}")
-        await self._cancel(pos.hard_stop_id)
-        await self._cancel(pos.trailing_id)
+        await self.backend.cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.trailing_id)
         self.active.pop(symbol, None)
 
     async def _flatten_all(self) -> None:
@@ -415,11 +337,11 @@ class OpeningRangeBreakoutAlgo:
             return
         log(f"end-of-day flatten: closing {len(self.active)} position(s)")
         for symbol, pos in list(self.active.items()):
-            await self._cancel(pos.hard_stop_id)
-            await self._cancel(pos.trailing_id)
+            await self.backend.cancel(pos.hard_stop_id)
+            await self.backend.cancel(pos.trailing_id)
             pos.hard_stop_id = None
             pos.trailing_id = None
-            if await self._close_symbol(symbol):
+            if await self.backend.close_symbol(symbol):
                 await self._handle_exit(symbol, pos)
             else:
                 log(f"[{symbol}] EOD close failed; will retry next tick")
@@ -429,7 +351,7 @@ class OpeningRangeBreakoutAlgo:
     async def _reconcile(self) -> None:
         """Adopt existing long positions in our universe so a restart doesn't
         double-buy; ensure each has a protective stop."""
-        positions = await self._positions()
+        positions = await self.backend.positions()
         for symbol, item in positions.items():
             if symbol not in SYMBOLS or (item.get("position") or 0) <= 0:
                 continue
@@ -438,7 +360,7 @@ class OpeningRangeBreakoutAlgo:
             if entry <= 0:
                 continue
             stop_price = round(entry * 0.99, 2)
-            stop_id = await self._place_stop(symbol, shares, stop_price)
+            stop_id = await self.backend.place_stop(symbol, shares, stop_price)
             self.active[symbol] = ActivePosition(
                 symbol=symbol,
                 shares=shares,
@@ -469,7 +391,7 @@ class OpeningRangeBreakoutAlgo:
             return
         if len(self.active) >= MAX_CONCURRENT:
             return
-        held = {s for s, p in (await self._positions()).items() if (p.get("position") or 0) != 0}
+        held = {s for s, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0}
         for symbol in SYMBOLS:
             if len(self.active) >= MAX_CONCURRENT:
                 break

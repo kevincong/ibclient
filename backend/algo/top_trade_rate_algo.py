@@ -13,19 +13,12 @@ Run (backend must be up):
 """
 
 import asyncio
-import os
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Optional
-from zoneinfo import ZoneInfo
 
-import httpx
-
-import run_logger
-
-
-BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, rsi
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60       # scanner refresh
@@ -98,9 +91,10 @@ NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
 FLATTEN_BEFORE_CLOSE_MINUTES = 5   # liquidate all open positions ~3:55 PM ET, before the close
 
 # Trading hours (regular US session)
-NY = ZoneInfo("America/New_York")
 RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)
+
+log = make_logger("top_trade_rate")
 
 
 @dataclass
@@ -136,46 +130,9 @@ class Candidate:
     trend: float
 
 
-def now_ny() -> datetime:
-    return datetime.now(NY)
-
-
-def log(msg: str) -> None:
-    line = f"[{now_ny().strftime('%H:%M:%S')}] {msg}"
-    print(line, flush=True)
-    run_logger.write_line("top_trade_rate", line)
-
-
-def ema(values: list[float], period: int) -> float:
-    k = 2 / (period + 1)
-    out = values[0]
-    for v in values[1:]:
-        out = v * k + out * (1 - k)
-    return out
-
-
-def rsi(values: list[float], period: int) -> float:
-    """Wilder's RSI over the close series. Returns 50 (neutral) if too short."""
-    if len(values) <= period:
-        return 50.0
-    deltas = [values[i] - values[i - 1] for i in range(1, len(values))]
-    seed = deltas[:period]
-    avg_gain = sum(d for d in seed if d > 0) / period
-    avg_loss = sum(-d for d in seed if d < 0) / period
-    for d in deltas[period:]:
-        gain = d if d > 0 else 0.0
-        loss = -d if d < 0 else 0.0
-        avg_gain = (avg_gain * (period - 1) + gain) / period
-        avg_loss = (avg_loss * (period - 1) + loss) / period
-    if avg_loss == 0:
-        return 100.0
-    rs = avg_gain / avg_loss
-    return 100.0 - 100.0 / (1.0 + rs)
-
-
 class TopTradeRateAlgo:
     def __init__(self) -> None:
-        self.http = httpx.AsyncClient(base_url=BACKEND_URL, timeout=30.0)
+        self.backend = BackendClient(log=log)
         # Insertion-ordered FIFO set of symbols awaiting an entry; oldest evicted
         # once it grows past MAX_PENDING.
         self.potential_trading_list: "OrderedDict[str, None]" = OrderedDict()
@@ -186,91 +143,15 @@ class TopTradeRateAlgo:
         self._running = False
 
     async def close(self) -> None:
-        await self.http.aclose()
+        await self.backend.aclose()
 
     # --- backend HTTP ---
 
-    async def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
-        try:
-            r = await self.http.get(path, params=params)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            log(f"GET {path} failed: {e}")
-            return None
-
-    async def _post(self, path: str, payload: Optional[dict] = None) -> Optional[dict]:
-        try:
-            r = await self.http.post(path, json=payload)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            log(f"POST {path} failed: {e}")
-            return None
-
     async def fetch_top_trade_rate(self, limit: int = 20) -> list[str]:
-        data = await self._get("/watchlist/top-trade-rate", params={"limit": limit})
+        data = await self.backend.get("/watchlist/top-trade-rate", params={"limit": limit})
         if not data:
             return []
         return list(dict.fromkeys(data.get("symbols", [])))
-
-    async def _get_price(self, symbol: str) -> Optional[float]:
-        data = await self._get(f"/market/price/{symbol}")
-        if not data or not data.get("success"):
-            return None
-        price = data["data"].get("price")
-        return float(price) if price and price > 0 else None
-
-    async def _get_quote(self, symbol: str) -> Optional[dict]:
-        """Live bid/ask/last from the backend; None when unavailable."""
-        data = await self._get(f"/market/quote/{symbol}")
-        if data and data.get("success"):
-            return data.get("data")
-        return None
-
-    async def _positions(self) -> dict[str, dict]:
-        data = await self._get("/positions/")
-        if not data or not data.get("success"):
-            return {}
-        return {p["symbol"]: p for p in data.get("data", [])}
-
-    async def _open_orders(self) -> list[dict]:
-        data = await self._get("/orders/open")
-        if not data or not data.get("success"):
-            return []
-        return data.get("data", [])
-
-    async def _place_limit(self, symbol: str, action: str, shares: int, limit_price: float) -> Optional[dict]:
-        resp = await self._post("/orders/limit", {
-            "symbol": symbol, "action": action, "quantity": shares,
-            "limit_price": limit_price, "wait_fill": True,
-        })
-        return resp.get("data") if resp and resp.get("success") else None
-
-    async def _place_stop(self, symbol: str, shares: int, stop_price: float) -> Optional[int]:
-        resp = await self._post("/orders/stop", {
-            "symbol": symbol, "action": "SELL", "quantity": shares, "stop_price": stop_price,
-        })
-        return resp["data"].get("orderId") if resp and resp.get("success") else None
-
-    async def _place_trailing(self, symbol: str, shares: int, trailing_pct: float) -> Optional[int]:
-        resp = await self._post("/orders/trailing-stop", {
-            "symbol": symbol, "action": "SELL", "quantity": shares, "trailing_percent": trailing_pct,
-        })
-        return resp["data"].get("orderId") if resp and resp.get("success") else None
-
-    async def _cancel(self, order_id: Optional[int]) -> None:
-        if order_id is None:
-            return
-        await self._post(f"/orders/cancel/{order_id}")
-
-    async def _close_all(self) -> bool:
-        resp = await self._post("/positions/close-all")
-        return bool(resp and resp.get("success"))
-
-    async def _close_symbol(self, symbol: str) -> bool:
-        resp = await self._post(f"/positions/close/{symbol}")
-        return bool(resp and resp.get("success"))
 
     # --- gating ---
 
@@ -313,13 +194,9 @@ class TopTradeRateAlgo:
     # --- signal helpers ---
 
     async def _trend_metrics(self, symbol: str) -> Optional[TrendMetrics]:
-        data = await self._get(
-            f"/market/history/{symbol}",
-            params={"bar_size": TREND_BAR_SIZE, "duration": TREND_DURATION, "use_rth": "true"},
+        bars = await self.backend.history(
+            symbol, TREND_BAR_SIZE, TREND_DURATION, use_rth=True
         )
-        if not data or not data.get("success"):
-            return None
-        bars = data.get("data", [])
         bars = bars[-TREND_WINDOW_BARS:]  # most-recent window for the signal
         closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + 1:
@@ -356,15 +233,15 @@ class TopTradeRateAlgo:
 
     async def _held_symbols(self) -> set[str]:
         """Symbols with a live broker position (any client), to block re-entry."""
-        return {sym for sym, p in (await self._positions()).items() if (p.get("position") or 0) != 0}
+        return {sym for sym, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0}
 
     # --- startup reconciliation ---
 
     async def _reconcile_existing_positions(self) -> None:
         """Adopt any long positions that already exist at the broker so we don't
         double-buy on restart, and ensure each has a protective stop."""
-        positions = await self._positions()
-        open_orders = await self._open_orders()
+        positions = await self.backend.positions()
+        open_orders = await self.backend.open_orders()
 
         for symbol, item in positions.items():
             if (item.get("position") or 0) <= 0:  # manage longs only
@@ -398,7 +275,7 @@ class TopTradeRateAlgo:
 
             if stop is None and entry > 0:
                 stop_price = round(entry * (1 - HARD_STOP_PCT), 2)
-                pos.hard_stop_id = await self._place_stop(symbol, shares, stop_price)
+                pos.hard_stop_id = await self.backend.place_stop(symbol, shares, stop_price)
                 log(f"[{symbol}] adopted {shares} @ {entry:.2f}; placed missing hard stop @ {stop_price:.2f}")
             else:
                 kind = "trailing" if is_trail else "stop"
@@ -476,7 +353,7 @@ class TopTradeRateAlgo:
         """Price/size/trend filter a symbol and, if it clears the quality gate,
         return a scored Candidate. Returns None to skip (and drops from the
         potential list only on hard disqualifiers like price/size)."""
-        price = await self._get_price(symbol)
+        price = await self.backend.price(symbol)
         if price is None:
             log(f"[{symbol}] skip: no price")
             return None
@@ -530,7 +407,7 @@ class TopTradeRateAlgo:
         # deterministically); fall back to last-price + slippage buffer. A book
         # wider than MAX_SPREAD_PCT is a hard skip — the round-trip cost there
         # eats most of the profit trigger.
-        quote = await self._get_quote(symbol)
+        quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
             log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
@@ -541,7 +418,7 @@ class TopTradeRateAlgo:
         else:
             limit_price = round(ref_price * (1 + LIMIT_SLIPPAGE_PCT), 2)
         log(f"[{symbol}] BUY {shares} marketable-limit @ {limit_price:.2f} (ref {ref_price:.2f})")
-        result = await self._place_limit(symbol, "BUY", shares, limit_price)
+        result = await self.backend.place_limit(symbol, "BUY", shares, limit_price)
         if result is None:
             log(f"[{symbol}] entry request failed")
             return
@@ -550,17 +427,17 @@ class TopTradeRateAlgo:
         order_id = result.get("orderId")
         if filled <= 0:
             log(f"[{symbol}] entry did not fill ({result.get('status')}); cancelling")
-            await self._cancel(order_id)
+            await self.backend.cancel(order_id)
             return
 
         if filled < shares:
             # Partial fill: cancel the remainder and manage what we got.
-            await self._cancel(order_id)
+            await self.backend.cancel(order_id)
             log(f"[{symbol}] partial fill {filled}/{shares}; managing filled shares")
 
         fill_price = float(result.get("avgFillPrice") or ref_price)
         stop_price = round(fill_price * (1 - HARD_STOP_PCT), 2)
-        hard_stop_id = await self._place_stop(symbol, filled, stop_price)
+        hard_stop_id = await self.backend.place_stop(symbol, filled, stop_price)
         log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | hard stop @ {stop_price:.2f}")
 
         self.active_positions[symbol] = ActivePosition(
@@ -578,7 +455,7 @@ class TopTradeRateAlgo:
         """End-of-day liquidation: cancel our protective stops then market-close
         every open position via the backend's close-all endpoint. Idempotent —
         re-checks the broker each tick and stops once flat."""
-        positions = await self._positions()
+        positions = await self.backend.positions()
         open_syms = [s for s, p in positions.items() if (p.get("position") or 0) != 0]
         if not open_syms:
             # Already flat; reconcile our tracking and we're done for the day.
@@ -589,13 +466,13 @@ class TopTradeRateAlgo:
         # Cancel our protective stops first so the closing market orders don't
         # collide with live SELL stops (which would oversell).
         for pos in self.active_positions.values():
-            await self._cancel(pos.hard_stop_id)
-            await self._cancel(pos.trailing_id)
+            await self.backend.cancel(pos.hard_stop_id)
+            await self.backend.cancel(pos.trailing_id)
             pos.hard_stop_id = None
             pos.trailing_id = None
 
         log(f"end-of-day flatten: closing {len(open_syms)} open position(s) via close-all")
-        if not await self._close_all():
+        if not await self.backend.close_all():
             log("end-of-day close-all failed; will retry next tick")
             return
 
@@ -607,7 +484,7 @@ class TopTradeRateAlgo:
         if self._time_to_flatten():
             await self._flatten_all()
             return
-        portfolio_by_symbol = await self._positions()
+        portfolio_by_symbol = await self.backend.positions()
 
         for symbol, pos in list(self.active_positions.items()):
             port = portfolio_by_symbol.get(symbol)
@@ -654,8 +531,8 @@ class TopTradeRateAlgo:
         log(f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}")
 
         # Best-effort cleanup of any still-live protective orders.
-        await self._cancel(pos.hard_stop_id)
-        await self._cancel(pos.trailing_id)
+        await self.backend.cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.trailing_id)
         self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
 
@@ -666,13 +543,13 @@ class TopTradeRateAlgo:
         Cancel-then-place (brief unprotected window), same as graduation — two
         live SELL stops would over-sell."""
         stop_price = round(pos.entry_price, 2)
-        await self._cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
-        new_id = await self._place_stop(pos.symbol, pos.shares, stop_price)
+        new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
         if new_id is None:
             # Never leave the position naked: re-arm the original stop level.
             fallback = round(pos.entry_price * (1 - HARD_STOP_PCT), 2)
-            pos.hard_stop_id = await self._place_stop(pos.symbol, pos.shares, fallback)
+            pos.hard_stop_id = await self.backend.place_stop(pos.symbol, pos.shares, fallback)
             log(f"[{pos.symbol}] breakeven ratchet failed; re-armed stop @ {fallback:.2f}")
             return
         pos.hard_stop_id = new_id
@@ -688,14 +565,14 @@ class TopTradeRateAlgo:
         protective stop first (so the closing order can't collide with a live
         SELL stop and oversell), then flatten via the backend."""
         log(f"[{symbol}] stall exit: {STALL_EXIT_MINUTES}m old at {pnl_pct*100:+.2f}%")
-        await self._cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
-        if not await self._close_symbol(symbol):
+        if not await self.backend.close_symbol(symbol):
             log(f"[{symbol}] stall close failed; re-placing protective stop")
             stop_price = round(
                 pos.entry_price if pos.breakeven_moved else pos.entry_price * (1 - HARD_STOP_PCT), 2
             )
-            pos.hard_stop_id = await self._place_stop(symbol, pos.shares, stop_price)
+            pos.hard_stop_id = await self.backend.place_stop(symbol, pos.shares, stop_price)
             return
         await self._handle_exit(symbol, pos)
 
@@ -713,11 +590,11 @@ class TopTradeRateAlgo:
     ) -> None:
         # Cancel hard stop, then place trailing. Brief unprotected window is the
         # simplest safe transition (two live SELL stops would over-sell).
-        await self._cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
 
         trail = self._trail_pct_for_profit(pnl_pct)
-        pos.trailing_id = await self._place_trailing(pos.symbol, pos.shares, trail)
+        pos.trailing_id = await self.backend.place_trailing(pos.symbol, pos.shares, trail)
         pos.trailing_placed = True
         pos.trail_pct = trail
         log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct*100:.2f}%) -> trailing {trail}% placed")
@@ -730,8 +607,8 @@ class TopTradeRateAlgo:
         if target <= pos.trail_pct:
             return
         # Cancel-then-replace (brief unprotected window, same as graduation).
-        await self._cancel(pos.trailing_id)
-        new_id = await self._place_trailing(pos.symbol, pos.shares, target)
+        await self.backend.cancel(pos.trailing_id)
+        new_id = await self.backend.place_trailing(pos.symbol, pos.shares, target)
         if new_id is None:
             log(f"[{pos.symbol}] widen trail to {target}% failed; will retry next tick")
             pos.trailing_id = None

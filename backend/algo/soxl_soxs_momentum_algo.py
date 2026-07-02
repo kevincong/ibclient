@@ -44,18 +44,11 @@ Run (backend must be up):
 """
 
 import asyncio
-import os
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Optional
-from zoneinfo import ZoneInfo
 
-import httpx
-
-import run_logger
-
-
-BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny
 
 LONG_SYMBOL = "SOXL"   # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
@@ -90,30 +83,13 @@ COOLDOWN_MINUTES = 3         # block re-entry after a stop fires
 WORKING_ORDER_STATES = {"Submitted", "PreSubmitted", "PendingSubmit", "ApiPending"}
 
 # Sessions (US Eastern)
-NY = ZoneInfo("America/New_York")
 RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)
 EXT_PRE_OPEN = time(4, 0)
 EXT_POST_CLOSE = time(20, 0)
 OVERNIGHT_VENUE = "OVERNIGHT"  # IBKR overnight session venue (requires permission)
 
-
-def now_ny() -> datetime:
-    return datetime.now(NY)
-
-
-def log(msg: str) -> None:
-    line = f"[{now_ny().strftime('%m-%d %H:%M:%S')}] {msg}"
-    print(line, flush=True)
-    run_logger.write_line("soxl_soxs", line)
-
-
-def ema(values: list[float], period: int) -> float:
-    k = 2 / (period + 1)
-    out = values[0]
-    for v in values[1:]:
-        out = v * k + out * (1 - k)
-    return out
+log = make_logger("soxl_soxs", time_fmt="%m-%d %H:%M:%S")
 
 
 @dataclass
@@ -125,7 +101,7 @@ class Holding:
 
 class SoxlSoxsMomentumAlgo:
     def __init__(self) -> None:
-        self.http = httpx.AsyncClient(base_url=BACKEND_URL, timeout=30.0)
+        self.backend = BackendClient(log=log)
         self._pending_target: Optional[str] = None  # "SOXL" | "SOXS" | None
         self._pending_count = 0
         self._cooldown_until: Optional[datetime] = None
@@ -136,47 +112,17 @@ class SoxlSoxsMomentumAlgo:
         self._last_price: dict[str, float] = {}
 
     async def close(self) -> None:
-        await self.http.aclose()
+        await self.backend.aclose()
 
     # --- backend HTTP ---
 
-    async def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
-        try:
-            r = await self.http.get(path, params=params)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            log(f"GET {path} failed: {e}")
-            return None
-
-    async def _post(self, path: str, payload: dict) -> Optional[dict]:
-        try:
-            r = await self.http.post(path, json=payload)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            log(f"POST {path} failed: {e}")
-            return None
-
     async def _last_close(self, symbol: str) -> Optional[float]:
         """Most recent 1-min bar close — fallback when the snapshot endpoint fails."""
-        data = await self._get(
-            f"/market/history/{symbol}",
-            params={"bar_size": "1 min", "duration": "1 D", "use_rth": "false"},
-        )
-        if not data or not data.get("success"):
-            return None
-        for bar in reversed(data.get("data", [])):
+        bars = await self.backend.history(symbol, "1 min", "1 D", use_rth=False)
+        for bar in reversed(bars):
             close = bar.get("close")
             if close and close == close and close > 0:  # skip None/NaN/<=0
                 return float(close)
-        return None
-
-    async def _quote(self, symbol: str) -> Optional[dict]:
-        """Live bid/ask/last from the backend; None when the endpoint fails."""
-        data = await self._get(f"/market/quote/{symbol}")
-        if data and data.get("success"):
-            return data.get("data")
         return None
 
     async def _price(self, symbol: str) -> Optional[float]:
@@ -187,12 +133,10 @@ class SoxlSoxsMomentumAlgo:
         through a price-feed outage (the 06-26 run held a position naked for
         ~8 min when /market/price returned 500 and this fell through to None).
         """
-        data = await self._get(f"/market/price/{symbol}")
-        if data and data.get("success"):
-            price = data["data"].get("price")
-            if price and price > 0:
-                self._last_price[symbol] = float(price)
-                return float(price)
+        price = await self.backend.price(symbol)
+        if price:
+            self._last_price[symbol] = price
+            return price
 
         bar_close = await self._last_close(symbol)
         if bar_close:
@@ -206,11 +150,8 @@ class SoxlSoxsMomentumAlgo:
 
     async def _current_holding(self) -> Optional[Holding]:
         """Source of truth for what we hold: the backend portfolio."""
-        data = await self._get("/positions/")
-        if not data or not data.get("success"):
-            return None
-        for item in data.get("data", []):
-            sym = item.get("symbol")
+        positions = await self.backend.positions()
+        for sym, item in positions.items():
             pos = item.get("position") or 0
             if sym in (LONG_SYMBOL, SHORT_SYMBOL) and pos > 0:
                 return Holding(
@@ -263,13 +204,8 @@ class SoxlSoxsMomentumAlgo:
         narrower EXIT threshold (or the EMA stack flips). This keeps winners
         held through snapshot jitter instead of flipping on every 0.4% wiggle.
         """
-        data = await self._get(
-            f"/market/history/{LONG_SYMBOL}",
-            params={"bar_size": BAR_SIZE, "duration": BAR_DURATION, "use_rth": "false"},
-        )
-        if not data or not data.get("success"):
-            return "NEUTRAL"
-        closes = [b["close"] for b in data.get("data", []) if b.get("close")]
+        bars = await self.backend.history(LONG_SYMBOL, BAR_SIZE, BAR_DURATION, use_rth=False)
+        closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + ROC_LOOKBACK + 1:
             return "NEUTRAL"
 
@@ -302,24 +238,16 @@ class SoxlSoxsMomentumAlgo:
 
     # --- orders ---
 
-    async def _cancel_order(self, order_id) -> None:
-        if order_id is None:
-            return
-        await self._post(f"/orders/cancel/{order_id}", {})
-
     async def _cancel_working_orders(self, *symbols: str) -> int:
         """Cancel any still-working orders for the given symbols. Returns count.
 
         Used to clear orphaned resting limits (the 06-26 run stacked up to 7
         live SELLs / accumulated to 2-3x the intended notional because unfilled
         DAY limits filled later)."""
-        data = await self._get("/orders/open")
-        if not data or not data.get("success"):
-            return 0
         cancelled = 0
-        for o in data.get("data", []):
+        for o in await self.backend.open_orders():
             if o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES:
-                await self._cancel_order(o.get("orderId"))
+                await self.backend.cancel(o.get("orderId"))
                 cancelled += 1
         if cancelled:
             log(f"reconciled {cancelled} stray working order(s) for {','.join(symbols)}")
@@ -333,7 +261,7 @@ class SoxlSoxsMomentumAlgo:
         # crosses the bid. Pricing off a stale "last" left sells resting above
         # the bid for ~10 min on 06-26; crossing the touch makes fills
         # deterministic. Fallback: old last-price +/- slippage buffer.
-        quote = quote or await self._quote(symbol)
+        quote = quote or await self.backend.quote(symbol)
         bid = quote.get("bid") if quote else None
         ask = quote.get("ask") if quote else None
         if action == "BUY" and ask:
@@ -347,17 +275,10 @@ class SoxlSoxsMomentumAlgo:
                 return None
             slip = LIMIT_SLIPPAGE_PCT if action == "BUY" else -LIMIT_SLIPPAGE_PCT
             limit_price = round(price * (1 + slip), 2)
-        payload = {
-            "symbol": symbol,
-            "action": action,
-            "quantity": shares,
-            "limit_price": limit_price,
-            "wait_fill": True,
-            **self._order_flags(session),
-        }
         log(f"[{symbol}] {action} {shares} limit @ {limit_price:.2f} ({session})")
-        resp = await self._post("/orders/limit", payload)
-        data = resp.get("data") if resp and resp.get("success") else None
+        data = await self.backend.place_limit(
+            symbol, action, shares, limit_price, **self._order_flags(session)
+        )
         if data is None:
             return None
         # Cancel-replace: never leave a resting orphan. If the marketable limit
@@ -365,7 +286,7 @@ class SoxlSoxsMomentumAlgo:
         # can't fill later and silently accumulate/flip the position.
         filled = int(data.get("filled", 0))
         if filled < shares:
-            await self._cancel_order(data.get("orderId"))
+            await self.backend.cancel(data.get("orderId"))
         return data
 
     # --- position transitions ---
@@ -373,7 +294,7 @@ class SoxlSoxsMomentumAlgo:
     async def _enter(self, symbol: str, session: str) -> None:
         # Spread gate: a wide book means the round-trip cost dwarfs the
         # momentum edge — don't open a NEW position into it. Exits never gate.
-        quote = await self._quote(symbol)
+        quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
             log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
