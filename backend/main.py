@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import account, orders, positions, watchlist, market
+from app.api import account, orders, positions, watchlist, market, news
 from app.core.ib_connection import ib_connection
 
 
@@ -32,6 +32,7 @@ app.include_router(orders.router)
 app.include_router(positions.router)
 app.include_router(watchlist.router)
 app.include_router(market.router)
+app.include_router(news.router)
 
 @app.get("/")
 async def root():

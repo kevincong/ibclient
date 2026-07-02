@@ -149,6 +149,25 @@ class BackendClient:
             return []
         return data.get("data", [])
 
+    # --- news ---
+
+    async def news_providers(self) -> list[dict]:
+        data = await self.get("/news/providers")
+        if not data or not data.get("success"):
+            return []
+        return data.get("data", [])
+
+    async def news_headlines(self, symbol: str, provider_codes: str = "",
+                             total_results: int = 20) -> list[dict]:
+        """Historical headlines for a symbol, newest first (empty on failure)."""
+        data = await self.get(
+            f"/news/headlines/{symbol}",
+            params={"provider_codes": provider_codes, "total_results": total_results},
+        )
+        if not data or not data.get("success"):
+            return []
+        return data.get("data", [])
+
     # --- orders ---
 
     async def place_limit(self, symbol: str, action: str, shares: int,
@@ -168,12 +187,20 @@ class BackendClient:
         })
         return resp["data"].get("orderId") if resp and resp.get("success") else None
 
-    async def place_trailing(self, symbol: str, shares: int, trailing_pct: float) -> Optional[int]:
-        """SELL trailing stop; returns the orderId or None."""
-        resp = await self.post("/orders/trailing-stop", {
+    async def place_trailing(self, symbol: str, shares: int, trailing_pct: float,
+                             stop_price: Optional[float] = None) -> Optional[int]:
+        """SELL trailing stop; returns the orderId or None.
+
+        ``stop_price`` sets the initial trailStopPrice — a floor the stop starts
+        at and only ratchets up from. Used to lock in a minimum profit (the
+        trail never falls back below this level)."""
+        payload = {
             "symbol": symbol, "action": "SELL", "quantity": shares,
             "trailing_percent": trailing_pct,
-        })
+        }
+        if stop_price is not None:
+            payload["stop_price"] = stop_price
+        resp = await self.post("/orders/trailing-stop", payload)
         return resp["data"].get("orderId") if resp and resp.get("success") else None
 
     async def cancel(self, order_id: Optional[int]) -> None:

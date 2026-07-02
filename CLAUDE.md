@@ -71,6 +71,11 @@ fastapi dev backend/main.py
   marketable-limit pricing and spread gating), and historical bars
   (`GET /market/history/{symbol}`). Price falls back to the latest historical bar
   close when no live/delayed snapshot is available (e.g. outside RTH)
+- News: subscribed providers (`GET /news/providers`), historical headlines for a
+  symbol (`GET /news/headlines/{symbol}`, newest first, optional `provider_codes`
+  / `total_results`), and full article bodies
+  (`GET /news/article/{provider_code}/{article_id}`). Headlines require IBKR
+  news-feed subscriptions; sentiment scoring lives in the algos, not the backend
 
 **Frontend:**
 - TradingView widgets for all stocks in IBKR watchlist
@@ -116,6 +121,18 @@ convention for protective stops (never two live SELL stops on one position).
   (`VWAP_SYMBOLS`, default SPY/QQQ): buys closes stretched ≥2σ below the running
   session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker stop
   2.5σ below entry, 60-min time stop. Entries 10:00–15:00; flat by 15:55.
+- `news_sentiment_algo.py` — trades fresh, materially bullish news
+  (`NEWS_SYMBOLS`, default AAPL/MSFT/NVDA/AMZN/META/TSLA/GOOGL/AMD) off the IBKR
+  news feed. Polls `/news/headlines`, scores each with an earnings-aware lexicon
+  (`score_sentiment`, report wording weighted heavier), and opens a long on an
+  unseen headline scoring ≥ the enter threshold. Only reacts to news breaking
+  while it runs (existing headlines are baselined as seen). Downside is capped by
+  a software stop; the trailing stop is withheld until +$3/share is banked, then
+  armed with its floor pinned at `entry + $3` (locks the gain, ratchets up
+  only). RTH uses a real broker TRAIL order; pre/after-hours (and overnight) run
+  the same trail in software and exit via session-configured marketable limits,
+  since native stops don't fill outside RTH. Strongly bearish fresh news force-
+  exits a holding. Runs RTH, extended, and overnight.
 
 Run (backend must be up):
 
@@ -124,4 +141,5 @@ python backend/algo/top_trade_rate_algo.py
 python backend/algo/soxl_soxs_momentum_algo.py
 python backend/algo/opening_range_breakout_algo.py
 python backend/algo/vwap_reversion_algo.py
+python backend/algo/news_sentiment_algo.py
 ```
