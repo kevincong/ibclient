@@ -175,9 +175,10 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     asyncio.run(run())
 
 
-def test_top_trade_rate_ratchets_and_stall_exit(broker, monkeypatch):
-    """Breakeven ratchet at +0.8%, the 45-min stall time-stop, and the
-    spread-gated / ask-priced entry path."""
+def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
+    """Mini-profit protection: at +0.5x stop width, half is sold at the bid and
+    the remainder's stop ratchets to breakeven; plus the vol-scaled stall
+    time-stop and the spread-gated / ask-priced entry path."""
     import top_trade_rate_algo as tt
     # Pin the clock mid-session: at real 15:55-16:00 ET the monitor would be
     # in its end-of-day flatten window and never reach the ratchet logic.
@@ -187,19 +188,31 @@ def test_top_trade_rate_ratchets_and_stall_exit(broker, monkeypatch):
     algo.backend.http = broker.client()
 
     async def run():
-        # +0.9% unrealized -> hard stop replaced with one at the entry price.
+        # +0.9% with a 1.5% stop width (default) clears the 0.5x mini-profit
+        # trigger: bank half at the bid, breakeven-stop the remainder.
         pos = tt.ActivePosition(symbol="ABC", shares=7, entry_price=100.0,
                                 entry_time=tt.now_ny() - timedelta(minutes=10),
                                 last_market_price=100.0, hard_stop_id=50)
         algo.active_positions["ABC"] = pos
         broker.positions["ABC"] = {"symbol": "ABC", "position": 7,
                                    "avgCost": 100.0, "marketPrice": 100.9}
+        broker.quotes["ABC"] = {"symbol": "ABC", "bid": 100.88, "ask": 100.92,
+                                "last": 100.90, "spread_pct": 0.0004}
         await algo.monitor_positions()
+        assert pos.scaled_out, "mini profit was not banked"
         assert pos.breakeven_moved
+        assert pos.shares == 4, "half (3 of 7) should have been sold"
         assert 50 in broker.cancelled
-        assert broker.orders_of("stop")[-1]["stop_price"] == 100.0
+        sells = broker.orders_of("limit", action="SELL")
+        assert sells and sells[-1]["quantity"] == 3
+        sell_px = round(100.88 * (1 - tt.QUOTE_BUFFER_PCT), 2)
+        assert sells[-1]["limit_price"] == sell_px
+        assert abs(algo.daily_pnl - (sell_px - 100.0) * 3) < 1e-6, "banked P&L not realized"
+        be_stop = broker.orders_of("stop")[-1]
+        assert be_stop["stop_price"] == 100.0 and be_stop["quantity"] == 4
+        banked = algo.daily_pnl
 
-        # 50 min old at +0.2% and not trailing -> stall exit closes at the broker.
+        # 50 min old at +0.2% (< 0.4x stop width) and not trailing -> stall exit.
         pos2 = tt.ActivePosition(symbol="XYZ", shares=5, entry_price=50.0,
                                  entry_time=tt.now_ny() - timedelta(minutes=50),
                                  last_market_price=50.1, hard_stop_id=60)
@@ -209,19 +222,46 @@ def test_top_trade_rate_ratchets_and_stall_exit(broker, monkeypatch):
         await algo.monitor_positions()
         assert "XYZ" not in algo.active_positions
         assert "XYZ" not in broker.positions
-        assert abs(algo.daily_pnl - 0.5) < 1e-6
+        assert abs(algo.daily_pnl - banked - 0.5) < 1e-6
+        # Profitable exit -> short cooldown (re-entry into a continuing trend).
+        assert algo._in_cooldown("XYZ")
+        expiry = algo.cooldowns["XYZ"]
+        assert expiry <= FAKE_NOW + timedelta(minutes=tt.WINNER_COOLDOWN_MINUTES)
 
-        # Entry: wide spread blocks; tight spread buys at the ask.
+        # Entry: wide spread blocks; tight spread buys at the ask with the
+        # vol-scaled stop width recorded on the position.
         broker.quotes["DEF"] = {"symbol": "DEF", "bid": 10.00, "ask": 10.10,
                                 "last": 10.05, "spread_pct": 0.00995}
-        await algo._open_position("DEF", 70, 10.05)
+        await algo._open_position("DEF", 70, 10.05, 0.012)
         assert "DEF" not in algo.active_positions, "spread gate failed"
         broker.quotes["DEF"] = {"symbol": "DEF", "bid": 10.04, "ask": 10.05,
                                 "last": 10.05, "spread_pct": 0.001}
-        await algo._open_position("DEF", 70, 10.05)
+        await algo._open_position("DEF", 70, 10.05, 0.012)
         buys = broker.orders_of("limit", action="BUY")
         assert buys[-1]["limit_price"] == round(10.05 * (1 + tt.QUOTE_BUFFER_PCT), 2)
-        assert "DEF" in algo.active_positions
+        def_pos = algo.active_positions["DEF"]
+        assert def_pos.stop_pct == 0.012
+        entry_stop = broker.orders_of("stop")[-1]
+        assert entry_stop["stop_price"] == round(def_pos.entry_price * (1 - 0.012), 2)
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_top_trade_rate_vol_scaled_brackets():
+    """Stop widths clamp to [MIN, MAX] and trail widths scale with stop width."""
+    import top_trade_rate_algo as tt
+
+    # Quiet symbol: 1.5 x tiny vol clamps up to the floor; wild one clamps down.
+    assert min(max(tt.STOP_VOL_MULT * 0.001, tt.MIN_STOP_PCT), tt.MAX_STOP_PCT) == tt.MIN_STOP_PCT
+    assert min(max(tt.STOP_VOL_MULT * 0.05, tt.MIN_STOP_PCT), tt.MAX_STOP_PCT) == tt.MAX_STOP_PCT
+
+    # Trail widths are stop-width multiples: same R-progress, wider trail for
+    # the wilder symbol — and both clamp to the absolute bounds.
+    quiet = tt.TopTradeRateAlgo._trail_pct_for_profit(0.010, stop_pct=0.010)  # +1x stop
+    wild = tt.TopTradeRateAlgo._trail_pct_for_profit(0.025, stop_pct=0.025)   # +1x stop
+    assert quiet < wild
+    assert tt.TRAIL_MIN_PCT <= quiet <= wild <= tt.TRAIL_MAX_PCT
+    # Deep in profit the trail widens, never past the cap.
+    deep = tt.TopTradeRateAlgo._trail_pct_for_profit(0.20, stop_pct=0.025)
+    assert deep == tt.TRAIL_MAX_PCT

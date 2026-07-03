@@ -1,8 +1,34 @@
 """Top Trade Rate algo.
 
 Polls IBKR's TOP_TRADE_RATE scanner, applies entry filters, opens guarded
-long positions, and graduates them to a trailing stop once they've earned
-a profit cushion.
+long positions, banks a partial profit early, and graduates the remainder to
+a trailing stop once it has earned a cushion. Objective: protect mini profits
+across frequent trades.
+
+The risk design follows the published "stocks in play" day-trading research
+(Zarattini, Barbon & Aziz, SSRN 4729284; and their SPY intraday-momentum
+paper, SSRN 4824172):
+
+  * Universe = unusually active stocks. The TOP_TRADE_RATE scanner is this
+    paper's "stocks in play" filter — in their tests, restricting to the most
+    active names was the difference between a flat equity curve and a strongly
+    profitable one.
+  * Volatility-scaled brackets, not fixed percentages. Stops, mini-profit
+    triggers, and trail widths are multiples of each symbol's own short-term
+    volatility (their stops are fractions of ATR; their SPY bands are N-sigma
+    noise areas). A fixed 1.5% stop is noise on a wild mover and a cavern on a
+    quiet one.
+  * Risk-based sizing, not fixed notional: shares = dollar risk / stop
+    distance (their 1%-of-capital rule), capped by a notional ceiling.
+  * Tight stops on momentum entries are theoretically sound: stop-loss rules
+    add value precisely when returns exhibit short-horizon momentum
+    (Kaminski & Lo, "When Do Stop-Loss Rules Stop Losses?", JFM 2014).
+
+Mini-profit protection ladder (per position, all widths = f(stop width)):
+  +0.5x stop  ->  SELL half at the bid (bank the mini profit) and ratchet the
+                  remainder's stop to breakeven — the trade can no longer lose
+  +1.0x stop  ->  graduate the runner to a trailing stop, widened in tiers as
+                  it runs
 
 This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP, so it never
@@ -31,11 +57,10 @@ ENTRY_SETTLE_SECONDS = 15        # grace after a fill before the monitor may tre
 MIN_PRICE = 1.0
 MIN_SHARES = 1                    # 1 share is fine; this only guards against 0 (price > notional)
 MAX_PENDING = 100                # FIFO cap on the pending entry queue (oldest evicted)
-TARGET_NOTIONAL = 750.0          # midpoint of $500–$1000
 LIMIT_SLIPPAGE_PCT = 0.005       # fallback limit buffer when no live bid/ask
 QUOTE_BUFFER_PCT = 0.001         # buffer past the ask when pricing off the live quote
 MAX_SPREAD_PCT = 0.004           # skip entries when spread/mid > 0.4% — the round-trip
-                                 # cost would eat most of the 1.5% profit trigger
+                                 # cost would eat most of the mini-profit trigger
 
 # Trend / momentum signal (computed on 1-min closes).
 # IBKR's reqHistoricalData returns nothing for a "600 S" duration, so request a
@@ -62,32 +87,47 @@ EMA_SEP_SCALE = 0.004          # 0.4% fast/slow EMA separation saturates trend s
 ROC_SCALE = 0.006              # 0.6% ROC saturates the momentum score
 MIN_SCORE = 0.45               # composite quality threshold to enter
 
-# Risk
-HARD_STOP_PCT = 0.015            # initial stop at -1.5%
-BREAKEVEN_TRIGGER_PCT = 0.008    # ratchet the hard stop to entry at +0.8% — turns
-                                 # would-be -1.5% losers that first showed profit
-                                 # into scratches, before the +1.5% trail kicks in
-PROFIT_TRIGGER_PCT = 0.015       # graduate to a trailing stop at +1.5% unrealized
-# Dynamic trail: the more a winner runs, the wider the trail. Small gains are
-# banked on a tight 1% trail (which, being < the 1.5% trigger, starts ~+0.5%
-# above entry and only ratchets up), while genuine runners get progressively
-# more room. (min_profit_pct, trail_pct), ascending; applied widen-only so the
-# trail never tightens once placed.
+# Risk — volatility-scaled brackets (Zarattini/Barbon/Aziz size stops off ATR /
+# N-sigma noise, never fixed percentages). Each position's stop width is a
+# multiple of the symbol's realized 30-min volatility at entry, clamped sane;
+# every other bracket (mini-profit, trail trigger, tiers) is a fraction of it.
+STOP_VOL_MULT = 1.5              # stop width = 1.5 x realized 30-min vol
+MIN_STOP_PCT = 0.008             # clamp: never tighter than 0.8% (spread noise)
+MAX_STOP_PCT = 0.025             # clamp: never wider than 2.5% (risk ceiling)
+HARD_STOP_PCT = 0.015            # fallback width for adopted/unknown-vol positions
+BREAKEVEN_FRACTION = 0.5         # mini-profit trigger = 0.5 x stop width: bank half,
+                                 # ratchet the rest to breakeven (trade can't lose)
+SCALE_OUT_FRACTION = 0.5         # fraction of the position sold at the mini-profit
+TRAIL_TRIGGER_FRACTION = 1.0     # graduate the runner to a trail at 1.0 x stop width
+# Dynamic trail tiers, in stop-width multiples: the further the runner goes,
+# the wider the (widen-only) trail. Thresholds/widths scale with the position's
+# stop width so quiet and wild symbols get equivalent treatment.
 TRAIL_TIERS = [
-    (0.015, 1.0),                # +1.5%: 1.0% trail (locks ~+0.5%)
-    (0.03,  1.5),                # +3%:   1.5%
-    (0.05,  2.0),                # +5%:   2.0%
-    (0.08,  3.0),                # +8%:   3.0%
-    (0.12,  4.0),                # +12%:  4.0%
+    (1.0, 0.66),                 # +1.0x stop: trail 0.66x stop width
+    (2.0, 1.00),                 # +2.0x stop: trail 1.00x
+    (3.3, 1.33),                 # +3.3x stop: trail 1.33x
+    (5.3, 2.00),                 # +5.3x stop: trail 2.00x
+    (8.0, 2.66),                 # +8.0x stop: trail 2.66x
 ]
+TRAIL_MIN_PCT = 0.5              # absolute clamp on placed trail width (percent)
+TRAIL_MAX_PCT = 4.0
+
+# Sizing — risk-based (the paper's 1%-of-capital rule, expressed in dollars):
+# shares = RISK_PER_TRADE / stop distance, capped by MAX_NOTIONAL. Equal risk
+# per trade instead of equal notional.
+RISK_PER_TRADE = 12.0            # $ lost if the initial stop is hit
+MAX_NOTIONAL = 1500.0            # hard notional cap regardless of stop tightness
+
 DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
-COOLDOWN_MINUTES = 30
+COOLDOWN_MINUTES = 30            # after a losing exit (stop-out: regime likely turned)
+WINNER_COOLDOWN_MINUTES = 10     # after a profitable exit — trends that paid once
+                                 # often continue; allow earlier re-entry
 # Time stop: momentum that hasn't shown up within the window is dead capital —
 # it pays opportunity cost all day and tends to get dumped flat (or worse) at
-# the EOD flatten anyway. Exits positions still below STALL_MAX_PNL_PCT and not
-# yet graduated to a trailing stop.
+# the EOD flatten anyway. Exits positions still below STALL_FRACTION x stop
+# width and not yet graduated to a trailing stop.
 STALL_EXIT_MINUTES = 45
-STALL_MAX_PNL_PCT = 0.005
+STALL_FRACTION = 0.4
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
 FLATTEN_BEFORE_CLOSE_MINUTES = 5   # liquidate all open positions ~3:55 PM ET, before the close
 
@@ -104,12 +144,14 @@ class ActivePosition:
     shares: int
     entry_price: float
     entry_time: datetime
+    stop_pct: float = HARD_STOP_PCT  # this position's vol-scaled stop width
     last_market_price: float = 0.0
     hard_stop_id: Optional[int] = None
     trailing_id: Optional[int] = None
     trailing_placed: bool = False
     trail_pct: float = 0.0           # currently-placed trail width; widened as profit grows
     breakeven_moved: bool = False    # hard stop already ratcheted to entry price
+    scaled_out: bool = False         # mini profit already banked on half the position
 
 
 @dataclass
@@ -119,6 +161,7 @@ class TrendMetrics:
     momentum: float     # rate-of-change over ROC_LOOKBACK bars
     ema_sep: float      # (ema_fast - ema_slow) / ema_slow — trend strength
     rsi: float          # Wilder RSI of the close series
+    vol30: float        # realized 30-min volatility (stdev of 1-min returns x sqrt(30))
 
 
 @dataclass
@@ -129,6 +172,7 @@ class Candidate:
     score: float
     activity: float
     trend: float
+    stop_pct: float     # vol-scaled stop width used for sizing and brackets
 
 
 class TopTradeRateAlgo:
@@ -180,10 +224,8 @@ class TopTradeRateAlgo:
         return close_dt - timedelta(minutes=FLATTEN_BEFORE_CLOSE_MINUTES) <= now < close_dt
 
     def _in_cooldown(self, symbol: str) -> bool:
-        exit_time = self.cooldowns.get(symbol)
-        if not exit_time:
-            return False
-        return now_ny() < exit_time + timedelta(minutes=COOLDOWN_MINUTES)
+        expiry = self.cooldowns.get(symbol)
+        return expiry is not None and now_ny() < expiry
 
     def _reset_daily_pnl_if_needed(self) -> None:
         today = now_ny().date()
@@ -219,6 +261,13 @@ class TopTradeRateAlgo:
         vwap_dist = (last - vwap) / vwap if vwap else 0.0
         ema_sep = (ema_fast - ema_slow) / ema_slow if ema_slow else 0.0
 
+        # Realized 30-min volatility: stdev of 1-min returns over the window,
+        # scaled by sqrt(30). This is the noise unit the brackets are sized in.
+        rets = [closes[i] / closes[i - 1] - 1.0 for i in range(1, len(closes)) if closes[i - 1]]
+        mean_ret = sum(rets) / len(rets)
+        var = sum((r - mean_ret) ** 2 for r in rets) / len(rets)
+        vol30 = (var ** 0.5) * (30 ** 0.5)
+
         # Genuine uptrend: EMA stack aligned (fast above slow), price above VWAP,
         # bullish (not blow-off) RSI, and positive short-term rate-of-change. No
         # established-trend requirement, so fresh breakouts still qualify.
@@ -229,7 +278,8 @@ class TopTradeRateAlgo:
             and roc >= ROC_THRESHOLD
         )
         return TrendMetrics(
-            passes=passes, vwap_dist=vwap_dist, momentum=roc, ema_sep=ema_sep, rsi=rsi_val
+            passes=passes, vwap_dist=vwap_dist, momentum=roc, ema_sep=ema_sep,
+            rsi=rsi_val, vol30=vol30,
         )
 
     async def _held_symbols(self) -> set[str]:
@@ -269,9 +319,9 @@ class TopTradeRateAlgo:
                 hard_stop_id=stop["orderId"] if (stop and not is_trail) else None,
                 trailing_id=stop["orderId"] if is_trail else None,
                 trailing_placed=is_trail,
-                # Treat an adopted trail as already at the widest tier so we leave
-                # its (unknown) trail width alone rather than re-placing it.
-                trail_pct=TRAIL_TIERS[-1][1] if is_trail else 0.0,
+                # Treat an adopted trail as already at the widest width so we
+                # leave its (unknown) trail alone rather than re-placing it.
+                trail_pct=TRAIL_MAX_PCT if is_trail else 0.0,
             )
 
             if stop is None and entry > 0:
@@ -359,7 +409,7 @@ class TopTradeRateAlgo:
             if cand.symbol in self.active_positions or cand.symbol in held:
                 self.potential_trading_list.pop(cand.symbol, None)
                 continue
-            await self._open_position(cand.symbol, cand.shares, cand.price)
+            await self._open_position(cand.symbol, cand.shares, cand.price, cand.stop_pct)
             self.potential_trading_list.pop(cand.symbol, None)
 
     async def _score_candidate(
@@ -377,15 +427,19 @@ class TopTradeRateAlgo:
             self.potential_trading_list.pop(symbol, None)
             return None
 
-        shares = int(TARGET_NOTIONAL // price)
-        if shares < MIN_SHARES:
-            log(f"[{symbol}] drop: {shares} shares < MIN_SHARES {MIN_SHARES} @ {price:.2f}")
-            self.potential_trading_list.pop(symbol, None)
-            return None
-
         trend = await self._trend_metrics(symbol)
         if trend is None:
             log(f"[{symbol}] skip: not enough bars for signal")
+            return None
+
+        # Vol-scaled stop width, then risk-based sizing: equal dollar risk per
+        # trade (RISK_PER_TRADE / stop distance), capped by MAX_NOTIONAL.
+        stop_pct = min(max(STOP_VOL_MULT * trend.vol30, MIN_STOP_PCT), MAX_STOP_PCT)
+        shares = int(RISK_PER_TRADE / (price * stop_pct))
+        shares = min(shares, int(MAX_NOTIONAL // price))
+        if shares < MIN_SHARES:
+            log(f"[{symbol}] drop: {shares} shares < MIN_SHARES {MIN_SHARES} @ {price:.2f}")
+            self.potential_trading_list.pop(symbol, None)
             return None
         if not trend.passes:
             log(
@@ -415,9 +469,12 @@ class TopTradeRateAlgo:
             score=score,
             activity=activity,
             trend=trend_score,
+            stop_pct=stop_pct,
         )
 
-    async def _open_position(self, symbol: str, shares: int, ref_price: float) -> None:
+    async def _open_position(
+        self, symbol: str, shares: int, ref_price: float, stop_pct: float = HARD_STOP_PCT
+    ) -> None:
         # Price the entry off the live ask (crossing the touch fills
         # deterministically); fall back to last-price + slippage buffer. A book
         # wider than MAX_SPREAD_PCT is a hard skip — the round-trip cost there
@@ -451,15 +508,19 @@ class TopTradeRateAlgo:
             log(f"[{symbol}] partial fill {filled}/{shares}; managing filled shares")
 
         fill_price = float(result.get("avgFillPrice") or ref_price)
-        stop_price = round(fill_price * (1 - HARD_STOP_PCT), 2)
+        stop_price = round(fill_price * (1 - stop_pct), 2)
         hard_stop_id = await self.backend.place_stop(symbol, filled, stop_price)
-        log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | hard stop @ {stop_price:.2f}")
+        log(
+            f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
+            f"vol-scaled stop @ {stop_price:.2f} ({stop_pct*100:.2f}%)"
+        )
 
         self.active_positions[symbol] = ActivePosition(
             symbol=symbol,
             shares=filled,
             entry_price=fill_price,
             entry_time=now_ny(),
+            stop_pct=stop_pct,
             last_market_price=fill_price,
             hard_stop_id=hard_stop_id,
         )
@@ -526,11 +587,12 @@ class TopTradeRateAlgo:
                 continue
             pnl_pct = unrealized / entry_notional
 
+            # All brackets are multiples of this position's vol-scaled stop width.
             if not pos.trailing_placed:
-                if pnl_pct >= PROFIT_TRIGGER_PCT:
+                if pnl_pct >= TRAIL_TRIGGER_FRACTION * pos.stop_pct:
                     await self._graduate_to_trailing(pos, unrealized, pnl_pct)
-                elif pnl_pct >= BREAKEVEN_TRIGGER_PCT and not pos.breakeven_moved:
-                    await self._ratchet_to_breakeven(pos, pnl_pct)
+                elif pnl_pct >= BREAKEVEN_FRACTION * pos.stop_pct and not pos.breakeven_moved:
+                    await self._bank_mini_profit(pos, pnl_pct)
                 elif await self._is_stalled(pos, pnl_pct):
                     await self._exit_stalled(symbol, pos, pnl_pct)
             else:
@@ -542,8 +604,14 @@ class TopTradeRateAlgo:
         exit_price = pos.last_market_price or pos.entry_price
         realized = (exit_price - pos.entry_price) * pos.shares
         self.daily_pnl += realized
-        self.cooldowns[symbol] = now_ny()
-        log(f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}")
+        # Asymmetric cooldown: a stop-out means the regime likely turned (full
+        # pause); a winner that trailed out often keeps trending (short pause).
+        minutes = WINNER_COOLDOWN_MINUTES if realized > 0 or pos.scaled_out else COOLDOWN_MINUTES
+        self.cooldowns[symbol] = now_ny() + timedelta(minutes=minutes)
+        log(
+            f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} "
+            f"| dailyPnL={self.daily_pnl:+.2f} | cooldown {minutes}m"
+        )
 
         # Best-effort cleanup of any still-live protective orders.
         await self.backend.cancel(pos.hard_stop_id)
@@ -551,29 +619,62 @@ class TopTradeRateAlgo:
         self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
 
-    async def _ratchet_to_breakeven(self, pos: ActivePosition, pnl_pct: float) -> None:
-        """At +BREAKEVEN_TRIGGER_PCT, replace the -1.5% hard stop with one at the
-        entry price. From here the trade's worst case is a scratch instead of a
-        full loss — the single cheapest way to improve expectancy per trade.
-        Cancel-then-place (brief unprotected window), same as graduation — two
-        live SELL stops would over-sell."""
-        stop_price = round(pos.entry_price, 2)
+    async def _bank_mini_profit(self, pos: ActivePosition, pnl_pct: float) -> None:
+        """Protect the mini profit: SELL half at the bid (realized, in the bank)
+        and ratchet the remainder's stop to breakeven. From here the trade as a
+        whole cannot lose — the frequent small winners this algo hunts are
+        locked in, while the runner half keeps the upside.
+
+        Cancel-then-place throughout (two live SELL orders would over-sell).
+        If the scale-out can't fill this tick, the stop is re-armed and the
+        whole step retries on the next monitor pass."""
+        sell_shares = int(pos.shares * SCALE_OUT_FRACTION)
+        keep_shares = pos.shares - sell_shares
+
         await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
+
+        if sell_shares >= 1 and keep_shares >= 1:
+            quote = await self.backend.quote(pos.symbol)
+            bid = quote.get("bid") if quote else None
+            ref = bid or pos.last_market_price or pos.entry_price
+            limit_price = round(ref * (1 - (QUOTE_BUFFER_PCT if bid else LIMIT_SLIPPAGE_PCT)), 2)
+            result = await self.backend.place_limit(pos.symbol, "SELL", sell_shares, limit_price)
+            filled = int(result.get("filled") or 0) if result else 0
+            if result and filled < sell_shares:
+                await self.backend.cancel(result.get("orderId"))  # never leave a resting orphan
+            if filled > 0:
+                fill_price = float(result.get("avgFillPrice") or limit_price)
+                banked = (fill_price - pos.entry_price) * filled
+                self.daily_pnl += banked
+                pos.shares -= filled
+                pos.scaled_out = True
+                log(
+                    f"[{pos.symbol}] +{pnl_pct*100:.2f}% -> banked {filled} @ {fill_price:.2f} "
+                    f"({banked:+.2f}) | dailyPnL={self.daily_pnl:+.2f}"
+                )
+            else:
+                # Couldn't bank this tick: re-arm the original stop and retry.
+                fallback = round(pos.entry_price * (1 - pos.stop_pct), 2)
+                pos.hard_stop_id = await self.backend.place_stop(pos.symbol, pos.shares, fallback)
+                log(f"[{pos.symbol}] scale-out unfilled; re-armed stop @ {fallback:.2f}")
+                return
+
+        # Breakeven stop under whatever remains.
+        stop_price = round(pos.entry_price, 2)
         new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
         if new_id is None:
-            # Never leave the position naked: re-arm the original stop level.
-            fallback = round(pos.entry_price * (1 - HARD_STOP_PCT), 2)
+            fallback = round(pos.entry_price * (1 - pos.stop_pct), 2)
             pos.hard_stop_id = await self.backend.place_stop(pos.symbol, pos.shares, fallback)
             log(f"[{pos.symbol}] breakeven ratchet failed; re-armed stop @ {fallback:.2f}")
             return
         pos.hard_stop_id = new_id
         pos.breakeven_moved = True
-        log(f"[{pos.symbol}] +{pnl_pct*100:.2f}% -> hard stop ratcheted to breakeven @ {stop_price:.2f}")
+        log(f"[{pos.symbol}] remainder {pos.shares} stopped at breakeven @ {stop_price:.2f}")
 
     async def _is_stalled(self, pos: ActivePosition, pnl_pct: float) -> bool:
         age_min = (now_ny() - pos.entry_time).total_seconds() / 60.0
-        return age_min >= STALL_EXIT_MINUTES and pnl_pct < STALL_MAX_PNL_PCT
+        return age_min >= STALL_EXIT_MINUTES and pnl_pct < STALL_FRACTION * pos.stop_pct
 
     async def _exit_stalled(self, symbol: str, pos: ActivePosition, pnl_pct: float) -> None:
         """Time stop: the momentum thesis expired without paying. Cancel our
@@ -585,20 +686,24 @@ class TopTradeRateAlgo:
         if not await self.backend.close_symbol(symbol):
             log(f"[{symbol}] stall close failed; re-placing protective stop")
             stop_price = round(
-                pos.entry_price if pos.breakeven_moved else pos.entry_price * (1 - HARD_STOP_PCT), 2
+                pos.entry_price if pos.breakeven_moved else pos.entry_price * (1 - pos.stop_pct), 2
             )
             pos.hard_stop_id = await self.backend.place_stop(symbol, pos.shares, stop_price)
             return
         await self._handle_exit(symbol, pos)
 
     @staticmethod
-    def _trail_pct_for_profit(pnl_pct: float) -> float:
-        """Widest trail whose profit threshold the position has reached."""
-        trail = TRAIL_TIERS[0][1]
-        for threshold, t in TRAIL_TIERS:
-            if pnl_pct >= threshold:
-                trail = t
-        return trail
+    def _trail_pct_for_profit(pnl_pct: float, stop_pct: float) -> float:
+        """Widest trail whose threshold the position has reached. Tiers are in
+        stop-width multiples, so quiet and wild symbols scale equivalently;
+        the placed width is clamped to sane absolute bounds."""
+        r_multiple = pnl_pct / stop_pct if stop_pct else 0.0
+        width_mult = TRAIL_TIERS[0][1]
+        for threshold, mult in TRAIL_TIERS:
+            if r_multiple >= threshold:
+                width_mult = mult
+        trail = width_mult * stop_pct * 100.0  # percent of price
+        return round(min(max(trail, TRAIL_MIN_PCT), TRAIL_MAX_PCT), 2)
 
     async def _graduate_to_trailing(
         self, pos: ActivePosition, unrealized: float, pnl_pct: float
@@ -608,7 +713,7 @@ class TopTradeRateAlgo:
         await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
 
-        trail = self._trail_pct_for_profit(pnl_pct)
+        trail = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
         pos.trailing_id = await self.backend.place_trailing(pos.symbol, pos.shares, trail)
         pos.trailing_placed = True
         pos.trail_pct = trail
@@ -618,7 +723,7 @@ class TopTradeRateAlgo:
         """Widen-only dynamic trail: as the position runs into higher profit tiers,
         replace the trailing stop with a wider one so genuine runners get room.
         Never tightens, so it can't shrink the room or lower locked profit on a dip."""
-        target = self._trail_pct_for_profit(pnl_pct)
+        target = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
         if target <= pos.trail_pct:
             return
         # Cancel-then-replace (brief unprotected window, same as graduation).
@@ -657,7 +762,9 @@ class TopTradeRateAlgo:
         self._running = True
         log(
             f"algo running via {BACKEND_URL} | no position cap | "
-            f"daily_loss_limit={DAILY_LOSS_LIMIT} target_notional={TARGET_NOTIONAL}"
+            f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
+            f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
+            f"bank-half@{BREAKEVEN_FRACTION}xStop trail@{TRAIL_TRIGGER_FRACTION}xStop"
         )
         # Scanning and monitoring run independently so a slow scan never starves
         # position monitoring.
