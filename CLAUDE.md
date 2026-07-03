@@ -112,9 +112,12 @@ entries when the spread is too wide to pay for, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position).
 
 - `top_trade_rate_algo.py` — polls the TOP_TRADE_RATE scanner, ranks candidates
-  (activity + trend/VWAP), opens guarded longs, ratchets the stop to breakeven
-  at +0.8%, graduates to a trailing stop at +1.5%, and time-stops stalled
-  positions after 45 min. RTH only.
+  (activity + trend/VWAP), opens guarded longs. Risk design per the published
+  "stocks in play" research (Zarattini/Barbon/Aziz): vol-scaled stop width
+  (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,
+  ≤$1.5k). Mini-profit ladder: at +0.5×stop sell half at the bid + breakeven
+  the rest; at +1×stop trail the runner (stop-width tiers). Stall time-stop
+  45 min; cooldown 30 min after losers, 10 min after winners. RTH only.
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
   Hysteresis (strong ROC to enter, weaker to stay) plus a 10-min minimum hold

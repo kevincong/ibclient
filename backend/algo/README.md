@@ -50,14 +50,33 @@ python backend/algo/vwap_reversion_algo.py
 
 ### `top_trade_rate_algo.py` — scanner momentum (RTH only)
 
-Polls IBKR's TOP_TRADE_RATE scanner every minute, quality-gates candidates
-(EMA stack aligned, above VWAP, bullish RSI, positive ROC), scores them
-(activity + trend + momentum) and enters the best first with ~$750 notional.
+Objective: protect mini profits across frequent trades. The risk design
+follows the published "stocks in play" day-trading research (Zarattini,
+Barbon & Aziz, SSRN 4729284 / 4824172): trade only unusually active names,
+size stops off each symbol's own volatility (never fixed percentages), and
+size positions off dollar risk (never fixed notional). Kaminski & Lo (JFM
+2014) shows tight stops add value precisely in momentum regimes like these.
 
-Risk ladder per position: hard stop −1.5% → breakeven ratchet at +0.8% →
-trailing stop at +1.5%, widening in tiers as the winner runs. Stalled
-positions (< +0.5% after 45 min, not yet trailing) are time-stopped. Flat by
-15:55 ET.
+Polls IBKR's TOP_TRADE_RATE scanner every minute (its "stocks in play"
+filter), quality-gates candidates (EMA stack aligned, above VWAP, bullish
+RSI, positive ROC), scores them (activity + trend + momentum) and enters the
+best first.
+
+Per position, all brackets are multiples of a vol-scaled stop width
+(1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop
+distance, capped at $1,500 notional:
+
+- **+0.5× stop — bank the mini profit**: sell half at the bid (realized) and
+  ratchet the remainder's stop to breakeven. The trade as a whole can no
+  longer lose.
+- **+1.0× stop**: graduate the runner to a trailing stop, widened in
+  stop-width tiers as it runs (clamped 0.5%–4%).
+- Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are
+  time-stopped.
+- Cooldowns are asymmetric: 30 min after a losing exit (regime likely
+  turned), 10 min after a winner (trends that paid once often continue).
+
+Flat by 15:55 ET.
 
 ### `soxl_soxs_momentum_algo.py` — leveraged pair regime switch (all sessions)
 
