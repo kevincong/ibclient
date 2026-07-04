@@ -77,8 +77,11 @@ python -m pyflakes backend/app backend/algo backend/tests backend/main.py
 - Position management including bulk exit functionality
 - Market data: current price (`GET /market/price/{symbol}`), live bid/ask quote
   (`GET /market/quote/{symbol}`, returns `bid`/`ask`/`last`/`spread_pct` for
-  marketable-limit pricing and spread gating), and historical bars
-  (`GET /market/history/{symbol}`). Price falls back to the latest historical bar
+  marketable-limit pricing and spread gating), historical bars
+  (`GET /market/history/{symbol}`), and Level 2 order-book depth
+  (`GET /market/depth/{symbol}`, top-N `bids`/`asks` price levels via SMART
+  depth — requires an IBKR market-depth subscription such as NYSE ArcaBook or
+  Nasdaq TotalView). Price falls back to the latest historical bar
   close when no live/delayed snapshot is available (e.g. outside RTH)
 - News: subscribed providers (`GET /news/providers`), historical headlines for a
   symbol (`GET /news/headlines/{symbol}`, newest first, optional `provider_codes`
@@ -145,6 +148,27 @@ convention for protective stops (never two live SELL stops on one position).
   the same trail in software and exit via session-configured marketable limits,
   since native stops don't fill outside RTH. Strongly bearish fresh news force-
   exits a holding. Runs RTH, extended, and overnight.
+- `etf_dual_momentum_algo.py` — Antonacci-style dual momentum (GEM) on the
+  Moskowitz/Ooi/Pedersen time-series momentum evidence: hold the risk ETF
+  (`DM_RISK_SYMBOLS`, default SPY vs EFA) with the best 12-month return while it
+  beats the T-bill proxy (BIL), else rotate to the defensive ETF (IEF). One ~$2k
+  position decided daily near the close with a hysteresis margin; a handful of
+  trades a year, no stop by design (the absolute-momentum filter is the risk
+  control). Holds across sessions.
+- `pairs_stat_arb_algo.py` — Gatev/Goetzmann/Rouwenhorst pairs trading with an
+  Avellaneda-Lee z-scored hedged spread on cointegrated ETF pairs
+  (`PAIR_SYMBOLS`, default XLK:QQQ and EWA:EWC). |z| ≥ 2 opens
+  long-cheap/short-rich at equal dollars per leg; exits on convergence
+  (|z| ≤ 0.5), a structural-break z-stop (3.5), a combined-leg dollar stop, or a
+  15-day time stop; a missed second leg is unwound immediately. Market-neutral,
+  holds multi-day, needs a margin account that can short the ETFs.
+- `order_flow_imbalance_algo.py` — Cont/Kukanov/Stoikov Level 2 microstructure
+  scalper on `OFI_SYMBOLS` (default SPY): polls `/market/depth` every 2s,
+  computes depth-weighted bid/ask imbalance plus the Stoikov microprice, and
+  scalps long when the book is persistently buy-imbalanced. Small target/stop,
+  imbalance-flip and time exits, resting broker disaster stop, daily trade/loss
+  caps, flat by 15:50. Requires an IBKR Level 2 depth subscription
+  (ArcaBook/TotalView).
 
 Run (backend must be up):
 
@@ -154,4 +178,7 @@ python backend/algo/soxl_soxs_momentum_algo.py
 python backend/algo/opening_range_breakout_algo.py
 python backend/algo/vwap_reversion_algo.py
 python backend/algo/news_sentiment_algo.py
+python backend/algo/etf_dual_momentum_algo.py
+python backend/algo/pairs_stat_arb_algo.py
+python backend/algo/order_flow_imbalance_algo.py
 ```

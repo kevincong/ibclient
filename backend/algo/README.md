@@ -7,12 +7,14 @@ backend REST API over HTTP (default `http://localhost:8000`, override with
 compete with it (or each other) for market data.
 
 ```
-top_trade_rate ─┐
-soxl_soxs ──────┤            ┌──────────────┐        ┌─────────────┐
-orb ────────────┼── HTTP ──> │ FastAPI      │── IB ──│ TWS/Gateway │
-vwap_reversion ─┘            │ backend      │  API   └─────────────┘
-                             │ (1 session)  │
-                             └──────────────┘
+top_trade_rate ────────┐
+soxl_soxs ─────────────┤
+orb ───────────────────┤     ┌──────────────┐        ┌─────────────┐
+vwap_reversion ────────┼─────│ FastAPI      │── IB ──│ TWS/Gateway │
+news_sentiment ────────┤HTTP │ backend      │  API   └─────────────┘
+etf_dual_momentum ─────┤     │ (1 session)  │
+pairs_stat_arb ────────┤     └──────────────┘
+order_flow_imbalance ──┘
 ```
 
 Backend positions (`GET /positions/`) are every algo's source of truth for
@@ -21,7 +23,7 @@ protective stops rather than double-buying.
 
 ## Shared conventions
 
-All four algos follow the same execution rules (mechanics in `algo_common.py`):
+All algos follow the same execution rules (mechanics in `algo_common.py`):
 
 - **Marketable limits priced off the live bid/ask** (`/market/quote`): buys
   cross the ask, sells cross the bid, plus a small buffer. Never off a stale
@@ -44,6 +46,10 @@ python backend/algo/top_trade_rate_algo.py
 python backend/algo/soxl_soxs_momentum_algo.py
 python backend/algo/opening_range_breakout_algo.py
 python backend/algo/vwap_reversion_algo.py
+python backend/algo/news_sentiment_algo.py
+python backend/algo/etf_dual_momentum_algo.py
+python backend/algo/pairs_stat_arb_algo.py
+python backend/algo/order_flow_imbalance_algo.py
 ```
 
 ## The algos
@@ -108,6 +114,45 @@ stop, 20-minute cooldown per symbol. Entries 10:00–15:00 only (skips the
 trendy open and close); flat by 15:55. A sigma floor skips sessions too quiet
 to pay the round-trip cost.
 
+### `etf_dual_momentum_algo.py` — dual-momentum rotation (position trading)
+
+Gary Antonacci's dual momentum (GEM) on the time-series momentum evidence of
+Moskowitz, Ooi & Pedersen (JFE 2012): hold the risk ETF (default SPY vs EFA)
+with the best 12-month return while that return beats T-bills (BIL), else
+rotate to the defensive ETF (IEF). One position (~$2,000), decided daily in
+the 15:40–15:55 window (first allocation happens immediately on startup when
+flat), a 0.5% hysteresis margin keeps near-ties from paying two spreads.
+**No stop by design** — the absolute-momentum filter is the risk control, and
+holds span months. This algo holds through sessions; do not flatten it at the
+close.
+
+### `pairs_stat_arb_algo.py` — market-neutral ETF pairs (multi-day)
+
+Gatev/Goetzmann/Rouwenhorst pairs trading (RFS 2006) with Avellaneda & Lee's
+z-scored hedged spread: per pair (default XLK:QQQ and EWA:EWC), a rolling
+90-day OLS beta of log prices defines the spread; |z| ≥ 2 opens long-cheap /
+short-rich at ~$1,000 per leg (equal dollars), and the trade closes on
+convergence (|z| ≤ 0.5), a structural-break stop (|z| ≥ 3.5), a −$60
+combined-leg dollar stop, or a 15-day time stop. A missed second leg is
+unwound immediately — the algo never sits one-legged. **Needs a margin
+account that can short the B-side ETFs** (defaults are easy borrows). Holds
+ride overnight by design and are re-adopted on restart.
+
+### `order_flow_imbalance_algo.py` — Level 2 microstructure scalper (RTH)
+
+Cont, Kukanov & Stoikov (2014): short-horizon price moves follow the
+imbalance between resting bid and ask depth. Polls `/market/depth` (top 5
+levels, geometrically down-weighted) every 2s on `OFI_SYMBOLS` (default SPY);
+a ~30s window of persistent buy imbalance plus a microprice leaning above mid
+opens a long scalp (~$5,000). Exits: +0.06% target, −0.05% software stop, an
+imbalance flip, a 5-minute time stop — plus a resting −0.3% broker stop as a
+disaster backstop. 40 trades/day cap, −$50 daily loss limit, flat by 15:50.
+**Requires an IBKR Level 2 depth subscription** (NYSE ArcaBook and/or Nasdaq
+TotalView; SMART depth aggregates whatever deep books the account has) —
+without one the depth endpoint errors and the algo idles. Scalp economics:
+the target must clear two commissions, so size `OFI_NOTIONAL` to your
+commission tier.
+
 ## When to turn algos on and off
 
 The algos gate themselves by session, so the simplest operation is to **leave
@@ -119,8 +164,10 @@ If you start/stop them manually:
 - **Turn on** before the session you care about — ideally a few minutes before
   9:30 ET. ORB and VWAP rebuild their session state from historical bars, so a
   late start mid-morning still works (ORB takes no entries after 11:30).
-- **Turn off** after the 15:55 flatten completes and the log confirms flat
-  (SOXL/SOXS is the exception — it may hold across sessions by design).
+- **Turn off** after the 15:55 flatten completes and the log confirms flat.
+  SOXL/SOXS, dual momentum, and pairs are the exceptions — they hold across
+  sessions by design; killing their process just pauses management until the
+  next start re-adopts the positions.
 - **Do not kill an algo while it holds positions.** The broker-side stop
   survives, but the software management (breakeven/trailing ratchets, time
   stops, the 15:55 flatten) dies with the process — and protective stops are
@@ -134,11 +181,19 @@ If you start/stop them manually:
 
 ## Environment variables
 
-| Variable       | Default                     | Used by |
-|----------------|-----------------------------|---------|
-| `BACKEND_URL`  | `http://localhost:8000`     | all     |
-| `ORB_SYMBOLS`  | `TSLA,NVDA,AMD,META,QQQ,SPY`| ORB     |
-| `VWAP_SYMBOLS` | `SPY,QQQ`                   | VWAP    |
+| Variable              | Default                     | Used by       |
+|-----------------------|-----------------------------|---------------|
+| `BACKEND_URL`         | `http://localhost:8000`     | all           |
+| `ORB_SYMBOLS`         | `TSLA,NVDA,AMD,META,QQQ,SPY`| ORB           |
+| `VWAP_SYMBOLS`        | `SPY,QQQ`                   | VWAP          |
+| `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
+| `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
+| `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
+| `DM_NOTIONAL`         | `2000`                      | dual momentum |
+| `PAIR_SYMBOLS`        | `XLK:QQQ,EWA:EWC`           | pairs         |
+| `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
+| `OFI_SYMBOLS`         | `SPY`                       | order flow    |
+| `OFI_NOTIONAL`        | `5000`                      | order flow    |
 
 Strategy parameters (thresholds, sizes, windows) are constants at the top of
 each algo file, documented inline.

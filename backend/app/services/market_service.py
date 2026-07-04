@@ -81,6 +81,45 @@ class MarketService:
             "spread_pct": spread_pct,
         }
 
+    async def get_depth(self, symbol: str, num_rows: int = 5,
+                        smart_depth: bool = True) -> dict:
+        """Level 2 order book snapshot: top ``num_rows`` price levels per side.
+
+        ``smart_depth`` aggregates depth across exchanges into one book (IBKR
+        SMART Depth); requires the account to have at least one market-depth
+        subscription (e.g. NYSE ArcaBook or Nasdaq TotalView). The snapshot is
+        taken by subscribing, waiting for both sides of the book to populate,
+        and unsubscribing — algos poll this at a 1-2s cadence, which stays far
+        under IBKR's depth-request pacing limits for a couple of symbols.
+        """
+        ib = ib_connection.get_ib()
+        contract = await order_service.get_qualified_contract(symbol)
+
+        ticker = ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart_depth)
+        try:
+            deadline = asyncio.get_event_loop().time() + SNAPSHOT_TIMEOUT
+            while asyncio.get_event_loop().time() < deadline:
+                await asyncio.sleep(SNAPSHOT_POLL)
+                if ticker.domBids and ticker.domAsks:
+                    break
+            bids = [
+                {"price": float(l.price), "size": float(l.size)}
+                for l in (ticker.domBids or []) if _valid(l.price)
+            ]
+            asks = [
+                {"price": float(l.price), "size": float(l.size)}
+                for l in (ticker.domAsks or []) if _valid(l.price)
+            ]
+        finally:
+            ib.cancelMktDepth(contract, isSmartDepth=smart_depth)
+
+        if not bids and not asks:
+            raise Exception(
+                f"No market depth for {symbol} — check that the account has a "
+                "Level 2 depth subscription (e.g. NYSE ArcaBook / Nasdaq TotalView)"
+            )
+        return {"symbol": symbol, "bids": bids, "asks": asks}
+
     async def get_history(self, symbol: str, bar_size: str = "5 mins",
                           duration: str = "2 D", use_rth: bool = False) -> list:
         """Historical bars for a symbol, oldest first."""

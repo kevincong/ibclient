@@ -120,6 +120,16 @@ class BackendClient:
         price = data["data"].get("price")
         return float(price) if price and price > 0 else None
 
+    async def depth(self, symbol: str, num_rows: int = 5) -> Optional[dict]:
+        """Level 2 book snapshot ({bids: [{price,size}], asks: [...]}) or None.
+
+        Requires an IBKR market-depth subscription on the backend's account;
+        without one the endpoint 500s and this returns None every call."""
+        data = await self.get(f"/market/depth/{symbol}", params={"num_rows": num_rows})
+        if data and data.get("success"):
+            return data.get("data")
+        return None
+
     async def history(self, symbol: str, bar_size: str, duration: str,
                       use_rth: bool) -> list[dict]:
         data = await self.get(
