@@ -23,6 +23,16 @@ async def get_quote(symbol: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/depth/{symbol}")
+async def get_depth(symbol: str, num_rows: int = 5, smart_depth: bool = True):
+    """Level 2 order book (top-of-book depth ladder) for microstructure algos."""
+    try:
+        book = await market_service.get_depth(symbol, num_rows, smart_depth)
+        return {"success": True, "data": book}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/history/{symbol}")
 async def get_history(symbol: str, bar_size: str = "5 mins",
                       duration: str = "2 D", use_rth: bool = False):

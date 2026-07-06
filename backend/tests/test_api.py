@@ -16,6 +16,7 @@ ROUTES = [
     ("GET", "/market/price/SPY"),
     ("GET", "/market/quote/SPY"),
     ("GET", "/market/history/SPY"),
+    ("GET", "/market/depth/SPY"),
     ("GET", "/orders/open"),
     ("GET", "/positions/"),
     ("GET", "/watchlist/"),
@@ -59,6 +60,30 @@ def test_quote_endpoint_contract(monkeypatch):
             assert body["success"] is True
             assert set(body["data"]) == {"symbol", "bid", "ask", "last", "spread_pct"}
             assert body["data"]["bid"] == 500.01
+
+    asyncio.run(run())
+
+
+def test_depth_endpoint_contract(monkeypatch):
+    """/market/depth returns the bids/asks ladder the order-flow algo reads."""
+    async def fake_depth(symbol, num_rows=5, smart_depth=True):
+        return {
+            "symbol": symbol,
+            "bids": [{"price": 500.01, "size": 800}, {"price": 500.00, "size": 600}],
+            "asks": [{"price": 500.03, "size": 300}, {"price": 500.04, "size": 400}],
+        }
+
+    monkeypatch.setattr(market_service, "get_depth", fake_depth)
+
+    async def run():
+        async with _client() as client:
+            response = await client.get("/market/depth/SPY?num_rows=2")
+            assert response.status_code == 200
+            body = response.json()
+            assert body["success"] is True
+            assert set(body["data"]) == {"symbol", "bids", "asks"}
+            assert body["data"]["bids"][0] == {"price": 500.01, "size": 800}
+            assert len(body["data"]["asks"]) == 2
 
     asyncio.run(run())
 

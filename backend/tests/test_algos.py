@@ -248,6 +248,176 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
     asyncio.run(run())
 
 
+def daily_bars(closes) -> list[dict]:
+    """Daily bar dicts from a close series (sortable synthetic dates)."""
+    return [
+        {"date": f"day-{i:04d}", "open": c, "high": c, "low": c,
+         "close": c, "volume": 1000}
+        for i, c in enumerate(closes)
+    ]
+
+
+def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
+    """Relative momentum picks the strongest risk ETF over the T-bill hurdle;
+    when every risk asset fails the hurdle, the book rotates to the defensive
+    ETF (sell then buy, both as marketable limits)."""
+    import etf_dual_momentum_algo as dm
+    clock = {"now": FAKE_NOW}
+    monkeypatch.setattr(dm, "now_ny", lambda: clock["now"])
+
+    n = 220
+    # SPY +15% > EFA +8%, both above BIL +4% -> hold SPY.
+    broker.history["SPY"] = daily_bars([100 + 15 * i / n for i in range(n)])
+    broker.history["EFA"] = daily_bars([100 + 8 * i / n for i in range(n)])
+    broker.history["BIL"] = daily_bars([100 + 4 * i / n for i in range(n)])
+    broker.quotes["SPY"] = {"symbol": "SPY", "bid": 500.00, "ask": 500.02,
+                            "last": 500.01, "spread_pct": 0.00004}
+    broker.quotes["IEF"] = {"symbol": "IEF", "bid": 95.03, "ask": 95.05,
+                            "last": 95.04, "spread_pct": 0.0002}
+
+    algo = dm.EtfDualMomentumAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        # First allocation happens outside the decision window when flat.
+        await algo._cycle()
+        assert algo.holding == "SPY"
+        buys = broker.orders_of("limit", action="BUY")
+        limit = round(500.02 * (1 + dm.QUOTE_BUFFER_PCT), 2)
+        assert buys[-1]["symbol"] == "SPY" and buys[-1]["limit_price"] == limit
+        assert buys[-1]["quantity"] == int(dm.TARGET_NOTIONAL // limit)
+        assert broker.positions["SPY"]["position"] == buys[-1]["quantity"]
+
+        # Same day: the decision is one-shot, no rebalance churn.
+        await algo._cycle()
+        assert len(broker.orders_of("limit")) == 1
+
+        # Regime flip: both risk assets under the hurdle -> defensive (IEF).
+        broker.history["SPY"] = daily_bars([100 - 5 * i / n for i in range(n)])
+        broker.history["EFA"] = daily_bars([100 - 8 * i / n for i in range(n)])
+        clock["now"] = FAKE_NOW.replace(day=3, hour=15, minute=45)  # next day's window
+        await algo._cycle()
+        assert algo.holding == "IEF"
+        assert "SPY" not in broker.positions, "rotation did not sell the old holding"
+        sells = broker.orders_of("limit", action="SELL")
+        assert sells[-1]["symbol"] == "SPY"
+        assert broker.orders_of("limit", action="BUY")[-1]["symbol"] == "IEF"
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_pairs_stat_arb_divergence_entry_and_convergence_exit(broker, monkeypatch):
+    """A two-sigma spread divergence opens long-cheap/short-rich (equal
+    dollars); reconvergence closes both legs. Extreme z (past the break
+    stop) never opens."""
+    import pairs_stat_arb_algo as ps
+    monkeypatch.setattr(ps, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(ps, "PAIRS", [("XLK", "QQQ")])
+
+    # 90 aligned days: XLK tracks QQQ with alternating +-0.4% noise, then
+    # closes 1% cheap on the last day -> z ~ -2.4 (inside the 2.0..3.5 band).
+    qqq = [100 + 0.1 * i for i in range(90)]
+    xlk = [q * (1 + (0.004 if i % 2 == 0 else -0.004)) for i, q in enumerate(qqq[:-1])]
+    xlk.append(qqq[-1] * 0.99)
+    broker.history["QQQ"] = daily_bars(qqq)
+    broker.history["XLK"] = daily_bars(xlk)
+    broker.quotes["XLK"] = {"symbol": "XLK", "bid": 107.79, "ask": 107.81,
+                            "last": 107.80, "spread_pct": 0.0002}
+    broker.quotes["QQQ"] = {"symbol": "QQQ", "bid": 108.89, "ask": 108.91,
+                            "last": 108.90, "spread_pct": 0.0002}
+
+    algo = ps.PairsStatArbAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        stats = await algo._spread_stats("XLK", "QQQ")
+        assert -ps.STOP_Z < stats.z <= -ps.ENTRY_Z, f"test fixture z={stats.z:.2f}"
+
+        await algo._cycle()
+        pair = algo.open_pairs[("XLK", "QQQ")]
+        assert pair.direction == "long_a"
+        buys = broker.orders_of("limit", action="BUY")
+        sells = broker.orders_of("limit", action="SELL")
+        assert buys[-1]["symbol"] == "XLK"    # cheap leg bought at the ask side
+        assert sells[-1]["symbol"] == "QQQ"   # rich leg shorted at the bid side
+        assert broker.positions["XLK"]["position"] > 0
+        assert broker.positions["QQQ"]["position"] < 0
+        # Equal-dollar legs (GGR convention), sized off last daily closes.
+        assert buys[-1]["quantity"] == int(ps.LEG_NOTIONAL // xlk[-1])
+        assert sells[-1]["quantity"] == int(ps.LEG_NOTIONAL // qqq[-1])
+
+        # Spread reconverges -> close both legs, start the cooldown.
+        xlk[-1] = qqq[-1]
+        broker.history["XLK"] = daily_bars(xlk)
+        await algo._cycle()
+        assert ("XLK", "QQQ") not in algo.open_pairs
+        assert "XLK" not in broker.positions and "QQQ" not in broker.positions
+        assert broker.orders_of("limit", action="SELL")[-1]["symbol"] == "XLK"
+        assert broker.orders_of("limit", action="BUY")[-1]["symbol"] == "QQQ"
+        assert algo._in_cooldown(("XLK", "QQQ"))
+
+        # A spread past the structural-break stop is stale — never entered.
+        xlk[-1] = qqq[-1] * 0.90
+        broker.history["XLK"] = daily_bars(xlk)
+        algo.cooldowns.clear()
+        broker.orders.clear()
+        await algo._cycle()
+        assert not algo.open_pairs and not broker.orders
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
+    """Persistent buy-side depth imbalance opens a scalp (with a disaster
+    stop); the bid reaching the target exits via cancel-then-sell."""
+    import order_flow_imbalance_algo as ofi
+    monkeypatch.setattr(ofi, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(ofi, "SYMBOLS", ["SPY"])
+
+    heavy_bids = {
+        "bids": [{"price": 500.00, "size": 900}, {"price": 499.99, "size": 700}],
+        "asks": [{"price": 500.02, "size": 150}, {"price": 500.03, "size": 100}],
+    }
+    broker.depth["SPY"] = heavy_bids
+
+    algo = ofi.OrderFlowImbalanceAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        # The window must fill with persistent imbalance before any entry.
+        for i in range(ofi.WINDOW_SAMPLES - 1):
+            await algo._cycle()
+            assert not algo.active, f"entered before the window filled (cycle {i})"
+        await algo._cycle()
+        assert "SPY" in algo.active, "persistent imbalance did not trigger entry"
+        scalp = algo.active["SPY"]
+        limit = round(500.02 * (1 + ofi.QUOTE_BUFFER_PCT), 2)
+        assert scalp.entry_price == limit
+        assert scalp.shares == int(ofi.TARGET_NOTIONAL // limit)
+        disaster = broker.orders_of("stop")[-1]
+        assert disaster["stop_price"] == round(limit * (1 - ofi.DISASTER_STOP_PCT), 2)
+        assert algo.trades_today == 1
+
+        # Bid reaches the target -> cancel the disaster stop, sell at the bid.
+        target = scalp.entry_price * (1 + ofi.TARGET_PCT)
+        broker.depth["SPY"] = {
+            "bids": [{"price": round(target + 0.05, 2), "size": 500}],
+            "asks": [{"price": round(target + 0.07, 2), "size": 400}],
+        }
+        await algo._cycle()
+        assert "SPY" not in algo.active, "target exit did not fire"
+        assert disaster["orderId"] in broker.cancelled
+        sells = broker.orders_of("limit", action="SELL")
+        assert sells[-1]["quantity"] == scalp.shares
+        assert algo.daily_pnl > 0
+        assert algo._in_cooldown("SPY")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_top_trade_rate_vol_scaled_brackets():
     """Stop widths clamp to [MIN, MAX] and trail widths scale with stop width."""
     import top_trade_rate_algo as tt
