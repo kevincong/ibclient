@@ -34,6 +34,7 @@ class MockBroker:
         self.history = {}     # symbol -> list of bar dicts
         self.quotes = {}      # symbol -> quote dict
         self.depth = {}       # symbol -> {"bids": [...], "asks": [...]}
+        self.news = {}        # symbol -> list of headline dicts, newest first
         self.fill_all = True
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -54,6 +55,8 @@ class MockBroker:
             return ok({"symbol": sym, **book}) if book else httpx.Response(500)
         if path.startswith("/market/history/"):
             return ok(self.history.get(path.rsplit("/", 1)[1], []))
+        if path.startswith("/news/headlines/"):
+            return ok(self.news.get(path.rsplit("/", 1)[1], []))
         if path == "/positions/":
             return ok(list(self.positions.values()))
         if path.startswith("/positions/close/"):

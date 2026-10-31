@@ -1,12 +1,16 @@
 """Core backend behavior: session calendar, error-to-status mapping, input
-normalization/validation, and the health report."""
+normalization/validation, the health report, IB auto-reconnect, and the MCP
+server's tool wiring."""
 import asyncio
 from datetime import datetime
 
 import httpx
+from eventkit import Event
 
 import main
+from app.core import ib_connection as conn_mod
 from app.core import market_calendar as mc
+from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.watchlist_service import watchlist_service
 
@@ -99,3 +103,83 @@ def test_watchlist_uses_standard_envelope(monkeypatch):
 def test_health_reports_ib_connection():
     body = _request("GET", "/health").json()
     assert body["ib_connected"] is False and body["status"] == "degraded"
+
+
+class FakeConnIB:
+    """Stand-in for ib_async.IB: ``attempts`` scripts each connect's outcome."""
+    attempts = []
+    instances = []
+
+    def __init__(self):
+        self.up = False
+        self.disconnectedEvent = Event()
+        FakeConnIB.instances.append(self)
+
+    async def connectAsync(self, **kwargs):
+        if not FakeConnIB.attempts.pop(0):
+            raise ConnectionRefusedError("TWS down")
+        self.up = True
+
+    def isConnected(self):
+        return self.up
+
+    def disconnect(self):
+        self.up = False
+
+    def reqMarketDataType(self, kind):
+        pass
+
+    def drop(self):
+        """Simulate TWS going away (restart / nightly reset)."""
+        self.up = False
+        self.disconnectedEvent.emit()
+
+
+def test_reconnects_after_startup_failure_and_after_drop(monkeypatch):
+    """TWS down at startup -> retried with backoff until it comes up; a later
+    drop schedules another reconnect without a backend restart."""
+    monkeypatch.setattr(conn_mod, "IB", FakeConnIB)
+    monkeypatch.setattr(conn_mod, "RECONNECT_DELAY_MIN", 0.01)
+    FakeConnIB.instances = []
+    FakeConnIB.attempts = [False, False, True, True]
+    conn = conn_mod.IBConnection()
+
+    async def until_connected():
+        for _ in range(200):
+            if conn.connected:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("never reconnected")
+
+    async def run():
+        await conn.start()
+        assert not conn.connected
+        await until_connected()
+        assert len(FakeConnIB.instances) == 3  # two failures, then success
+
+        conn.ib.drop()
+        assert not conn.connected
+        await until_connected()
+        assert len(FakeConnIB.instances) == 4
+        await conn.disconnect()
+
+    asyncio.run(run())
+
+
+def test_mcp_server_registers_tools_and_calls_services(monkeypatch):
+    """Catches SDK API breaks (the mcp 2.x rename) and tool/service drift."""
+    import mcp_server
+
+    tools = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
+    assert {
+        "get_positions", "get_stock_price", "place_market_order",
+        "place_limit_order", "place_quick_order", "close_position",
+        "close_all_positions", "get_top_trade_rate",
+    } <= tools
+
+    async def price(symbol):
+        assert symbol == "AAPL"
+        return 123.45
+    monkeypatch.setattr(market_service, "get_price", price)
+    result = asyncio.run(mcp_server.mcp.call_tool("get_stock_price", {"symbol": "aapl"}))
+    assert "123.45" in str(result)

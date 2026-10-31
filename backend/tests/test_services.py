@@ -1,5 +1,5 @@
-"""Service-layer tests for position closing and order fill-waiting, run
-against a minimal fake IB (no TWS needed)."""
+"""Service-layer tests for order placement, position closing and order
+fill-waiting, run against a minimal fake IB (no TWS needed)."""
 import asyncio
 from types import SimpleNamespace
 
@@ -8,7 +8,7 @@ from ib_async import Option, Stock
 from ib_async.order import OrderStatus
 
 from app.core.contracts import contracts
-from app.core.errors import MarketDataError, NotFoundError
+from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.services import order_service as order_mod
 from app.services import position_service as position_mod
@@ -147,3 +147,78 @@ def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
     result, elapsed = asyncio.run(run())
     assert result["status"] == "Inactive"
     assert elapsed < 0.5
+
+
+@pytest.fixture
+def stub_contracts(monkeypatch):
+    async def contract(symbol, exchange="SMART"):
+        return Stock(symbol, exchange, "USD", conId=1)
+    monkeypatch.setattr(contracts, "stock", contract)
+
+
+def test_order_types_map_to_ib_orders(fake_ib, stub_contracts):
+    ib = fake_ib([])
+
+    async def run():
+        await order_service.place_market_order("AAPL", "BUY", 5)
+        await order_service.place_limit_order(
+            "AAPL", "SELL", 5, 150.0, outside_rth=True, exchange="OVERNIGHT")
+        await order_service.place_stop_order("AAPL", "SELL", 5, 140.0)
+        return await order_service.place_trailing_stop_order(
+            "AAPL", "SELL", 5, 2.0, stop_price=145.0)
+
+    trail = asyncio.run(run())
+
+    (_, mkt), (lmt_contract, lmt), (_, stp), (_, trl) = ib.placed
+    assert (mkt.orderType, mkt.action, mkt.totalQuantity) == ("MKT", "BUY", 5)
+    assert lmt.orderType == "LMT" and lmt.lmtPrice == 150.0 and lmt.outsideRth
+    assert lmt_contract.exchange == "OVERNIGHT"
+    assert stp.orderType == "STP" and stp.auxPrice == 140.0
+    assert trl.orderType == "TRAIL" and trl.trailingPercent == 2.0
+    assert trl.trailStopPrice == 145.0
+    assert trail["orderId"] == 4 and trail["orderType"] == "TRAIL"
+
+
+@pytest.mark.parametrize("held, action, shortable, qty, kind", [
+    (0, "BUY", True, 5, "new"),          # $500 / $100 = 5 shares
+    (0, "SELL", True, 5, "new_short"),
+    (3, "SELL", True, 8, "reverse"),     # exit 3 + open 5 short
+    (3, "SELL", False, 3, "exit_only"),  # can't short: just exit
+    (-2, "BUY", True, 7, "reverse"),
+])
+def test_quick_order_sizing_and_direction(fake_ib, stub_contracts, monkeypatch,
+                                          held, action, shortable, qty, kind):
+    stock = Stock("AAPL", "", "USD", conId=1)
+    ib = fake_ib([_pos(stock, held)] if held else [])
+    monkeypatch.setattr(order_mod, "get_quick_order_amount", lambda: 500)
+
+    async def price(contract):
+        return 100.0
+
+    async def is_shortable(contract):
+        return shortable
+    monkeypatch.setattr(market_service, "get_contract_price", price)
+    monkeypatch.setattr(market_service, "is_shortable", is_shortable)
+
+    result = asyncio.run(order_service.place_quick_order("AAPL", action))
+
+    assert result["orders"][0]["type"] == kind
+    _, order = ib.placed[0]
+    assert order.orderType == "MKT" and order.action == action
+    assert order.totalQuantity == qty
+
+
+def test_quick_short_rejected_when_not_shortable(fake_ib, stub_contracts, monkeypatch):
+    ib = fake_ib([])
+
+    async def price(contract):
+        return 100.0
+
+    async def not_shortable(contract):
+        return False
+    monkeypatch.setattr(market_service, "get_contract_price", price)
+    monkeypatch.setattr(market_service, "is_shortable", not_shortable)
+
+    with pytest.raises(BadRequestError, match="not shortable"):
+        asyncio.run(order_service.place_quick_order("AAPL", "SELL"))
+    assert ib.placed == []
