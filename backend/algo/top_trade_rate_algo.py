@@ -528,31 +528,28 @@ class TopTradeRateAlgo:
     # --- position monitoring ---
 
     async def _flatten_all(self) -> None:
-        """End-of-day liquidation: cancel our protective stops then market-close
-        every open position via the backend's close-all endpoint. Idempotent —
-        re-checks the broker each tick and stops once flat."""
+        """End-of-day liquidation of *this algo's* positions only: cancel our
+        protective stops then close each symbol we hold. Never uses close-all,
+        which would also liquidate other algos' holdings (and orphan their
+        stops). Idempotent — re-checks the broker each tick until flat."""
         positions = await self.backend.positions()
-        open_syms = [s for s, p in positions.items() if (p.get("position") or 0) != 0]
-        if not open_syms:
-            # Already flat; reconcile our tracking and we're done for the day.
-            for symbol, pos in list(self.active_positions.items()):
+        for symbol, pos in list(self.active_positions.items()):
+            if (positions.get(symbol, {}).get("position") or 0) == 0:
+                # Already flat (stop fired / closed elsewhere); reconcile.
                 await self._handle_exit(symbol, pos)
-            return
+                continue
 
-        # Cancel our protective stops first so the closing market orders don't
-        # collide with live SELL stops (which would oversell).
-        for pos in self.active_positions.values():
+            # Cancel our protective stops first so the closing order doesn't
+            # collide with a live SELL stop (which would oversell).
             await self.backend.cancel(pos.hard_stop_id)
             await self.backend.cancel(pos.trailing_id)
             pos.hard_stop_id = None
             pos.trailing_id = None
 
-        log(f"end-of-day flatten: closing {len(open_syms)} open position(s) via close-all")
-        if not await self.backend.close_all():
-            log("end-of-day close-all failed; will retry next tick")
-            return
-
-        for symbol, pos in list(self.active_positions.items()):
+            log(f"[{symbol}] end-of-day flatten: closing {pos.shares} share(s)")
+            if not await self.backend.close_symbol(symbol):
+                log(f"[{symbol}] end-of-day close failed; will retry next tick")
+                continue
             await self._handle_exit(symbol, pos)
 
     async def monitor_positions(self) -> None:

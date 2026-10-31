@@ -224,6 +224,5 @@ class BackendClient:
         resp = await self.post(f"/positions/close/{symbol}")
         return bool(resp and resp.get("success"))
 
-    async def close_all(self) -> bool:
-        resp = await self.post("/positions/close-all")
-        return bool(resp and resp.get("success"))
+    # Deliberately no close_all(): several algos share one account, so an
+    # algo must only ever close the symbols it owns.
