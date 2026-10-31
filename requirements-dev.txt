@@ -1,4 +1,4 @@
 # Development / test dependencies (runtime deps are in requirements.txt)
 -r requirements.txt
-pytest
-pyflakes
+pytest>=9
+pyflakes>=4
