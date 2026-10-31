@@ -32,8 +32,16 @@ All algos follow the same execution rules (mechanics in `algo_common.py`):
   `MAX_SPREAD_PCT` — the round-trip cost would eat the edge. Exits never gate.
 - **Orders never rest**: an unfilled or partially filled limit is cancelled
   immediately, so it can't fill later as an orphan and grow the position.
+- **Entries carry their stop**: the RTH entry algos (ORB, VWAP reversion, top
+  trade rate, order-flow imbalance) enter via `BackendClient.buy_with_stop`, an
+  IB bracket whose protective stop is live at the broker the instant the entry
+  fills. The stop is priced before the fill, off the limit (the worst-case
+  fill). A partial fill swaps the full-size attached stop for one sized to the
+  filled shares; an attached stop IB rejected is replaced by a standalone one.
 - **Cancel-then-place for protective stops**: never two live SELL stops on one
   position (two could both fill and flip the book short).
+- **Valid ticks**: the backend snaps every price to a legal increment ($0.01 at
+  or above $1, $0.0001 below), so algos may send raw computed prices.
 - **Daily loss limits** halt new entries for the day; exits always run.
 - **Per-run logs** are written to `backend/algo/logs/<name>_<timestamp>.log`.
 

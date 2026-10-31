@@ -3,8 +3,8 @@ import asyncio
 from ib_async import ScannerSubscription
 
 from app.core.config import load_config
-from app.core.errors import MarketDataError
-from app.core.ib_connection import ib_connection
+from app.core.errors import MarketDataError, UpstreamTimeoutError
+from app.core.ib_connection import ib_connection, ib_request
 
 
 class WatchlistService:
@@ -40,7 +40,9 @@ class WatchlistService:
                 numberOfRows=limit,
             )
             try:
-                scan_data = await ib.reqScannerDataAsync(sub)
+                scan_data = await ib_request(ib.reqScannerDataAsync(sub), f"{scan_code} scanner")
+            except UpstreamTimeoutError:
+                raise
             except Exception as e:
                 raise MarketDataError(f"Scanner request failed: {e}") from e
             return list(dict.fromkeys(row.contractDetails.contract.symbol for row in scan_data))

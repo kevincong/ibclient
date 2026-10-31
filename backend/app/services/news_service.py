@@ -1,5 +1,5 @@
 from app.core.contracts import contracts
-from app.core.ib_connection import ib_connection
+from app.core.ib_connection import ib_connection, ib_request
 
 
 class NewsService:
@@ -14,7 +14,7 @@ class NewsService:
     async def get_providers(self) -> list[dict]:
         """News providers the connected account is subscribed to."""
         ib = ib_connection.get_ib()
-        providers = await ib.reqNewsProvidersAsync()
+        providers = await ib_request(ib.reqNewsProvidersAsync(), "news providers")
         return [{"code": p.code, "name": p.name} for p in providers]
 
     async def get_headlines(self, symbol: str, provider_codes: str = "",
@@ -29,13 +29,14 @@ class NewsService:
         ib = ib_connection.get_ib()
         con_id = (await contracts.stock(symbol)).conId
         if not provider_codes:
-            providers = await ib.reqNewsProvidersAsync()
+            providers = await ib_request(ib.reqNewsProvidersAsync(), "news providers")
             provider_codes = "+".join(p.code for p in providers)
         if not provider_codes:
             return []
 
-        headlines = await ib.reqHistoricalNewsAsync(
-            con_id, provider_codes, start, end, total_results
+        headlines = await ib_request(
+            ib.reqHistoricalNewsAsync(con_id, provider_codes, start, end, total_results),
+            f"news headlines for {symbol}",
         )
         items = [
             {
@@ -54,7 +55,8 @@ class NewsService:
     async def get_article(self, provider_code: str, article_id: str) -> dict:
         """Full article body for a headline's (providerCode, articleId)."""
         ib = ib_connection.get_ib()
-        article = await ib.reqNewsArticleAsync(provider_code, article_id)
+        article = await ib_request(
+            ib.reqNewsArticleAsync(provider_code, article_id), "news article")
         return {
             "articleType": article.articleType,
             "articleText": article.articleText,

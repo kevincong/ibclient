@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.order_models import Symbol
@@ -14,7 +14,7 @@ async def get_providers():
 
 @router.get("/headlines/{symbol}")
 async def get_headlines(symbol: Symbol, provider_codes: str = "",
-                        total_results: int = 20, start: str = "", end: str = ""):
+                        total_results: int = Query(20, ge=1, le=300), start: str = "", end: str = ""):
     return ok(await news_service.get_headlines(
         symbol, provider_codes=provider_codes,
         total_results=total_results, start=start, end=end,

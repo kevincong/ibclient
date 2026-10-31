@@ -33,6 +33,8 @@ def get_connection_settings() -> dict:
 
     ``IB_MODE`` (paper_trading | live_trading) overrides ``default_mode``;
     ``IB_HOST`` / ``IB_PORT`` / ``IB_CLIENT_ID`` override that mode's fields.
+    ``IB_CLIENT_ID_OFFSET`` is added to the client id so a second process
+    (the MCP server) never collides with the backend's session (TWS error 326).
     """
     config = load_config()
     mode = os.environ.get('IB_MODE') or config.get('default_mode', 'paper_trading')
@@ -41,6 +43,7 @@ def get_connection_settings() -> dict:
     settings = dict(config[mode])
     settings['host'] = os.environ.get('IB_HOST', settings['host'])
     settings['port'] = int(os.environ.get('IB_PORT', settings['port']))
-    settings['client_id'] = int(os.environ.get('IB_CLIENT_ID', settings['client_id']))
+    settings['client_id'] = (int(os.environ.get('IB_CLIENT_ID', settings['client_id']))
+                             + int(os.environ.get('IB_CLIENT_ID_OFFSET', 0)))
     settings['mode'] = mode
     return settings

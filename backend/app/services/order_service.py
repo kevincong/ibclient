@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from typing import Optional
 
@@ -6,14 +5,52 @@ from ib_async import Order, MarketOrder, LimitOrder, StopOrder
 
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
-from app.core.errors import BadRequestError
-from app.core.ib_connection import ib_connection
+from app.core.errors import BadRequestError, NotFoundError
+from app.core.ib_connection import ib_connection, ib_request
+from app.core.polling import poll_until
+from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
 
 log = logging.getLogger(__name__)
 
 WAIT_FILL_TIMEOUT = 20.0
 WAIT_FILL_POLL = 0.15
+OPEN_ORDERS_TIMEOUT = 5.0
+
+
+def _num(value) -> Optional[float]:
+    """IB uses NaN / UNSET_DOUBLE (1.7976931348623157e308) for 'not set'."""
+    if value is None or value != value or abs(value) >= 1e300:
+        return None
+    return float(value)
+
+
+def trade_info(trade) -> dict:
+    """Full status of one order: identity, prices, fill progress, and any
+    IB messages (rejection reasons arrive as error log entries)."""
+    o, s = trade.order, trade.orderStatus
+    return {
+        'orderId': o.orderId,
+        'permId': o.permId,
+        'account': o.account,
+        'symbol': trade.contract.symbol,
+        'conId': trade.contract.conId,
+        'action': o.action,
+        'orderType': o.orderType,
+        'quantity': float(o.totalQuantity),
+        'limitPrice': _num(o.lmtPrice),
+        'auxPrice': _num(o.auxPrice),
+        'trailingPercent': _num(o.trailingPercent),
+        'trailStopPrice': _num(o.trailStopPrice),
+        'tif': o.tif,
+        'outsideRth': o.outsideRth,
+        'parentId': o.parentId or None,
+        'status': s.status,
+        'filled': float(s.filled or 0),
+        'remaining': float(s.remaining or 0),
+        'avgFillPrice': float(s.avgFillPrice or 0.0),
+        'messages': [e.message for e in trade.log if e.errorCode],
+    }
 
 
 class OrderService:
@@ -42,6 +79,7 @@ class OrderService:
                                 exchange: str = 'SMART', wait_fill: bool = False):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol, exchange)
+        limit_price = round_to_tick(limit_price)
 
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = outside_rth
@@ -53,12 +91,7 @@ class OrderService:
             # poll returns the moment the order reaches a terminal state.
             # isDone() includes 'Inactive' (IB's status for a rejected order),
             # so a rejection returns immediately instead of after the timeout.
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + WAIT_FILL_TIMEOUT
-            while loop.time() < deadline:
-                if trade.isDone():
-                    break
-                await asyncio.sleep(WAIT_FILL_POLL)
+            await poll_until(trade.isDone, WAIT_FILL_TIMEOUT, WAIT_FILL_POLL)
 
         return self._order_result(
             trade,
@@ -71,65 +104,154 @@ class OrderService:
             avgFillPrice=float(trade.orderStatus.avgFillPrice or 0.0),
         )
 
-    async def place_stop_order(self, symbol: str, action: str, quantity: int, stop_price: float):
+    async def place_stop_order(self, symbol: str, action: str, quantity: int, stop_price: float,
+                               tif: str = 'DAY', outside_rth: bool = False):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
-        trade = ib.placeOrder(contract, StopOrder(action, quantity, stop_price))
-        return self._order_result(trade, orderType='STOP', stopPrice=stop_price)
+        stop_price = round_to_tick(stop_price)
+        order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
+        trade = ib.placeOrder(contract, order)
+        return self._order_result(trade, orderType='STOP', stopPrice=stop_price, tif=tif)
 
     async def place_trailing_stop_order(self, symbol: str, action: str, quantity: int,
-                                        trailing_percent: float, stop_price: Optional[float] = None):
+                                        trailing_percent: float, stop_price: Optional[float] = None,
+                                        tif: str = 'DAY', outside_rth: bool = False):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
 
-        order = Order()
-        order.action = action
-        order.totalQuantity = quantity
-        order.orderType = 'TRAIL'
-        order.trailingPercent = trailing_percent
+        order = Order(action=action, totalQuantity=quantity, orderType='TRAIL',
+                      trailingPercent=trailing_percent, tif=tif, outsideRth=outside_rth)
         # Optional fixed stop price: the trail starts here and only ratchets up.
         if stop_price is not None:
+            stop_price = round_to_tick(stop_price)
             order.trailStopPrice = stop_price
 
         trade = ib.placeOrder(contract, order)
         return self._order_result(
-            trade, orderType='TRAIL', trailingPercent=trailing_percent, trailStopPrice=stop_price
+            trade, orderType='TRAIL', trailingPercent=trailing_percent,
+            trailStopPrice=stop_price, tif=tif,
         )
+
+    async def place_bracket_order(self, symbol: str, action: str, quantity: int,
+                                  limit_price: float, stop_loss_price: float,
+                                  take_profit_price: Optional[float] = None,
+                                  tif: str = 'DAY', outside_rth: bool = False,
+                                  wait_fill: bool = False):
+        """Entry limit with an attached stop-loss (and optional take-profit
+        limit) as one IB bracket. Children are sent untransmitted and go out
+        with the last leg, so the stop is live at IB the moment the entry
+        fills; IB OCA-links the children so one exit cancels the other.
+        Without a take-profit this is an "entry with attached stop"."""
+        ib = ib_connection.get_ib()
+        contract = await contracts.stock(symbol)
+        exit_action = 'SELL' if action == 'BUY' else 'BUY'
+        common = {'tif': tif, 'outsideRth': outside_rth}
+        limit_price = round_to_tick(limit_price)
+        stop_loss_price = round_to_tick(stop_loss_price)
+
+        parent = LimitOrder(action, quantity, limit_price,
+                            orderId=ib.client.getReqId(), transmit=False, **common)
+        legs = [parent]
+        if take_profit_price is not None:
+            take_profit_price = round_to_tick(take_profit_price)
+            legs.append(LimitOrder(exit_action, quantity, take_profit_price,
+                                   orderId=ib.client.getReqId(), parentId=parent.orderId,
+                                   transmit=False, **common))
+        legs.append(StopOrder(exit_action, quantity, stop_loss_price,
+                              orderId=ib.client.getReqId(), parentId=parent.orderId,
+                              transmit=True, **common))
+        trades = [ib.placeOrder(contract, o) for o in legs]
+        parent_trade, stop_trade = trades[0], trades[-1]
+
+        if wait_fill:
+            await poll_until(parent_trade.isDone, WAIT_FILL_TIMEOUT, WAIT_FILL_POLL)
+
+        return {
+            'symbol': symbol,
+            'action': action,
+            'quantity': quantity,
+            'parent': self._order_result(
+                parent_trade, orderType='LIMIT', limitPrice=limit_price,
+                filled=int(parent_trade.orderStatus.filled or 0),
+                avgFillPrice=float(parent_trade.orderStatus.avgFillPrice or 0.0),
+            ),
+            'takeProfit': (self._order_result(trades[1], orderType='LIMIT',
+                                              limitPrice=take_profit_price)
+                           if take_profit_price is not None else None),
+            'stopLoss': self._order_result(stop_trade, orderType='STOP',
+                                           stopPrice=stop_loss_price),
+        }
 
     # --- order tracking ---
 
-    async def _refresh_open_orders(self):
+    async def refresh_open_orders(self):
+        """Sync open orders from TWS (incl. ones placed outside this session);
+        on failure fall back to ib_async's cached view."""
         ib = ib_connection.get_ib()
         try:
-            await ib.reqAllOpenOrdersAsync()
+            await ib_request(ib.reqAllOpenOrdersAsync(), "open orders", OPEN_ORDERS_TIMEOUT)
         except Exception as e:
             log.warning("reqAllOpenOrders failed; using cached open orders: %s", e)
         return ib
 
     async def get_open_orders(self):
         """List live (open) orders so external clients can track/cancel them."""
-        ib = await self._refresh_open_orders()
-        return [
-            {
-                'orderId': t.order.orderId,
-                'symbol': t.contract.symbol,
-                'action': t.order.action,
-                'orderType': t.order.orderType,
-                'quantity': t.order.totalQuantity,
-                'status': t.orderStatus.status,
-                'avgFillPrice': float(t.orderStatus.avgFillPrice or 0.0),
-            }
-            for t in ib.openTrades()
-        ]
+        ib = await self.refresh_open_orders()
+        return [trade_info(t) for t in ib.openTrades()]
+
+    async def get_order(self, order_id: int):
+        """Status of one order placed this session (open or finished)."""
+        ib = ib_connection.get_ib()
+        trade = next((t for t in ib.trades() if t.order.orderId == order_id), None)
+        if trade is None:
+            ib = await self.refresh_open_orders()
+            trade = next((t for t in ib.trades() if t.order.orderId == order_id), None)
+        if trade is None:
+            raise NotFoundError(f"Order {order_id} not found")
+        return trade_info(trade)
 
     async def cancel_order(self, order_id: int):
         """Cancel a live order by its orderId."""
-        ib = await self._refresh_open_orders()
+        ib = await self.refresh_open_orders()
         for t in ib.openTrades():
             if t.order.orderId == order_id:
                 ib.cancelOrder(t.order)
                 return {'orderId': order_id, 'cancelled': True}
         return {'orderId': order_id, 'cancelled': False, 'reason': 'not found in open orders'}
+
+    async def cancel_all_orders(self):
+        """Kill switch: cancel every open order in the account (incl. ones
+        placed from TWS or other clients) via IB's global cancel."""
+        ib = ib_connection.get_ib()
+        open_count = len(ib.openTrades())
+        ib.reqGlobalCancel()
+        return {'requested': True, 'openOrdersBefore': open_count}
+
+    async def get_executions(self):
+        """Today's fills (IB reports executions since midnight), with
+        commissions and realized P&L once the commission report arrives."""
+        ib = ib_connection.get_ib()
+        fills = await ib_request(ib.reqExecutionsAsync(), "executions")
+        rows = []
+        for f in fills:
+            e, c = f.execution, f.commissionReport
+            rows.append({
+                'execId': e.execId,
+                'time': e.time.isoformat() if e.time else None,
+                'account': e.acctNumber,
+                'symbol': f.contract.symbol,
+                'secType': f.contract.secType,
+                'side': e.side,
+                'shares': float(e.shares),
+                'price': float(e.price),
+                'orderId': e.orderId,
+                'permId': e.permId,
+                'exchange': e.exchange,
+                'commission': _num(c.commission) if c and c.execId else None,
+                'realizedPNL': _num(c.realizedPNL) if c and c.execId else None,
+            })
+        rows.sort(key=lambda r: r['time'] or '')
+        return rows
 
     # --- quick orders ---
 

@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.core.errors import NotFoundError
@@ -14,14 +14,14 @@ async def list_watchlists():
 
 
 @router.get("/most-active")
-async def get_most_active(limit: int = 20):
+async def get_most_active(limit: int = Query(20, ge=1, le=50)):
     """IBKR's most-active US stocks via market scanner (up to ``limit``)."""
     symbols = await watchlist_service.get_most_active(limit=limit)
     return ok({"name": "most-active", "symbols": symbols})
 
 
 @router.get("/top-trade-rate")
-async def get_top_trade_rate(limit: int = 20):
+async def get_top_trade_rate(limit: int = Query(20, ge=1, le=50)):
     """IBKR's 'Top Trade Rate' US stocks via market scanner (up to ``limit``)."""
     symbols = await watchlist_service.get_top_trade_rate(limit=limit)
     return ok({"name": "top-trade-rate", "symbols": symbols})

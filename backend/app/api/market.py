@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.order_models import Symbol
@@ -19,7 +19,7 @@ async def get_quote(symbol: Symbol):
 
 
 @router.get("/depth/{symbol}")
-async def get_depth(symbol: Symbol, num_rows: int = 5, smart_depth: bool = True):
+async def get_depth(symbol: Symbol, num_rows: int = Query(5, ge=1, le=20), smart_depth: bool = True):
     """Level 2 order book (top-of-book depth ladder) for microstructure algos."""
     return ok(await market_service.get_depth(symbol, num_rows, smart_depth))
 

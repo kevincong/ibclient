@@ -1,7 +1,7 @@
 from ib_async import Stock
 
 from app.core.errors import NotFoundError
-from app.core.ib_connection import ib_connection
+from app.core.ib_connection import ib_connection, ib_request
 
 
 class ContractCache:
@@ -27,7 +27,7 @@ class ContractCache:
 
         ib = ib_connection.get_ib()
         contract = Stock(symbol, exchange, 'USD')
-        await ib.qualifyContractsAsync(contract)
+        await ib_request(ib.qualifyContractsAsync(contract), f"contract lookup for {symbol}")
         if not contract.conId:
             raise NotFoundError(f"Unknown or ambiguous stock symbol: {symbol}")
         contract.exchange = exchange
