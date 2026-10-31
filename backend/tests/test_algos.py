@@ -463,3 +463,63 @@ def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch)
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_news_sentiment_scoring():
+    from news_sentiment_algo import score_sentiment
+    assert score_sentiment("Acme shares jumps on the open") == (2, False)
+    # Report wording amplifies the score x1.5 (rounded away from zero).
+    assert score_sentiment("Acme Q3 earnings: revenue jumps") == (6, True)
+    assert score_sentiment("Acme cuts guidance for the quarter") == (-4, True)
+    assert score_sentiment("Acme to present at investor conference") == (0, False)
+
+
+def test_news_sentiment_lifecycle(broker, monkeypatch):
+    """Existing headlines are baselined (never traded) -> fresh bullish news
+    opens a long -> +$3/share arms a broker trail floored at entry+$3 ->
+    fresh bearish news force-exits, cancels the trail, starts a cooldown."""
+    import news_sentiment_algo as nsa
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(nsa, "SYMBOLS", ["AAPL"])
+
+    def headline(article_id, text, minutes_ago=5):
+        ts = (FAKE_NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
+        return {"articleId": article_id, "headline": text, "time": ts}
+
+    broker.quotes["AAPL"] = {"symbol": "AAPL", "bid": 199.98, "ask": 200.02,
+                             "last": 200.0, "spread_pct": 0.0002}
+    broker.news["AAPL"] = [headline("old", "Apple beats estimates, raises guidance", 60)]
+
+    algo = nsa.NewsSentimentAlgo()
+    algo.backend.http = broker.client()
+
+    async def poll():
+        algo._last_news_poll = None  # bypass the news-poll throttle
+        await algo._cycle()
+
+    async def run():
+        await algo._baseline_seen()
+        await poll()
+        assert not algo.active and not broker.orders, "traded pre-existing news"
+
+        broker.news["AAPL"].insert(0, headline("new", "Apple Q4 earnings beat, record revenue"))
+        await poll()
+        pos = algo.active["AAPL"]
+        assert pos.entry_price == round(200.02 * (1 + nsa.QUOTE_BUFFER_PCT), 2)
+        assert pos.shares == int(nsa.TARGET_NOTIONAL // pos.entry_price)
+
+        broker.positions["AAPL"]["marketPrice"] = pos.entry_price + 3.1
+        await algo._cycle()
+        assert pos.profit_locked
+        trail = broker.orders_of("trailing-stop")[-1]
+        assert trail["stop_price"] == round(pos.entry_price + nsa.PROFIT_LOCK_DOLLARS, 2)
+
+        broker.news["AAPL"].insert(0, headline("bad", "Apple downgraded, lowers guidance"))
+        await poll()
+        assert "AAPL" not in algo.active and "AAPL" not in broker.positions
+        assert trail["orderId"] in broker.cancelled
+        assert broker.orders_of("limit", "SELL")[-1]["quantity"] == pos.shares
+        assert algo._in_cooldown("AAPL")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
