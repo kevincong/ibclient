@@ -34,9 +34,8 @@ import math
 import os
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
 
 # Pairs as A:B, comma-separated. Same-industry / same-index ETFs whose spread
 # has a reason to mean-revert: XLK vs QQQ (tech sector vs Nasdaq-100), EWA vs
@@ -52,26 +51,26 @@ PAIRS: list[tuple[str, str]] = [
 # needs occasional looks — but exits are checked every cycle while a pair is
 # open (a z-stop that waits an hour isn't a stop).
 CYCLE_SECONDS = 300
-ENTRY_START = time(10, 0)    # let the open settle before trusting the spread
+ENTRY_START = time(10, 0)  # let the open settle before trusting the spread
 ENTRY_END = time(15, 30)
 
 # Signal
-LOOKBACK_DAYS = 90           # rolling window for beta / mean / stdev
-MIN_DAYS = 60                # minimum aligned history to trade a pair
-ENTRY_Z = 2.0                # GGR's two-sigma divergence trigger
-EXIT_Z = 0.5                 # converged: take the reconvergence, don't demand zero
-STOP_Z = 3.5                 # structural break — the relationship, not the entry, was wrong
+LOOKBACK_DAYS = 90  # rolling window for beta / mean / stdev
+MIN_DAYS = 60  # minimum aligned history to trade a pair
+ENTRY_Z = 2.0  # GGR's two-sigma divergence trigger
+EXIT_Z = 0.5  # converged: take the reconvergence, don't demand zero
+STOP_Z = 3.5  # structural break — the relationship, not the entry, was wrong
 MAX_HOLD_DAYS = 15
 
 # Sizing / risk
 LEG_NOTIONAL = float(os.environ.get("PAIR_NOTIONAL", "1000"))  # per leg, per pair
-PAIR_STOP_DOLLARS = -60.0    # combined-leg unrealized stop (~3% of pair notional)
-COOLDOWN_HOURS = 12          # after any exit, let the spread establish a new regime
+PAIR_STOP_DOLLARS = -60.0  # combined-leg unrealized stop (~3% of pair notional)
+COOLDOWN_HOURS = 12  # after any exit, let the spread establish a new regime
 
 # Execution
 QUOTE_BUFFER_PCT = 0.0005
 LIMIT_SLIPPAGE_PCT = 0.002
-MAX_SPREAD_PCT = 0.0015      # per leg; wide books make the hedge legs slip apart
+MAX_SPREAD_PCT = 0.0015  # per leg; wide books make the hedge legs slip apart
 
 log = make_logger("pairs_stat_arb")
 
@@ -88,7 +87,7 @@ class SpreadStats:
 class OpenPair:
     sym_a: str
     sym_b: str
-    direction: str            # "short_a" (A rich) or "long_a" (A cheap)
+    direction: str  # "short_a" (A rich) or "long_a" (A cheap)
     shares_a: int
     shares_b: int
     entry_z: float
@@ -111,10 +110,11 @@ class PairsStatArbAlgo:
         bars = await self.backend.history(symbol, "1 day", "6 M", use_rth=True)
         return {
             str(b["date"])[:10]: float(b["close"])
-            for b in bars if b.get("close") and b["close"] > 0
+            for b in bars
+            if b.get("close") and b["close"] > 0
         }
 
-    async def _spread_stats(self, sym_a: str, sym_b: str) -> Optional[SpreadStats]:
+    async def _spread_stats(self, sym_a: str, sym_b: str) -> SpreadStats | None:
         closes_a = await self._daily_closes(sym_a)
         closes_b = await self._daily_closes(sym_b)
         days = sorted(set(closes_a) & set(closes_b))[-LOOKBACK_DAYS:]
@@ -145,8 +145,9 @@ class PairsStatArbAlgo:
 
     # --- execution ---
 
-    async def _marketable_leg(self, symbol: str, action: str, shares: int,
-                              gate_spread: bool) -> int:
+    async def _marketable_leg(
+        self, symbol: str, action: str, shares: int, gate_spread: bool
+    ) -> int:
         """One leg at a marketable limit; returns shares filled (0 on skip/miss).
         Entries gate on spread; exits never do (getting flat beats price)."""
         quote = await self.backend.quote(symbol)
@@ -154,7 +155,7 @@ class PairsStatArbAlgo:
             return 0
         spread = quote.get("spread_pct")
         if gate_spread and spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] leg skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(f"[{symbol}] leg skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%")
             return 0
         ref = quote.get("ask") if action == "BUY" else quote.get("bid")
         buffer = QUOTE_BUFFER_PCT if ref else LIMIT_SLIPPAGE_PCT
@@ -176,7 +177,7 @@ class PairsStatArbAlgo:
 
         if stats.z > 0:  # A rich vs B: short A, long B
             direction, action_a, action_b = "short_a", "SELL", "BUY"
-        else:            # A cheap vs B: long A, short B
+        else:  # A cheap vs B: long A, short B
             direction, action_a, action_b = "long_a", "BUY", "SELL"
         shares_a = int(LEG_NOTIONAL // stats.price_a)
         shares_b = int(LEG_NOTIONAL // stats.price_b)
@@ -200,9 +201,13 @@ class PairsStatArbAlgo:
             return
 
         self.open_pairs[(sym_a, sym_b)] = OpenPair(
-            sym_a=sym_a, sym_b=sym_b, direction=direction,
-            shares_a=filled_a, shares_b=filled_b,
-            entry_z=stats.z, entry_time=now_ny(),
+            sym_a=sym_a,
+            sym_b=sym_b,
+            direction=direction,
+            shares_a=filled_a,
+            shares_b=filled_b,
+            entry_z=stats.z,
+            entry_time=now_ny(),
         )
         log(f"[{sym_a}/{sym_b}] pair open ({direction}) {filled_a}/{filled_b} shares")
 
@@ -210,10 +215,12 @@ class PairsStatArbAlgo:
         key = (pair.sym_a, pair.sym_b)
         action_a = "BUY" if pair.direction == "short_a" else "SELL"
         action_b = "SELL" if pair.direction == "short_a" else "BUY"
-        filled_a = await self._marketable_leg(pair.sym_a, action_a, pair.shares_a,
-                                              gate_spread=False)
-        filled_b = await self._marketable_leg(pair.sym_b, action_b, pair.shares_b,
-                                              gate_spread=False)
+        filled_a = await self._marketable_leg(
+            pair.sym_a, action_a, pair.shares_a, gate_spread=False
+        )
+        filled_b = await self._marketable_leg(
+            pair.sym_b, action_b, pair.shares_b, gate_spread=False
+        )
         pair.shares_a -= filled_a
         pair.shares_b -= filled_b
         if pair.shares_a > 0 or pair.shares_b > 0:
@@ -228,7 +235,7 @@ class PairsStatArbAlgo:
 
     # --- management ---
 
-    def _pair_unrealized(self, pair: OpenPair, positions: dict[str, dict]) -> Optional[float]:
+    def _pair_unrealized(self, pair: OpenPair, positions: dict[str, dict]) -> float | None:
         total = 0.0
         for sym in (pair.sym_a, pair.sym_b):
             p = positions.get(sym)
@@ -302,12 +309,18 @@ class PairsStatArbAlgo:
             direction = "short_a" if pos_a < 0 else "long_a"
             stats = await self._spread_stats(sym_a, sym_b)
             self.open_pairs[(sym_a, sym_b)] = OpenPair(
-                sym_a=sym_a, sym_b=sym_b, direction=direction,
-                shares_a=int(abs(pos_a)), shares_b=int(abs(pos_b)),
-                entry_z=stats.z if stats else 0.0, entry_time=now_ny(),
+                sym_a=sym_a,
+                sym_b=sym_b,
+                direction=direction,
+                shares_a=int(abs(pos_a)),
+                shares_b=int(abs(pos_b)),
+                entry_z=stats.z if stats else 0.0,
+                entry_time=now_ny(),
             )
-            log(f"[{sym_a}/{sym_b}] adopted open pair ({direction}) "
-                f"{int(abs(pos_a))}/{int(abs(pos_b))} shares")
+            log(
+                f"[{sym_a}/{sym_b}] adopted open pair ({direction}) "
+                f"{int(abs(pos_a))}/{int(abs(pos_b))} shares"
+            )
 
     # --- main loop ---
 

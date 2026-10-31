@@ -6,6 +6,7 @@ client for one backed by ``httpx.MockTransport``. ``MockBroker`` simulates
 just enough broker state (positions, orders, quotes, history) for the
 strategies' order flows to round-trip.
 """
+
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import httpx
 import pytest
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, BACKEND_DIR)                        # app.*, main
+sys.path.insert(0, BACKEND_DIR)  # app.*, main
 sys.path.insert(0, os.path.join(BACKEND_DIR, "algo"))  # algo modules
 
 
@@ -28,18 +29,18 @@ class MockBroker:
     """
 
     def __init__(self):
-        self.positions = {}   # symbol -> position dict
-        self.orders = []      # placed order payloads, annotated with _kind
-        self.cancelled = []   # order ids
+        self.positions = {}  # symbol -> position dict
+        self.orders = []  # placed order payloads, annotated with _kind
+        self.cancelled = []  # order ids
         self.next_id = 100
-        self.history = {}     # symbol -> list of bar dicts
-        self.quotes = {}      # symbol -> quote dict
-        self.depth = {}       # symbol -> {"bids": [...], "asks": [...]}
-        self.news = {}        # symbol -> list of headline dicts, newest first
+        self.history = {}  # symbol -> list of bar dicts
+        self.quotes = {}  # symbol -> quote dict
+        self.depth = {}  # symbol -> {"bids": [...], "asks": [...]}
+        self.news = {}  # symbol -> list of headline dicts, newest first
         self.fill_all = True
         self.fill_qty = None  # set to simulate a partial fill of every entry
         self.dead_stops = False  # attached stops come back rejected
-        self.status = {}      # orderId -> broker status
+        self.status = {}  # orderId -> broker status
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -81,32 +82,54 @@ class MockBroker:
             if order is None:
                 return httpx.Response(404)
             status = "Cancelled" if oid in self.cancelled else self.status.get(oid, "Submitted")
-            return ok({"orderId": oid, "status": status, "filled": order.get("_filled", 0),
-                       "avgFillPrice": order.get("limit_price", 0.0)})
+            return ok(
+                {
+                    "orderId": oid,
+                    "status": status,
+                    "filled": order.get("_filled", 0),
+                    "avgFillPrice": order.get("limit_price", 0.0),
+                }
+            )
         if path == "/orders/bracket":
             # Recorded as a BUY "limit" parent + attached SELL "stop" child so
             # assertions read the same as the old limit-then-stop flow.
             payload = json.loads(request.content or b"{}")
-            filled = (self.fill_qty if self.fill_qty is not None
-                      else payload["quantity"] if self.fill_all else 0)
+            filled = (
+                self.fill_qty
+                if self.fill_qty is not None
+                else payload["quantity"]
+                if self.fill_all
+                else 0
+            )
             self.next_id += 1
             parent = {**payload, "_kind": "limit", "orderId": self.next_id, "_filled": filled}
             self.next_id += 1
-            stop = {"symbol": payload["symbol"], "action": "SELL",
-                    "quantity": payload["quantity"], "stop_price": payload["stop_loss_price"],
-                    "_kind": "stop", "orderId": self.next_id, "parentId": parent["orderId"]}
+            stop = {
+                "symbol": payload["symbol"],
+                "action": "SELL",
+                "quantity": payload["quantity"],
+                "stop_price": payload["stop_loss_price"],
+                "_kind": "stop",
+                "orderId": self.next_id,
+                "parentId": parent["orderId"],
+            }
             self.orders += [parent, stop]
             if self.dead_stops:
                 self.status[stop["orderId"]] = "Inactive"
             if filled:
                 self._apply_fill(payload, filled)
-            return ok({
-                "parent": {"orderId": parent["orderId"], "filled": filled,
-                           "avgFillPrice": payload["limit_price"],
-                           "status": "Filled" if filled == payload["quantity"] else "Submitted"},
-                "takeProfit": None,
-                "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
-            })
+            return ok(
+                {
+                    "parent": {
+                        "orderId": parent["orderId"],
+                        "filled": filled,
+                        "avgFillPrice": payload["limit_price"],
+                        "status": "Filled" if filled == payload["quantity"] else "Submitted",
+                    },
+                    "takeProfit": None,
+                    "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
+                }
+            )
         if path in ("/orders/limit", "/orders/stop", "/orders/trailing-stop"):
             payload = json.loads(request.content or b"{}")
             self.next_id += 1
@@ -117,21 +140,28 @@ class MockBroker:
                 filled = payload["quantity"] if self.fill_all else 0
                 if filled:
                     self._apply_fill(payload, filled)
-                return ok({
-                    "orderId": self.next_id,
-                    "filled": filled,
-                    "avgFillPrice": payload["limit_price"],
-                    "status": "Filled" if filled else "Submitted",
-                })
+                return ok(
+                    {
+                        "orderId": self.next_id,
+                        "filled": filled,
+                        "avgFillPrice": payload["limit_price"],
+                        "status": "Filled" if filled else "Submitted",
+                    }
+                )
             return ok({"orderId": self.next_id, "status": "Submitted"})
         return httpx.Response(404)
 
     def _apply_fill(self, payload, filled):
         sym = payload["symbol"]
-        pos = self.positions.get(sym, {
-            "symbol": sym, "position": 0,
-            "avgCost": 0.0, "marketPrice": payload["limit_price"],
-        })
+        pos = self.positions.get(
+            sym,
+            {
+                "symbol": sym,
+                "position": 0,
+                "avgCost": 0.0,
+                "marketPrice": payload["limit_price"],
+            },
+        )
         pos["position"] += filled if payload["action"] == "BUY" else -filled
         pos["avgCost"] = payload["limit_price"]
         if pos["position"] == 0:
@@ -147,7 +177,8 @@ class MockBroker:
     def orders_of(self, kind: str, action: str = None) -> list:
         """Placed orders filtered by kind (limit/stop/trailing-stop) and action."""
         return [
-            o for o in self.orders
+            o
+            for o in self.orders
             if o["_kind"] == kind and (action is None or o.get("action") == action)
         ]
 
@@ -156,6 +187,7 @@ class MockBroker:
 def no_run_log_files(monkeypatch):
     """Keep tests from creating per-run log files under backend/algo/logs/."""
     import run_logger
+
     monkeypatch.setattr(run_logger, "write_line", lambda prefix, line: None)
 
 
@@ -169,7 +201,11 @@ def bars_for(day: str, specs) -> list[dict]:
     return [
         {
             "date": f"{day} {h:02d}:{m:02d}:00-04:00",
-            "open": o, "high": hi, "low": lo, "close": c, "volume": v,
+            "open": o,
+            "high": hi,
+            "low": lo,
+            "close": c,
+            "volume": v,
         }
         for (h, m, o, hi, lo, c, v) in specs
     ]

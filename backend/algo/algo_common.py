@@ -18,7 +18,7 @@ only mechanics live here.
 
 import os
 import sys
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import httpx
 
@@ -26,11 +26,20 @@ import run_logger
 
 # The session calendar is pure Python shared with the backend (no IB import).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.core.market_calendar import NY, is_rth, now_ny, session  # noqa: E402
+from app.core.market_calendar import NY, is_rth, now_ny, session
 
 __all__ = [
-    "BACKEND_URL", "NY", "OVERNIGHT_VENUE", "BackendClient", "ema", "is_rth",
-    "make_logger", "now_ny", "order_flags", "rsi", "session",
+    "BACKEND_URL",
+    "NY",
+    "OVERNIGHT_VENUE",
+    "BackendClient",
+    "ema",
+    "is_rth",
+    "make_logger",
+    "now_ny",
+    "order_flags",
+    "rsi",
+    "session",
 ]
 
 
@@ -52,10 +61,12 @@ def order_flags(session_name: str) -> dict:
 
 def make_logger(name: str, time_fmt: str = "%H:%M:%S") -> Callable[[str], None]:
     """Logger that prints and appends to this run's ``backend/algo/logs`` file."""
+
     def log(msg: str) -> None:
         line = f"[{now_ny().strftime(time_fmt)}] {msg}"
         print(line, flush=True)
         run_logger.write_line(name, line)
+
     return log
 
 
@@ -107,7 +118,7 @@ class BackendClient:
 
     # --- raw verbs ---
 
-    async def get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
+    async def get(self, path: str, params: dict | None = None) -> dict | None:
         try:
             r = await self.http.get(path, params=params)
             r.raise_for_status()
@@ -116,7 +127,7 @@ class BackendClient:
             self.log(f"GET {path} failed: {e}")
             return None
 
-    async def post(self, path: str, payload: Optional[dict] = None) -> Optional[dict]:
+    async def post(self, path: str, payload: dict | None = None) -> dict | None:
         try:
             r = await self.http.post(path, json=payload)
             r.raise_for_status()
@@ -127,21 +138,21 @@ class BackendClient:
 
     # --- market data ---
 
-    async def quote(self, symbol: str) -> Optional[dict]:
+    async def quote(self, symbol: str) -> dict | None:
         """Live bid/ask/last/spread_pct; None when the endpoint fails."""
         data = await self.get(f"/market/quote/{symbol}")
         if data and data.get("success"):
             return data.get("data")
         return None
 
-    async def price(self, symbol: str) -> Optional[float]:
+    async def price(self, symbol: str) -> float | None:
         data = await self.get(f"/market/price/{symbol}")
         if not data or not data.get("success"):
             return None
         price = data["data"].get("price")
         return float(price) if price and price > 0 else None
 
-    async def depth(self, symbol: str, num_rows: int = 5) -> Optional[dict]:
+    async def depth(self, symbol: str, num_rows: int = 5) -> dict | None:
         """Level 2 book snapshot ({bids: [{price,size}], asks: [...]}) or None.
 
         Requires an IBKR market-depth subscription on the backend's account;
@@ -151,8 +162,7 @@ class BackendClient:
             return data.get("data")
         return None
 
-    async def history(self, symbol: str, bar_size: str, duration: str,
-                      use_rth: bool) -> list[dict]:
+    async def history(self, symbol: str, bar_size: str, duration: str, use_rth: bool) -> list[dict]:
         data = await self.get(
             f"/market/history/{symbol}",
             params={
@@ -188,8 +198,9 @@ class BackendClient:
             return []
         return data.get("data", [])
 
-    async def news_headlines(self, symbol: str, provider_codes: str = "",
-                             total_results: int = 20) -> list[dict]:
+    async def news_headlines(
+        self, symbol: str, provider_codes: str = "", total_results: int = 20
+    ) -> list[dict]:
         """Historical headlines for a symbol, newest first (empty on failure)."""
         data = await self.get(
             f"/news/headlines/{symbol}",
@@ -201,32 +212,49 @@ class BackendClient:
 
     # --- orders ---
 
-    async def place_limit(self, symbol: str, action: str, shares: int,
-                          limit_price: float, **flags) -> Optional[dict]:
+    async def place_limit(
+        self, symbol: str, action: str, shares: int, limit_price: float, **flags
+    ) -> dict | None:
         """Marketable limit; ``flags`` passes session fields like outside_rth/
         tif/exchange. Returns the order result dict (orderId/filled/...) or None."""
-        resp = await self.post("/orders/limit", {
-            "symbol": symbol, "action": action, "quantity": shares,
-            "limit_price": limit_price, "wait_fill": True, **flags,
-        })
+        resp = await self.post(
+            "/orders/limit",
+            {
+                "symbol": symbol,
+                "action": action,
+                "quantity": shares,
+                "limit_price": limit_price,
+                "wait_fill": True,
+                **flags,
+            },
+        )
         return resp.get("data") if resp and resp.get("success") else None
 
-    async def place_stop(self, symbol: str, shares: int, stop_price: float) -> Optional[int]:
+    async def place_stop(self, symbol: str, shares: int, stop_price: float) -> int | None:
         """Protective SELL stop; returns the orderId or None."""
-        resp = await self.post("/orders/stop", {
-            "symbol": symbol, "action": "SELL", "quantity": shares, "stop_price": stop_price,
-        })
+        resp = await self.post(
+            "/orders/stop",
+            {
+                "symbol": symbol,
+                "action": "SELL",
+                "quantity": shares,
+                "stop_price": stop_price,
+            },
+        )
         return resp["data"].get("orderId") if resp and resp.get("success") else None
 
-    async def place_trailing(self, symbol: str, shares: int, trailing_pct: float,
-                             stop_price: Optional[float] = None) -> Optional[int]:
+    async def place_trailing(
+        self, symbol: str, shares: int, trailing_pct: float, stop_price: float | None = None
+    ) -> int | None:
         """SELL trailing stop; returns the orderId or None.
 
         ``stop_price`` sets the initial trailStopPrice — a floor the stop starts
         at and only ratchets up from. Used to lock in a minimum profit (the
         trail never falls back below this level)."""
         payload = {
-            "symbol": symbol, "action": "SELL", "quantity": shares,
+            "symbol": symbol,
+            "action": "SELL",
+            "quantity": shares,
             "trailing_percent": trailing_pct,
         }
         if stop_price is not None:
@@ -234,13 +262,14 @@ class BackendClient:
         resp = await self.post("/orders/trailing-stop", payload)
         return resp["data"].get("orderId") if resp and resp.get("success") else None
 
-    async def order(self, order_id: int) -> Optional[dict]:
+    async def order(self, order_id: int) -> dict | None:
         """One order's status/fill progress, or None when unknown/unreachable."""
         data = await self.get(f"/orders/{order_id}")
         return data.get("data") if data and data.get("success") else None
 
-    async def buy_with_stop(self, symbol: str, shares: int, limit_price: float,
-                            stop_price: float) -> Optional[dict]:
+    async def buy_with_stop(
+        self, symbol: str, shares: int, limit_price: float, stop_price: float
+    ) -> dict | None:
         """Marketable BUY limit with an attached protective SELL stop (one IB
         bracket), so the stop is live at the broker the instant the entry
         fills instead of an HTTP round-trip later.
@@ -250,10 +279,17 @@ class BackendClient:
         working), or None if the request failed. Keeps the cancel-then-place
         convention: there is never more than one live SELL stop.
         """
-        resp = await self.post("/orders/bracket", {
-            "symbol": symbol, "action": "BUY", "quantity": shares,
-            "limit_price": limit_price, "stop_loss_price": stop_price, "wait_fill": True,
-        })
+        resp = await self.post(
+            "/orders/bracket",
+            {
+                "symbol": symbol,
+                "action": "BUY",
+                "quantity": shares,
+                "limit_price": limit_price,
+                "stop_loss_price": stop_price,
+                "wait_fill": True,
+            },
+        )
         if not resp or not resp.get("success"):
             return None
         parent, stop = resp["data"]["parent"], resp["data"]["stopLoss"]
@@ -268,7 +304,10 @@ class BackendClient:
             final = await self.order(order_id)
             if final:
                 filled = max(filled, int(final.get("filled") or 0))
-                parent = {**parent, "avgFillPrice": final.get("avgFillPrice") or parent.get("avgFillPrice")}
+                parent = {
+                    **parent,
+                    "avgFillPrice": final.get("avgFillPrice") or parent.get("avgFillPrice"),
+                }
             # The attached stop is sized for the full order; selling that many
             # off a partial fill would open a short. Replace it with one for
             # exactly the filled shares (or drop it when nothing filled).
@@ -279,7 +318,9 @@ class BackendClient:
             if stop_id is None or status in DEAD_ORDER_STATES:
                 # Only replace a stop known to be dead: if its status is merely
                 # unknown, a second stop could double-sell.
-                self.log(f"[{symbol}] attached stop not working ({status}); placing standalone stop")
+                self.log(
+                    f"[{symbol}] attached stop not working ({status}); placing standalone stop"
+                )
                 stop_id = await self.place_stop(symbol, filled, stop_price)
 
         return {
@@ -290,7 +331,7 @@ class BackendClient:
             "stopOrderId": stop_id,
         }
 
-    async def cancel(self, order_id: Optional[int]) -> None:
+    async def cancel(self, order_id: int | None) -> None:
         if order_id is None:
             return
         await self.post(f"/orders/cancel/{order_id}")

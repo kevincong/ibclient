@@ -4,6 +4,7 @@ Each test drives an algo's real ``_cycle``/monitor code over MockBroker and
 asserts on the orders it placed and the state it kept — entries, protective
 stops, ratchets, graduations, gates, and exit accounting.
 """
+
 import asyncio
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -19,6 +20,7 @@ def test_orb_full_lifecycle(broker, monkeypatch):
     """Range build -> volume-confirmed breakout -> risk sizing -> stop at range
     mid -> +1R breakeven ratchet -> +2R trailing graduation -> exit accounting."""
     import opening_range_breakout_algo as orb
+
     monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW)
 
     # Opening range 9:30-9:44: 100-101 @ 1000 sh/bar, then a 2500-sh breakout bar.
@@ -26,8 +28,13 @@ def test_orb_full_lifecycle(broker, monkeypatch):
     specs += [(9, 45 + i, 100.8, 101.0, 100.6, 100.9, 900) for i in range(14)]
     specs += [(9, 59, 101.0, 101.4, 101.0, 101.3, 2500)]
     broker.history["TSLA"] = bars_for(DAY, specs)
-    broker.quotes["TSLA"] = {"symbol": "TSLA", "bid": 101.28, "ask": 101.32,
-                             "last": 101.30, "spread_pct": 0.0004}
+    broker.quotes["TSLA"] = {
+        "symbol": "TSLA",
+        "bid": 101.28,
+        "ask": 101.32,
+        "last": 101.30,
+        "spread_pct": 0.0004,
+    }
     for s in orb.SYMBOLS:
         broker.history.setdefault(s, [])  # no bars -> no range -> skipped
 
@@ -80,18 +87,34 @@ def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
     """Deep stretch below VWAP with washed-out RSI enters; snap-back to the
     target exits at a bid-crossing limit and starts the cooldown."""
     import vwap_reversion_algo as vr
+
     fake_now = FAKE_NOW.replace(hour=11)
     monkeypatch.setattr(vr, "now_ny", lambda: fake_now)
 
     # 30 flat bars at 500, then 25 bars declining ~2.5 pts: z << -2, RSI ~ 0.
     specs = [(9, 30 + i, 500, 500.1, 499.9, 500.0, 10000) for i in range(30)]
-    specs += [(10, i, 500 - 0.1 * i, 500 - 0.1 * i + 0.05, 500 - 0.1 * i - 0.1,
-               500 - 0.1 * i - 0.05, 10000) for i in range(25)]
+    specs += [
+        (
+            10,
+            i,
+            500 - 0.1 * i,
+            500 - 0.1 * i + 0.05,
+            500 - 0.1 * i - 0.1,
+            500 - 0.1 * i - 0.05,
+            10000,
+        )
+        for i in range(25)
+    ]
     broker.history["SPY"] = bars_for(DAY, specs)
     broker.history["QQQ"] = []
     last = specs[-1][5]
-    broker.quotes["SPY"] = {"symbol": "SPY", "bid": last - 0.01, "ask": last + 0.01,
-                            "last": last, "spread_pct": 0.00004}
+    broker.quotes["SPY"] = {
+        "symbol": "SPY",
+        "bid": last - 0.01,
+        "ask": last + 0.01,
+        "last": last,
+        "spread_pct": 0.00004,
+    }
 
     algo = vr.VwapReversionAlgo()
     algo.backend.http = broker.client()
@@ -106,9 +129,13 @@ def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
 
         # Snap-back to target -> sell crosses the bid, position closed.
         broker.positions["SPY"]["marketPrice"] = pos.target_price + 0.01
-        broker.quotes["SPY"] = {"symbol": "SPY", "bid": pos.target_price,
-                                "ask": pos.target_price + 0.02,
-                                "last": pos.target_price + 0.01, "spread_pct": 0.00004}
+        broker.quotes["SPY"] = {
+            "symbol": "SPY",
+            "bid": pos.target_price,
+            "ask": pos.target_price + 0.02,
+            "last": pos.target_price + 0.01,
+            "spread_pct": 0.00004,
+        }
         pos.entry_time = fake_now - timedelta(minutes=5)
         await algo._cycle()
         assert "SPY" not in algo.active, "target exit did not fire"
@@ -125,6 +152,7 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     """Hysteresis (strong ROC to enter, weaker to stay), the entry spread gate,
     ask-priced buys, and the minimum-hold deferral of regime flips."""
     import soxl_soxs_momentum_algo as sx
+
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
 
     algo = sx.SoxlSoxsMomentumAlgo()
@@ -132,8 +160,14 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
 
     def set_closes(closes):
         broker.history["SOXL"] = [
-            {"date": f"{DAY} 09:{30 + i // 60:02d}:{i % 60:02d}-04:00",
-             "open": c, "high": c, "low": c, "close": c, "volume": 100}
+            {
+                "date": f"{DAY} 09:{30 + i // 60:02d}:{i % 60:02d}-04:00",
+                "open": c,
+                "high": c,
+                "low": c,
+                "close": c,
+                "volume": 100,
+            }
             for i, c in enumerate(closes)
         ]
 
@@ -148,13 +182,23 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
         assert await algo._signal("SOXL") == "BULL"
 
         # Wide book blocks the entry; tight book buys at ask * (1 + buffer).
-        broker.quotes["SOXL"] = {"symbol": "SOXL", "bid": 20.00, "ask": 20.30,
-                                 "last": 20.15, "spread_pct": 0.0149}
+        broker.quotes["SOXL"] = {
+            "symbol": "SOXL",
+            "bid": 20.00,
+            "ask": 20.30,
+            "last": 20.15,
+            "spread_pct": 0.0149,
+        }
         await algo._enter("SOXL", "RTH")
         assert not broker.orders_of("limit"), "spread gate failed to block entry"
 
-        broker.quotes["SOXL"] = {"symbol": "SOXL", "bid": 20.10, "ask": 20.12,
-                                 "last": 20.11, "spread_pct": 0.001}
+        broker.quotes["SOXL"] = {
+            "symbol": "SOXL",
+            "bid": 20.10,
+            "ask": 20.12,
+            "last": 20.11,
+            "spread_pct": 0.001,
+        }
         await algo._enter("SOXL", "RTH")
         buys = broker.orders_of("limit", action="BUY")
         assert buys[-1]["limit_price"] == round(20.12 * (1 + sx.QUOTE_BUFFER_PCT), 2)
@@ -168,8 +212,9 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
         broker.orders.clear()
         for _ in range(sx.SIGNAL_CONFIRM_CYCLES):
             await algo._cycle()
-        assert not broker.orders_of("limit", action="SELL"), \
+        assert not broker.orders_of("limit", action="SELL"), (
             "min-hold failed to defer the regime flip"
+        )
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -180,6 +225,7 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
     the remainder's stop ratchets to breakeven; plus the vol-scaled stall
     time-stop and the spread-gated / ask-priced entry path."""
     import top_trade_rate_algo as tt
+
     # Pin the clock mid-session: at real 15:55-16:00 ET the monitor would be
     # in its end-of-day flatten window and never reach the ratchet logic.
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
@@ -190,14 +236,28 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
     async def run():
         # +0.9% with a 1.5% stop width (default) clears the 0.5x mini-profit
         # trigger: bank half at the bid, breakeven-stop the remainder.
-        pos = tt.ActivePosition(symbol="ABC", shares=7, entry_price=100.0,
-                                entry_time=tt.now_ny() - timedelta(minutes=10),
-                                last_market_price=100.0, hard_stop_id=50)
+        pos = tt.ActivePosition(
+            symbol="ABC",
+            shares=7,
+            entry_price=100.0,
+            entry_time=tt.now_ny() - timedelta(minutes=10),
+            last_market_price=100.0,
+            hard_stop_id=50,
+        )
         algo.active_positions["ABC"] = pos
-        broker.positions["ABC"] = {"symbol": "ABC", "position": 7,
-                                   "avgCost": 100.0, "marketPrice": 100.9}
-        broker.quotes["ABC"] = {"symbol": "ABC", "bid": 100.88, "ask": 100.92,
-                                "last": 100.90, "spread_pct": 0.0004}
+        broker.positions["ABC"] = {
+            "symbol": "ABC",
+            "position": 7,
+            "avgCost": 100.0,
+            "marketPrice": 100.9,
+        }
+        broker.quotes["ABC"] = {
+            "symbol": "ABC",
+            "bid": 100.88,
+            "ask": 100.92,
+            "last": 100.90,
+            "spread_pct": 0.0004,
+        }
         await algo.monitor_positions()
         assert pos.scaled_out, "mini profit was not banked"
         assert pos.breakeven_moved
@@ -213,12 +273,21 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
         banked = algo.daily_pnl
 
         # 50 min old at +0.2% (< 0.4x stop width) and not trailing -> stall exit.
-        pos2 = tt.ActivePosition(symbol="XYZ", shares=5, entry_price=50.0,
-                                 entry_time=tt.now_ny() - timedelta(minutes=50),
-                                 last_market_price=50.1, hard_stop_id=60)
+        pos2 = tt.ActivePosition(
+            symbol="XYZ",
+            shares=5,
+            entry_price=50.0,
+            entry_time=tt.now_ny() - timedelta(minutes=50),
+            last_market_price=50.1,
+            hard_stop_id=60,
+        )
         algo.active_positions["XYZ"] = pos2
-        broker.positions["XYZ"] = {"symbol": "XYZ", "position": 5,
-                                   "avgCost": 50.0, "marketPrice": 50.1}
+        broker.positions["XYZ"] = {
+            "symbol": "XYZ",
+            "position": 5,
+            "avgCost": 50.0,
+            "marketPrice": 50.1,
+        }
         await algo.monitor_positions()
         assert "XYZ" not in algo.active_positions
         assert "XYZ" not in broker.positions
@@ -230,12 +299,22 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
 
         # Entry: wide spread blocks; tight spread buys at the ask with the
         # vol-scaled stop width recorded on the position.
-        broker.quotes["DEF"] = {"symbol": "DEF", "bid": 10.00, "ask": 10.10,
-                                "last": 10.05, "spread_pct": 0.00995}
+        broker.quotes["DEF"] = {
+            "symbol": "DEF",
+            "bid": 10.00,
+            "ask": 10.10,
+            "last": 10.05,
+            "spread_pct": 0.00995,
+        }
         await algo._open_position("DEF", 70, 10.05, 0.012)
         assert "DEF" not in algo.active_positions, "spread gate failed"
-        broker.quotes["DEF"] = {"symbol": "DEF", "bid": 10.04, "ask": 10.05,
-                                "last": 10.05, "spread_pct": 0.001}
+        broker.quotes["DEF"] = {
+            "symbol": "DEF",
+            "bid": 10.04,
+            "ask": 10.05,
+            "last": 10.05,
+            "spread_pct": 0.001,
+        }
         await algo._open_position("DEF", 70, 10.05, 0.012)
         buys = broker.orders_of("limit", action="BUY")
         assert buys[-1]["limit_price"] == round(10.05 * (1 + tt.QUOTE_BUFFER_PCT), 2)
@@ -251,8 +330,7 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
 def daily_bars(closes) -> list[dict]:
     """Daily bar dicts from a close series (sortable synthetic dates)."""
     return [
-        {"date": f"day-{i:04d}", "open": c, "high": c, "low": c,
-         "close": c, "volume": 1000}
+        {"date": f"day-{i:04d}", "open": c, "high": c, "low": c, "close": c, "volume": 1000}
         for i, c in enumerate(closes)
     ]
 
@@ -262,6 +340,7 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     when every risk asset fails the hurdle, the book rotates to the defensive
     ETF (sell then buy, both as marketable limits)."""
     import etf_dual_momentum_algo as dm
+
     clock = {"now": FAKE_NOW}
     monkeypatch.setattr(dm, "now_ny", lambda: clock["now"])
 
@@ -270,10 +349,20 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     broker.history["SPY"] = daily_bars([100 + 15 * i / n for i in range(n)])
     broker.history["EFA"] = daily_bars([100 + 8 * i / n for i in range(n)])
     broker.history["BIL"] = daily_bars([100 + 4 * i / n for i in range(n)])
-    broker.quotes["SPY"] = {"symbol": "SPY", "bid": 500.00, "ask": 500.02,
-                            "last": 500.01, "spread_pct": 0.00004}
-    broker.quotes["IEF"] = {"symbol": "IEF", "bid": 95.03, "ask": 95.05,
-                            "last": 95.04, "spread_pct": 0.0002}
+    broker.quotes["SPY"] = {
+        "symbol": "SPY",
+        "bid": 500.00,
+        "ask": 500.02,
+        "last": 500.01,
+        "spread_pct": 0.00004,
+    }
+    broker.quotes["IEF"] = {
+        "symbol": "IEF",
+        "bid": 95.03,
+        "ask": 95.05,
+        "last": 95.04,
+        "spread_pct": 0.0002,
+    }
 
     algo = dm.EtfDualMomentumAlgo()
     algo.backend.http = broker.client()
@@ -295,7 +384,9 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         # Regime flip: both risk assets under the hurdle -> defensive (IEF).
         broker.history["SPY"] = daily_bars([100 - 5 * i / n for i in range(n)])
         broker.history["EFA"] = daily_bars([100 - 8 * i / n for i in range(n)])
-        clock["now"] = FAKE_NOW.replace(day=6, hour=15, minute=45)  # next trading day (Jul 3 is a holiday)
+        clock["now"] = FAKE_NOW.replace(
+            day=6, hour=15, minute=45
+        )  # next trading day (Jul 3 is a holiday)
         await algo._cycle()
         assert algo.holding == "IEF"
         assert "SPY" not in broker.positions, "rotation did not sell the old holding"
@@ -312,6 +403,7 @@ def test_pairs_stat_arb_divergence_entry_and_convergence_exit(broker, monkeypatc
     dollars); reconvergence closes both legs. Extreme z (past the break
     stop) never opens."""
     import pairs_stat_arb_algo as ps
+
     monkeypatch.setattr(ps, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(ps, "PAIRS", [("XLK", "QQQ")])
 
@@ -322,10 +414,20 @@ def test_pairs_stat_arb_divergence_entry_and_convergence_exit(broker, monkeypatc
     xlk.append(qqq[-1] * 0.99)
     broker.history["QQQ"] = daily_bars(qqq)
     broker.history["XLK"] = daily_bars(xlk)
-    broker.quotes["XLK"] = {"symbol": "XLK", "bid": 107.79, "ask": 107.81,
-                            "last": 107.80, "spread_pct": 0.0002}
-    broker.quotes["QQQ"] = {"symbol": "QQQ", "bid": 108.89, "ask": 108.91,
-                            "last": 108.90, "spread_pct": 0.0002}
+    broker.quotes["XLK"] = {
+        "symbol": "XLK",
+        "bid": 107.79,
+        "ask": 107.81,
+        "last": 107.80,
+        "spread_pct": 0.0002,
+    }
+    broker.quotes["QQQ"] = {
+        "symbol": "QQQ",
+        "bid": 108.89,
+        "ask": 108.91,
+        "last": 108.90,
+        "spread_pct": 0.0002,
+    }
 
     algo = ps.PairsStatArbAlgo()
     algo.backend.http = broker.client()
@@ -339,8 +441,8 @@ def test_pairs_stat_arb_divergence_entry_and_convergence_exit(broker, monkeypatc
         assert pair.direction == "long_a"
         buys = broker.orders_of("limit", action="BUY")
         sells = broker.orders_of("limit", action="SELL")
-        assert buys[-1]["symbol"] == "XLK"    # cheap leg bought at the ask side
-        assert sells[-1]["symbol"] == "QQQ"   # rich leg shorted at the bid side
+        assert buys[-1]["symbol"] == "XLK"  # cheap leg bought at the ask side
+        assert sells[-1]["symbol"] == "QQQ"  # rich leg shorted at the bid side
         assert broker.positions["XLK"]["position"] > 0
         assert broker.positions["QQQ"]["position"] < 0
         # Equal-dollar legs (GGR convention), sized off last daily closes.
@@ -373,6 +475,7 @@ def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
     """Persistent buy-side depth imbalance opens a scalp (with a disaster
     stop); the bid reaching the target exits via cancel-then-sell."""
     import order_flow_imbalance_algo as ofi
+
     monkeypatch.setattr(ofi, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(ofi, "SYMBOLS", ["SPY"])
 
@@ -429,7 +532,7 @@ def test_top_trade_rate_vol_scaled_brackets():
     # Trail widths are stop-width multiples: same R-progress, wider trail for
     # the wilder symbol — and both clamp to the absolute bounds.
     quiet = tt.TopTradeRateAlgo._trail_pct_for_profit(0.010, stop_pct=0.010)  # +1x stop
-    wild = tt.TopTradeRateAlgo._trail_pct_for_profit(0.025, stop_pct=0.025)   # +1x stop
+    wild = tt.TopTradeRateAlgo._trail_pct_for_profit(0.025, stop_pct=0.025)  # +1x stop
     assert quiet < wild
     assert tt.TRAIL_MIN_PCT <= quiet <= wild <= tt.TRAIL_MAX_PCT
     # Deep in profit the trail widens, never past the cap.
@@ -441,6 +544,7 @@ def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch)
     """End-of-day flatten must close only this algo's symbols — never
     close-all, which would liquidate other algos' holdings in the account."""
     import top_trade_rate_algo as tt
+
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
 
     algo = tt.TopTradeRateAlgo()
@@ -448,8 +552,13 @@ def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch)
 
     async def run():
         algo.active_positions["ABC"] = tt.ActivePosition(
-            symbol="ABC", shares=7, entry_price=100.0, entry_time=FAKE_NOW,
-            last_market_price=101.0, hard_stop_id=50)
+            symbol="ABC",
+            shares=7,
+            entry_price=100.0,
+            entry_time=FAKE_NOW,
+            last_market_price=101.0,
+            hard_stop_id=50,
+        )
         broker.positions["ABC"] = {"symbol": "ABC", "position": 7}
         # Another algo's holding (e.g. dual momentum) in the same account.
         broker.positions["SPY"] = {"symbol": "SPY", "position": 4}
@@ -467,6 +576,7 @@ def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch)
 
 def test_news_sentiment_scoring():
     from news_sentiment_algo import score_sentiment
+
     assert score_sentiment("Acme shares jumps on the open") == (2, False)
     # Report wording amplifies the score x1.5 (rounded away from zero).
     assert score_sentiment("Acme Q3 earnings: revenue jumps") == (6, True)
@@ -479,6 +589,7 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
     opens a long -> +$3/share arms a broker trail floored at entry+$3 ->
     fresh bearish news force-exits, cancels the trail, starts a cooldown."""
     import news_sentiment_algo as nsa
+
     monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(nsa, "SYMBOLS", ["AAPL"])
 
@@ -486,8 +597,13 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
         ts = (FAKE_NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
         return {"articleId": article_id, "headline": text, "time": ts}
 
-    broker.quotes["AAPL"] = {"symbol": "AAPL", "bid": 199.98, "ask": 200.02,
-                             "last": 200.0, "spread_pct": 0.0002}
+    broker.quotes["AAPL"] = {
+        "symbol": "AAPL",
+        "bid": 199.98,
+        "ask": 200.02,
+        "last": 200.0,
+        "spread_pct": 0.0002,
+    }
     broker.news["AAPL"] = [headline("old", "Apple beats estimates, raises guidance", 60)]
 
     algo = nsa.NewsSentimentAlgo()
@@ -527,8 +643,10 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
 
 # --- buy_with_stop: entry with attached protective stop ---
 
+
 def _bws(broker, shares=10, **setup):
     import algo_common
+
     for k, v in setup.items():
         setattr(broker, k, v)
     client = algo_common.BackendClient(lambda msg: None)
@@ -539,6 +657,7 @@ def _bws(broker, shares=10, **setup):
             return await client.buy_with_stop("ABC", shares, 20.0, 19.5)
         finally:
             await client.aclose()
+
     return asyncio.run(run())
 
 

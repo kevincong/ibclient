@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from typing import Awaitable, Optional, TypeVar
+from collections.abc import Awaitable
+from typing import TypeVar
 
 from ib_async import IB
 
@@ -19,18 +20,17 @@ REQUEST_TIMEOUT = 15.0
 
 # TWS <-> IB server connectivity (the socket to TWS stays up through these).
 ERR_SERVER_LOST = 1100
-ERR_SERVER_RESTORED_DATA_LOST = 1101   # market-data subscriptions are gone
+ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
 
 T = TypeVar("T")
 
 
-async def ib_request(awaitable: Awaitable[T], what: str,
-                     timeout: float = REQUEST_TIMEOUT) -> T:
+async def ib_request(awaitable: Awaitable[T], what: str, timeout: float = REQUEST_TIMEOUT) -> T:
     """Await an IB request with a ceiling; a timeout becomes a 504."""
     try:
         return await asyncio.wait_for(awaitable, timeout)
-    except asyncio.TimeoutError as e:
+    except TimeoutError as e:
         raise UpstreamTimeoutError(f"IBKR did not answer {what} within {timeout:g}s") from e
 
 
@@ -47,11 +47,11 @@ class IBConnection:
     """
 
     def __init__(self):
-        self.ib: Optional[IB] = None
-        self.mode: Optional[str] = None
+        self.ib: IB | None = None
+        self.mode: str | None = None
         self.server_connected = False
         self.epoch = 0
-        self._reconnect_task: Optional[asyncio.Task] = None
+        self._reconnect_task: asyncio.Task | None = None
         self._closing = False
 
     @property
@@ -63,17 +63,17 @@ class IBConnection:
             return self.ib
 
         settings = get_connection_settings()
-        self.mode = settings['mode']
+        self.mode = settings["mode"]
         ib = IB()
         try:
             await ib.connectAsync(
-                host=settings['host'],
-                port=settings['port'],
-                clientId=settings['client_id'],
-                timeout=10
+                host=settings["host"],
+                port=settings["port"],
+                clientId=settings["client_id"],
+                timeout=10,
             )
         except Exception as e:
-            log.warning("Failed to connect to TWS/Gateway (%s): %s", settings['mode'], e)
+            log.warning("Failed to connect to TWS/Gateway (%s): %s", settings["mode"], e)
             ib.disconnect()
             return None
 
@@ -85,7 +85,7 @@ class IBConnection:
         self.ib = ib
         self.server_connected = True
         self.epoch += 1
-        log.info("Connected to IBKR (%s, clientId %s)", self.mode, settings['client_id'])
+        log.info("Connected to IBKR (%s, clientId %s)", self.mode, settings["client_id"])
         return ib
 
     async def start(self):

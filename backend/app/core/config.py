@@ -25,7 +25,7 @@ def load_config(force_reload: bool = False):
 
 def get_quick_order_amount():
     """Get the quick order amount from config."""
-    return load_config().get('quick_order_amount', 500)
+    return load_config().get("quick_order_amount", 500)
 
 
 def get_connection_settings() -> dict:
@@ -37,13 +37,14 @@ def get_connection_settings() -> dict:
     (the MCP server) never collides with the backend's session (TWS error 326).
     """
     config = load_config()
-    mode = os.environ.get('IB_MODE') or config.get('default_mode', 'paper_trading')
+    mode = os.environ.get("IB_MODE") or config.get("default_mode", "paper_trading")
     if mode not in config:
         raise ValueError(f"Unknown IB mode {mode!r}; expected a section of config.json")
     settings = dict(config[mode])
-    settings['host'] = os.environ.get('IB_HOST', settings['host'])
-    settings['port'] = int(os.environ.get('IB_PORT', settings['port']))
-    settings['client_id'] = (int(os.environ.get('IB_CLIENT_ID', settings['client_id']))
-                             + int(os.environ.get('IB_CLIENT_ID_OFFSET', 0)))
-    settings['mode'] = mode
+    settings["host"] = os.environ.get("IB_HOST", settings["host"])
+    settings["port"] = int(os.environ.get("IB_PORT", settings["port"]))
+    settings["client_id"] = int(os.environ.get("IB_CLIENT_ID", settings["client_id"])) + int(
+        os.environ.get("IB_CLIENT_ID_OFFSET", 0)
+    )
+    settings["mode"] = mode
     return settings

@@ -14,7 +14,7 @@ class ContractCache:
     def __init__(self):
         self._cache: dict[tuple, Stock] = {}
 
-    async def stock(self, symbol: str, exchange: str = 'SMART') -> Stock:
+    async def stock(self, symbol: str, exchange: str = "SMART") -> Stock:
         """Qualified stock contract routed to ``exchange``.
 
         qualifyContracts resets the exchange to the primary listing, so the
@@ -26,7 +26,7 @@ class ContractCache:
             return cached
 
         ib = ib_connection.get_ib()
-        contract = Stock(symbol, exchange, 'USD')
+        contract = Stock(symbol, exchange, "USD")
         await ib_request(ib.qualifyContractsAsync(contract), f"contract lookup for {symbol}")
         if not contract.conId:
             raise NotFoundError(f"Unknown or ambiguous stock symbol: {symbol}")

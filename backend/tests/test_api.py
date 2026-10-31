@@ -1,13 +1,13 @@
 """API wiring tests: every route exists and the market endpoints keep their
 response contract. Runs against the real FastAPI app over an in-process ASGI
 transport with the service layer stubbed — no IBKR needed."""
+
 import asyncio
 
 import httpx
 
 import main
 from app.services.market_service import market_service
-
 
 ROUTES = [
     ("GET", "/health"),
@@ -26,14 +26,13 @@ ROUTES = [
 
 
 def _client():
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=main.app), base_url="http://test"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test")
 
 
 def test_all_routes_are_wired():
     """Routes must exist (anything but 404). Most return 500 without an IB
     connection — that means the handler ran, which is what's asserted here."""
+
     async def run():
         async with _client() as client:
             for method, path in ROUTES:
@@ -46,9 +45,15 @@ def test_all_routes_are_wired():
 def test_quote_endpoint_contract(monkeypatch):
     """/market/quote returns the bid/ask/last/spread_pct shape the algos
     price marketable limits from."""
+
     async def fake_quote(symbol):
-        return {"symbol": symbol, "bid": 500.01, "ask": 500.03,
-                "last": 500.02, "spread_pct": 0.00004}
+        return {
+            "symbol": symbol,
+            "bid": 500.01,
+            "ask": 500.03,
+            "last": 500.02,
+            "spread_pct": 0.00004,
+        }
 
     monkeypatch.setattr(market_service, "get_quote", fake_quote)
 
@@ -66,6 +71,7 @@ def test_quote_endpoint_contract(monkeypatch):
 
 def test_depth_endpoint_contract(monkeypatch):
     """/market/depth returns the bids/asks ladder the order-flow algo reads."""
+
     async def fake_depth(symbol, num_rows=5, smart_depth=True):
         return {
             "symbol": symbol,

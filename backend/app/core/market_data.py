@@ -19,12 +19,12 @@ it alive for a short linger after the last user so symbols the algos poll
 every few seconds stay warm (instant quotes, far less request churn against
 IBKR pacing limits).
 """
+
 import asyncio
 import logging
 import math
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Optional
 
 from app.core.ib_connection import ib_connection
 
@@ -39,8 +39,7 @@ DEPTH_LINGER = 10.0
 # in-flight readers of the current subscription before replacing it.
 SWAP_WAIT = 3.0
 
-_RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize",
-                 "lastSize", "shortableShares")
+_RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 
 
 @dataclass(eq=False)
@@ -49,7 +48,7 @@ class _Sub:
     params: tuple
     ticker: object
     refs: int = 0
-    expiry: Optional[asyncio.TimerHandle] = None
+    expiry: asyncio.TimerHandle | None = None
 
 
 class _Pool:
@@ -57,7 +56,7 @@ class _Pool:
 
     def __init__(self):
         self._subs: dict[int, _Sub] = {}
-        self._epoch: Optional[int] = None
+        self._epoch: int | None = None
         self._ib = None
 
     # --- subclass hooks ---

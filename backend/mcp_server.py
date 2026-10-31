@@ -2,7 +2,6 @@ import json
 import os
 import sys
 from contextlib import asynccontextmanager
-from typing import Optional
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import TypeAdapter, ValidationError
@@ -15,8 +14,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 # already in use"). Override with IB_CLIENT_ID_OFFSET.
 os.environ.setdefault("IB_CLIENT_ID_OFFSET", "100")
 
-from app.core.ib_connection import ib_connection  # noqa: E402
-from app.models.order_models import (  # noqa: E402
+from app.core.ib_connection import ib_connection
+from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
     MarketOrderRequest,
@@ -25,11 +24,11 @@ from app.models.order_models import (  # noqa: E402
     Symbol,
     TrailingStopOrderRequest,
 )
-from app.services.account_service import account_service  # noqa: E402
-from app.services.market_service import market_service  # noqa: E402
-from app.services.order_service import order_service  # noqa: E402
-from app.services.position_service import position_service  # noqa: E402
-from app.services.watchlist_service import watchlist_service  # noqa: E402
+from app.services.account_service import account_service
+from app.services.market_service import market_service
+from app.services.order_service import order_service
+from app.services.position_service import position_service
+from app.services.watchlist_service import watchlist_service
 
 _symbol = TypeAdapter(Symbol)
 
@@ -67,8 +66,7 @@ async def _call(fn) -> str:
         return json.dumps(await fn(), indent=2, default=str)
     except ValidationError as e:
         problems = "; ".join(
-            f"{'.'.join(str(p) for p in err['loc']) or 'input'}: {err['msg']}"
-            for err in e.errors()
+            f"{'.'.join(str(p) for p in err['loc']) or 'input'}: {err['msg']}" for err in e.errors()
         )
         return f"Error: invalid input: {problems}"
     except Exception as e:
@@ -77,19 +75,25 @@ async def _call(fn) -> str:
 
 # --- Connection Tools ---
 
+
 @mcp.tool()
 async def connect() -> str:
     """Connect or reconnect to IBKR TWS/Gateway."""
+
     async def run():
         result = await ib_connection.connect()
         if result and result.isConnected():
             return {"status": "connected", "mode": ib_connection.mode}
-        return {"status": "failed",
-                "message": "Could not connect to TWS/Gateway. Make sure it is running."}
+        return {
+            "status": "failed",
+            "message": "Could not connect to TWS/Gateway. Make sure it is running.",
+        }
+
     return await _call(run)
 
 
 # --- Account Tools ---
+
 
 @mcp.tool()
 async def get_account_profile() -> str:
@@ -110,6 +114,7 @@ async def get_pnl() -> str:
 
 
 # --- Position Tools ---
+
 
 @mcp.tool()
 async def get_positions() -> str:
@@ -137,6 +142,7 @@ async def close_all_positions() -> str:
 
 # --- Market Data Tools ---
 
+
 @mcp.tool()
 async def get_stock_price(symbol: str) -> str:
     """Get the current market price for a stock.
@@ -144,9 +150,11 @@ async def get_stock_price(symbol: str) -> str:
     Args:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
     """
+
     async def run():
         sym = _symbol.validate_python(symbol)
         return {"symbol": sym, "price": await market_service.get_price(sym)}
+
     return await _call(run)
 
 
@@ -162,6 +170,7 @@ async def get_quote(symbol: str) -> str:
 
 # --- Order Tools ---
 
+
 @mcp.tool()
 async def place_market_order(symbol: str, action: str, quantity: int) -> str:
     """Place a market order to buy or sell a stock.
@@ -171,15 +180,23 @@ async def place_market_order(symbol: str, action: str, quantity: int) -> str:
         action: BUY or SELL
         quantity: Number of shares
     """
+
     async def run():
         r = MarketOrderRequest(symbol=symbol, action=action, quantity=quantity)
         return await order_service.place_market_order(r.symbol, r.action, r.quantity)
+
     return await _call(run)
 
 
 @mcp.tool()
-async def place_limit_order(symbol: str, action: str, quantity: int, limit_price: float,
-                            outside_rth: bool = False, tif: str = "DAY") -> str:
+async def place_limit_order(
+    symbol: str,
+    action: str,
+    quantity: int,
+    limit_price: float,
+    outside_rth: bool = False,
+    tif: str = "DAY",
+) -> str:
     """Place a limit order at a specific price.
 
     Args:
@@ -190,17 +207,27 @@ async def place_limit_order(symbol: str, action: str, quantity: int, limit_price
         outside_rth: Allow execution in pre/after-hours sessions
         tif: Time in force: DAY, GTC, IOC, FOK or OPG
     """
+
     async def run():
-        r = LimitOrderRequest(symbol=symbol, action=action, quantity=quantity,
-                              limit_price=limit_price, outside_rth=outside_rth, tif=tif)
+        r = LimitOrderRequest(
+            symbol=symbol,
+            action=action,
+            quantity=quantity,
+            limit_price=limit_price,
+            outside_rth=outside_rth,
+            tif=tif,
+        )
         return await order_service.place_limit_order(
-            r.symbol, r.action, r.quantity, r.limit_price, outside_rth=r.outside_rth, tif=r.tif)
+            r.symbol, r.action, r.quantity, r.limit_price, outside_rth=r.outside_rth, tif=r.tif
+        )
+
     return await _call(run)
 
 
 @mcp.tool()
-async def place_stop_order(symbol: str, action: str, quantity: int, stop_price: float,
-                           tif: str = "DAY") -> str:
+async def place_stop_order(
+    symbol: str, action: str, quantity: int, stop_price: float, tif: str = "DAY"
+) -> str:
     """Place a stop order that triggers at a specific price.
 
     Args:
@@ -210,17 +237,22 @@ async def place_stop_order(symbol: str, action: str, quantity: int, stop_price: 
         stop_price: The stop trigger price
         tif: Time in force (GTC keeps a protective stop across days)
     """
+
     async def run():
-        r = StopOrderRequest(symbol=symbol, action=action, quantity=quantity,
-                             stop_price=stop_price, tif=tif)
+        r = StopOrderRequest(
+            symbol=symbol, action=action, quantity=quantity, stop_price=stop_price, tif=tif
+        )
         return await order_service.place_stop_order(
-            r.symbol, r.action, r.quantity, r.stop_price, tif=r.tif)
+            r.symbol, r.action, r.quantity, r.stop_price, tif=r.tif
+        )
+
     return await _call(run)
 
 
 @mcp.tool()
-async def place_trailing_stop_order(symbol: str, action: str, quantity: int,
-                                    trailing_percent: float, tif: str = "DAY") -> str:
+async def place_trailing_stop_order(
+    symbol: str, action: str, quantity: int, trailing_percent: float, tif: str = "DAY"
+) -> str:
     """Place a trailing stop order with a percentage trail.
 
     Args:
@@ -230,18 +262,32 @@ async def place_trailing_stop_order(symbol: str, action: str, quantity: int,
         trailing_percent: Trailing stop percentage (e.g., 5.0 for 5%)
         tif: Time in force (GTC keeps the trail across days)
     """
+
     async def run():
-        r = TrailingStopOrderRequest(symbol=symbol, action=action, quantity=quantity,
-                                     trailing_percent=trailing_percent, tif=tif)
+        r = TrailingStopOrderRequest(
+            symbol=symbol,
+            action=action,
+            quantity=quantity,
+            trailing_percent=trailing_percent,
+            tif=tif,
+        )
         return await order_service.place_trailing_stop_order(
-            r.symbol, r.action, r.quantity, r.trailing_percent, tif=r.tif)
+            r.symbol, r.action, r.quantity, r.trailing_percent, tif=r.tif
+        )
+
     return await _call(run)
 
 
 @mcp.tool()
-async def place_bracket_order(symbol: str, action: str, quantity: int, limit_price: float,
-                              stop_loss_price: float, take_profit_price: Optional[float] = None,
-                              tif: str = "DAY") -> str:
+async def place_bracket_order(
+    symbol: str,
+    action: str,
+    quantity: int,
+    limit_price: float,
+    stop_loss_price: float,
+    take_profit_price: float | None = None,
+    tif: str = "DAY",
+) -> str:
     """Place a limit entry with an attached stop-loss and optional take-profit, sent
     atomically so the position is never live without its stop.
 
@@ -254,13 +300,27 @@ async def place_bracket_order(symbol: str, action: str, quantity: int, limit_pri
         take_profit_price: Optional profit-taking limit price
         tif: Time in force for all legs
     """
+
     async def run():
-        r = BracketOrderRequest(symbol=symbol, action=action, quantity=quantity,
-                                limit_price=limit_price, stop_loss_price=stop_loss_price,
-                                take_profit_price=take_profit_price, tif=tif)
+        r = BracketOrderRequest(
+            symbol=symbol,
+            action=action,
+            quantity=quantity,
+            limit_price=limit_price,
+            stop_loss_price=stop_loss_price,
+            take_profit_price=take_profit_price,
+            tif=tif,
+        )
         return await order_service.place_bracket_order(
-            r.symbol, r.action, r.quantity, r.limit_price, r.stop_loss_price,
-            take_profit_price=r.take_profit_price, tif=r.tif)
+            r.symbol,
+            r.action,
+            r.quantity,
+            r.limit_price,
+            r.stop_loss_price,
+            take_profit_price=r.take_profit_price,
+            tif=r.tif,
+        )
+
     return await _call(run)
 
 
@@ -272,9 +332,11 @@ async def place_quick_order(symbol: str, action: str) -> str:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
         action: BUY or SELL
     """
+
     async def run():
         r = QuickOrderRequest(symbol=symbol, action=action)
         return await order_service.place_quick_order(r.symbol, r.action)
+
     return await _call(run)
 
 
@@ -318,11 +380,14 @@ async def cancel_all_orders() -> str:
 
 # --- Watchlist Tools ---
 
+
 @mcp.tool()
 async def list_watchlists() -> str:
     """List all available watchlist names."""
+
     async def run():
         return {"watchlists": watchlist_service.list_watchlist_names()}
+
     return await _call(run)
 
 
@@ -333,8 +398,10 @@ async def get_watchlist(name: str) -> str:
     Args:
         name: Watchlist name (e.g., rsi)
     """
+
     async def run():
         return {"name": name, "symbols": watchlist_service.get_watchlist(name)}
+
     return await _call(run)
 
 
@@ -345,9 +412,11 @@ async def get_top_trade_rate(limit: int = 20) -> str:
     Args:
         limit: Maximum number of symbols (default 20, max 50).
     """
+
     async def run():
         symbols = await watchlist_service.get_top_trade_rate(limit=max(1, min(limit, 50)))
         return {"name": "top-trade-rate", "symbols": symbols}
+
     return await _call(run)
 
 

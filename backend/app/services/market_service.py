@@ -92,8 +92,7 @@ class MarketService:
             "spread_pct": spread_pct,
         }
 
-    async def get_depth(self, symbol: str, num_rows: int = 5,
-                        smart_depth: bool = True) -> dict:
+    async def get_depth(self, symbol: str, num_rows: int = 5, smart_depth: bool = True) -> dict:
         """Level 2 order book snapshot: top ``num_rows`` price levels per side.
 
         ``smart_depth`` aggregates depth across exchanges into one book (IBKR
@@ -108,11 +107,13 @@ class MarketService:
             await poll_until(lambda: bool(ticker.domBids and ticker.domAsks), SNAPSHOT_TIMEOUT)
             bids = [
                 {"price": float(lvl.price), "size": float(lvl.size)}
-                for lvl in list(ticker.domBids)[:num_rows] if valid_price(lvl.price)
+                for lvl in list(ticker.domBids)[:num_rows]
+                if valid_price(lvl.price)
             ]
             asks = [
                 {"price": float(lvl.price), "size": float(lvl.size)}
-                for lvl in list(ticker.domAsks)[:num_rows] if valid_price(lvl.price)
+                for lvl in list(ticker.domAsks)[:num_rows]
+                if valid_price(lvl.price)
             ]
 
         if not bids and not asks:
@@ -122,8 +123,9 @@ class MarketService:
             )
         return {"symbol": symbol, "bids": bids, "asks": asks}
 
-    async def get_history(self, symbol: str, bar_size: str = "5 mins",
-                          duration: str = "2 D", use_rth: bool = False) -> list:
+    async def get_history(
+        self, symbol: str, bar_size: str = "5 mins", duration: str = "2 D", use_rth: bool = False
+    ) -> list:
         """Historical bars for a symbol, oldest first."""
         contract = await contracts.stock(symbol)
         return await self._history(contract, bar_size, duration, use_rth)
@@ -172,8 +174,9 @@ class MarketService:
         """
         try:
             async with market_data.ticker(contract) as ticker:
-                await poll_until(lambda: ticker.shortableShares == ticker.shortableShares,
-                                 SHORTABLE_TIMEOUT)
+                await poll_until(
+                    lambda: ticker.shortableShares == ticker.shortableShares, SHORTABLE_TIMEOUT
+                )
                 shares = ticker.shortableShares
         except Exception:
             return True

@@ -1,7 +1,6 @@
 import logging
-from typing import Optional
 
-from ib_async import Order, MarketOrder, LimitOrder, StopOrder
+from ib_async import LimitOrder, MarketOrder, Order, StopOrder
 
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
@@ -18,14 +17,14 @@ WAIT_FILL_POLL = 0.15
 OPEN_ORDERS_TIMEOUT = 5.0
 
 
-def _num(value) -> Optional[float]:
+def _num(value) -> float | None:
     """IB uses NaN / UNSET_DOUBLE (1.7976931348623157e308) for 'not set'."""
     if value is None or value != value or abs(value) >= 1e300:
         return None
     return float(value)
 
 
-def _price(value) -> Optional[float]:
+def _price(value) -> float | None:
     """Like _num, but 0 also means 'not set' (e.g. auxPrice on a LMT order)."""
     return _num(value) or None
 
@@ -35,26 +34,26 @@ def trade_info(trade) -> dict:
     IB messages (rejection reasons arrive as error log entries)."""
     o, s = trade.order, trade.orderStatus
     return {
-        'orderId': o.orderId,
-        'permId': o.permId,
-        'account': o.account,
-        'symbol': trade.contract.symbol,
-        'conId': trade.contract.conId,
-        'action': o.action,
-        'orderType': o.orderType,
-        'quantity': float(o.totalQuantity),
-        'limitPrice': _price(o.lmtPrice),
-        'auxPrice': _price(o.auxPrice),
-        'trailingPercent': _price(o.trailingPercent),
-        'trailStopPrice': _price(o.trailStopPrice),
-        'tif': o.tif,
-        'outsideRth': o.outsideRth,
-        'parentId': o.parentId or None,
-        'status': s.status,
-        'filled': float(s.filled or 0),
-        'remaining': float(s.remaining or 0),
-        'avgFillPrice': float(s.avgFillPrice or 0.0),
-        'messages': [e.message for e in trade.log if e.errorCode],
+        "orderId": o.orderId,
+        "permId": o.permId,
+        "account": o.account,
+        "symbol": trade.contract.symbol,
+        "conId": trade.contract.conId,
+        "action": o.action,
+        "orderType": o.orderType,
+        "quantity": float(o.totalQuantity),
+        "limitPrice": _price(o.lmtPrice),
+        "auxPrice": _price(o.auxPrice),
+        "trailingPercent": _price(o.trailingPercent),
+        "trailStopPrice": _price(o.trailStopPrice),
+        "tif": o.tif,
+        "outsideRth": o.outsideRth,
+        "parentId": o.parentId or None,
+        "status": s.status,
+        "filled": float(s.filled or 0),
+        "remaining": float(s.remaining or 0),
+        "avgFillPrice": float(s.avgFillPrice or 0.0),
+        "messages": [e.message for e in trade.log if e.errorCode],
     }
 
 
@@ -63,11 +62,11 @@ class OrderService:
     def _order_result(trade, **extra) -> dict:
         """Common response fields for a just-placed order."""
         return {
-            'orderId': trade.order.orderId,
-            'symbol': trade.contract.symbol,
-            'action': trade.order.action,
-            'quantity': int(trade.order.totalQuantity),
-            'status': trade.orderStatus.status,
+            "orderId": trade.order.orderId,
+            "symbol": trade.contract.symbol,
+            "action": trade.order.action,
+            "quantity": int(trade.order.totalQuantity),
+            "status": trade.orderStatus.status,
             **extra,
         }
 
@@ -77,11 +76,19 @@ class OrderService:
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
         trade = ib.placeOrder(contract, MarketOrder(action, quantity))
-        return self._order_result(trade, orderType='MARKET')
+        return self._order_result(trade, orderType="MARKET")
 
-    async def place_limit_order(self, symbol: str, action: str, quantity: int, limit_price: float,
-                                outside_rth: bool = False, tif: str = 'DAY',
-                                exchange: str = 'SMART', wait_fill: bool = False):
+    async def place_limit_order(
+        self,
+        symbol: str,
+        action: str,
+        quantity: int,
+        limit_price: float,
+        outside_rth: bool = False,
+        tif: str = "DAY",
+        exchange: str = "SMART",
+        wait_fill: bool = False,
+    ):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol, exchange)
         limit_price = round_to_tick(limit_price)
@@ -100,7 +107,7 @@ class OrderService:
 
         return self._order_result(
             trade,
-            orderType='LIMIT',
+            orderType="LIMIT",
             limitPrice=limit_price,
             outsideRth=outside_rth,
             tif=tif,
@@ -109,23 +116,43 @@ class OrderService:
             avgFillPrice=float(trade.orderStatus.avgFillPrice or 0.0),
         )
 
-    async def place_stop_order(self, symbol: str, action: str, quantity: int, stop_price: float,
-                               tif: str = 'DAY', outside_rth: bool = False):
+    async def place_stop_order(
+        self,
+        symbol: str,
+        action: str,
+        quantity: int,
+        stop_price: float,
+        tif: str = "DAY",
+        outside_rth: bool = False,
+    ):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
         stop_price = round_to_tick(stop_price)
         order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
         trade = ib.placeOrder(contract, order)
-        return self._order_result(trade, orderType='STOP', stopPrice=stop_price, tif=tif)
+        return self._order_result(trade, orderType="STOP", stopPrice=stop_price, tif=tif)
 
-    async def place_trailing_stop_order(self, symbol: str, action: str, quantity: int,
-                                        trailing_percent: float, stop_price: Optional[float] = None,
-                                        tif: str = 'DAY', outside_rth: bool = False):
+    async def place_trailing_stop_order(
+        self,
+        symbol: str,
+        action: str,
+        quantity: int,
+        trailing_percent: float,
+        stop_price: float | None = None,
+        tif: str = "DAY",
+        outside_rth: bool = False,
+    ):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
 
-        order = Order(action=action, totalQuantity=quantity, orderType='TRAIL',
-                      trailingPercent=trailing_percent, tif=tif, outsideRth=outside_rth)
+        order = Order(
+            action=action,
+            totalQuantity=quantity,
+            orderType="TRAIL",
+            trailingPercent=trailing_percent,
+            tif=tif,
+            outsideRth=outside_rth,
+        )
         # Optional fixed stop price: the trail starts here and only ratchets up.
         if stop_price is not None:
             stop_price = round_to_tick(stop_price)
@@ -133,15 +160,25 @@ class OrderService:
 
         trade = ib.placeOrder(contract, order)
         return self._order_result(
-            trade, orderType='TRAIL', trailingPercent=trailing_percent,
-            trailStopPrice=stop_price, tif=tif,
+            trade,
+            orderType="TRAIL",
+            trailingPercent=trailing_percent,
+            trailStopPrice=stop_price,
+            tif=tif,
         )
 
-    async def place_bracket_order(self, symbol: str, action: str, quantity: int,
-                                  limit_price: float, stop_loss_price: float,
-                                  take_profit_price: Optional[float] = None,
-                                  tif: str = 'DAY', outside_rth: bool = False,
-                                  wait_fill: bool = False):
+    async def place_bracket_order(
+        self,
+        symbol: str,
+        action: str,
+        quantity: int,
+        limit_price: float,
+        stop_loss_price: float,
+        take_profit_price: float | None = None,
+        tif: str = "DAY",
+        outside_rth: bool = False,
+        wait_fill: bool = False,
+    ):
         """Entry limit with an attached stop-loss (and optional take-profit
         limit) as one IB bracket. Children are sent untransmitted and go out
         with the last leg, so the stop is live at IB the moment the entry
@@ -149,22 +186,39 @@ class OrderService:
         Without a take-profit this is an "entry with attached stop"."""
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
-        exit_action = 'SELL' if action == 'BUY' else 'BUY'
-        common = {'tif': tif, 'outsideRth': outside_rth}
+        exit_action = "SELL" if action == "BUY" else "BUY"
+        common = {"tif": tif, "outsideRth": outside_rth}
         limit_price = round_to_tick(limit_price)
         stop_loss_price = round_to_tick(stop_loss_price)
 
-        parent = LimitOrder(action, quantity, limit_price,
-                            orderId=ib.client.getReqId(), transmit=False, **common)
+        parent = LimitOrder(
+            action, quantity, limit_price, orderId=ib.client.getReqId(), transmit=False, **common
+        )
         legs = [parent]
         if take_profit_price is not None:
             take_profit_price = round_to_tick(take_profit_price)
-            legs.append(LimitOrder(exit_action, quantity, take_profit_price,
-                                   orderId=ib.client.getReqId(), parentId=parent.orderId,
-                                   transmit=False, **common))
-        legs.append(StopOrder(exit_action, quantity, stop_loss_price,
-                              orderId=ib.client.getReqId(), parentId=parent.orderId,
-                              transmit=True, **common))
+            legs.append(
+                LimitOrder(
+                    exit_action,
+                    quantity,
+                    take_profit_price,
+                    orderId=ib.client.getReqId(),
+                    parentId=parent.orderId,
+                    transmit=False,
+                    **common,
+                )
+            )
+        legs.append(
+            StopOrder(
+                exit_action,
+                quantity,
+                stop_loss_price,
+                orderId=ib.client.getReqId(),
+                parentId=parent.orderId,
+                transmit=True,
+                **common,
+            )
+        )
         trades = [ib.placeOrder(contract, o) for o in legs]
         parent_trade, stop_trade = trades[0], trades[-1]
 
@@ -172,19 +226,22 @@ class OrderService:
             await poll_until(parent_trade.isDone, WAIT_FILL_TIMEOUT, WAIT_FILL_POLL)
 
         return {
-            'symbol': symbol,
-            'action': action,
-            'quantity': quantity,
-            'parent': self._order_result(
-                parent_trade, orderType='LIMIT', limitPrice=limit_price,
+            "symbol": symbol,
+            "action": action,
+            "quantity": quantity,
+            "parent": self._order_result(
+                parent_trade,
+                orderType="LIMIT",
+                limitPrice=limit_price,
                 filled=int(parent_trade.orderStatus.filled or 0),
                 avgFillPrice=float(parent_trade.orderStatus.avgFillPrice or 0.0),
             ),
-            'takeProfit': (self._order_result(trades[1], orderType='LIMIT',
-                                              limitPrice=take_profit_price)
-                           if take_profit_price is not None else None),
-            'stopLoss': self._order_result(stop_trade, orderType='STOP',
-                                           stopPrice=stop_loss_price),
+            "takeProfit": (
+                self._order_result(trades[1], orderType="LIMIT", limitPrice=take_profit_price)
+                if take_profit_price is not None
+                else None
+            ),
+            "stopLoss": self._order_result(stop_trade, orderType="STOP", stopPrice=stop_loss_price),
         }
 
     # --- order tracking ---
@@ -221,8 +278,8 @@ class OrderService:
         for t in ib.openTrades():
             if t.order.orderId == order_id:
                 ib.cancelOrder(t.order)
-                return {'orderId': order_id, 'cancelled': True}
-        return {'orderId': order_id, 'cancelled': False, 'reason': 'not found in open orders'}
+                return {"orderId": order_id, "cancelled": True}
+        return {"orderId": order_id, "cancelled": False, "reason": "not found in open orders"}
 
     async def cancel_all_orders(self):
         """Kill switch: cancel every open order in the account (incl. ones
@@ -230,7 +287,7 @@ class OrderService:
         ib = ib_connection.get_ib()
         open_count = len(ib.openTrades())
         ib.reqGlobalCancel()
-        return {'requested': True, 'openOrdersBefore': open_count}
+        return {"requested": True, "openOrdersBefore": open_count}
 
     async def get_executions(self):
         """Today's fills (IB reports executions since midnight), with
@@ -240,22 +297,24 @@ class OrderService:
         rows = []
         for f in fills:
             e, c = f.execution, f.commissionReport
-            rows.append({
-                'execId': e.execId,
-                'time': e.time.isoformat() if e.time else None,
-                'account': e.acctNumber,
-                'symbol': f.contract.symbol,
-                'secType': f.contract.secType,
-                'side': e.side,
-                'shares': float(e.shares),
-                'price': float(e.price),
-                'orderId': e.orderId,
-                'permId': e.permId,
-                'exchange': e.exchange,
-                'commission': _num(c.commission) if c and c.execId else None,
-                'realizedPNL': _num(c.realizedPNL) if c and c.execId else None,
-            })
-        rows.sort(key=lambda r: r['time'] or '')
+            rows.append(
+                {
+                    "execId": e.execId,
+                    "time": e.time.isoformat() if e.time else None,
+                    "account": e.acctNumber,
+                    "symbol": f.contract.symbol,
+                    "secType": f.contract.secType,
+                    "side": e.side,
+                    "shares": float(e.shares),
+                    "price": float(e.price),
+                    "orderId": e.orderId,
+                    "permId": e.permId,
+                    "exchange": e.exchange,
+                    "commission": _num(c.commission) if c and c.execId else None,
+                    "realizedPNL": _num(c.realizedPNL) if c and c.execId else None,
+                }
+            )
+        rows.sort(key=lambda r: r["time"] or "")
         return rows
 
     # --- quick orders ---
@@ -265,7 +324,7 @@ class OrderService:
         underlying are ignored — quick orders trade the stock)."""
         ib = ib_connection.get_ib()
         for pos in ib.positions():
-            if pos.contract.symbol == symbol and pos.contract.secType == 'STK':
+            if pos.contract.symbol == symbol and pos.contract.secType == "STK":
                 return int(pos.position)
         return 0
 
@@ -290,31 +349,33 @@ class OrderService:
         shortable = await market_service.is_shortable(contract)
 
         # position sign this order trades against (BUY opposes shorts, SELL longs)
-        opposing = -current_position if action == 'BUY' else current_position
+        opposing = -current_position if action == "BUY" else current_position
 
         if opposing > 0:
             if shortable:
-                order_qty, order_kind = opposing + quantity, 'reverse'
+                order_qty, order_kind = opposing + quantity, "reverse"
             else:
-                order_qty, order_kind = opposing, 'exit_only'
-        elif action == 'SELL' and current_position <= 0 and not shortable:
+                order_qty, order_kind = opposing, "exit_only"
+        elif action == "SELL" and current_position <= 0 and not shortable:
             raise BadRequestError(f"{symbol} is not shortable and no long position to exit")
         else:
             order_qty = quantity
-            order_kind = 'new_short' if (action == 'SELL' and current_position <= 0) else 'new'
+            order_kind = "new_short" if (action == "SELL" and current_position <= 0) else "new"
 
         trade = ib.placeOrder(contract, MarketOrder(action, order_qty))
         return {
-            'symbol': symbol,
-            'price': price,
-            'shortable': shortable,
-            'current_position': current_position,
-            'orders': [{
-                'orderId': trade.order.orderId,
-                'action': action,
-                'quantity': order_qty,
-                'type': order_kind,
-            }],
+            "symbol": symbol,
+            "price": price,
+            "shortable": shortable,
+            "current_position": current_position,
+            "orders": [
+                {
+                    "orderId": trade.order.orderId,
+                    "action": action,
+                    "quantity": order_qty,
+                    "type": order_kind,
+                }
+            ],
         }
 
 

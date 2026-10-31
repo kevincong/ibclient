@@ -27,9 +27,8 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
 
 # Liquid, high-beta names where the opening range is well-defined and the
 # spread is a rounding error relative to the range.
@@ -42,40 +41,40 @@ SYMBOLS = [
 # Cadence
 CYCLE_SECONDS = 10
 BREAKOUT_CHECK_DURATION = "1800 S"  # bars fetched per breakout check once the
-                                    # range is built (only the last bar is used)
+# range is built (only the last bar is used)
 
 # Opening range definition (regular session, US Eastern)
 RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)
-OR_END = time(9, 45)             # 15-minute opening range
-OR_MIN_BARS = 12                 # require most of the window's 1-min bars
-ENTRY_CUTOFF = time(11, 30)      # ORB edge decays after late morning
-FLATTEN_AT = time(15, 55)        # liquidate everything before the close
+OR_END = time(9, 45)  # 15-minute opening range
+OR_MIN_BARS = 12  # require most of the window's 1-min bars
+ENTRY_CUTOFF = time(11, 30)  # ORB edge decays after late morning
+FLATTEN_AT = time(15, 55)  # liquidate everything before the close
 
 # Breakout confirmation
-BREAKOUT_BUFFER_PCT = 0.0005     # close must clear the range high by 0.05%
-VOLUME_MULT = 1.2                # breakout bar volume vs average OR bar volume
-MIN_OR_RANGE_PCT = 0.0015        # <0.15% range: stop too tight, noise stops it out
-MAX_OR_RANGE_PCT = 0.03          # >3% range: news candle, risk undefined
+BREAKOUT_BUFFER_PCT = 0.0005  # close must clear the range high by 0.05%
+VOLUME_MULT = 1.2  # breakout bar volume vs average OR bar volume
+MIN_OR_RANGE_PCT = 0.0015  # <0.15% range: stop too tight, noise stops it out
+MAX_OR_RANGE_PCT = 0.03  # >3% range: news candle, risk undefined
 
 # Sizing / risk — size from dollar risk, not notional: shares = RISK / (entry-stop)
-RISK_PER_TRADE = 15.0            # $ lost if the initial stop is hit
-MAX_NOTIONAL = 1500.0            # hard cap regardless of how tight the stop is
+RISK_PER_TRADE = 15.0  # $ lost if the initial stop is hit
+MAX_NOTIONAL = 1500.0  # hard cap regardless of how tight the stop is
 MAX_CONCURRENT = 3
-DAILY_LOSS_LIMIT = -40.0         # halt new entries once realized P&L is below this
+DAILY_LOSS_LIMIT = -40.0  # halt new entries once realized P&L is below this
 
 # Execution
-QUOTE_BUFFER_PCT = 0.001         # cross the touch by 0.1% (marketable limit)
-LIMIT_SLIPPAGE_PCT = 0.003       # fallback buffer when no live bid/ask
-MAX_SPREAD_PCT = 0.002           # skip entries when spread/mid > 0.2%
+QUOTE_BUFFER_PCT = 0.001  # cross the touch by 0.1% (marketable limit)
+LIMIT_SLIPPAGE_PCT = 0.003  # fallback buffer when no live bid/ask
+MAX_SPREAD_PCT = 0.002  # skip entries when spread/mid > 0.2%
 
 # Management ladder (multiples of R = entry - initial stop)
-BREAKEVEN_AT_R = 1.0             # ratchet stop to entry at +1R
-TRAIL_AT_R = 2.0                 # graduate to a trailing stop at +2R
-TRAIL_MIN_PCT = 0.5              # trailing width clamp (percent of price)
+BREAKEVEN_AT_R = 1.0  # ratchet stop to entry at +1R
+TRAIL_AT_R = 2.0  # graduate to a trailing stop at +2R
+TRAIL_MIN_PCT = 0.5  # trailing width clamp (percent of price)
 TRAIL_MAX_PCT = 2.0
 
-ENTRY_SETTLE_SECONDS = 15        # grace before treating a fresh fill as "gone"
+ENTRY_SETTLE_SECONDS = 15  # grace before treating a fresh fill as "gone"
 
 log = make_logger("orb")
 
@@ -96,11 +95,11 @@ class ActivePosition:
     symbol: str
     shares: int
     entry_price: float
-    stop_price: float                # initial stop (range mid)
+    stop_price: float  # initial stop (range mid)
     entry_time: datetime
     last_market_price: float = 0.0
-    hard_stop_id: Optional[int] = None
-    trailing_id: Optional[int] = None
+    hard_stop_id: int | None = None
+    trailing_id: int | None = None
     trailing_placed: bool = False
     breakeven_moved: bool = False
 
@@ -116,7 +115,7 @@ class OpeningRangeBreakoutAlgo:
         self.active: dict[str, ActivePosition] = {}
         self.traded_today: set[str] = set()
         self.daily_pnl: float = 0.0
-        self._day: Optional[date] = None
+        self._day: date | None = None
         self._running = False
 
     async def close(self) -> None:
@@ -150,7 +149,7 @@ class OpeningRangeBreakoutAlgo:
 
     # --- opening range ---
 
-    async def _build_range(self, symbol: str) -> Optional[OpeningRange]:
+    async def _build_range(self, symbol: str) -> OpeningRange | None:
         """Compute the 9:30–9:45 range from today's 1-min bars (once per day)."""
         bars = await self._today_bars(symbol)
         or_bars = []
@@ -174,7 +173,7 @@ class OpeningRangeBreakoutAlgo:
         range_pct = (rng.high - rng.low) / rng.low if rng.low else 0.0
         log(
             f"[{symbol}] OR {rng.low:.2f}-{rng.high:.2f} "
-            f"({range_pct*100:.2f}%) avg_vol={rng.avg_volume:.0f}"
+            f"({range_pct * 100:.2f}%) avg_vol={rng.avg_volume:.0f}"
         )
         if not (MIN_OR_RANGE_PCT <= range_pct <= MAX_OR_RANGE_PCT):
             log(f"[{symbol}] range outside tradable band; no trade today")
@@ -217,7 +216,9 @@ class OpeningRangeBreakoutAlgo:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(
+                f"[{symbol}] entry skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%"
+            )
             return
         ask = quote.get("ask") if quote else None
         limit_price = round(
@@ -231,15 +232,19 @@ class OpeningRangeBreakoutAlgo:
         shares = int(RISK_PER_TRADE / risk_per_share)
         shares = min(shares, int(MAX_NOTIONAL / limit_price))
         if shares < 1:
-            log(f"[{symbol}] skip: risk/share {risk_per_share:.2f} too large for ${RISK_PER_TRADE} risk")
+            log(
+                f"[{symbol}] skip: risk/share {risk_per_share:.2f} too large for ${RISK_PER_TRADE} risk"
+            )
             self.traded_today.add(symbol)
             return
 
         # One attempt per symbol per day, win or lose — mark before placing so a
         # partial/failed entry can't retry into a fading breakout.
         self.traded_today.add(symbol)
-        log(f"[{symbol}] ORB BUY {shares} @ {limit_price:.2f} (stop {stop_price:.2f}, "
-            f"risk/share {risk_per_share:.2f})")
+        log(
+            f"[{symbol}] ORB BUY {shares} @ {limit_price:.2f} (stop {stop_price:.2f}, "
+            f"risk/share {risk_per_share:.2f})"
+        )
         # Entry and protective stop go out as one bracket: the stop is live
         # at IB the instant the breakout fills.
         result = await self.backend.buy_with_stop(symbol, shares, limit_price, stop_price)
@@ -305,7 +310,9 @@ class OpeningRangeBreakoutAlgo:
 
     async def _graduate_to_trailing(self, pos: ActivePosition, r_multiple: float) -> None:
         # Trail width = one R expressed as a percent of price, clamped sane.
-        trail_pct = min(max(pos.r_per_share / pos.entry_price * 100.0, TRAIL_MIN_PCT), TRAIL_MAX_PCT)
+        trail_pct = min(
+            max(pos.r_per_share / pos.entry_price * 100.0, TRAIL_MIN_PCT), TRAIL_MAX_PCT
+        )
         await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
         trail_id = await self.backend.place_trailing(pos.symbol, pos.shares, round(trail_pct, 2))
@@ -323,7 +330,9 @@ class OpeningRangeBreakoutAlgo:
         exit_price = pos.last_market_price or pos.entry_price
         realized = (exit_price - pos.entry_price) * pos.shares
         self.daily_pnl += realized
-        log(f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}")
+        log(
+            f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}"
+        )
         await self.backend.cancel(pos.hard_stop_id)
         await self.backend.cancel(pos.trailing_id)
         self.active.pop(symbol, None)

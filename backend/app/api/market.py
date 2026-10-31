@@ -19,12 +19,15 @@ async def get_quote(symbol: Symbol):
 
 
 @router.get("/depth/{symbol}")
-async def get_depth(symbol: Symbol, num_rows: int = Query(5, ge=1, le=20), smart_depth: bool = True):
+async def get_depth(
+    symbol: Symbol, num_rows: int = Query(5, ge=1, le=20), smart_depth: bool = True
+):
     """Level 2 order book (top-of-book depth ladder) for microstructure algos."""
     return ok(await market_service.get_depth(symbol, num_rows, smart_depth))
 
 
 @router.get("/history/{symbol}")
-async def get_history(symbol: Symbol, bar_size: str = "5 mins",
-                      duration: str = "2 D", use_rth: bool = False):
+async def get_history(
+    symbol: Symbol, bar_size: str = "5 mins", duration: str = "2 D", use_rth: bool = False
+):
     return ok(await market_service.get_history(symbol, bar_size, duration, use_rth))

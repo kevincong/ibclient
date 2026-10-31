@@ -38,17 +38,12 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
 
 # One or two deep-book names at most: each cycle polls depth per symbol, and
 # the signal only means anything on thick, penny-wide books.
-SYMBOLS = [
-    s.strip().upper()
-    for s in os.environ.get("OFI_SYMBOLS", "SPY").split(",")
-    if s.strip()
-]
+SYMBOLS = [s.strip().upper() for s in os.environ.get("OFI_SYMBOLS", "SPY").split(",") if s.strip()]
 
 # Cadence / session. Skips the opening rotation (the book is theater until
 # ~9:45) and stops entering before the closing auction imbalances take over.
@@ -58,29 +53,29 @@ ENTRY_END = time(15, 30)
 FLATTEN_AT = time(15, 50)
 
 # Signal
-DEPTH_ROWS = 5               # book levels requested per side
-LEVEL_DECAY = 0.6            # weight of level i is LEVEL_DECAY**i — touch dominates
-WINDOW_SAMPLES = 15          # rolling imbalance window (~30s at 2s polls)
-ENTER_IMBALANCE = 0.35       # window mean must lean this hard to the bids
-ENTER_LAST_MIN = 0.15        # and the latest sample must still agree
-EXIT_IMBALANCE = -0.05       # window mean flipping negative exits the scalp
+DEPTH_ROWS = 5  # book levels requested per side
+LEVEL_DECAY = 0.6  # weight of level i is LEVEL_DECAY**i — touch dominates
+WINDOW_SAMPLES = 15  # rolling imbalance window (~30s at 2s polls)
+ENTER_IMBALANCE = 0.35  # window mean must lean this hard to the bids
+ENTER_LAST_MIN = 0.15  # and the latest sample must still agree
+EXIT_IMBALANCE = -0.05  # window mean flipping negative exits the scalp
 
 # Scalp risk (fractions of entry price)
-TARGET_PCT = 0.0006          # +0.06%: the CKS edge horizon is seconds-to-minutes
-STOP_PCT = 0.0005            # software stop, checked every poll
-DISASTER_STOP_PCT = 0.003    # resting broker stop for crashes/disconnects
-MAX_HOLD_SECONDS = 300       # scalp that hasn't paid in 5 min is noise
+TARGET_PCT = 0.0006  # +0.06%: the CKS edge horizon is seconds-to-minutes
+STOP_PCT = 0.0005  # software stop, checked every poll
+DISASTER_STOP_PCT = 0.003  # resting broker stop for crashes/disconnects
+MAX_HOLD_SECONDS = 300  # scalp that hasn't paid in 5 min is noise
 
 # Sizing / limits. At $5k notional the +0.06% target is ~$3 gross — enough to
 # clear two ~$1 commissions; scale OFI_NOTIONAL to your commission tier.
 TARGET_NOTIONAL = float(os.environ.get("OFI_NOTIONAL", "5000"))
 DAILY_LOSS_LIMIT = -50.0
 MAX_TRADES_PER_DAY = 40
-COOLDOWN_SECONDS = 90        # after any exit, let the book re-form
+COOLDOWN_SECONDS = 90  # after any exit, let the book re-form
 
 # Execution
-QUOTE_BUFFER_PCT = 0.0002    # cross the touch by 0.02% — books here are penny-wide
-MAX_SPREAD_PCT = 0.0004      # >0.04% spread eats the whole target; skip
+QUOTE_BUFFER_PCT = 0.0002  # cross the touch by 0.02% — books here are penny-wide
+MAX_SPREAD_PCT = 0.0004  # >0.04% spread eats the whole target; skip
 DEPTH_FAIL_HINT_EVERY = 150  # remind about the L2 subscription every ~5 min of failures
 
 log = make_logger("order_flow_imbalance")
@@ -90,7 +85,7 @@ log = make_logger("order_flow_imbalance")
 class BookRead:
     bid: float
     ask: float
-    imbalance: float     # depth-weighted, in [-1, 1]
+    imbalance: float  # depth-weighted, in [-1, 1]
     microprice: float
 
 
@@ -100,7 +95,7 @@ class Scalp:
     shares: int
     entry_price: float
     entry_time: datetime
-    hard_stop_id: Optional[int] = None
+    hard_stop_id: int | None = None
 
 
 class OrderFlowImbalanceAlgo:
@@ -111,7 +106,7 @@ class OrderFlowImbalanceAlgo:
         self.cooldowns: dict[str, datetime] = {}
         self.daily_pnl = 0.0
         self.trades_today = 0
-        self._day: Optional[date] = None
+        self._day: date | None = None
         self._depth_failures = 0
         self._running = False
 
@@ -120,19 +115,21 @@ class OrderFlowImbalanceAlgo:
 
     # --- book reading ---
 
-    async def _read_book(self, symbol: str) -> Optional[BookRead]:
+    async def _read_book(self, symbol: str) -> BookRead | None:
         book = await self.backend.depth(symbol, num_rows=DEPTH_ROWS)
         if not book or not book.get("bids") or not book.get("asks"):
             self._depth_failures += 1
             if self._depth_failures % DEPTH_FAIL_HINT_EVERY == 1:
-                log(f"[{symbol}] no depth data — is a Level 2 subscription "
-                    "(ArcaBook/TotalView) active on this account?")
+                log(
+                    f"[{symbol}] no depth data — is a Level 2 subscription "
+                    "(ArcaBook/TotalView) active on this account?"
+                )
             return None
         self._depth_failures = 0
 
         bids, asks = book["bids"], book["asks"]
-        bid_depth = sum(l["size"] * LEVEL_DECAY ** i for i, l in enumerate(bids))
-        ask_depth = sum(l["size"] * LEVEL_DECAY ** i for i, l in enumerate(asks))
+        bid_depth = sum(l["size"] * LEVEL_DECAY**i for i, l in enumerate(bids))
+        ask_depth = sum(l["size"] * LEVEL_DECAY**i for i, l in enumerate(asks))
         if bid_depth + ask_depth <= 0:
             return None
         bid, ask = bids[0]["price"], asks[0]["price"]
@@ -173,8 +170,10 @@ class OrderFlowImbalanceAlgo:
             return
 
         mean_imb = sum(self.windows[symbol]) / len(self.windows[symbol])
-        log(f"[{symbol}] buy pressure: imb={read.imbalance:+.2f} mean={mean_imb:+.2f} "
-            f"micro>{(read.bid + read.ask) / 2:.2f}: BUY {shares} @ {limit_price:.2f}")
+        log(
+            f"[{symbol}] buy pressure: imb={read.imbalance:+.2f} mean={mean_imb:+.2f} "
+            f"micro>{(read.bid + read.ask) / 2:.2f}: BUY {shares} @ {limit_price:.2f}"
+        )
         # Disaster stop attached to the entry (one bracket), priced off the
         # limit — the worst-case fill — since it must be set before the fill.
         disaster = round(limit_price * (1 - DISASTER_STOP_PCT), 2)
@@ -187,16 +186,21 @@ class OrderFlowImbalanceAlgo:
         fill_price = float(result.get("avgFillPrice") or limit_price)
         stop_id = result["stopOrderId"]
         self.active[symbol] = Scalp(
-            symbol=symbol, shares=filled, entry_price=fill_price,
-            entry_time=now_ny(), hard_stop_id=stop_id,
+            symbol=symbol,
+            shares=filled,
+            entry_price=fill_price,
+            entry_time=now_ny(),
+            hard_stop_id=stop_id,
         )
         self.trades_today += 1
-        log(f"[{symbol}] scalp open {filled} @ {fill_price:.2f} "
-            f"(target +{TARGET_PCT*100:.2f}% stop -{STOP_PCT*100:.2f}%)")
+        log(
+            f"[{symbol}] scalp open {filled} @ {fill_price:.2f} "
+            f"(target +{TARGET_PCT * 100:.2f}% stop -{STOP_PCT * 100:.2f}%)"
+        )
 
     # --- exits ---
 
-    async def _exit(self, scalp: Scalp, bid: Optional[float], reason: str) -> None:
+    async def _exit(self, scalp: Scalp, bid: float | None, reason: str) -> None:
         """Cancel the disaster stop, then sell at a bid-crossing limit.
         Cancel-then-place — a live SELL stop plus our SELL limit would over-sell."""
         await self.backend.cancel(scalp.hard_stop_id)
@@ -217,8 +221,7 @@ class OrderFlowImbalanceAlgo:
             # Not flat: re-arm the disaster stop and retry next poll.
             log(f"[{scalp.symbol}] {reason} exit partial/unfilled; re-arming stop")
             disaster = round(scalp.entry_price * (1 - DISASTER_STOP_PCT), 2)
-            scalp.hard_stop_id = await self.backend.place_stop(
-                scalp.symbol, scalp.shares, disaster)
+            scalp.hard_stop_id = await self.backend.place_stop(scalp.symbol, scalp.shares, disaster)
             return
 
         exit_price = float(result.get("avgFillPrice") or limit_price)
@@ -226,10 +229,12 @@ class OrderFlowImbalanceAlgo:
         self.daily_pnl += realized
         self.cooldowns[scalp.symbol] = now_ny()
         self.active.pop(scalp.symbol, None)
-        log(f"[{scalp.symbol}] scalp closed @ {exit_price:.2f} realized={realized:+.2f} "
-            f"({reason}) | dailyPnL={self.daily_pnl:+.2f} trades={self.trades_today}")
+        log(
+            f"[{scalp.symbol}] scalp closed @ {exit_price:.2f} realized={realized:+.2f} "
+            f"({reason}) | dailyPnL={self.daily_pnl:+.2f} trades={self.trades_today}"
+        )
 
-    async def _manage(self, symbol: str, read: Optional[BookRead]) -> None:
+    async def _manage(self, symbol: str, read: BookRead | None) -> None:
         scalp = self.active.get(symbol)
         if scalp is None:
             return
@@ -282,9 +287,12 @@ class OrderFlowImbalanceAlgo:
             held = int(positions.get(symbol, {}).get("position") or 0)
             if held > 0:
                 log(f"[{symbol}] leftover {held} shares from a previous run; exiting")
-                scalp = Scalp(symbol=symbol, shares=held,
-                              entry_price=float(positions[symbol].get("avgCost") or 0) or 1.0,
-                              entry_time=now_ny())
+                scalp = Scalp(
+                    symbol=symbol,
+                    shares=held,
+                    entry_price=float(positions[symbol].get("avgCost") or 0) or 1.0,
+                    entry_time=now_ny(),
+                )
                 self.active[symbol] = scalp
                 await self._exit(scalp, None, "reconcile-flatten")
 
@@ -295,7 +303,7 @@ class OrderFlowImbalanceAlgo:
         if not is_rth(now_ny()):
             await asyncio.sleep(10)  # no reason to spin the poll loop overnight
             return
-        if FLATTEN_AT <= now_ny().time():
+        if now_ny().time() >= FLATTEN_AT:
             for scalp in list(self.active.values()):
                 await self._exit(scalp, None, "eod-flatten")
             return
@@ -328,7 +336,7 @@ class OrderFlowImbalanceAlgo:
         log(
             f"algo running via {BACKEND_URL} | symbols={','.join(SYMBOLS)} "
             f"notional=${TARGET_NOTIONAL:.0f} enter@imb>={ENTER_IMBALANCE} "
-            f"target=+{TARGET_PCT*100:.2f}% stop=-{STOP_PCT*100:.2f}% "
+            f"target=+{TARGET_PCT * 100:.2f}% stop=-{STOP_PCT * 100:.2f}% "
             f"hold<={MAX_HOLD_SECONDS}s trades/day<={MAX_TRADES_PER_DAY}"
         )
         while self._running:

@@ -2,8 +2,15 @@ from app.core.ib_connection import ib_connection
 from app.core.polling import poll_until
 from app.services.position_service import portfolio_items
 
-SUMMARY_TAGS = ('NetLiquidation', 'TotalCashValue', 'BuyingPower', 'GrossPositionValue',
-                'AvailableFunds', 'ExcessLiquidity', 'MaintMarginReq')
+SUMMARY_TAGS = (
+    "NetLiquidation",
+    "TotalCashValue",
+    "BuyingPower",
+    "GrossPositionValue",
+    "AvailableFunds",
+    "ExcessLiquidity",
+    "MaintMarginReq",
+)
 PNL_FIRST_UPDATE_TIMEOUT = 2.0
 
 
@@ -16,14 +23,14 @@ class AccountService:
         ib = ib_connection.get_ib()
         return [
             {
-                'tag': value.tag,
-                'value': float(value.value) if value.value else 0.0,
-                'currency': value.currency,
-                'account': value.account
+                "tag": value.tag,
+                "value": float(value.value) if value.value else 0.0,
+                "currency": value.currency,
+                "account": value.account,
             }
             for value in ib.accountValues()
             # 'BASE' rows duplicate the account-currency rows in multi-currency accounts.
-            if value.tag in SUMMARY_TAGS and value.currency != 'BASE'
+            if value.tag in SUMMARY_TAGS and value.currency != "BASE"
         ]
 
     async def get_portfolio(self):
@@ -47,12 +54,13 @@ class AccountService:
         )
         return [
             {
-                'account': p.account,
-                'dailyPnL': _num(p.dailyPnL),
-                'unrealizedPnL': _num(p.unrealizedPnL),
-                'realizedPnL': _num(p.realizedPnL),
+                "account": p.account,
+                "dailyPnL": _num(p.dailyPnL),
+                "unrealizedPnL": _num(p.unrealizedPnL),
+                "realizedPnL": _num(p.realizedPnL),
             }
-            for a in accounts for p in ib.pnl(a)
+            for a in accounts
+            for p in ib.pnl(a)
         ]
 
 

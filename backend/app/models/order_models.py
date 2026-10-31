@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
@@ -47,10 +47,11 @@ class StopOrderRequest(SizedOrderRequest):
 
 class TrailingStopOrderRequest(SizedOrderRequest):
     trailing_percent: float = Field(..., gt=0, lt=100, description="Trailing stop percentage")
-    stop_price: Optional[float] = Field(
-        None, gt=0,
+    stop_price: float | None = Field(
+        None,
+        gt=0,
         description="Optional initial stop price (trailStopPrice). For a SELL trail this is the "
-                    "floor the stop starts at and only ratchets up from, never below.",
+        "floor the stop starts at and only ratchets up from, never below.",
     )
     tif: Tif = Field("DAY", description="Time in force (GTC to keep the trail across days)")
     outside_rth: bool = Field(False, description="Allow the trail to trigger outside RTH")
@@ -61,9 +62,10 @@ class BracketOrderRequest(SizedOrderRequest):
     atomically: the exits only go live once the entry fills, and filling one
     exit cancels the other (OCA). Omit the take-profit for an entry with just
     an attached protective stop."""
+
     limit_price: float = Field(..., gt=0, description="Entry limit price")
     stop_loss_price: float = Field(..., gt=0, description="Stop-loss trigger price")
-    take_profit_price: Optional[float] = Field(None, gt=0, description="Optional take-profit limit")
+    take_profit_price: float | None = Field(None, gt=0, description="Optional take-profit limit")
     tif: Tif = Field("DAY", description="Time in force for all legs")
     outside_rth: bool = Field(False, description="Allow the legs to work outside RTH")
     wait_fill: bool = Field(False, description="Block until the entry reaches a terminal state")
@@ -71,12 +73,15 @@ class BracketOrderRequest(SizedOrderRequest):
     @model_validator(mode="after")
     def _prices_bracket_entry(self):
         buy = self.action == "BUY"
-        stop_ok = self.stop_loss_price < self.limit_price if buy else self.stop_loss_price > self.limit_price
+        stop_ok = (
+            self.stop_loss_price < self.limit_price
+            if buy
+            else self.stop_loss_price > self.limit_price
+        )
         tp = self.take_profit_price
         tp_ok = tp is None or (tp > self.limit_price if buy else tp < self.limit_price)
         if not (stop_ok and tp_ok):
-            side = ("stop_loss < limit < take_profit" if buy
-                    else "take_profit < limit < stop_loss")
+            side = "stop_loss < limit < take_profit" if buy else "take_profit < limit < stop_loss"
             raise ValueError(f"{self.action} bracket needs {side}")
         return self
 

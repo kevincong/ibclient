@@ -5,12 +5,13 @@ Each algo run appends its console output to a timestamped file under
 is opened lazily on the first log line, so merely importing an algo module
 creates no file.
 """
+
 import os
 from datetime import datetime
 
 LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
 
-_sinks: dict[str, "object"] = {}
+_sinks: dict[str, object] = {}
 
 
 def write_line(prefix: str, line: str) -> None:
