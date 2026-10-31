@@ -8,6 +8,7 @@ strategies' order flows to round-trip.
 """
 import json
 import os
+import re
 import sys
 
 import httpx
@@ -36,6 +37,9 @@ class MockBroker:
         self.depth = {}       # symbol -> {"bids": [...], "asks": [...]}
         self.news = {}        # symbol -> list of headline dicts, newest first
         self.fill_all = True
+        self.fill_qty = None  # set to simulate a partial fill of every entry
+        self.dead_stops = False  # attached stops come back rejected
+        self.status = {}      # orderId -> broker status
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -71,6 +75,38 @@ class MockBroker:
             return ok({"cancelled": True})
         if path == "/orders/open":
             return ok([])
+        if request.method == "GET" and re.fullmatch(r"/orders/\d+", path):
+            oid = int(path.rsplit("/", 1)[1])
+            order = next((o for o in self.orders if o["orderId"] == oid), None)
+            if order is None:
+                return httpx.Response(404)
+            status = "Cancelled" if oid in self.cancelled else self.status.get(oid, "Submitted")
+            return ok({"orderId": oid, "status": status, "filled": order.get("_filled", 0),
+                       "avgFillPrice": order.get("limit_price", 0.0)})
+        if path == "/orders/bracket":
+            # Recorded as a BUY "limit" parent + attached SELL "stop" child so
+            # assertions read the same as the old limit-then-stop flow.
+            payload = json.loads(request.content or b"{}")
+            filled = (self.fill_qty if self.fill_qty is not None
+                      else payload["quantity"] if self.fill_all else 0)
+            self.next_id += 1
+            parent = {**payload, "_kind": "limit", "orderId": self.next_id, "_filled": filled}
+            self.next_id += 1
+            stop = {"symbol": payload["symbol"], "action": "SELL",
+                    "quantity": payload["quantity"], "stop_price": payload["stop_loss_price"],
+                    "_kind": "stop", "orderId": self.next_id, "parentId": parent["orderId"]}
+            self.orders += [parent, stop]
+            if self.dead_stops:
+                self.status[stop["orderId"]] = "Inactive"
+            if filled:
+                self._apply_fill(payload, filled)
+            return ok({
+                "parent": {"orderId": parent["orderId"], "filled": filled,
+                           "avgFillPrice": payload["limit_price"],
+                           "status": "Filled" if filled == payload["quantity"] else "Submitted"},
+                "takeProfit": None,
+                "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
+            })
         if path in ("/orders/limit", "/orders/stop", "/orders/trailing-stop"):
             payload = json.loads(request.content or b"{}")
             self.next_id += 1

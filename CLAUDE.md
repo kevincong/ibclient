@@ -19,8 +19,13 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Support for multiple widgets on one page
 
 **MCP Server:**
-- MCP server (mcp SDK 2.x `MCPServer`, stdio) for Claude Code integration
-- Exposes trading operations as MCP tools
+- MCP server (mcp SDK 2.x `MCPServer`, stdio) for Claude Code integration,
+  launched by Claude Code from `.mcp.json` (not by `start.sh`)
+- Exposes trading operations as MCP tools (orders incl. bracket, cancel /
+  cancel-all, open orders, order status, executions, P&L, quotes, positions).
+  It calls the services in-process with its own IB session on client id +
+  `IB_CLIENT_ID_OFFSET` (default 100), and validates tool inputs with the
+  same pydantic request models as the REST API
 
 ## Project Structure
 
@@ -48,7 +53,7 @@ pip install -r requirements-dev.txt
 # Run FastAPI development server
 fastapi dev backend/main.py
 
-# Start/stop all services (backend, frontend, MCP server)
+# Start/stop backend + frontend (the MCP server is launched by Claude Code)
 ./start.sh start
 ./start.sh stop
 
@@ -63,25 +68,36 @@ python -m pyflakes backend/app backend/algo backend/tests backend/main.py
 
 - Connection settings in `backend/config.json`
 - Optional overrides in `.env` (copy from `.env.example`): `IB_MODE`
-  (paper_trading | live_trading), `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID`
+  (paper_trading | live_trading), `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID`,
+  `IB_CLIENT_ID_OFFSET`
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts;
   `GET /health` reports `ib_connected` and the active `mode`
 
 ## Backend Layout (`backend/app/`)
 
-- `core/`: `ib_connection` (single IB session + auto-reconnect), `contracts`
+- `core/`: `ib_connection` (single IB session + auto-reconnect, `ib_request`
+  timeout wrapper — every IB request goes through it, timeout → 504; tracks
+  TWS↔IB server connectivity codes 1100/1101/1102), `market_data` (shared,
+  ref-counted market-data/depth subscriptions per conId with a short linger —
+  never call `reqMktData`/`reqMktDepth` directly: ib_async clobbers reqIds on
+  overlapping requests and tickers keep stale values after cancel),
+  `polling` (`poll_until`), `ticks` (`round_to_tick`: every order price is
+  snapped to $0.01 at or above $1 and $0.0001 below), `contracts`
   (qualified-contract cache), `market_calendar` (RTH/EXT/OVERNIGHT/CLOSED
   with NYSE holidays and early closes; shared with the algos), `errors`
   (typed errors), `config`
 - `services/`: `market_service` owns all market data (price/quote/depth/
   history/shortable); `order_service` only places/tracks orders;
-  `position_service` closes positions (RTH market order; otherwise a
-  marketable limit off bid/ask, routed to `OVERNIGHT` in the overnight session)
+  `position_service` closes positions (first cancels resting orders on the
+  exit side — e.g. protective stops — and re-reads the size; then RTH market
+  order, otherwise a marketable limit off bid/ask, routed to `OVERNIGHT` in
+  the overnight session)
 - `api/`: thin routes. Every response is `{"success": true, "data": ...}`;
   errors are `{"success": false, "detail": ...}` with the status from the
-  service's typed error (400 bad request, 404 not found, 503 not connected /
-  no market data, 500 otherwise). Order `action` must be BUY/SELL
+  service's typed error (400 bad request, 404 not found, 422 validation with a
+  string `detail` plus `errors` list, 503 not connected / no market data,
+  504 IB timeout, 500 otherwise). Order `action` must be BUY/SELL
   (case-insensitive) and symbols are upper-cased at the API boundary
 
 ## Core Features
@@ -91,8 +107,16 @@ python -m pyflakes backend/app backend/algo backend/tests backend/main.py
 - Order placement with multiple types (market, limit, stop, trailing stop)
   - Limit orders accept `outside_rth`, `tif`, `exchange` (e.g. `OVERNIGHT`), and
     `wait_fill` for extended/overnight-hours execution
-- Order tracking: list open orders (`GET /orders/open`) and cancel by id
-  (`POST /orders/cancel/{order_id}`)
+  - Stop / trailing-stop orders accept `tif` (e.g. `GTC`) and `outside_rth`
+  - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
+    take-profit submitted atomically (children go live on entry fill, OCA);
+    `wait_fill` blocks on the entry like limit orders
+- Order tracking: list open orders (`GET /orders/open`), one order's status /
+  fills / rejection messages (`GET /orders/{order_id}`), today's executions with
+  commissions (`GET /orders/executions`), cancel by id
+  (`POST /orders/cancel/{order_id}`), and a global kill switch
+  (`POST /orders/cancel-all`)
+- Account P&L: daily / unrealized / realized per account (`GET /account/pnl`)
 - Position management including bulk exit functionality
 - Market data: current price (`GET /market/price/{symbol}`), live bid/ask quote
   (`GET /market/quote/{symbol}`, returns `bid`/`ask`/`last`/`spread_pct` for
@@ -132,6 +156,11 @@ logic, session gating, and position management stay in each algo file.
 All algos price marketable limits off the live bid/ask (`/market/quote`), skip
 entries when the spread is too wide to pay for, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position).
+The RTH entry algos (ORB, VWAP, top trade rate, order flow) enter through
+`BackendClient.buy_with_stop`: an IB bracket (`POST /orders/bracket`, no
+take-profit) so the protective stop is live the instant the entry fills; the
+stop is priced off the limit (worst-case fill), resized on partial fills, and
+replaced if IB rejected it.
 
 - `top_trade_rate_algo.py` — polls the TOP_TRADE_RATE scanner, ranks candidates
   (activity + trend/VWAP), opens guarded longs. Risk design per the published

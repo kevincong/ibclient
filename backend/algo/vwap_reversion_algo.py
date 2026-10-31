@@ -208,18 +208,17 @@ class VwapReversionAlgo:
             f"[{symbol}] dip entry: z={stats.z:.2f} rsi={stats.rsi:.0f} "
             f"BUY {shares} @ {limit_price:.2f} target {target:.2f} stop {stop:.2f}"
         )
-        result = await self.backend.place_limit(symbol, "BUY", shares, limit_price)
+        # Entry with the 2.5σ stop attached (one bracket): protected on fill.
+        result = await self.backend.buy_with_stop(symbol, shares, limit_price, stop)
         if result is None:
             return
-        filled = int(result.get("filled") or 0)
-        if filled < shares:
-            await self.backend.cancel(result.get("orderId"))  # never leave a resting orphan
+        filled = result["filled"]
         if filled <= 0:
             log(f"[{symbol}] entry did not fill ({result.get('status')})")
             return
 
         fill_price = float(result.get("avgFillPrice") or limit_price)
-        stop_id = await self.backend.place_stop(symbol, filled, stop)
+        stop_id = result["stopOrderId"]
         log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | stop @ {stop:.2f}")
         self.active[symbol] = ActivePosition(
             symbol=symbol,

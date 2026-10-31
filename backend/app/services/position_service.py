@@ -5,7 +5,10 @@ from ib_async import MarketOrder, LimitOrder
 from app.core import market_calendar
 from app.core.errors import MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
+from app.core.polling import poll_until
+from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
+from app.services.order_service import order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.
@@ -13,6 +16,10 @@ EXT_HOURS_SLIPPAGE_PCT = 0.005
 
 # IBKR's overnight venue (20:00-04:00 ET); requires overnight trading permission.
 OVERNIGHT_VENUE = 'OVERNIGHT'
+
+# How long to wait for resting exit orders to confirm cancellation before
+# re-reading the position and flattening what's left.
+CANCEL_CONFIRM_TIMEOUT = 3.0
 
 
 def _current_session() -> str:
@@ -58,15 +65,57 @@ class PositionService:
         )
         if not position:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
+        await order_service.refresh_open_orders()
         return await self._close(position, _current_session())
+
+    async def _cancel_resting_exits(self, position) -> list[int]:
+        """Cancel open orders that would trade *against* this position (e.g.
+        a protective SELL stop on a long, or an earlier close still working).
+
+        Once the position is flat those orders are orphans: a stop that
+        triggers later opens a fresh short (or long) nobody asked for, and a
+        second close request would double-sell. Cancelling first and waiting
+        for confirmation also tells us whether one of them filled meanwhile,
+        so the close quantity is re-read afterwards.
+        """
+        ib = ib_connection.get_ib()
+        exit_action = 'SELL' if position.position > 0 else 'BUY'
+        resting = [
+            t for t in ib.openTrades()
+            if t.contract.conId == position.contract.conId
+            and t.order.action == exit_action
+            and (not t.order.account or t.order.account == position.account)
+        ]
+        for t in resting:
+            ib.cancelOrder(t.order)
+        if resting:
+            await poll_until(lambda: all(t.isDone() for t in resting), CANCEL_CONFIRM_TIMEOUT)
+        return [t.order.orderId for t in resting]
+
+    @staticmethod
+    def _live_quantity(position) -> float:
+        """Current size of the same (account, conId) position."""
+        ib = ib_connection.get_ib()
+        return next(
+            (p.position for p in ib.positions()
+             if p.account == position.account and p.contract.conId == position.contract.conId),
+            0,
+        )
 
     async def _close(self, position, session: str) -> dict:
         """Flatten one position using its own contract (exact conId) in the
-        account that holds it."""
+        account that holds it. Expects open orders to be freshly synced."""
         ib = ib_connection.get_ib()
         symbol = position.contract.symbol
-        quantity = abs(position.position)
-        action = 'SELL' if position.position > 0 else 'BUY'
+        cancelled = await self._cancel_resting_exits(position)
+        signed_qty = self._live_quantity(position) if cancelled else position.position
+        if not signed_qty or (signed_qty > 0) != (position.position > 0):
+            return {
+                'orderId': None, 'symbol': symbol, 'quantity': 0,
+                'status': 'AlreadyFlat', 'cancelledOrders': cancelled,
+            }
+        quantity = abs(signed_qty)
+        action = 'SELL' if signed_qty > 0 else 'BUY'
 
         # Position contracts arrive without a routable exchange; copy so the
         # ib_async-owned object isn't mutated.
@@ -87,7 +136,8 @@ class PositionService:
             'orderType': order_type,
             'limitPrice': limit_price,
             'exchange': contract.exchange,
-            'status': trade.orderStatus.status
+            'status': trade.orderStatus.status,
+            'cancelledOrders': cancelled,
         }
 
     async def _build_close_order(self, contract, action: str, quantity: float, session: str):
@@ -110,7 +160,8 @@ class PositionService:
             factor = 1 + EXT_HOURS_SLIPPAGE_PCT
         if not ref:
             raise MarketDataError(f"No quote to price the closing order for {contract.symbol}")
-        limit_price = round(ref * factor, 2)
+        # Round toward the aggressive side so the limit stays marketable.
+        limit_price = round_to_tick(ref * factor, 'down' if action == 'SELL' else 'up')
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = True
         return order, 'LIMIT', limit_price
@@ -120,6 +171,7 @@ class PositionService:
         one failure (e.g. no price outside RTH) must not leave the remaining
         positions open. Failures are reported per symbol with status 'Error'."""
         session = _current_session()
+        await order_service.refresh_open_orders()
 
         results = []
         for position in self._stock_positions():

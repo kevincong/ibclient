@@ -175,17 +175,17 @@ class OrderFlowImbalanceAlgo:
         mean_imb = sum(self.windows[symbol]) / len(self.windows[symbol])
         log(f"[{symbol}] buy pressure: imb={read.imbalance:+.2f} mean={mean_imb:+.2f} "
             f"micro>{(read.bid + read.ask) / 2:.2f}: BUY {shares} @ {limit_price:.2f}")
-        result = await self.backend.place_limit(symbol, "BUY", shares, limit_price)
-        filled = int(result.get("filled") or 0) if result else 0
-        if result and filled < shares:
-            await self.backend.cancel(result.get("orderId"))  # never leave a resting orphan
+        # Disaster stop attached to the entry (one bracket), priced off the
+        # limit — the worst-case fill — since it must be set before the fill.
+        disaster = round(limit_price * (1 - DISASTER_STOP_PCT), 2)
+        result = await self.backend.buy_with_stop(symbol, shares, limit_price, disaster)
+        filled = result["filled"] if result else 0
         if filled <= 0:
             log(f"[{symbol}] entry did not fill")
             return
 
         fill_price = float(result.get("avgFillPrice") or limit_price)
-        disaster = round(fill_price * (1 - DISASTER_STOP_PCT), 2)
-        stop_id = await self.backend.place_stop(symbol, filled, disaster)
+        stop_id = result["stopOrderId"]
         self.active[symbol] = Scalp(
             symbol=symbol, shares=filled, entry_price=fill_price,
             entry_time=now_ny(), hard_stop_id=stop_id,

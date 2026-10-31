@@ -21,3 +21,8 @@ class NotConnectedError(AppError):
 class MarketDataError(AppError):
     """IBKR returned no usable data (no subscription, no quote, scanner failure)."""
     status_code = 503
+
+
+class UpstreamTimeoutError(AppError):
+    """TWS/Gateway accepted a request but never answered it."""
+    status_code = 504

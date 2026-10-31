@@ -1,16 +1,15 @@
-import asyncio
-from typing import Callable
-
 from app.core.contracts import contracts
 from app.core.errors import MarketDataError
-from app.core.ib_connection import ib_connection
+from app.core.ib_connection import ib_connection, ib_request
+from app.core.market_data import market_data, market_depth
+from app.core.polling import poll_until
 
-# Snapshot fields arrive asynchronously after reqMktData; instead of a fixed
-# worst-case sleep, poll and return as soon as the data lands (typically a few
-# hundred ms) with the old fixed delay as the timeout ceiling.
+# Snapshot fields arrive asynchronously after a subscription starts; poll and
+# return as soon as the data lands (instant on a warm subscription, typically
+# a few hundred ms on a cold one), with this as the ceiling.
 SNAPSHOT_TIMEOUT = 1.5
-SNAPSHOT_POLL = 0.1
 SHORTABLE_TIMEOUT = 0.5
+HISTORY_TIMEOUT = 30.0
 
 
 def valid_price(value) -> bool:
@@ -18,41 +17,20 @@ def valid_price(value) -> bool:
     return value is not None and value == value and value > 0
 
 
-async def poll_until(done: Callable[[], bool], timeout: float,
-                     interval: float = SNAPSHOT_POLL) -> bool:
-    """Sleep-poll until ``done()`` is true or ``timeout`` elapses; returns
-    whether it became true."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while True:
-        await asyncio.sleep(interval)
-        if done():
-            return True
-        if loop.time() >= deadline:
-            return False
-
-
 def _first_valid(*values):
     return next((float(v) for v in values if valid_price(v)), None)
 
 
+def _ticker_price(ticker):
+    return _first_valid(ticker.marketPrice(), ticker.last, ticker.close)
+
+
 class MarketService:
     async def get_contract_price(self, contract) -> float:
-        """Live/delayed snapshot price for a qualified contract.
-
-        Returns as soon as any usable price arrives instead of always paying
-        the full snapshot timeout.
-        """
-        ib = ib_connection.get_ib()
-        ticker = ib.reqMktData(contract, '', False, False)
-        try:
-            await poll_until(
-                lambda: _first_valid(ticker.marketPrice(), ticker.last, ticker.close) is not None,
-                SNAPSHOT_TIMEOUT,
-            )
-        finally:
-            ib.cancelMktData(contract)
-        price = _first_valid(ticker.marketPrice(), ticker.last, ticker.close)
+        """Live/delayed price for a qualified contract."""
+        async with market_data.ticker(contract) as ticker:
+            await poll_until(lambda: _ticker_price(ticker) is not None, SNAPSHOT_TIMEOUT)
+            price = _ticker_price(ticker)
         if price is None:
             raise MarketDataError(f"Could not get price for {contract.symbol}")
         return price
@@ -60,11 +38,15 @@ class MarketService:
     async def get_price(self, symbol: str) -> float:
         """Current market price for a symbol.
 
-        Prefers a live/delayed snapshot; falls back to the most recent
-        historical bar close when no streaming quote is available (e.g. no
-        market-data subscription, or extended/overnight hours).
+        Prefers a live/delayed quote; falls back to the most recent historical
+        bar close when no streaming quote is available (e.g. no market-data
+        subscription, or extended/overnight hours).
         """
-        contract = await contracts.stock(symbol)
+        return await self.get_contract_price_or_last(await contracts.stock(symbol))
+
+    async def get_contract_price_or_last(self, contract) -> float:
+        """Live/delayed price, else the latest 1-min bar close (weekends,
+        overnight, symbols without a streaming feed)."""
         try:
             return await self.get_contract_price(contract)
         except MarketDataError:
@@ -85,20 +67,13 @@ class MarketService:
         publishing that side; ``last`` falls back to the mid, then the most
         recent 1-min bar close, so the quote is never completely empty.
         """
-        ib = ib_connection.get_ib()
-
-        # Return as soon as both sides of the book have arrived (typically a
-        # few hundred ms). Quote latency sits on every algo order path.
-        ticker = ib.reqMktData(contract, "", False, False)
-        try:
+        async with market_data.ticker(contract) as ticker:
             await poll_until(
                 lambda: valid_price(ticker.bid) and valid_price(ticker.ask), SNAPSHOT_TIMEOUT
             )
-        finally:
-            ib.cancelMktData(contract)
-        bid = _first_valid(ticker.bid)
-        ask = _first_valid(ticker.ask)
-        last = _first_valid(ticker.marketPrice(), ticker.last, ticker.close)
+            bid = _first_valid(ticker.bid)
+            ask = _first_valid(ticker.ask)
+            last = _ticker_price(ticker)
         if last is None:
             if bid and ask:
                 last = round((bid + ask) / 2, 4)
@@ -123,27 +98,22 @@ class MarketService:
 
         ``smart_depth`` aggregates depth across exchanges into one book (IBKR
         SMART Depth); requires the account to have at least one market-depth
-        subscription (e.g. NYSE ArcaBook or Nasdaq TotalView). The snapshot is
-        taken by subscribing, waiting for both sides of the book to populate,
-        and unsubscribing — algos poll this at a 1-2s cadence, which stays far
-        under IBKR's depth-request pacing limits for a couple of symbols.
+        subscription (e.g. NYSE ArcaBook or Nasdaq TotalView). The depth
+        stream is shared and lingers briefly between polls, so an algo polling
+        every 1-2s holds one depth line instead of re-subscribing each time
+        (IBKR allows only a few concurrent depth subscriptions).
         """
-        ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
-
-        ticker = ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart_depth)
-        try:
+        async with market_depth.ticker(contract, num_rows, smart_depth) as ticker:
             await poll_until(lambda: bool(ticker.domBids and ticker.domAsks), SNAPSHOT_TIMEOUT)
             bids = [
-                {"price": float(l.price), "size": float(l.size)}
-                for l in (ticker.domBids or []) if valid_price(l.price)
+                {"price": float(lvl.price), "size": float(lvl.size)}
+                for lvl in list(ticker.domBids)[:num_rows] if valid_price(lvl.price)
             ]
             asks = [
-                {"price": float(l.price), "size": float(l.size)}
-                for l in (ticker.domAsks or []) if valid_price(l.price)
+                {"price": float(lvl.price), "size": float(lvl.size)}
+                for lvl in list(ticker.domAsks)[:num_rows] if valid_price(lvl.price)
             ]
-        finally:
-            ib.cancelMktDepth(contract, isSmartDepth=smart_depth)
 
         if not bids and not asks:
             raise MarketDataError(
@@ -160,14 +130,21 @@ class MarketService:
 
     async def _history(self, contract, bar_size: str, duration: str, use_rth: bool) -> list:
         ib = ib_connection.get_ib()
-        bars = await ib.reqHistoricalDataAsync(
-            contract,
-            endDateTime="",
-            durationStr=duration,
-            barSizeSetting=bar_size,
-            whatToShow="TRADES",
-            useRTH=use_rth,
-            formatDate=1,
+        # reqHistoricalDataAsync has its own timeout (returns [] and cancels the
+        # request); the outer ceiling only guards against it never resolving.
+        bars = await ib_request(
+            ib.reqHistoricalDataAsync(
+                contract,
+                endDateTime="",
+                durationStr=duration,
+                barSizeSetting=bar_size,
+                whatToShow="TRADES",
+                useRTH=use_rth,
+                formatDate=1,
+                timeout=HISTORY_TIMEOUT,
+            ),
+            f"historical data for {contract.symbol}",
+            timeout=HISTORY_TIMEOUT + 5,
         )
         return [
             {
@@ -178,7 +155,7 @@ class MarketService:
                 "close": b.close,
                 "volume": b.volume,
             }
-            for b in bars
+            for b in bars or []
         ]
 
     async def _last_bar_close(self, contract):
@@ -190,18 +167,18 @@ class MarketService:
         """Whether a stock can be sold short, defaulting to True when unknown.
 
         Generic tick 236 reports shortable share counts; only an explicit
-        "no shares available" answer counts as not shortable.
+        "no shares available" answer counts as not shortable. (The field
+        starts as NaN, not None, so "unknown" must be tested as NaN.)
         """
         try:
-            ib = ib_connection.get_ib()
-            ticker = ib.reqMktData(contract, '236', False, False)
-            try:
-                await poll_until(lambda: ticker.shortableShares is not None, SHORTABLE_TIMEOUT)
-            finally:
-                ib.cancelMktData(contract)
-            return not (ticker.shortableShares is not None and ticker.shortableShares <= 0)
+            async with market_data.ticker(contract) as ticker:
+                await poll_until(lambda: ticker.shortableShares == ticker.shortableShares,
+                                 SHORTABLE_TIMEOUT)
+                shares = ticker.shortableShares
         except Exception:
-            return True  # Default to True if check fails
+            return True
+        known = shares is not None and shares == shares
+        return not (known and shares <= 0)
 
 
 market_service = MarketService()

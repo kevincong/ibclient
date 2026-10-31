@@ -482,27 +482,26 @@ class TopTradeRateAlgo:
             limit_price = round(ask * (1 + QUOTE_BUFFER_PCT), 2)
         else:
             limit_price = round(ref_price * (1 + LIMIT_SLIPPAGE_PCT), 2)
+        # The stop is attached to the entry (one bracket), so it has to be set
+        # before the fill: price it off the limit, the worst-case fill. A
+        # marketable buy fills at or below it, so the stop is never looser
+        # than the vol-scaled width (at most QUOTE_BUFFER_PCT tighter).
+        stop_price = round(limit_price * (1 - stop_pct), 2)
         log(f"[{symbol}] BUY {shares} marketable-limit @ {limit_price:.2f} (ref {ref_price:.2f})")
-        result = await self.backend.place_limit(symbol, "BUY", shares, limit_price)
+        result = await self.backend.buy_with_stop(symbol, shares, limit_price, stop_price)
         if result is None:
             log(f"[{symbol}] entry request failed")
             return
 
-        filled = int(result.get("filled") or 0)
-        order_id = result.get("orderId")
+        filled = result["filled"]
         if filled <= 0:
-            log(f"[{symbol}] entry did not fill ({result.get('status')}); cancelling")
-            await self.backend.cancel(order_id)
+            log(f"[{symbol}] entry did not fill ({result.get('status')}); cancelled")
             return
-
         if filled < shares:
-            # Partial fill: cancel the remainder and manage what we got.
-            await self.backend.cancel(order_id)
             log(f"[{symbol}] partial fill {filled}/{shares}; managing filled shares")
 
         fill_price = float(result.get("avgFillPrice") or ref_price)
-        stop_price = round(fill_price * (1 - stop_pct), 2)
-        hard_stop_id = await self.backend.place_stop(symbol, filled, stop_price)
+        hard_stop_id = result["stopOrderId"]
         log(
             f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
             f"vol-scaled stop @ {stop_price:.2f} ({stop_pct*100:.2f}%)"

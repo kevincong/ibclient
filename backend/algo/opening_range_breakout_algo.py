@@ -240,19 +240,18 @@ class OpeningRangeBreakoutAlgo:
         self.traded_today.add(symbol)
         log(f"[{symbol}] ORB BUY {shares} @ {limit_price:.2f} (stop {stop_price:.2f}, "
             f"risk/share {risk_per_share:.2f})")
-        result = await self.backend.place_limit(symbol, "BUY", shares, limit_price)
+        # Entry and protective stop go out as one bracket: the stop is live
+        # at IB the instant the breakout fills.
+        result = await self.backend.buy_with_stop(symbol, shares, limit_price, stop_price)
         if result is None:
             return
-        filled = int(result.get("filled") or 0)
-        order_id = result.get("orderId")
-        if filled < shares:
-            await self.backend.cancel(order_id)  # never leave a resting orphan
+        filled = result["filled"]
         if filled <= 0:
             log(f"[{symbol}] entry did not fill ({result.get('status')})")
             return
 
         fill_price = float(result.get("avgFillPrice") or limit_price)
-        stop_id = await self.backend.place_stop(symbol, filled, stop_price)
+        stop_id = result["stopOrderId"]
         log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | stop @ {stop_price:.2f}")
         self.active[symbol] = ActivePosition(
             symbol=symbol,

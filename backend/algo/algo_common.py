@@ -86,6 +86,10 @@ def rsi(values: list[float], period: int) -> float:
     return 100.0 - 100.0 / (1.0 + rs)
 
 
+# IB order states that mean "no longer working and never will be".
+DEAD_ORDER_STATES = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+
+
 class BackendClient:
     """Async HTTP client for the FastAPI backend.
 
@@ -229,6 +233,62 @@ class BackendClient:
             payload["stop_price"] = stop_price
         resp = await self.post("/orders/trailing-stop", payload)
         return resp["data"].get("orderId") if resp and resp.get("success") else None
+
+    async def order(self, order_id: int) -> Optional[dict]:
+        """One order's status/fill progress, or None when unknown/unreachable."""
+        data = await self.get(f"/orders/{order_id}")
+        return data.get("data") if data and data.get("success") else None
+
+    async def buy_with_stop(self, symbol: str, shares: int, limit_price: float,
+                            stop_price: float) -> Optional[dict]:
+        """Marketable BUY limit with an attached protective SELL stop (one IB
+        bracket), so the stop is live at the broker the instant the entry
+        fills instead of an HTTP round-trip later.
+
+        Returns ``{"orderId", "filled", "avgFillPrice", "status",
+        "stopOrderId"}`` (``filled == 0`` means no position and nothing left
+        working), or None if the request failed. Keeps the cancel-then-place
+        convention: there is never more than one live SELL stop.
+        """
+        resp = await self.post("/orders/bracket", {
+            "symbol": symbol, "action": "BUY", "quantity": shares,
+            "limit_price": limit_price, "stop_loss_price": stop_price, "wait_fill": True,
+        })
+        if not resp or not resp.get("success"):
+            return None
+        parent, stop = resp["data"]["parent"], resp["data"]["stopLoss"]
+        order_id, stop_id = parent.get("orderId"), stop.get("orderId")
+        filled = int(parent.get("filled") or 0)
+
+        if filled < shares:
+            # Never leave a resting orphan: cancel the unfilled remainder (with
+            # nothing filled IB cancels the attached stop along with it), then
+            # re-read in case more shares filled before the cancel landed.
+            await self.cancel(order_id)
+            final = await self.order(order_id)
+            if final:
+                filled = max(filled, int(final.get("filled") or 0))
+                parent = {**parent, "avgFillPrice": final.get("avgFillPrice") or parent.get("avgFillPrice")}
+            # The attached stop is sized for the full order; selling that many
+            # off a partial fill would open a short. Replace it with one for
+            # exactly the filled shares (or drop it when nothing filled).
+            await self.cancel(stop_id)
+            stop_id = await self.place_stop(symbol, filled, stop_price) if filled else None
+        else:
+            status = (await self.order(stop_id) or {}).get("status") if stop_id else None
+            if stop_id is None or status in DEAD_ORDER_STATES:
+                # Only replace a stop known to be dead: if its status is merely
+                # unknown, a second stop could double-sell.
+                self.log(f"[{symbol}] attached stop not working ({status}); placing standalone stop")
+                stop_id = await self.place_stop(symbol, filled, stop_price)
+
+        return {
+            "orderId": order_id,
+            "filled": filled,
+            "avgFillPrice": float(parent.get("avgFillPrice") or 0.0),
+            "status": parent.get("status"),
+            "stopOrderId": stop_id,
+        }
 
     async def cancel(self, order_id: Optional[int]) -> None:
         if order_id is None:

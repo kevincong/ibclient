@@ -523,3 +523,56 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+# --- buy_with_stop: entry with attached protective stop ---
+
+def _bws(broker, shares=10, **setup):
+    import algo_common
+    for k, v in setup.items():
+        setattr(broker, k, v)
+    client = algo_common.BackendClient(lambda msg: None)
+    client.http = broker.client()
+
+    async def run():
+        try:
+            return await client.buy_with_stop("ABC", shares, 20.0, 19.5)
+        finally:
+            await client.aclose()
+    return asyncio.run(run())
+
+
+def test_buy_with_stop_full_fill_keeps_attached_stop(broker):
+    result = _bws(broker)
+    stops = broker.orders_of("stop")
+    assert result["filled"] == 10 and len(stops) == 1
+    assert result["stopOrderId"] == stops[0]["orderId"] and stops[0].get("parentId")
+    assert broker.cancelled == []
+    assert broker.positions["ABC"]["position"] == 10
+
+
+def test_buy_with_stop_no_fill_leaves_nothing_working(broker):
+    result = _bws(broker, fill_all=False)
+    parent, stop = broker.orders
+    assert result["filled"] == 0 and result["stopOrderId"] is None
+    assert set(broker.cancelled) == {parent["orderId"], stop["orderId"]}
+    assert "ABC" not in broker.positions
+
+
+def test_buy_with_stop_partial_fill_resizes_stop(broker):
+    """The attached stop covers the full 10 shares; after a 4-share fill it
+    must be replaced (cancel-then-place) by a stop for exactly 4."""
+    result = _bws(broker, fill_qty=4)
+    parent, child, standalone = broker.orders
+    assert result["filled"] == 4
+    assert broker.cancelled == [parent["orderId"], child["orderId"]]
+    assert standalone["_kind"] == "stop" and standalone["quantity"] == 4
+    assert standalone["stop_price"] == 19.5
+    assert result["stopOrderId"] == standalone["orderId"]
+
+
+def test_buy_with_stop_replaces_rejected_child(broker):
+    result = _bws(broker, dead_stops=True)
+    stops = broker.orders_of("stop")
+    assert len(stops) == 2 and "parentId" not in stops[1]
+    assert result["stopOrderId"] == stops[1]["orderId"] and stops[1]["quantity"] == 10

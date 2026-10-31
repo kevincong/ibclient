@@ -1,27 +1,46 @@
-import sys
-import os
 import json
+import os
+import sys
 from contextlib import asynccontextmanager
+from typing import Optional
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import TypeAdapter, ValidationError
 
 # Add backend to path so we can import app modules
 sys.path.insert(0, os.path.dirname(__file__))
 
-from app.core.ib_connection import ib_connection
-from app.services.account_service import account_service
-from app.services.market_service import market_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
-from app.services.watchlist_service import watchlist_service
+# The MCP server holds its own IB session alongside the backend's; a distinct
+# client id keeps TWS from rejecting one of them (error 326, "client id
+# already in use"). Override with IB_CLIENT_ID_OFFSET.
+os.environ.setdefault("IB_CLIENT_ID_OFFSET", "100")
+
+from app.core.ib_connection import ib_connection  # noqa: E402
+from app.models.order_models import (  # noqa: E402
+    BracketOrderRequest,
+    LimitOrderRequest,
+    MarketOrderRequest,
+    QuickOrderRequest,
+    StopOrderRequest,
+    Symbol,
+    TrailingStopOrderRequest,
+)
+from app.services.account_service import account_service  # noqa: E402
+from app.services.market_service import market_service  # noqa: E402
+from app.services.order_service import order_service  # noqa: E402
+from app.services.position_service import position_service  # noqa: E402
+from app.services.watchlist_service import watchlist_service  # noqa: E402
+
+_symbol = TypeAdapter(Symbol)
 
 
 @asynccontextmanager
 async def server_lifespan(server: MCPServer):
-    """Connect to IBKR on startup, disconnect on shutdown."""
+    """Connect to IBKR on startup (retrying in the background, like the
+    backend), disconnect on shutdown."""
     # stdout is the MCP stdio protocol stream; diagnostics must go to stderr.
     print("MCP Server starting - connecting to IBKR...", file=sys.stderr)
-    await ib_connection.connect()
+    await ib_connection.start()
     yield
     print("MCP Server shutting down - disconnecting from IBKR...", file=sys.stderr)
     await ib_connection.disconnect()
@@ -32,11 +51,28 @@ mcp = MCPServer(
     instructions=(
         "You are a trading assistant connected to Interactive Brokers. "
         "You can view account info, manage positions, place orders, and check watchlists. "
-        "Always confirm with the user before placing or closing orders. "
+        "Always confirm with the user before placing, cancelling or closing orders. "
         "Use get_positions and get_account_profile to understand current state before trading."
     ),
     lifespan=server_lifespan,
 )
+
+
+async def _call(fn) -> str:
+    """Run a tool body; return JSON, or a readable error the model can act on.
+    Inputs are validated with the same models the REST API uses, so symbols
+    and actions are normalized ("aapl"/"buy") and bad values are rejected
+    before anything reaches IBKR."""
+    try:
+        return json.dumps(await fn(), indent=2, default=str)
+    except ValidationError as e:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in err['loc']) or 'input'}: {err['msg']}"
+            for err in e.errors()
+        )
+        return f"Error: invalid input: {problems}"
+    except Exception as e:
+        return f"Error: {e}"
 
 
 # --- Connection Tools ---
@@ -44,35 +80,33 @@ mcp = MCPServer(
 @mcp.tool()
 async def connect() -> str:
     """Connect or reconnect to IBKR TWS/Gateway."""
-    try:
+    async def run():
         result = await ib_connection.connect()
         if result and result.isConnected():
-            return json.dumps({"status": "connected"})
-        return json.dumps({"status": "failed", "message": "Could not connect to TWS/Gateway. Make sure it is running."})
-    except Exception as e:
-        return f"Error: {e}"
+            return {"status": "connected", "mode": ib_connection.mode}
+        return {"status": "failed",
+                "message": "Could not connect to TWS/Gateway. Make sure it is running."}
+    return await _call(run)
 
 
 # --- Account Tools ---
 
 @mcp.tool()
 async def get_account_profile() -> str:
-    """Get account summary including net liquidation value, cash, buying power, and gross position value."""
-    try:
-        result = await account_service.get_account_summary()
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    """Get account summary: net liquidation, cash, buying power, gross position value, margin."""
+    return await _call(account_service.get_account_summary)
 
 
 @mcp.tool()
 async def get_portfolio() -> str:
     """Get full portfolio with all positions and their P&L details."""
-    try:
-        result = await account_service.get_portfolio()
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    return await _call(account_service.get_portfolio)
+
+
+@mcp.tool()
+async def get_pnl() -> str:
+    """Get today's P&L per account: daily, unrealized and realized."""
+    return await _call(account_service.get_pnl)
 
 
 # --- Position Tools ---
@@ -80,38 +114,28 @@ async def get_portfolio() -> str:
 @mcp.tool()
 async def get_positions() -> str:
     """Get all current positions with market price, value, and unrealized/realized P&L."""
-    try:
-        result = await position_service.get_positions()
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    return await _call(position_service.get_positions)
 
 
 @mcp.tool()
 async def close_position(symbol: str) -> str:
-    """Close an existing position for a stock symbol by placing a market order in the opposite direction.
+    """Close an existing stock position. Cancels resting exit orders on it (e.g. a
+    protective stop) first, then flattens with a market order in RTH or a
+    marketable limit outside RTH.
 
     Args:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
     """
-    try:
-        result = await position_service.close_position(symbol)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    return await _call(lambda: position_service.close_position(_symbol.validate_python(symbol)))
 
 
 @mcp.tool()
 async def close_all_positions() -> str:
-    """Close ALL open positions with market orders. Use with caution."""
-    try:
-        result = await position_service.close_all_positions()
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    """Close ALL open stock positions. Use with caution."""
+    return await _call(position_service.close_all_positions)
 
 
-# --- Order Tools ---
+# --- Market Data Tools ---
 
 @mcp.tool()
 async def get_stock_price(symbol: str) -> str:
@@ -120,12 +144,23 @@ async def get_stock_price(symbol: str) -> str:
     Args:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
     """
-    try:
-        price = await market_service.get_price(symbol.upper())
-        return json.dumps({"symbol": symbol, "price": price}, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        sym = _symbol.validate_python(symbol)
+        return {"symbol": sym, "price": await market_service.get_price(sym)}
+    return await _call(run)
 
+
+@mcp.tool()
+async def get_quote(symbol: str) -> str:
+    """Get the live bid/ask/last and spread for a stock (use to price limit orders).
+
+    Args:
+        symbol: Stock ticker symbol (e.g., AAPL, MSFT)
+    """
+    return await _call(lambda: market_service.get_quote(_symbol.validate_python(symbol)))
+
+
+# --- Order Tools ---
 
 @mcp.tool()
 async def place_market_order(symbol: str, action: str, quantity: int) -> str:
@@ -136,15 +171,15 @@ async def place_market_order(symbol: str, action: str, quantity: int) -> str:
         action: BUY or SELL
         quantity: Number of shares
     """
-    try:
-        result = await order_service.place_market_order(symbol, action, quantity)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        r = MarketOrderRequest(symbol=symbol, action=action, quantity=quantity)
+        return await order_service.place_market_order(r.symbol, r.action, r.quantity)
+    return await _call(run)
 
 
 @mcp.tool()
-async def place_limit_order(symbol: str, action: str, quantity: int, limit_price: float) -> str:
+async def place_limit_order(symbol: str, action: str, quantity: int, limit_price: float,
+                            outside_rth: bool = False, tif: str = "DAY") -> str:
     """Place a limit order at a specific price.
 
     Args:
@@ -152,16 +187,20 @@ async def place_limit_order(symbol: str, action: str, quantity: int, limit_price
         action: BUY or SELL
         quantity: Number of shares
         limit_price: The limit price for the order
+        outside_rth: Allow execution in pre/after-hours sessions
+        tif: Time in force: DAY, GTC, IOC, FOK or OPG
     """
-    try:
-        result = await order_service.place_limit_order(symbol, action, quantity, limit_price)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        r = LimitOrderRequest(symbol=symbol, action=action, quantity=quantity,
+                              limit_price=limit_price, outside_rth=outside_rth, tif=tif)
+        return await order_service.place_limit_order(
+            r.symbol, r.action, r.quantity, r.limit_price, outside_rth=r.outside_rth, tif=r.tif)
+    return await _call(run)
 
 
 @mcp.tool()
-async def place_stop_order(symbol: str, action: str, quantity: int, stop_price: float) -> str:
+async def place_stop_order(symbol: str, action: str, quantity: int, stop_price: float,
+                           tif: str = "DAY") -> str:
     """Place a stop order that triggers at a specific price.
 
     Args:
@@ -169,16 +208,19 @@ async def place_stop_order(symbol: str, action: str, quantity: int, stop_price: 
         action: BUY or SELL
         quantity: Number of shares
         stop_price: The stop trigger price
+        tif: Time in force (GTC keeps a protective stop across days)
     """
-    try:
-        result = await order_service.place_stop_order(symbol, action, quantity, stop_price)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        r = StopOrderRequest(symbol=symbol, action=action, quantity=quantity,
+                             stop_price=stop_price, tif=tif)
+        return await order_service.place_stop_order(
+            r.symbol, r.action, r.quantity, r.stop_price, tif=r.tif)
+    return await _call(run)
 
 
 @mcp.tool()
-async def place_trailing_stop_order(symbol: str, action: str, quantity: int, trailing_percent: float) -> str:
+async def place_trailing_stop_order(symbol: str, action: str, quantity: int,
+                                    trailing_percent: float, tif: str = "DAY") -> str:
     """Place a trailing stop order with a percentage trail.
 
     Args:
@@ -186,12 +228,40 @@ async def place_trailing_stop_order(symbol: str, action: str, quantity: int, tra
         action: BUY or SELL
         quantity: Number of shares
         trailing_percent: Trailing stop percentage (e.g., 5.0 for 5%)
+        tif: Time in force (GTC keeps the trail across days)
     """
-    try:
-        result = await order_service.place_trailing_stop_order(symbol, action, quantity, trailing_percent)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        r = TrailingStopOrderRequest(symbol=symbol, action=action, quantity=quantity,
+                                     trailing_percent=trailing_percent, tif=tif)
+        return await order_service.place_trailing_stop_order(
+            r.symbol, r.action, r.quantity, r.trailing_percent, tif=r.tif)
+    return await _call(run)
+
+
+@mcp.tool()
+async def place_bracket_order(symbol: str, action: str, quantity: int, limit_price: float,
+                              stop_loss_price: float, take_profit_price: Optional[float] = None,
+                              tif: str = "DAY") -> str:
+    """Place a limit entry with an attached stop-loss and optional take-profit, sent
+    atomically so the position is never live without its stop.
+
+    Args:
+        symbol: Stock ticker symbol (e.g., AAPL, MSFT)
+        action: BUY (stop below, target above) or SELL (stop above, target below)
+        quantity: Number of shares
+        limit_price: Entry limit price
+        stop_loss_price: Protective stop trigger price
+        take_profit_price: Optional profit-taking limit price
+        tif: Time in force for all legs
+    """
+    async def run():
+        r = BracketOrderRequest(symbol=symbol, action=action, quantity=quantity,
+                                limit_price=limit_price, stop_loss_price=stop_loss_price,
+                                take_profit_price=take_profit_price, tif=tif)
+        return await order_service.place_bracket_order(
+            r.symbol, r.action, r.quantity, r.limit_price, r.stop_loss_price,
+            take_profit_price=r.take_profit_price, tif=r.tif)
+    return await _call(run)
 
 
 @mcp.tool()
@@ -202,11 +272,48 @@ async def place_quick_order(symbol: str, action: str) -> str:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
         action: BUY or SELL
     """
-    try:
-        result = await order_service.place_quick_order(symbol, action)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        r = QuickOrderRequest(symbol=symbol, action=action)
+        return await order_service.place_quick_order(r.symbol, r.action)
+    return await _call(run)
+
+
+@mcp.tool()
+async def get_open_orders() -> str:
+    """List all working orders (with prices, fill progress and any IB messages)."""
+    return await _call(order_service.get_open_orders)
+
+
+@mcp.tool()
+async def get_order_status(order_id: int) -> str:
+    """Get status, fill progress and rejection messages for one order.
+
+    Args:
+        order_id: The orderId returned when the order was placed
+    """
+    return await _call(lambda: order_service.get_order(order_id))
+
+
+@mcp.tool()
+async def get_executions() -> str:
+    """List today's fills with commissions and realized P&L."""
+    return await _call(order_service.get_executions)
+
+
+@mcp.tool()
+async def cancel_order(order_id: int) -> str:
+    """Cancel one working order.
+
+    Args:
+        order_id: The orderId to cancel
+    """
+    return await _call(lambda: order_service.cancel_order(order_id))
+
+
+@mcp.tool()
+async def cancel_all_orders() -> str:
+    """Cancel EVERY open order in the account (kill switch). Use with caution."""
+    return await _call(order_service.cancel_all_orders)
 
 
 # --- Watchlist Tools ---
@@ -214,11 +321,9 @@ async def place_quick_order(symbol: str, action: str) -> str:
 @mcp.tool()
 async def list_watchlists() -> str:
     """List all available watchlist names."""
-    try:
-        names = watchlist_service.list_watchlist_names()
-        return json.dumps({"watchlists": names}, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        return {"watchlists": watchlist_service.list_watchlist_names()}
+    return await _call(run)
 
 
 @mcp.tool()
@@ -228,11 +333,9 @@ async def get_watchlist(name: str) -> str:
     Args:
         name: Watchlist name (e.g., rsi)
     """
-    try:
-        symbols = watchlist_service.get_watchlist(name)
-        return json.dumps({"name": name, "symbols": symbols}, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        return {"name": name, "symbols": watchlist_service.get_watchlist(name)}
+    return await _call(run)
 
 
 @mcp.tool()
@@ -240,13 +343,12 @@ async def get_top_trade_rate(limit: int = 20) -> str:
     """Get IBKR's 'Top Trade Rate' US stocks via market scanner.
 
     Args:
-        limit: Maximum number of symbols (default 20).
+        limit: Maximum number of symbols (default 20, max 50).
     """
-    try:
-        symbols = await watchlist_service.get_top_trade_rate(limit=limit)
-        return json.dumps({"name": "top-trade-rate", "symbols": symbols}, indent=2)
-    except Exception as e:
-        return f"Error: {e}"
+    async def run():
+        symbols = await watchlist_service.get_top_trade_rate(limit=max(1, min(limit, 50)))
+        return {"name": "top-trade-rate", "symbols": symbols}
+    return await _call(run)
 
 
 if __name__ == "__main__":

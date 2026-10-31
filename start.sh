@@ -21,11 +21,9 @@ start() {
     echo $! >> "$PIDFILE"
     echo "Frontend started (PID: $!)"
 
-    # MCP Server
-    cd "$PROJECT_DIR"
-    python backend/mcp_server.py &
-    echo $! >> "$PIDFILE"
-    echo "MCP Server started (PID: $!)"
+    # The MCP server is a stdio server: Claude Code launches it on demand from
+    # .mcp.json. A background copy here would have no client and would hold a
+    # second IB session on the same client id as Claude Code's copy.
 
     echo ""
     echo "All services started. PIDs saved to .pids"

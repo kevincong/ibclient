@@ -31,7 +31,10 @@ class FakeIB:
     def __init__(self, positions):
         self._positions = positions
         self.placed = []
+        self.resting = []       # FakeTrades already working at the broker
+        self.cancelled = []
         self.next_status = "Submitted"
+        self.on_cancel = None   # hook to simulate a fill racing the cancel
 
     def positions(self):
         return self._positions
@@ -40,6 +43,19 @@ class FakeIB:
         order.orderId = len(self.placed) + 1
         self.placed.append((contract, order))
         return FakeTrade(contract, order, self.next_status)
+
+    async def reqAllOpenOrdersAsync(self):
+        return [t.order for t in self.resting]
+
+    def openTrades(self):
+        return [t for t in self.resting if not t.isDone()]
+
+    def cancelOrder(self, order):
+        self.cancelled.append(order.orderId)
+        trade = next(t for t in self.resting if t.order is order)
+        trade.orderStatus.status = "Cancelled"
+        if self.on_cancel:
+            self.on_cancel(trade)
 
 
 def _pos(contract, qty, account="DU1"):

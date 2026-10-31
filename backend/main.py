@@ -1,9 +1,13 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import account, orders, positions, watchlist, market, news
 from app.core.errors import AppError
@@ -31,15 +35,45 @@ async def app_error_handler(request: Request, exc: AppError):
                         content={"success": False, "detail": str(exc)})
 
 
+def _error(status_code: int, detail, **extra) -> JSONResponse:
+    return JSONResponse(status_code=status_code,
+                        content={"success": False, "detail": detail, **extra})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """422 in the standard envelope. ``detail`` stays a readable string (the
+    frontend renders it directly); the structured list goes in ``errors``."""
+    errors = jsonable_encoder(exc.errors())
+    summary = "; ".join(
+        f"{'.'.join(str(p) for p in e.get('loc', ())[1:]) or 'request'}: {e.get('msg')}"
+        for e in errors
+    )
+    return _error(422, summary, errors=errors)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(status_code=exc.status_code, headers=exc.headers,
+                        content={"success": False, "detail": exc.detail})
+
+
 @app.middleware("http")
 async def unhandled_error_middleware(request: Request, call_next):
-    """Anything that isn't an AppError (raw IB/library errors) becomes a 500
-    with the same envelope instead of a bare traceback response."""
+    """Anything that isn't an AppError (raw IB/library errors) gets the same
+    envelope instead of a bare traceback response: a dropped IB socket is a
+    503, an unanswered request a 504, everything else a 500."""
     try:
         return await call_next(request)
+    except ConnectionError as e:
+        log.warning("IB connection error on %s %s: %s", request.method, request.url.path, e)
+        return _error(503, f"IBKR connection error: {e}")
+    except asyncio.TimeoutError:
+        log.warning("Timeout on %s %s", request.method, request.url.path)
+        return _error(504, "Timed out waiting for IBKR")
     except Exception as e:
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
-        return JSONResponse(status_code=500, content={"success": False, "detail": str(e)})
+        return _error(500, str(e))
 
 
 # Added after the error middleware so CORS is outermost and error responses
@@ -68,8 +102,12 @@ async def root():
 @app.get("/health")
 async def health():
     connected = ib_connection.connected
+    server_ok = connected and ib_connection.server_connected
     return {
-        "status": "healthy" if connected else "degraded",
+        "status": "healthy" if server_ok else "degraded",
         "ib_connected": connected,
+        # TWS itself can be up while its link to IB's servers is down (1100).
+        "ib_server_connected": server_ok,
         "mode": ib_connection.mode,
+        "accounts": ib_connection.ib.managedAccounts() if connected else [],
     }

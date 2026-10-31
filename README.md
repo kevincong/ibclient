@@ -27,8 +27,8 @@ Claude Code integration.
 The design rule: **only the backend talks to IBKR** for trading and market
 data. Frontend and algos are HTTP clients, which avoids TWS session conflicts
 and keeps risk state in one place. (The MCP server is an optional separate
-process with its own connection — give it a distinct `client_id` if you run
-it alongside the backend.)
+process with its own connection; it adds `IB_CLIENT_ID_OFFSET`, default 100,
+to the configured `client_id` so it never collides with the backend.)
 
 ## Features
 
@@ -91,7 +91,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 ### 6. Run everything at once
 
 ```bash
-./start.sh start    # backend + frontend + MCP server
+./start.sh start    # backend + frontend (Claude Code launches the MCP server via .mcp.json)
 ./start.sh stop
 ./start.sh restart
 ```
@@ -156,7 +156,7 @@ backend/
   ├── mcp_server.py      # MCP server for Claude Code
   └── config.json        # IBKR connection + watchlist config
 frontend/                # React + Vite (see frontend/README.md)
-start.sh                 # start/stop backend, frontend, MCP server
+start.sh                 # start/stop backend, frontend
 requirements.txt         # runtime dependencies
 requirements-dev.txt     # test/lint dependencies
 ```
@@ -217,7 +217,8 @@ docker run -d \
 port in `config.json` doesn't match TWS.
 
 **"Client id already in use"** — two processes are connecting with the same
-`client_id` (e.g. backend + MCP server). Give each its own id.
+`client_id`. The MCP server offsets its id by `IB_CLIENT_ID_OFFSET` (default
+100); if you run two backends, give each its own `IB_CLIENT_ID`.
 
 **"TWS session connected from a different IP"** — something besides the
 backend opened an IBKR session. Trading algos must go through the backend

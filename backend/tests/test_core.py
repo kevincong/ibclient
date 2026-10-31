@@ -113,6 +113,7 @@ class FakeConnIB:
     def __init__(self):
         self.up = False
         self.disconnectedEvent = Event()
+        self.errorEvent = Event()
         FakeConnIB.instances.append(self)
 
     async def connectAsync(self, **kwargs):
@@ -183,3 +184,34 @@ def test_mcp_server_registers_tools_and_calls_services(monkeypatch):
     monkeypatch.setattr(market_service, "get_price", price)
     result = asyncio.run(mcp_server.mcp.call_tool("get_stock_price", {"symbol": "aapl"}))
     assert "123.45" in str(result)
+
+
+def test_mcp_server_validates_and_exposes_new_tools(monkeypatch):
+    import mcp_server
+    from app.core.config import get_connection_settings
+
+    tools = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
+    assert {"place_bracket_order", "cancel_order", "cancel_all_orders", "get_open_orders",
+            "get_order_status", "get_executions", "get_pnl", "get_quote"} <= tools
+
+    calls = []
+
+    async def fake_market(symbol, action, quantity):
+        calls.append((symbol, action, quantity))
+        return {"orderId": 1}
+    monkeypatch.setattr(order_service, "place_market_order", fake_market)
+
+    ok = asyncio.run(mcp_server.mcp.call_tool(
+        "place_market_order", {"symbol": " aapl", "action": "buy", "quantity": 2}))
+    assert calls == [("AAPL", "BUY", 2)] and "orderId" in str(ok)
+
+    bad = asyncio.run(mcp_server.mcp.call_tool(
+        "place_market_order", {"symbol": "AAPL", "action": "HOLD", "quantity": 2}))
+    assert "invalid input" in str(bad) and len(calls) == 1
+
+    # Importing mcp_server set the offset: its IB client id differs from the backend's.
+    monkeypatch.delenv("IB_CLIENT_ID", raising=False)
+    monkeypatch.setenv("IB_CLIENT_ID_OFFSET", "100")
+    from app.core import config
+    expected = config.load_config()[get_connection_settings()['mode']]['client_id'] + 100
+    assert get_connection_settings()['client_id'] == expected

@@ -2,11 +2,12 @@ from fastapi import APIRouter
 
 from app.api.responses import ok
 from app.models.order_models import (
-    MarketOrderRequest,
+    BracketOrderRequest,
     LimitOrderRequest,
+    MarketOrderRequest,
+    QuickOrderRequest,
     StopOrderRequest,
     TrailingStopOrderRequest,
-    QuickOrderRequest
 )
 from app.services.order_service import order_service
 
@@ -30,15 +31,31 @@ async def place_limit_order(req: LimitOrderRequest):
 @router.post("/stop")
 async def place_stop_order(req: StopOrderRequest):
     return ok(await order_service.place_stop_order(
-        req.symbol, req.action, req.quantity, req.stop_price
+        req.symbol, req.action, req.quantity, req.stop_price,
+        tif=req.tif, outside_rth=req.outside_rth,
     ))
 
 
 @router.post("/trailing-stop")
 async def place_trailing_stop_order(req: TrailingStopOrderRequest):
     return ok(await order_service.place_trailing_stop_order(
-        req.symbol, req.action, req.quantity, req.trailing_percent, req.stop_price
+        req.symbol, req.action, req.quantity, req.trailing_percent, req.stop_price,
+        tif=req.tif, outside_rth=req.outside_rth,
     ))
+
+
+@router.post("/bracket")
+async def place_bracket_order(req: BracketOrderRequest):
+    return ok(await order_service.place_bracket_order(
+        req.symbol, req.action, req.quantity, req.limit_price, req.stop_loss_price,
+        take_profit_price=req.take_profit_price,
+        tif=req.tif, outside_rth=req.outside_rth, wait_fill=req.wait_fill,
+    ))
+
+
+@router.post("/quick")
+async def place_quick_order(req: QuickOrderRequest):
+    return ok(await order_service.place_quick_order(req.symbol, req.action))
 
 
 @router.get("/open")
@@ -46,11 +63,25 @@ async def get_open_orders():
     return ok(await order_service.get_open_orders())
 
 
+@router.get("/executions")
+async def get_executions():
+    """Today's fills with commission and realized P&L."""
+    return ok(await order_service.get_executions())
+
+
+@router.post("/cancel-all")
+async def cancel_all_orders():
+    """Kill switch: global cancel of every open order in the account."""
+    return ok(await order_service.cancel_all_orders())
+
+
 @router.post("/cancel/{order_id}")
 async def cancel_order(order_id: int):
     return ok(await order_service.cancel_order(order_id))
 
 
-@router.post("/quick")
-async def place_quick_order(req: QuickOrderRequest):
-    return ok(await order_service.place_quick_order(req.symbol, req.action))
+# Declared last so it never shadows the fixed GET paths above.
+@router.get("/{order_id}")
+async def get_order(order_id: int):
+    """Status / fill progress / rejection messages of one order."""
+    return ok(await order_service.get_order(order_id))
