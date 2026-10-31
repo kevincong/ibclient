@@ -3,7 +3,6 @@ import re
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection, ib_request
 
-
 # Dow Jones headlines arrive prefixed with IB metadata, e.g. "{A:800015:L:en}".
 _HEADLINE_META = re.compile(r"^\{[^}]*\}\s*")
 
@@ -23,9 +22,14 @@ class NewsService:
         providers = await ib_request(ib.reqNewsProvidersAsync(), "news providers")
         return [{"code": p.code, "name": p.name} for p in providers]
 
-    async def get_headlines(self, symbol: str, provider_codes: str = "",
-                            total_results: int = 20, start: str = "",
-                            end: str = "") -> list[dict]:
+    async def get_headlines(
+        self,
+        symbol: str,
+        provider_codes: str = "",
+        total_results: int = 20,
+        start: str = "",
+        end: str = "",
+    ) -> list[dict]:
         """Historical headlines for a symbol, newest first.
 
         ``provider_codes`` is IBKR's '+'-joined provider string (e.g.
@@ -62,7 +66,8 @@ class NewsService:
         """Full article body for a headline's (providerCode, articleId)."""
         ib = ib_connection.get_ib()
         article = await ib_request(
-            ib.reqNewsArticleAsync(provider_code, article_id), "news article")
+            ib.reqNewsArticleAsync(provider_code, article_id), "news article"
+        )
         return {
             "articleType": article.articleType,
             "articleText": article.articleText,

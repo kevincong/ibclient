@@ -31,16 +31,13 @@ import math
 import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth, rsi
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, rsi
 
 # Deep-liquidity index ETFs only: penny-wide books make the reversion edge
 # collectable, and diversified underlyings avoid single-name news gaps.
 SYMBOLS = [
-    s.strip().upper()
-    for s in os.environ.get("VWAP_SYMBOLS", "SPY,QQQ").split(",")
-    if s.strip()
+    s.strip().upper() for s in os.environ.get("VWAP_SYMBOLS", "SPY,QQQ").split(",") if s.strip()
 ]
 
 # Cadence
@@ -54,38 +51,38 @@ ENTRY_END = time(15, 0)
 FLATTEN_AT = time(15, 55)
 
 # Signal
-MIN_BARS = 30                # need a meaningful VWAP/sigma before trading
-ENTRY_SIGMA = 2.0            # last close must sit >= 2 sigma below running VWAP
-TARGET_SIGMA_OFFSET = 0.25   # take profit at VWAP - 0.25 sigma (don't demand the full touch)
-STOP_SIGMA = 2.5             # broker stop 2.5 sigma below entry — past ~-4.5 sigma
-                             # total it's a trend day, not stretch; get out
-RSI_PERIOD = 5               # fast RSI over 1-min closes
-RSI_OVERSOLD = 25.0          # dip must be washed out, not just drifting
-MIN_SIGMA_PCT = 0.0005       # sigma must be >= 0.05% of price or the round-trip
-                             # cost eats the whole reversion
+MIN_BARS = 30  # need a meaningful VWAP/sigma before trading
+ENTRY_SIGMA = 2.0  # last close must sit >= 2 sigma below running VWAP
+TARGET_SIGMA_OFFSET = 0.25  # take profit at VWAP - 0.25 sigma (don't demand the full touch)
+STOP_SIGMA = 2.5  # broker stop 2.5 sigma below entry — past ~-4.5 sigma
+# total it's a trend day, not stretch; get out
+RSI_PERIOD = 5  # fast RSI over 1-min closes
+RSI_OVERSOLD = 25.0  # dip must be washed out, not just drifting
+MIN_SIGMA_PCT = 0.0005  # sigma must be >= 0.05% of price or the round-trip
+# cost eats the whole reversion
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0
-DAILY_LOSS_LIMIT = -30.0     # halt new entries once realized P&L is below this
-COOLDOWN_MINUTES = 20        # per-symbol pause after any exit
-MAX_HOLD_MINUTES = 60        # time stop: reversion that hasn't come isn't coming
+DAILY_LOSS_LIMIT = -30.0  # halt new entries once realized P&L is below this
+COOLDOWN_MINUTES = 20  # per-symbol pause after any exit
+MAX_HOLD_MINUTES = 60  # time stop: reversion that hasn't come isn't coming
 
 # Execution
-QUOTE_BUFFER_PCT = 0.0005    # cross the touch by 0.05% (books here are penny-wide)
-LIMIT_SLIPPAGE_PCT = 0.002   # fallback buffer when no live bid/ask
-MAX_SPREAD_PCT = 0.001       # skip entries when spread/mid > 0.1%
+QUOTE_BUFFER_PCT = 0.0005  # cross the touch by 0.05% (books here are penny-wide)
+LIMIT_SLIPPAGE_PCT = 0.002  # fallback buffer when no live bid/ask
+MAX_SPREAD_PCT = 0.001  # skip entries when spread/mid > 0.1%
 
-ENTRY_SETTLE_SECONDS = 15    # grace before treating a fresh fill as "gone"
+ENTRY_SETTLE_SECONDS = 15  # grace before treating a fresh fill as "gone"
 
 log = make_logger("vwap_reversion")
 
 
 @dataclass
 class VwapStats:
-    vwap: float      # running VWAP at the last bar
-    sigma: float     # stdev of close-vs-running-VWAP deviations
-    last: float      # last close
-    z: float         # (last - vwap) / sigma
+    vwap: float  # running VWAP at the last bar
+    sigma: float  # stdev of close-vs-running-VWAP deviations
+    last: float  # last close
+    z: float  # (last - vwap) / sigma
     rsi: float
 
 
@@ -98,7 +95,7 @@ class ActivePosition:
     stop_price: float
     entry_time: datetime
     last_market_price: float = 0.0
-    hard_stop_id: Optional[int] = None
+    hard_stop_id: int | None = None
 
 
 class VwapReversionAlgo:
@@ -107,7 +104,7 @@ class VwapReversionAlgo:
         self.active: dict[str, ActivePosition] = {}
         self.cooldowns: dict[str, datetime] = {}
         self.daily_pnl: float = 0.0
-        self._day: Optional[date] = None
+        self._day: date | None = None
         self._running = False
 
     async def close(self) -> None:
@@ -115,13 +112,15 @@ class VwapReversionAlgo:
 
     # --- signal ---
 
-    async def _stats(self, symbol: str) -> Optional[VwapStats]:
+    async def _stats(self, symbol: str) -> VwapStats | None:
         all_bars = await self.backend.history(symbol, "1 min", "1 D", use_rth=True)
         today = now_ny().strftime("%Y%m%d")
         bars = [
-            b for b in all_bars
+            b
+            for b in all_bars
             if str(b.get("date", "")).replace("-", "")[:8] == today
-            and b.get("close") and b.get("volume")
+            and b.get("close")
+            and b.get("volume")
         ]
         if len(bars) < MIN_BARS:
             return None
@@ -189,7 +188,9 @@ class VwapReversionAlgo:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(
+                f"[{symbol}] entry skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%"
+            )
             return
         ask = quote.get("ask") if quote else None
         limit_price = round(
@@ -249,7 +250,9 @@ class VwapReversionAlgo:
             await self.backend.cancel(result.get("orderId"))
         if filled < pos.shares:
             # Not flat: re-arm protection and let the next cycle retry the exit.
-            log(f"[{pos.symbol}] {reason} exit partial/unfilled {filled}/{pos.shares}; re-arming stop")
+            log(
+                f"[{pos.symbol}] {reason} exit partial/unfilled {filled}/{pos.shares}; re-arming stop"
+            )
             if filled > 0:
                 pos.shares -= filled
             pos.hard_stop_id = await self.backend.place_stop(pos.symbol, pos.shares, pos.stop_price)
@@ -277,8 +280,10 @@ class VwapReversionAlgo:
                 realized = (exit_price - pos.entry_price) * pos.shares
                 self.daily_pnl += realized
                 self.cooldowns[symbol] = now_ny()
-                log(f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} (stop) "
-                    f"| dailyPnL={self.daily_pnl:+.2f}")
+                log(
+                    f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} (stop) "
+                    f"| dailyPnL={self.daily_pnl:+.2f}"
+                )
                 await self.backend.cancel(pos.hard_stop_id)
                 self.active.pop(symbol, None)
                 continue
@@ -314,12 +319,10 @@ class VwapReversionAlgo:
             stats = await self._stats(symbol)
             target = (
                 round(stats.vwap - TARGET_SIGMA_OFFSET * stats.sigma, 2)
-                if stats else round(entry * 1.005, 2)
+                if stats
+                else round(entry * 1.005, 2)
             )
-            stop = (
-                round(entry - STOP_SIGMA * stats.sigma, 2)
-                if stats else round(entry * 0.995, 2)
-            )
+            stop = round(entry - STOP_SIGMA * stats.sigma, 2) if stats else round(entry * 0.995, 2)
             stop_id = await self.backend.place_stop(symbol, shares, stop) if stop > 0 else None
             self.active[symbol] = ActivePosition(
                 symbol=symbol,

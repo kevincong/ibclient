@@ -5,15 +5,12 @@ adjusted) by IBKR: prices at or above $1.00 trade in $0.01 steps, below $1.00
 in $0.0001 steps. Every price the backend sends goes through
 ``round_to_tick`` so clients may compute raw prices (e.g. ``ask * 1.001``).
 """
+
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 PENNY = Decimal("0.01")
 SUB_PENNY = Decimal("0.0001")
 _MODES = {"nearest": ROUND_HALF_UP, "down": ROUND_FLOOR, "up": ROUND_CEILING}
-
-
-def tick_size(price: float) -> float:
-    return float(PENNY if price >= 1 else SUB_PENNY)
 
 
 def round_to_tick(price: float, mode: str = "nearest") -> float:

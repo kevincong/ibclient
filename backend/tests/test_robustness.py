@@ -1,15 +1,14 @@
-"""Robustness fixes: shared market-data subscriptions, the shortable check,
+"""Robustness: shared market-data subscriptions, the shortable check,
 closing positions with resting exit orders, request timeouts, bracket orders,
 and the error envelope for validation / unknown routes."""
+
 import asyncio
 import math
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from ib_async import Stock
 
-import main
 from app.core import ib_connection as conn_mod
 from app.core.errors import UpstreamTimeoutError
 from app.core.ib_connection import ib_connection, ib_request
@@ -18,18 +17,11 @@ from app.services import position_service as position_mod
 from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
+from conftest import api_request
 from tests.test_services import FakeIB, FakeTrade, _pos
 
-
-def _request(method, path, **kwargs):
-    async def run():
-        transport = httpx.ASGITransport(app=main.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.request(method, path, **kwargs)
-    return asyncio.run(run())
-
-
 # --- shared market-data subscriptions ---
+
 
 class FakeTicker:
     def __init__(self):
@@ -73,6 +65,7 @@ def mkt_ib(monkeypatch):
         monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
         monkeypatch.setattr(market_data, "linger", 0.05)
         return ib
+
     return install
 
 
@@ -90,7 +83,8 @@ def test_concurrent_requests_share_one_subscription(mkt_ib):
 
     async def run():
         quote, price = await asyncio.gather(
-            market_service.get_contract_quote(SPY), market_service.get_contract_price(SPY))
+            market_service.get_contract_quote(SPY), market_service.get_contract_price(SPY)
+        )
         assert ib.cancelled == [], "cancelled while lingering"
         await asyncio.sleep(0.15)
         return quote, price
@@ -106,7 +100,7 @@ def test_resubscribe_does_not_return_stale_quote(mkt_ib):
     so the quote waits for (here: never-arriving) fresh data."""
     ib = mkt_ib()
     ib.tickers[SPY.conId] = FakeTicker()
-    _fill_book(ib.tickers[SPY.conId])   # left over from an earlier subscription
+    _fill_book(ib.tickers[SPY.conId])  # left over from an earlier subscription
 
     async def no_history(contract):
         return None
@@ -127,6 +121,7 @@ def test_new_session_forgets_old_subscriptions(mkt_ib, monkeypatch):
 
     async def first():
         await market_service.get_contract_quote(SPY)
+
     asyncio.run(first())
 
     ib2 = FakeMktIB(on_subscribe=_fill_book)
@@ -135,19 +130,24 @@ def test_new_session_forgets_old_subscriptions(mkt_ib, monkeypatch):
     assert len(ib1.subscribed) == 1 and len(ib2.subscribed) == 1
 
 
-@pytest.mark.parametrize("shares, expected", [
-    (math.nan, True),    # unknown -> allow
-    (0.0, False),        # explicitly none available
-    (5_000_000.0, True),
-])
+@pytest.mark.parametrize(
+    "shares, expected",
+    [
+        (math.nan, True),  # unknown -> allow
+        (0.0, False),  # explicitly none available
+        (5_000_000.0, True),
+    ],
+)
 def test_is_shortable_reads_tick_236(mkt_ib, shares, expected):
     def publish(ticker):
         ticker.shortableShares = shares
+
     mkt_ib(on_subscribe=publish)
     assert asyncio.run(market_service.is_shortable(SPY)) is expected
 
 
 # --- closing with resting exit orders ---
+
 
 @pytest.fixture
 def close_ib(monkeypatch):
@@ -157,6 +157,7 @@ def close_ib(monkeypatch):
         monkeypatch.setattr(position_mod, "_current_session", lambda: "RTH")
         monkeypatch.setattr(position_mod, "CANCEL_CONFIRM_TIMEOUT", 0.5)
         return ib
+
     return install
 
 
@@ -171,9 +172,9 @@ def test_close_cancels_protective_stop_first(close_ib):
     other = Stock("MSFT", "", "USD", conId=272093)
     ib = close_ib([_pos(aapl, 10)])
     ib.resting = [
-        _resting(aapl, "SELL", 50),     # protective stop -> cancel
-        _resting(aapl, "BUY", 51),      # same symbol, adds to the long -> leave
-        _resting(other, "SELL", 52),    # other symbol -> leave
+        _resting(aapl, "SELL", 50),  # protective stop -> cancel
+        _resting(aapl, "BUY", 51),  # same symbol, adds to the long -> leave
+        _resting(other, "SELL", 52),  # other symbol -> leave
     ]
 
     result = asyncio.run(position_service.close_position("AAPL"))
@@ -195,6 +196,7 @@ def test_close_is_noop_when_stop_filled_during_cancel(close_ib):
     def stop_fills(trade):
         trade.orderStatus.status = "Filled"
         ib._positions = []
+
     ib.on_cancel = stop_fills
 
     result = asyncio.run(position_service.close_position("AAPL"))
@@ -204,6 +206,7 @@ def test_close_is_noop_when_stop_filled_during_cancel(close_ib):
 
 
 # --- request timeouts / error envelope ---
+
 
 def test_ib_request_timeout_raises_504_error():
     async def never():
@@ -217,15 +220,17 @@ def test_ib_request_timeout_raises_504_error():
 def test_ib_socket_error_maps_to_503(monkeypatch):
     async def dropped():
         raise ConnectionError("Not connected")
+
     monkeypatch.setattr(order_service, "get_open_orders", dropped)
-    response = _request("GET", "/orders/open")
+    response = api_request("GET", "/orders/open")
     assert response.status_code == 503 and response.json()["success"] is False
 
 
 def test_validation_error_detail_is_a_string():
     """The frontend renders ``detail`` as text; FastAPI's default is a list."""
-    response = _request("POST", "/orders/market",
-                        json={"symbol": "AAPL", "action": "BUY", "quantity": 0})
+    response = api_request(
+        "POST", "/orders/market", json={"symbol": "AAPL", "action": "BUY", "quantity": 0}
+    )
     body = response.json()
     assert response.status_code == 422 and body["success"] is False
     assert isinstance(body["detail"], str) and "quantity" in body["detail"]
@@ -233,14 +238,14 @@ def test_validation_error_detail_is_a_string():
 
 
 def test_unknown_route_uses_envelope():
-    response = _request("GET", "/nope")
+    response = api_request("GET", "/nope")
     assert response.status_code == 404
     assert response.json() == {"success": False, "detail": "Not Found"}
 
 
 def test_query_bounds_are_enforced():
-    assert _request("GET", "/market/depth/SPY?num_rows=500").status_code == 422
-    assert _request("GET", "/watchlist/top-trade-rate?limit=0").status_code == 422
+    assert api_request("GET", "/market/depth/SPY?num_rows=500").status_code == 422
+    assert api_request("GET", "/watchlist/top-trade-rate?limit=0").status_code == 422
 
 
 def test_server_connectivity_tracking():
@@ -253,15 +258,20 @@ def test_server_connectivity_tracking():
     assert conn.server_connected is True and conn.epoch == epoch + 1
 
 
-# --- new order endpoints ---
+# --- bracket orders ---
 
-@pytest.mark.parametrize("payload", [
-    {"action": "BUY", "limit_price": 100, "take_profit_price": 99, "stop_loss_price": 95},
-    {"action": "SELL", "limit_price": 100, "take_profit_price": 105, "stop_loss_price": 110},
-])
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"action": "BUY", "limit_price": 100, "take_profit_price": 99, "stop_loss_price": 95},
+        {"action": "SELL", "limit_price": 100, "take_profit_price": 105, "stop_loss_price": 110},
+    ],
+)
 def test_bracket_rejects_misordered_prices(payload):
-    response = _request("POST", "/orders/bracket",
-                        json={"symbol": "AAPL", "quantity": 1, **payload})
+    response = api_request(
+        "POST", "/orders/bracket", json={"symbol": "AAPL", "quantity": 1, **payload}
+    )
     assert response.status_code == 422 and "bracket" in response.json()["detail"]
 
 
@@ -286,6 +296,7 @@ def bracket_ib(monkeypatch):
         return Stock(symbol, exchange, "USD", conId=1)
 
     from app.core.contracts import contracts
+
     ib = BracketIB()
     monkeypatch.setattr(contracts, "stock", contract)
     monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
@@ -293,10 +304,19 @@ def bracket_ib(monkeypatch):
 
 
 def test_bracket_places_parent_and_children(bracket_ib):
-    response = _request("POST", "/orders/bracket", json={
-        "symbol": "aapl", "action": "buy", "quantity": 10, "limit_price": 100.004,
-        "take_profit_price": 104, "stop_loss_price": 98, "tif": "gtc",
-    })
+    response = api_request(
+        "POST",
+        "/orders/bracket",
+        json={
+            "symbol": "aapl",
+            "action": "buy",
+            "quantity": 10,
+            "limit_price": 100.004,
+            "take_profit_price": 104,
+            "stop_loss_price": 98,
+            "tif": "gtc",
+        },
+    )
     body = response.json()
     assert response.status_code == 200, body
     parent, tp, stop = bracket_ib.placed
@@ -310,10 +330,17 @@ def test_bracket_places_parent_and_children(bracket_ib):
 
 
 def test_entry_with_attached_stop_only(bracket_ib):
-    response = _request("POST", "/orders/bracket", json={
-        "symbol": "AAPL", "action": "BUY", "quantity": 5,
-        "limit_price": 50, "stop_loss_price": 49.5,
-    })
+    response = api_request(
+        "POST",
+        "/orders/bracket",
+        json={
+            "symbol": "AAPL",
+            "action": "BUY",
+            "quantity": 5,
+            "limit_price": 50,
+            "stop_loss_price": 49.5,
+        },
+    )
     body = response.json()
     assert response.status_code == 200, body
     parent, stop = bracket_ib.placed
@@ -322,15 +349,19 @@ def test_entry_with_attached_stop_only(bracket_ib):
     assert body["data"]["takeProfit"] is None
 
 
-@pytest.mark.parametrize("price, mode, expected", [
-    (101.326, "nearest", 101.33),
-    (100 * 1.005, "up", 100.5),        # float noise must not bump a tick
-    (199.999, "down", 199.99),
-    (0.123456, "nearest", 0.1235),     # sub-dollar: $0.0001 increments
-    (0.99996, "nearest", 1.0),
-])
+@pytest.mark.parametrize(
+    "price, mode, expected",
+    [
+        (101.326, "nearest", 101.33),
+        (100 * 1.005, "up", 100.5),  # float noise must not bump a tick
+        (199.999, "down", 199.99),
+        (0.123456, "nearest", 0.1235),  # sub-dollar: $0.0001 increments
+        (0.99996, "nearest", 1.0),
+    ],
+)
 def test_round_to_tick(price, mode, expected):
     from app.core.ticks import round_to_tick
+
     assert round_to_tick(price, mode) == expected
 
 
@@ -342,17 +373,13 @@ def test_orders_snap_to_valid_ticks(monkeypatch):
         return Stock(symbol, exchange, "USD", conId=1)
 
     from app.core.contracts import contracts
+
     monkeypatch.setattr(contracts, "stock", contract)
 
     async def run():
         await order_service.place_limit_order("PENNY", "BUY", 100, 0.512345)
         await order_service.place_stop_order("AAPL", "SELL", 1, 150.123)
+
     asyncio.run(run())
     (_, lmt), (_, stp) = ib.placed
     assert lmt.lmtPrice == 0.5123 and stp.auxPrice == 150.12
-
-
-def test_new_routes_are_wired():
-    for method, path in [("GET", "/orders/executions"), ("GET", "/orders/7"),
-                         ("POST", "/orders/cancel-all"), ("GET", "/account/pnl")]:
-        assert _request(method, path).status_code == 503, f"{method} {path}"

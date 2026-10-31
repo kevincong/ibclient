@@ -1,4 +1,5 @@
 """Unit tests for the shared indicator math in algo_common."""
+
 from algo_common import ema, rsi
 
 
@@ -26,7 +27,23 @@ def test_rsi_extremes():
 
 
 def test_rsi_mixed_series_in_bounds():
-    closes = [100, 101, 100.5, 102, 101.5, 103, 102.5, 104, 103, 105,
-              104.5, 106, 105, 107, 106.5, 108]
+    closes = [
+        100,
+        101,
+        100.5,
+        102,
+        101.5,
+        103,
+        102.5,
+        104,
+        103,
+        105,
+        104.5,
+        106,
+        105,
+        107,
+        106.5,
+        108,
+    ]
     value = rsi([float(c) for c in closes], 14)
     assert 50.0 < value < 100.0  # uptrend with pullbacks: bullish, not pinned

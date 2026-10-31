@@ -38,40 +38,38 @@ import asyncio
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, order_flags, session as market_session, NY
+from algo_common import BACKEND_URL, NY, BackendClient, make_logger, now_ny, order_flags
+from algo_common import session as market_session
 
 # Watchlist: liquid, heavily-covered names that generate tradable news.
 SYMBOLS = [
     s.strip().upper()
-    for s in os.environ.get(
-        "NEWS_SYMBOLS", "AAPL,MSFT,NVDA,AMZN,META,TSLA,GOOGL,AMD"
-    ).split(",")
+    for s in os.environ.get("NEWS_SYMBOLS", "AAPL,MSFT,NVDA,AMZN,META,TSLA,GOOGL,AMD").split(",")
     if s.strip()
 ]
 
 # Cadence
-CYCLE_SECONDS = 20          # position monitoring / trailing runs every cycle
-NEWS_POLL_SECONDS = 60      # headlines are heavier; poll them less often
+CYCLE_SECONDS = 20  # position monitoring / trailing runs every cycle
+NEWS_POLL_SECONDS = 60  # headlines are heavier; poll them less often
 HEADLINES_PER_SYMBOL = 10
-LOOKBACK_MINUTES = 180      # ignore headlines older than this (best-effort time gate)
+LOOKBACK_MINUTES = 180  # ignore headlines older than this (best-effort time gate)
 
 # Signal thresholds (see score_sentiment)
-ENTER_SCORE = 2             # net bullish score to open a long
-NEG_EXIT_SCORE = -2         # fresh strongly-bearish news forces an exit
+ENTER_SCORE = 2  # net bullish score to open a long
+NEG_EXIT_SCORE = -2  # fresh strongly-bearish news forces an exit
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0
-STOP_LOSS_PCT = 0.03        # software downside stop until $3/share is banked
-PROFIT_LOCK_DOLLARS = 3.0   # arm the trailing stop only after this $/share gain
-TRAIL_PCT = 3.0             # trailing width (percent of price) once armed
-COOLDOWN_MINUTES = 30       # block re-entry on the same symbol after an exit
+STOP_LOSS_PCT = 0.03  # software downside stop until $3/share is banked
+PROFIT_LOCK_DOLLARS = 3.0  # arm the trailing stop only after this $/share gain
+TRAIL_PCT = 3.0  # trailing width (percent of price) once armed
+COOLDOWN_MINUTES = 30  # block re-entry on the same symbol after an exit
 
 # Execution
 LIMIT_SLIPPAGE_PCT = 0.005  # fallback marketable-limit buffer (no bid/ask)
-QUOTE_BUFFER_PCT = 0.001    # cross the touch by this much
-MAX_SPREAD_PCT = 0.004      # skip NEW entries when the book is wider than this
+QUOTE_BUFFER_PCT = 0.001  # cross the touch by this much
+MAX_SPREAD_PCT = 0.004  # skip NEW entries when the book is wider than this
 
 # Sessions (US Eastern)
 
@@ -79,28 +77,84 @@ MAX_SPREAD_PCT = 0.004      # skip NEW entries when the book is wider than this
 # Weighted phrases. Report-related terms bump a headline's weight because
 # earnings/guidance are the catalysts worth trading.
 BULLISH = {
-    "beats": 2, "beat estimates": 3, "tops estimates": 3, "tops expectations": 3,
-    "better-than-expected": 3, "better than expected": 3, "exceeds": 2,
-    "exceeded": 2, "raises guidance": 3, "raises outlook": 3, "raises forecast": 3,
-    "boosts outlook": 3, "lifts guidance": 3, "record revenue": 3,
-    "record profit": 3, "record quarter": 3, "blowout": 3, "surges": 2,
-    "soars": 2, "jumps": 2, "rallies": 1, "upgrade": 2, "upgraded": 2,
-    "buyback": 2, "share repurchase": 2, "dividend increase": 2, "raises dividend": 2,
-    "strong demand": 2, "outperform": 2, "profit rises": 2, "revenue jumps": 2,
+    "beats": 2,
+    "beat estimates": 3,
+    "tops estimates": 3,
+    "tops expectations": 3,
+    "better-than-expected": 3,
+    "better than expected": 3,
+    "exceeds": 2,
+    "exceeded": 2,
+    "raises guidance": 3,
+    "raises outlook": 3,
+    "raises forecast": 3,
+    "boosts outlook": 3,
+    "lifts guidance": 3,
+    "record revenue": 3,
+    "record profit": 3,
+    "record quarter": 3,
+    "blowout": 3,
+    "surges": 2,
+    "soars": 2,
+    "jumps": 2,
+    "rallies": 1,
+    "upgrade": 2,
+    "upgraded": 2,
+    "buyback": 2,
+    "share repurchase": 2,
+    "dividend increase": 2,
+    "raises dividend": 2,
+    "strong demand": 2,
+    "outperform": 2,
+    "profit rises": 2,
+    "revenue jumps": 2,
 }
 BEARISH = {
-    "misses": -2, "missed estimates": -3, "falls short": -3, "below estimates": -3,
-    "worse-than-expected": -3, "worse than expected": -3, "cuts guidance": -3,
-    "lowers guidance": -3, "cuts outlook": -3, "lowers outlook": -3,
-    "slashes forecast": -3, "profit warning": -3, "warns": -2, "downgrade": -2,
-    "downgraded": -2, "plunges": -2, "slumps": -2, "tumbles": -2, "sinks": -2,
-    "disappointing": -2, "weak demand": -2, "layoffs": -2, "recall": -2,
-    "investigation": -2, "sec probe": -3, "lawsuit": -1, "fraud": -3,
-    "revenue falls": -2, "profit falls": -2, "guidance cut": -3,
+    "misses": -2,
+    "missed estimates": -3,
+    "falls short": -3,
+    "below estimates": -3,
+    "worse-than-expected": -3,
+    "worse than expected": -3,
+    "cuts guidance": -3,
+    "lowers guidance": -3,
+    "cuts outlook": -3,
+    "lowers outlook": -3,
+    "slashes forecast": -3,
+    "profit warning": -3,
+    "warns": -2,
+    "downgrade": -2,
+    "downgraded": -2,
+    "plunges": -2,
+    "slumps": -2,
+    "tumbles": -2,
+    "sinks": -2,
+    "disappointing": -2,
+    "weak demand": -2,
+    "layoffs": -2,
+    "recall": -2,
+    "investigation": -2,
+    "sec probe": -3,
+    "lawsuit": -1,
+    "fraud": -3,
+    "revenue falls": -2,
+    "profit falls": -2,
+    "guidance cut": -3,
 }
 REPORT_TERMS = (
-    "earnings", "quarterly", "quarter", "q1", "q2", "q3", "q4", "results",
-    "revenue", "eps", "guidance", "outlook", "forecast",
+    "earnings",
+    "quarterly",
+    "quarter",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "results",
+    "revenue",
+    "eps",
+    "guidance",
+    "outlook",
+    "forecast",
 )
 
 
@@ -136,8 +190,7 @@ class ActivePosition:
     last_market_price: float = 0.0
     high_water: float = 0.0
     profit_locked: bool = False
-    broker_trail_id: Optional[int] = None
-    trigger_headline: str = ""
+    broker_trail_id: int | None = None
 
     @property
     def floor(self) -> float:
@@ -153,7 +206,7 @@ class NewsSentimentAlgo:
         self.active: dict[str, ActivePosition] = {}
         self.seen: dict[str, set[str]] = {s: set() for s in SYMBOLS}
         self.cooldown_until: dict[str, datetime] = {}
-        self._last_news_poll: Optional[datetime] = None
+        self._last_news_poll: datetime | None = None
         self._running = False
 
     async def close(self) -> None:
@@ -186,16 +239,13 @@ class NewsSentimentAlgo:
             if headlines:
                 log(f"[{symbol}] baseline: {len(headlines)} existing headline(s) marked seen")
 
-    async def _poll_symbol_news(self, symbol: str) -> tuple[int, str]:
-        """Return the strongest fresh net score for a symbol and its headline.
+    async def _poll_symbol_news(self, symbol: str) -> int:
+        """Return the strongest fresh net score among a symbol's headlines.
 
         Records every headline as seen so it fires only once.
         """
-        headlines = await self.backend.news_headlines(
-            symbol, total_results=HEADLINES_PER_SYMBOL
-        )
+        headlines = await self.backend.news_headlines(symbol, total_results=HEADLINES_PER_SYMBOL)
         best_score = 0
-        best_headline = ""
         for h in headlines:
             article_id = h.get("articleId", "")
             headline = h.get("headline", "")
@@ -207,12 +257,13 @@ class NewsSentimentAlgo:
             score, report = score_sentiment(headline)
             if score == 0:
                 continue
-            log(f"[{symbol}] news ({'report' if report else 'general'}) "
-                f"score={score:+d}: {headline[:110]}")
+            log(
+                f"[{symbol}] news ({'report' if report else 'general'}) "
+                f"score={score:+d}: {headline[:110]}"
+            )
             if abs(score) > abs(best_score):
                 best_score = score
-                best_headline = headline
-        return best_score, best_headline
+        return best_score
 
     # --- cooldown ---
 
@@ -225,12 +276,13 @@ class NewsSentimentAlgo:
 
     # --- pricing / orders ---
 
-    async def _price(self, symbol: str) -> Optional[float]:
+    async def _price(self, symbol: str) -> float | None:
         price = await self.backend.price(symbol)
         return price if price else None
 
-    async def _marketable_limit(self, symbol: str, action: str, session: str,
-                                quote: Optional[dict] = None) -> Optional[float]:
+    async def _marketable_limit(
+        self, symbol: str, action: str, session: str, quote: dict | None = None
+    ) -> float | None:
         quote = quote or await self.backend.quote(symbol)
         bid = quote.get("bid") if quote else None
         ask = quote.get("ask") if quote else None
@@ -246,11 +298,13 @@ class NewsSentimentAlgo:
 
     # --- entries ---
 
-    async def _enter(self, symbol: str, session: str, score: int, headline: str) -> None:
+    async def _enter(self, symbol: str, session: str, score: int) -> None:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(
+                f"[{symbol}] entry skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%"
+            )
             return
         limit_price = await self._marketable_limit(symbol, "BUY", session, quote=quote)
         if limit_price is None:
@@ -282,11 +336,12 @@ class NewsSentimentAlgo:
             entry_time=now_ny(),
             last_market_price=fill_price,
             high_water=fill_price,
-            trigger_headline=headline,
         )
-        log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
-            f"soft stop @ {fill_price*(1-STOP_LOSS_PCT):.2f}, trail arms at "
-            f"+${PROFIT_LOCK_DOLLARS:.0f} ({fill_price+PROFIT_LOCK_DOLLARS:.2f})")
+        log(
+            f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
+            f"soft stop @ {fill_price * (1 - STOP_LOSS_PCT):.2f}, trail arms at "
+            f"+${PROFIT_LOCK_DOLLARS:.0f} ({fill_price + PROFIT_LOCK_DOLLARS:.2f})"
+        )
 
     # --- position management ---
 
@@ -308,8 +363,10 @@ class NewsSentimentAlgo:
 
             if not pos.profit_locked and price - pos.entry_price >= PROFIT_LOCK_DOLLARS:
                 pos.profit_locked = True
-                log(f"[{symbol}] +${price-pos.entry_price:.2f}/sh -> trailing armed, "
-                    f"${PROFIT_LOCK_DOLLARS:.0f} locked (floor {pos.floor:.2f})")
+                log(
+                    f"[{symbol}] +${price - pos.entry_price:.2f}/sh -> trailing armed, "
+                    f"${PROFIT_LOCK_DOLLARS:.0f} locked (floor {pos.floor:.2f})"
+                )
 
             if pos.profit_locked:
                 await self._manage_trailing(pos, session, price)
@@ -329,8 +386,10 @@ class NewsSentimentAlgo:
                 )
                 if trail_id is not None:
                     pos.broker_trail_id = trail_id
-                    log(f"[{pos.symbol}] broker trailing stop {TRAIL_PCT:.1f}% "
-                        f"placed, floor {floor:.2f}")
+                    log(
+                        f"[{pos.symbol}] broker trailing stop {TRAIL_PCT:.1f}% "
+                        f"placed, floor {floor:.2f}"
+                    )
                 else:  # placement failed — fall back to a software exit this tick
                     if price <= floor:
                         await self._exit(pos, session, "trailing (broker place failed)")
@@ -363,8 +422,9 @@ class NewsSentimentAlgo:
         exit_price = float(result.get("avgFillPrice") or limit_price)
         await self._finalize_exit(pos.symbol, pos, reason, exit_price)
 
-    async def _finalize_exit(self, symbol: str, pos: ActivePosition, reason: str,
-                             exit_price: Optional[float] = None) -> None:
+    async def _finalize_exit(
+        self, symbol: str, pos: ActivePosition, reason: str, exit_price: float | None = None
+    ) -> None:
         if pos.broker_trail_id is not None:
             await self.backend.cancel(pos.broker_trail_id)
         price = exit_price if exit_price is not None else (pos.last_market_price or pos.entry_price)
@@ -409,14 +469,19 @@ class NewsSentimentAlgo:
 
         # News polling is throttled — the feed is heavier and breaks slowly.
         now = now_ny()
-        if self._last_news_poll and (now - self._last_news_poll).total_seconds() < NEWS_POLL_SECONDS:
+        if (
+            self._last_news_poll
+            and (now - self._last_news_poll).total_seconds() < NEWS_POLL_SECONDS
+        ):
             return
         self._last_news_poll = now
 
-        held = {s for s, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0}
+        held = {
+            s for s, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0
+        }
         for symbol in SYMBOLS:
             try:
-                score, headline = await self._poll_symbol_news(symbol)
+                score = await self._poll_symbol_news(symbol)
             except Exception as e:
                 log(f"[{symbol}] news poll error: {e}")
                 continue
@@ -434,7 +499,7 @@ class NewsSentimentAlgo:
             if self._in_cooldown(symbol):
                 log(f"[{symbol}] bullish news but in cooldown; skip")
                 continue
-            await self._enter(symbol, session, score, headline)
+            await self._enter(symbol, session, score)
 
     async def run(self) -> None:
         await self._reconcile()
@@ -443,7 +508,7 @@ class NewsSentimentAlgo:
         log(
             f"algo running via {BACKEND_URL} | symbols={','.join(SYMBOLS)} "
             f"notional=${TARGET_NOTIONAL:.0f} enter@score>={ENTER_SCORE} "
-            f"stop={STOP_LOSS_PCT*100:.1f}% lock=${PROFIT_LOCK_DOLLARS:.0f} trail={TRAIL_PCT:.1f}%"
+            f"stop={STOP_LOSS_PCT * 100:.1f}% lock=${PROFIT_LOCK_DOLLARS:.0f} trail={TRAIL_PCT:.1f}%"
         )
         while self._running:
             try:

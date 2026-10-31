@@ -60,8 +60,9 @@ fastapi dev backend/main.py
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest
 
-# Lint
-python -m pyflakes backend/app backend/algo backend/tests backend/main.py
+# Lint / format (config in ruff.toml)
+ruff check backend
+ruff format backend
 ```
 
 ## Configuration

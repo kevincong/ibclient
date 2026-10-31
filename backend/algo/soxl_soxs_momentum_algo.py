@@ -46,11 +46,11 @@ Run (backend must be up):
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags, session as market_session
+from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags
+from algo_common import session as market_session
 
-LONG_SYMBOL = "SOXL"   # 3x semiconductor bull
+LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
 
 # Cadence
@@ -59,25 +59,25 @@ CYCLE_SECONDS = 15
 # Momentum signal (computed on SOXL). 1-min bars cut indicator lag ~5x vs 5-min.
 BAR_SIZE = "1 min"
 BAR_DURATION = "1 D"
-EMA_FAST = 9              # ~9 min on 1-min bars
-EMA_SLOW = 21             # ~21 min on 1-min bars
-ROC_LOOKBACK = 6          # bars (~6 min on 1-min bars)
+EMA_FAST = 9  # ~9 min on 1-min bars
+EMA_SLOW = 21  # ~21 min on 1-min bars
+ROC_LOOKBACK = 6  # bars (~6 min on 1-min bars)
 # Hysteresis: the move needed to ENTER a regime must beat the ~round-trip cost
 # (spread + 2x limit buffer), while a held regime persists until momentum
 # genuinely reverses past the (narrower) EXIT threshold. One-threshold logic
 # flipped BULL->NEUTRAL->BULL on snapshot jitter and churned away the edge.
-ENTER_ROC_THRESHOLD = 0.006   # 0.6% directional move to open a regime
-EXIT_ROC_THRESHOLD = 0.002    # held regime survives until momentum < 0.2% against it
-SIGNAL_CONFIRM_CYCLES = 2     # regime must persist 2 cycles (~30s) before acting
-MIN_HOLD_MINUTES = 10         # no regime-flip exit before this age (stop-loss exempt)
+ENTER_ROC_THRESHOLD = 0.006  # 0.6% directional move to open a regime
+EXIT_ROC_THRESHOLD = 0.002  # held regime survives until momentum < 0.2% against it
+SIGNAL_CONFIRM_CYCLES = 2  # regime must persist 2 cycles (~30s) before acting
+MIN_HOLD_MINUTES = 10  # no regime-flip exit before this age (stop-loss exempt)
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0
-LIMIT_SLIPPAGE_PCT = 0.005   # fallback marketable-limit buffer (no bid/ask available)
-QUOTE_BUFFER_PCT = 0.001     # buffer past the touch when pricing off live bid/ask
-MAX_SPREAD_PCT = 0.003       # skip NEW entries when spread/mid exceeds this (0.3%)
-STOP_LOSS_PCT = 0.03         # software stop (-3%); works in every session
-COOLDOWN_MINUTES = 3         # block re-entry after a stop fires
+LIMIT_SLIPPAGE_PCT = 0.005  # fallback marketable-limit buffer (no bid/ask available)
+QUOTE_BUFFER_PCT = 0.001  # buffer past the touch when pricing off live bid/ask
+MAX_SPREAD_PCT = 0.003  # skip NEW entries when spread/mid exceeds this (0.3%)
+STOP_LOSS_PCT = 0.03  # software stop (-3%); works in every session
+COOLDOWN_MINUTES = 3  # block re-entry after a stop fires
 # Orders never rest: an unfilled (or partially filled) limit is cancelled
 # immediately so it can't fill later as an orphan and accumulate the position.
 WORKING_ORDER_STATES = {"Submitted", "PreSubmitted", "PendingSubmit", "ApiPending"}
@@ -97,10 +97,10 @@ class Holding:
 class SoxlSoxsMomentumAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log)
-        self._pending_target: Optional[str] = None  # "SOXL" | "SOXS" | None
+        self._pending_target: str | None = None  # "SOXL" | "SOXS" | None
         self._pending_count = 0
-        self._cooldown_until: Optional[datetime] = None
-        self._entry_time: Optional[datetime] = None  # for the min-hold gate
+        self._cooldown_until: datetime | None = None
+        self._entry_time: datetime | None = None  # for the min-hold gate
         self._running = False
         # Last good price per symbol — fail-safe so a transient price-feed
         # outage neither blinds the exit logic nor disables the software stop.
@@ -111,7 +111,7 @@ class SoxlSoxsMomentumAlgo:
 
     # --- backend HTTP ---
 
-    async def _last_close(self, symbol: str) -> Optional[float]:
+    async def _last_close(self, symbol: str) -> float | None:
         """Most recent 1-min bar close — fallback when the snapshot endpoint fails."""
         bars = await self.backend.history(symbol, "1 min", "1 D", use_rth=False)
         for bar in reversed(bars):
@@ -120,7 +120,7 @@ class SoxlSoxsMomentumAlgo:
                 return float(close)
         return None
 
-    async def _price(self, symbol: str) -> Optional[float]:
+    async def _price(self, symbol: str) -> float | None:
         """Live snapshot, with fallbacks so a 500/None never blinds the algo.
 
         Order of preference: live snapshot -> last 1-min bar close -> last good
@@ -143,7 +143,7 @@ class SoxlSoxsMomentumAlgo:
             log(f"[{symbol}] price feed unavailable; using last good {cached:.2f}")
         return cached
 
-    async def _current_holding(self) -> Optional[Holding]:
+    async def _current_holding(self) -> Holding | None:
         """Source of truth for what we hold: the backend portfolio."""
         positions = await self.backend.positions()
         for sym, item in positions.items():
@@ -158,7 +158,7 @@ class SoxlSoxsMomentumAlgo:
 
     # --- momentum signal ---
 
-    async def _signal(self, current: Optional[str]) -> str:
+    async def _signal(self, current: str | None) -> str:
         """Compute regime from SOXL: BULL | BEAR | NEUTRAL.
 
         Hysteresis: opening a regime requires the strong ENTER threshold, but a
@@ -195,7 +195,7 @@ class SoxlSoxsMomentumAlgo:
         return "NEUTRAL"
 
     @staticmethod
-    def _target_for(signal: str) -> Optional[str]:
+    def _target_for(signal: str) -> str | None:
         return {"BULL": LONG_SYMBOL, "BEAR": SHORT_SYMBOL}.get(signal)
 
     # --- orders ---
@@ -216,9 +216,13 @@ class SoxlSoxsMomentumAlgo:
         return cancelled
 
     async def _trade(
-        self, symbol: str, action: str, shares: int, session: str,
-        quote: Optional[dict] = None,
-    ) -> Optional[dict]:
+        self,
+        symbol: str,
+        action: str,
+        shares: int,
+        session: str,
+        quote: dict | None = None,
+    ) -> dict | None:
         # Price off the live touch when available: buy crosses the ask, sell
         # crosses the bid. Pricing off a stale "last" left sells resting above
         # the bid for ~10 min on 06-26; crossing the touch makes fills
@@ -259,7 +263,9 @@ class SoxlSoxsMomentumAlgo:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(
+                f"[{symbol}] entry skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%"
+            )
             return
 
         price = (quote or {}).get("ask") or (quote or {}).get("last") or await self._price(symbol)
@@ -307,8 +313,10 @@ class SoxlSoxsMomentumAlgo:
             # Fail-safe: never silently treat "unknown price" as "stop OK".
             # _price already falls back to last bar / last good price, so this
             # only fires when we have truly never seen a price for the symbol.
-            log(f"[{holding.symbol}] WARNING: no price (live+fallback); stop "
-                f"UNVERIFIABLE — position currently unprotected")
+            log(
+                f"[{holding.symbol}] WARNING: no price (live+fallback); stop "
+                f"UNVERIFIABLE — position currently unprotected"
+            )
             return False
         return price <= holding.entry_price * (1 - STOP_LOSS_PCT)
 
@@ -323,7 +331,7 @@ class SoxlSoxsMomentumAlgo:
 
     # --- main loop ---
 
-    def _confirm_target(self, target: Optional[str]) -> bool:
+    def _confirm_target(self, target: str | None) -> bool:
         """Debounce regime switches: target must persist SIGNAL_CONFIRM_CYCLES."""
         if target == self._pending_target:
             self._pending_count += 1
@@ -386,7 +394,7 @@ class SoxlSoxsMomentumAlgo:
         self._running = True
         log(
             f"algo running via {BACKEND_URL} | pair={LONG_SYMBOL}/{SHORT_SYMBOL} "
-            f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT*100:.1f}% cooldown={COOLDOWN_MINUTES}m"
+            f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT * 100:.1f}% cooldown={COOLDOWN_MINUTES}m"
         )
         # Start clean: clear any leftover resting orders from a prior run.
         await self._cancel_working_orders(LONG_SYMBOL, SHORT_SYMBOL)

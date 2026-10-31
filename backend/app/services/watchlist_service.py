@@ -23,7 +23,7 @@ class WatchlistService:
 
     def get_all_watchlists(self) -> dict:
         """All configured watchlists."""
-        return load_config().get('watchlists', {})
+        return load_config().get("watchlists", {})
 
     def list_watchlist_names(self) -> list:
         """Available watchlist names."""

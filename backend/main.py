@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -9,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import account, orders, positions, watchlist, market, news
+from app.api import account, market, news, orders, positions, watchlist
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 
@@ -31,13 +30,13 @@ app = FastAPI(title="IBKR Trading API", version="1.0.0", lifespan=lifespan)
 
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
-    return JSONResponse(status_code=exc.status_code,
-                        content={"success": False, "detail": str(exc)})
+    return JSONResponse(status_code=exc.status_code, content={"success": False, "detail": str(exc)})
 
 
 def _error(status_code: int, detail, **extra) -> JSONResponse:
-    return JSONResponse(status_code=status_code,
-                        content={"success": False, "detail": detail, **extra})
+    return JSONResponse(
+        status_code=status_code, content={"success": False, "detail": detail, **extra}
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -54,8 +53,11 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 @app.exception_handler(StarletteHTTPException)
 async def http_error_handler(request: Request, exc: StarletteHTTPException):
-    return JSONResponse(status_code=exc.status_code, headers=exc.headers,
-                        content={"success": False, "detail": exc.detail})
+    return JSONResponse(
+        status_code=exc.status_code,
+        headers=exc.headers,
+        content={"success": False, "detail": exc.detail},
+    )
 
 
 @app.middleware("http")
@@ -68,7 +70,7 @@ async def unhandled_error_middleware(request: Request, call_next):
     except ConnectionError as e:
         log.warning("IB connection error on %s %s: %s", request.method, request.url.path, e)
         return _error(503, f"IBKR connection error: {e}")
-    except asyncio.TimeoutError:
+    except TimeoutError:
         log.warning("Timeout on %s %s", request.method, request.url.path)
         return _error(504, "Timed out waiting for IBKR")
     except Exception as e:
@@ -80,7 +82,10 @@ async def unhandled_error_middleware(request: Request, call_next):
 # still carry CORS headers.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],  # Vite default port and common React port
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:3000",
+    ],  # Vite default port and common React port
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

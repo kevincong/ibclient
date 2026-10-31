@@ -1,6 +1,6 @@
 from copy import copy
 
-from ib_async import MarketOrder, LimitOrder
+from ib_async import LimitOrder, MarketOrder
 
 from app.core import market_calendar
 from app.core.errors import MarketDataError, NotFoundError
@@ -15,7 +15,7 @@ from app.services.order_service import order_service
 EXT_HOURS_SLIPPAGE_PCT = 0.005
 
 # IBKR's overnight venue (20:00-04:00 ET); requires overnight trading permission.
-OVERNIGHT_VENUE = 'OVERNIGHT'
+OVERNIGHT_VENUE = "OVERNIGHT"
 
 # How long to wait for resting exit orders to confirm cancellation before
 # re-reading the position and flattening what's left.
@@ -32,15 +32,15 @@ def portfolio_items() -> list[dict]:
     ib = ib_connection.get_ib()
     return [
         {
-            'account': item.account,
-            'symbol': item.contract.symbol,
-            'secType': item.contract.secType,
-            'position': item.position,
-            'avgCost': item.averageCost,
-            'marketPrice': item.marketPrice,
-            'marketValue': item.marketValue,
-            'unrealizedPNL': item.unrealizedPNL,
-            'realizedPNL': item.realizedPNL,
+            "account": item.account,
+            "symbol": item.contract.symbol,
+            "secType": item.contract.secType,
+            "position": item.position,
+            "avgCost": item.averageCost,
+            "marketPrice": item.marketPrice,
+            "marketValue": item.marketValue,
+            "unrealizedPNL": item.unrealizedPNL,
+            "realizedPNL": item.realizedPNL,
         }
         for item in ib.portfolio()
     ]
@@ -57,12 +57,10 @@ class PositionService:
         be matched (closing them as ``Stock(symbol)`` would trade the wrong
         instrument and open a naked stock position)."""
         ib = ib_connection.get_ib()
-        return [p for p in ib.positions() if p.contract.secType == 'STK' and p.position]
+        return [p for p in ib.positions() if p.contract.secType == "STK" and p.position]
 
     async def close_position(self, symbol: str):
-        position = next(
-            (p for p in self._stock_positions() if p.contract.symbol == symbol), None
-        )
+        position = next((p for p in self._stock_positions() if p.contract.symbol == symbol), None)
         if not position:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
         await order_service.refresh_open_orders()
@@ -79,9 +77,10 @@ class PositionService:
         so the close quantity is re-read afterwards.
         """
         ib = ib_connection.get_ib()
-        exit_action = 'SELL' if position.position > 0 else 'BUY'
+        exit_action = "SELL" if position.position > 0 else "BUY"
         resting = [
-            t for t in ib.openTrades()
+            t
+            for t in ib.openTrades()
             if t.contract.conId == position.contract.conId
             and t.order.action == exit_action
             and (not t.order.account or t.order.account == position.account)
@@ -97,8 +96,11 @@ class PositionService:
         """Current size of the same (account, conId) position."""
         ib = ib_connection.get_ib()
         return next(
-            (p.position for p in ib.positions()
-             if p.account == position.account and p.contract.conId == position.contract.conId),
+            (
+                p.position
+                for p in ib.positions()
+                if p.account == position.account and p.contract.conId == position.contract.conId
+            ),
             0,
         )
 
@@ -111,16 +113,19 @@ class PositionService:
         signed_qty = self._live_quantity(position) if cancelled else position.position
         if not signed_qty or (signed_qty > 0) != (position.position > 0):
             return {
-                'orderId': None, 'symbol': symbol, 'quantity': 0,
-                'status': 'AlreadyFlat', 'cancelledOrders': cancelled,
+                "orderId": None,
+                "symbol": symbol,
+                "quantity": 0,
+                "status": "AlreadyFlat",
+                "cancelledOrders": cancelled,
             }
         quantity = abs(signed_qty)
-        action = 'SELL' if signed_qty > 0 else 'BUY'
+        action = "SELL" if signed_qty > 0 else "BUY"
 
         # Position contracts arrive without a routable exchange; copy so the
         # ib_async-owned object isn't mutated.
         contract = copy(position.contract)
-        contract.exchange = OVERNIGHT_VENUE if session == 'OVERNIGHT' else 'SMART'
+        contract.exchange = OVERNIGHT_VENUE if session == "OVERNIGHT" else "SMART"
 
         order, order_type, limit_price = await self._build_close_order(
             contract, action, quantity, session
@@ -129,15 +134,15 @@ class PositionService:
         trade = ib.placeOrder(contract, order)
 
         return {
-            'orderId': trade.order.orderId,
-            'symbol': symbol,
-            'action': action,
-            'quantity': quantity,
-            'orderType': order_type,
-            'limitPrice': limit_price,
-            'exchange': contract.exchange,
-            'status': trade.orderStatus.status,
-            'cancelledOrders': cancelled,
+            "orderId": trade.order.orderId,
+            "symbol": symbol,
+            "action": action,
+            "quantity": quantity,
+            "orderType": order_type,
+            "limitPrice": limit_price,
+            "exchange": contract.exchange,
+            "status": trade.orderStatus.status,
+            "cancelledOrders": cancelled,
         }
 
     async def _build_close_order(self, contract, action: str, quantity: float, session: str):
@@ -148,23 +153,23 @@ class PositionService:
         the touch with ``outsideRth`` set, since market orders are rejected
         outside RTH.
         """
-        if session == 'RTH':
-            return MarketOrder(action, quantity), 'MARKET', None
+        if session == "RTH":
+            return MarketOrder(action, quantity), "MARKET", None
 
         quote = await market_service.get_contract_quote(contract)
-        if action == 'SELL':
-            ref = quote['bid'] or quote['last']
+        if action == "SELL":
+            ref = quote["bid"] or quote["last"]
             factor = 1 - EXT_HOURS_SLIPPAGE_PCT
         else:
-            ref = quote['ask'] or quote['last']
+            ref = quote["ask"] or quote["last"]
             factor = 1 + EXT_HOURS_SLIPPAGE_PCT
         if not ref:
             raise MarketDataError(f"No quote to price the closing order for {contract.symbol}")
         # Round toward the aggressive side so the limit stays marketable.
-        limit_price = round_to_tick(ref * factor, 'down' if action == 'SELL' else 'up')
+        limit_price = round_to_tick(ref * factor, "down" if action == "SELL" else "up")
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = True
-        return order, 'LIMIT', limit_price
+        return order, "LIMIT", limit_price
 
     async def close_all_positions(self):
         """Close every stock position. Each symbol is attempted independently:
@@ -178,11 +183,13 @@ class PositionService:
             try:
                 results.append(await self._close(position, session))
             except Exception as e:
-                results.append({
-                    'symbol': position.contract.symbol,
-                    'status': 'Error',
-                    'error': str(e),
-                })
+                results.append(
+                    {
+                        "symbol": position.contract.symbol,
+                        "status": "Error",
+                        "error": str(e),
+                    }
+                )
 
         return results
 

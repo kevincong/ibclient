@@ -33,17 +33,14 @@ Run (backend must be up):
 import asyncio
 import os
 from datetime import date, time
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
 
 # Universe: deep-liquidity asset-class ETFs. RISK are ranked against each
 # other; the winner must beat CASH_PROXY's return or the money sits in
 # DEFENSIVE. All symbols must have 12+ months of history.
 RISK_SYMBOLS = [
-    s.strip().upper()
-    for s in os.environ.get("DM_RISK_SYMBOLS", "SPY,EFA").split(",")
-    if s.strip()
+    s.strip().upper() for s in os.environ.get("DM_RISK_SYMBOLS", "SPY,EFA").split(",") if s.strip()
 ]
 DEFENSIVE_SYMBOL = os.environ.get("DM_DEFENSIVE_SYMBOL", "IEF").upper()
 CASH_PROXY = os.environ.get("DM_CASH_PROXY", "BIL").upper()  # signal only, never traded
@@ -54,15 +51,15 @@ DECIDE_START = time(15, 40)  # decide near the close, on nearly-final daily bars
 DECIDE_END = time(15, 55)
 
 # Signal
-LOOKBACK_DURATION = "1 Y"    # ~252 daily bars = the canonical 12-month window
-MIN_BARS = 200               # enough history to call it a 12-month return
-SWITCH_MARGIN = 0.005        # challenger needs +0.5% (12-month) edge to displace
+LOOKBACK_DURATION = "1 Y"  # ~252 daily bars = the canonical 12-month window
+MIN_BARS = 200  # enough history to call it a 12-month return
+SWITCH_MARGIN = 0.005  # challenger needs +0.5% (12-month) edge to displace
 
 # Sizing / execution
 TARGET_NOTIONAL = float(os.environ.get("DM_NOTIONAL", "2000"))
-QUOTE_BUFFER_PCT = 0.0005    # cross the touch by 0.05%
-LIMIT_SLIPPAGE_PCT = 0.002   # fallback buffer when no live bid/ask
-MAX_SPREAD_PCT = 0.0015      # these books are penny-wide; wider means bad data
+QUOTE_BUFFER_PCT = 0.0005  # cross the touch by 0.05%
+LIMIT_SLIPPAGE_PCT = 0.002  # fallback buffer when no live bid/ask
+MAX_SPREAD_PCT = 0.0015  # these books are penny-wide; wider means bad data
 
 log = make_logger("etf_dual_momentum")
 
@@ -70,8 +67,8 @@ log = make_logger("etf_dual_momentum")
 class EtfDualMomentumAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log)
-        self.holding: Optional[str] = None
-        self._decided_day: Optional[date] = None
+        self.holding: str | None = None
+        self._decided_day: date | None = None
         self._running = False
 
     async def close(self) -> None:
@@ -79,7 +76,7 @@ class EtfDualMomentumAlgo:
 
     # --- signal ---
 
-    async def _twelve_month_return(self, symbol: str) -> Optional[float]:
+    async def _twelve_month_return(self, symbol: str) -> float | None:
         bars = await self.backend.history(symbol, "1 day", LOOKBACK_DURATION, use_rth=True)
         closes = [b["close"] for b in bars if b.get("close") and b["close"] > 0]
         if len(closes) < MIN_BARS:
@@ -87,11 +84,11 @@ class EtfDualMomentumAlgo:
             return None
         return closes[-1] / closes[0] - 1.0
 
-    async def _pick_target(self) -> Optional[str]:
+    async def _pick_target(self) -> str | None:
         """The asset dual momentum says to hold right now, or None if the
         signal can't be computed (missing history on any leg)."""
         returns: dict[str, float] = {}
-        for symbol in RISK_SYMBOLS + [CASH_PROXY]:
+        for symbol in [*RISK_SYMBOLS, CASH_PROXY]:
             r = await self._twelve_month_return(symbol)
             if r is None:
                 return None
@@ -121,14 +118,14 @@ class EtfDualMomentumAlgo:
 
         log(
             "12m returns: "
-            + " ".join(f"{s}={returns[s]*100:+.1f}%" for s in RISK_SYMBOLS)
-            + f" {CASH_PROXY}={hurdle*100:+.1f}% -> target {target}"
+            + " ".join(f"{s}={returns[s] * 100:+.1f}%" for s in RISK_SYMBOLS)
+            + f" {CASH_PROXY}={hurdle * 100:+.1f}% -> target {target}"
         )
         return target
 
     # --- execution ---
 
-    async def _limit_price(self, symbol: str, action: str) -> Optional[float]:
+    async def _limit_price(self, symbol: str, action: str) -> float | None:
         """Marketable limit off the live touch; None when the spread gate or
         missing quote says don't trade."""
         quote = await self.backend.quote(symbol)
@@ -136,7 +133,7 @@ class EtfDualMomentumAlgo:
             return None
         spread = quote.get("spread_pct")
         if spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(f"[{symbol}] skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%")
             return None
         if action == "BUY":
             ref, buffer = quote.get("ask"), QUOTE_BUFFER_PCT
@@ -211,13 +208,12 @@ class EtfDualMomentumAlgo:
         """Adopt an existing long in the universe so a restart doesn't
         double-buy; largest position wins if several exist."""
         positions = await self.backend.positions()
-        universe = RISK_SYMBOLS + [DEFENSIVE_SYMBOL]
+        universe = [*RISK_SYMBOLS, DEFENSIVE_SYMBOL]
         held = [
-            (s, p) for s, p in positions.items()
-            if s in universe and (p.get("position") or 0) > 0
+            (s, p) for s, p in positions.items() if s in universe and (p.get("position") or 0) > 0
         ]
         if held:
-            held.sort(key=lambda sp: (sp[1].get("marketValue") or 0), reverse=True)
+            held.sort(key=lambda sp: sp[1].get("marketValue") or 0, reverse=True)
             self.holding = held[0][0]
             log(f"adopted existing holding: {self.holding} x{int(held[0][1]['position'])}")
 
@@ -247,7 +243,7 @@ class EtfDualMomentumAlgo:
         log(
             f"algo running via {BACKEND_URL} | risk={','.join(RISK_SYMBOLS)} "
             f"defensive={DEFENSIVE_SYMBOL} hurdle={CASH_PROXY} "
-            f"notional=${TARGET_NOTIONAL:.0f} margin={SWITCH_MARGIN*100:.1f}% "
+            f"notional=${TARGET_NOTIONAL:.0f} margin={SWITCH_MARGIN * 100:.1f}% "
             f"decide {DECIDE_START}-{DECIDE_END} ET"
         )
         while self._running:

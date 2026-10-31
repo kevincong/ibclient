@@ -1,0 +1,16 @@
+line-length = 100
+target-version = "py314"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E501",    # the formatter owns line length; long strings/URLs are left alone
+    "E702",    # `a; b` one-liners in test fakes
+    "E741",    # `l` is the conventional name for a bar's low
+    "RUF001",  # en dashes / × in strings and comments are intentional
+    "RUF002",
+    "RUF003",
+]
+
+[lint.isort]
+known-first-party = ["app", "main", "mcp_server", "algo_common", "run_logger", "conftest", "tests"]

@@ -1,5 +1,6 @@
 """Service-layer tests for order placement, position closing and order
 fill-waiting, run against a minimal fake IB (no TWS needed)."""
+
 import asyncio
 from types import SimpleNamespace
 
@@ -31,10 +32,10 @@ class FakeIB:
     def __init__(self, positions):
         self._positions = positions
         self.placed = []
-        self.resting = []       # FakeTrades already working at the broker
+        self.resting = []  # FakeTrades already working at the broker
         self.cancelled = []
         self.next_status = "Submitted"
-        self.on_cancel = None   # hook to simulate a fill racing the cancel
+        self.on_cancel = None  # hook to simulate a fill racing the cancel
 
     def positions(self):
         return self._positions
@@ -69,6 +70,7 @@ def fake_ib(monkeypatch):
         monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
         monkeypatch.setattr(position_mod, "_current_session", lambda: session)
         return ib
+
     return install
 
 
@@ -110,8 +112,14 @@ def test_close_all_continues_past_a_failure(fake_ib, monkeypatch):
     async def quote(contract):
         if contract.symbol == "BAD":
             raise MarketDataError("Could not get price for BAD")
-        return {"symbol": contract.symbol, "bid": 99.0, "ask": 100.0,
-                "last": 99.5, "spread_pct": 0.01}
+        return {
+            "symbol": contract.symbol,
+            "bid": 99.0,
+            "ask": 100.0,
+            "last": 99.5,
+            "spread_pct": 0.01,
+        }
+
     monkeypatch.setattr(market_service, "get_contract_quote", quote)
 
     results = asyncio.run(position_service.close_all_positions())
@@ -131,8 +139,8 @@ def test_close_overnight_routes_to_overnight_venue(fake_ib, monkeypatch):
     ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT")
 
     async def quote(contract):
-        return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5,
-                "spread_pct": 0.005}
+        return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
+
     monkeypatch.setattr(market_service, "get_contract_quote", quote)
 
     result = asyncio.run(position_service.close_position("TSLA"))
@@ -150,14 +158,14 @@ def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
 
     async def contract(symbol, exchange="SMART"):
         return Stock(symbol, exchange, "USD", conId=1)
+
     monkeypatch.setattr(contracts, "stock", contract)
     monkeypatch.setattr(order_mod, "WAIT_FILL_TIMEOUT", 2.0)
 
     async def run():
         loop = asyncio.get_running_loop()
         start = loop.time()
-        result = await order_service.place_limit_order(
-            "AAPL", "BUY", 1, 100.0, wait_fill=True)
+        result = await order_service.place_limit_order("AAPL", "BUY", 1, 100.0, wait_fill=True)
         return result, loop.time() - start
 
     result, elapsed = asyncio.run(run())
@@ -169,6 +177,7 @@ def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
 def stub_contracts(monkeypatch):
     async def contract(symbol, exchange="SMART"):
         return Stock(symbol, exchange, "USD", conId=1)
+
     monkeypatch.setattr(contracts, "stock", contract)
 
 
@@ -178,10 +187,12 @@ def test_order_types_map_to_ib_orders(fake_ib, stub_contracts):
     async def run():
         await order_service.place_market_order("AAPL", "BUY", 5)
         await order_service.place_limit_order(
-            "AAPL", "SELL", 5, 150.0, outside_rth=True, exchange="OVERNIGHT")
+            "AAPL", "SELL", 5, 150.0, outside_rth=True, exchange="OVERNIGHT"
+        )
         await order_service.place_stop_order("AAPL", "SELL", 5, 140.0)
         return await order_service.place_trailing_stop_order(
-            "AAPL", "SELL", 5, 2.0, stop_price=145.0)
+            "AAPL", "SELL", 5, 2.0, stop_price=145.0
+        )
 
     trail = asyncio.run(run())
 
@@ -195,15 +206,19 @@ def test_order_types_map_to_ib_orders(fake_ib, stub_contracts):
     assert trail["orderId"] == 4 and trail["orderType"] == "TRAIL"
 
 
-@pytest.mark.parametrize("held, action, shortable, qty, kind", [
-    (0, "BUY", True, 5, "new"),          # $500 / $100 = 5 shares
-    (0, "SELL", True, 5, "new_short"),
-    (3, "SELL", True, 8, "reverse"),     # exit 3 + open 5 short
-    (3, "SELL", False, 3, "exit_only"),  # can't short: just exit
-    (-2, "BUY", True, 7, "reverse"),
-])
-def test_quick_order_sizing_and_direction(fake_ib, stub_contracts, monkeypatch,
-                                          held, action, shortable, qty, kind):
+@pytest.mark.parametrize(
+    "held, action, shortable, qty, kind",
+    [
+        (0, "BUY", True, 5, "new"),  # $500 / $100 = 5 shares
+        (0, "SELL", True, 5, "new_short"),
+        (3, "SELL", True, 8, "reverse"),  # exit 3 + open 5 short
+        (3, "SELL", False, 3, "exit_only"),  # can't short: just exit
+        (-2, "BUY", True, 7, "reverse"),
+    ],
+)
+def test_quick_order_sizing_and_direction(
+    fake_ib, stub_contracts, monkeypatch, held, action, shortable, qty, kind
+):
     stock = Stock("AAPL", "", "USD", conId=1)
     ib = fake_ib([_pos(stock, held)] if held else [])
     monkeypatch.setattr(order_mod, "get_quick_order_amount", lambda: 500)
@@ -213,6 +228,7 @@ def test_quick_order_sizing_and_direction(fake_ib, stub_contracts, monkeypatch,
 
     async def is_shortable(contract):
         return shortable
+
     monkeypatch.setattr(market_service, "get_contract_price", price)
     monkeypatch.setattr(market_service, "is_shortable", is_shortable)
 
@@ -232,6 +248,7 @@ def test_quick_short_rejected_when_not_shortable(fake_ib, stub_contracts, monkey
 
     async def not_shortable(contract):
         return False
+
     monkeypatch.setattr(market_service, "get_contract_price", price)
     monkeypatch.setattr(market_service, "is_shortable", not_shortable)
 

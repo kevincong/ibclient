@@ -42,86 +42,85 @@ import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
-from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, is_rth, rsi
+from algo_common import BACKEND_URL, BackendClient, ema, is_rth, make_logger, now_ny, rsi
 
 # Cadence
-POLL_INTERVAL_SECONDS = 60       # scanner refresh
-MONITOR_INTERVAL_SECONDS = 5     # P&L / exit monitor
-SCORE_CONCURRENCY = 4            # parallel candidate scoring (price + history each)
-ENTRY_SETTLE_SECONDS = 15        # grace after a fill before the monitor may treat a position as
-                                 # "gone" — the backend's /positions/ can lag a just-filled order
+POLL_INTERVAL_SECONDS = 60  # scanner refresh
+MONITOR_INTERVAL_SECONDS = 5  # P&L / exit monitor
+SCORE_CONCURRENCY = 4  # parallel candidate scoring (price + history each)
+ENTRY_SETTLE_SECONDS = 15  # grace after a fill before the monitor may treat a position as
+# "gone" — the backend's /positions/ can lag a just-filled order
 
 # Entry filters
 MIN_PRICE = 1.0
-MIN_SHARES = 1                    # 1 share is fine; this only guards against 0 (price > notional)
-MAX_PENDING = 100                # FIFO cap on the pending entry queue (oldest evicted)
-LIMIT_SLIPPAGE_PCT = 0.005       # fallback limit buffer when no live bid/ask
-QUOTE_BUFFER_PCT = 0.001         # buffer past the ask when pricing off the live quote
-MAX_SPREAD_PCT = 0.004           # skip entries when spread/mid > 0.4% — the round-trip
-                                 # cost would eat most of the mini-profit trigger
+MIN_SHARES = 1  # 1 share is fine; this only guards against 0 (price > notional)
+MAX_PENDING = 100  # FIFO cap on the pending entry queue (oldest evicted)
+LIMIT_SLIPPAGE_PCT = 0.005  # fallback limit buffer when no live bid/ask
+QUOTE_BUFFER_PCT = 0.001  # buffer past the ask when pricing off the live quote
+MAX_SPREAD_PCT = 0.004  # skip entries when spread/mid > 0.4% — the round-trip
+# cost would eat most of the mini-profit trigger
 
 # Trend / momentum signal (computed on 1-min closes).
 # IBKR's reqHistoricalData returns nothing for a "600 S" duration, so request a
 # reliable window and keep only the most recent TREND_WINDOW_BARS for the signal.
-TREND_DURATION = "3600 S"        # 1h request (IBKR-friendly); sliced below
+TREND_DURATION = "3600 S"  # 1h request (IBKR-friendly); sliced below
 TREND_BAR_SIZE = "1 min"
-TREND_WINDOW_BARS = 30           # bars used for the indicators (~30 min of 1-min bars)
+TREND_WINDOW_BARS = 30  # bars used for the indicators (~30 min of 1-min bars)
 
-EMA_FAST = 9                     # fast EMA (~9 min)
-EMA_SLOW = 21                    # slow EMA (~21 min)
+EMA_FAST = 9  # fast EMA (~9 min)
+EMA_SLOW = 21  # slow EMA (~21 min)
 RSI_PERIOD = 14
-RSI_MIN = 50.0                   # require bullish momentum...
-RSI_MAX = 85.0                   # ...but skip true blow-off tops
-ROC_LOOKBACK = 5                 # bars (~5 min) for rate-of-change
-ROC_THRESHOLD = 0.002            # >=0.2% move over the lookback to confirm
+RSI_MIN = 50.0  # require bullish momentum...
+RSI_MAX = 85.0  # ...but skip true blow-off tops
+ROC_LOOKBACK = 5  # bars (~5 min) for rate-of-change
+ROC_THRESHOLD = 0.002  # >=0.2% move over the lookback to confirm
 
 # Ranking & quality gate — entry requires a genuine uptrend (EMA stack aligned,
 # above VWAP, bullish RSI, positive ROC); eligible candidates are then scored and
 # entered best-first when the composite clears MIN_SCORE.
-ACTIVITY_WEIGHT = 0.3            # scanner trade-rate rank
-TREND_WEIGHT = 0.4              # EMA fast/slow separation (trend strength)
-MOMENTUM_WEIGHT = 0.3          # rate-of-change strength
-EMA_SEP_SCALE = 0.004          # 0.4% fast/slow EMA separation saturates trend score
-ROC_SCALE = 0.006              # 0.6% ROC saturates the momentum score
-MIN_SCORE = 0.45               # composite quality threshold to enter
+ACTIVITY_WEIGHT = 0.3  # scanner trade-rate rank
+TREND_WEIGHT = 0.4  # EMA fast/slow separation (trend strength)
+MOMENTUM_WEIGHT = 0.3  # rate-of-change strength
+EMA_SEP_SCALE = 0.004  # 0.4% fast/slow EMA separation saturates trend score
+ROC_SCALE = 0.006  # 0.6% ROC saturates the momentum score
+MIN_SCORE = 0.45  # composite quality threshold to enter
 
 # Risk — volatility-scaled brackets (Zarattini/Barbon/Aziz size stops off ATR /
 # N-sigma noise, never fixed percentages). Each position's stop width is a
 # multiple of the symbol's realized 30-min volatility at entry, clamped sane;
 # every other bracket (mini-profit, trail trigger, tiers) is a fraction of it.
-STOP_VOL_MULT = 1.5              # stop width = 1.5 x realized 30-min vol
-MIN_STOP_PCT = 0.008             # clamp: never tighter than 0.8% (spread noise)
-MAX_STOP_PCT = 0.025             # clamp: never wider than 2.5% (risk ceiling)
-HARD_STOP_PCT = 0.015            # fallback width for adopted/unknown-vol positions
-BREAKEVEN_FRACTION = 0.5         # mini-profit trigger = 0.5 x stop width: bank half,
-                                 # ratchet the rest to breakeven (trade can't lose)
-SCALE_OUT_FRACTION = 0.5         # fraction of the position sold at the mini-profit
-TRAIL_TRIGGER_FRACTION = 1.0     # graduate the runner to a trail at 1.0 x stop width
+STOP_VOL_MULT = 1.5  # stop width = 1.5 x realized 30-min vol
+MIN_STOP_PCT = 0.008  # clamp: never tighter than 0.8% (spread noise)
+MAX_STOP_PCT = 0.025  # clamp: never wider than 2.5% (risk ceiling)
+HARD_STOP_PCT = 0.015  # fallback width for adopted/unknown-vol positions
+BREAKEVEN_FRACTION = 0.5  # mini-profit trigger = 0.5 x stop width: bank half,
+# ratchet the rest to breakeven (trade can't lose)
+SCALE_OUT_FRACTION = 0.5  # fraction of the position sold at the mini-profit
+TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop width
 # Dynamic trail tiers, in stop-width multiples: the further the runner goes,
 # the wider the (widen-only) trail. Thresholds/widths scale with the position's
 # stop width so quiet and wild symbols get equivalent treatment.
 TRAIL_TIERS = [
-    (1.0, 0.66),                 # +1.0x stop: trail 0.66x stop width
-    (2.0, 1.00),                 # +2.0x stop: trail 1.00x
-    (3.3, 1.33),                 # +3.3x stop: trail 1.33x
-    (5.3, 2.00),                 # +5.3x stop: trail 2.00x
-    (8.0, 2.66),                 # +8.0x stop: trail 2.66x
+    (1.0, 0.66),  # +1.0x stop: trail 0.66x stop width
+    (2.0, 1.00),  # +2.0x stop: trail 1.00x
+    (3.3, 1.33),  # +3.3x stop: trail 1.33x
+    (5.3, 2.00),  # +5.3x stop: trail 2.00x
+    (8.0, 2.66),  # +8.0x stop: trail 2.66x
 ]
-TRAIL_MIN_PCT = 0.5              # absolute clamp on placed trail width (percent)
+TRAIL_MIN_PCT = 0.5  # absolute clamp on placed trail width (percent)
 TRAIL_MAX_PCT = 4.0
 
 # Sizing — risk-based (the paper's 1%-of-capital rule, expressed in dollars):
 # shares = RISK_PER_TRADE / stop distance, capped by MAX_NOTIONAL. Equal risk
 # per trade instead of equal notional.
-RISK_PER_TRADE = 12.0            # $ lost if the initial stop is hit
-MAX_NOTIONAL = 1500.0            # hard notional cap regardless of stop tightness
+RISK_PER_TRADE = 12.0  # $ lost if the initial stop is hit
+MAX_NOTIONAL = 1500.0  # hard notional cap regardless of stop tightness
 
-DAILY_LOSS_LIMIT = -30.0         # halt new entries once realized P&L is below this
-COOLDOWN_MINUTES = 30            # after a losing exit (stop-out: regime likely turned)
-WINNER_COOLDOWN_MINUTES = 10     # after a profitable exit — trends that paid once
-                                 # often continue; allow earlier re-entry
+DAILY_LOSS_LIMIT = -30.0  # halt new entries once realized P&L is below this
+COOLDOWN_MINUTES = 30  # after a losing exit (stop-out: regime likely turned)
+WINNER_COOLDOWN_MINUTES = 10  # after a profitable exit — trends that paid once
+# often continue; allow earlier re-entry
 # Time stop: momentum that hasn't shown up within the window is dead capital —
 # it pays opportunity cost all day and tends to get dumped flat (or worse) at
 # the EOD flatten anyway. Exits positions still below STALL_FRACTION x stop
@@ -129,7 +128,7 @@ WINNER_COOLDOWN_MINUTES = 10     # after a profitable exit — trends that paid 
 STALL_EXIT_MINUTES = 45
 STALL_FRACTION = 0.4
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
-FLATTEN_BEFORE_CLOSE_MINUTES = 5   # liquidate all open positions ~3:55 PM ET, before the close
+FLATTEN_BEFORE_CLOSE_MINUTES = 5  # liquidate all open positions ~3:55 PM ET, before the close
 
 # Trading hours (regular US session)
 RTH_CLOSE = time(16, 0)
@@ -145,22 +144,22 @@ class ActivePosition:
     entry_time: datetime
     stop_pct: float = HARD_STOP_PCT  # this position's vol-scaled stop width
     last_market_price: float = 0.0
-    hard_stop_id: Optional[int] = None
-    trailing_id: Optional[int] = None
+    hard_stop_id: int | None = None
+    trailing_id: int | None = None
     trailing_placed: bool = False
-    trail_pct: float = 0.0           # currently-placed trail width; widened as profit grows
-    breakeven_moved: bool = False    # hard stop already ratcheted to entry price
-    scaled_out: bool = False         # mini profit already banked on half the position
+    trail_pct: float = 0.0  # currently-placed trail width; widened as profit grows
+    breakeven_moved: bool = False  # hard stop already ratcheted to entry price
+    scaled_out: bool = False  # mini profit already banked on half the position
 
 
 @dataclass
 class TrendMetrics:
-    passes: bool        # genuine uptrend (EMA aligned & rising, above VWAP, RSI ok, +ROC)
-    vwap_dist: float    # fractional distance of last close above VWAP
-    momentum: float     # rate-of-change over ROC_LOOKBACK bars
-    ema_sep: float      # (ema_fast - ema_slow) / ema_slow — trend strength
-    rsi: float          # Wilder RSI of the close series
-    vol30: float        # realized 30-min volatility (stdev of 1-min returns x sqrt(30))
+    passes: bool  # genuine uptrend (EMA aligned & rising, above VWAP, RSI ok, +ROC)
+    vwap_dist: float  # fractional distance of last close above VWAP
+    momentum: float  # rate-of-change over ROC_LOOKBACK bars
+    ema_sep: float  # (ema_fast - ema_slow) / ema_slow — trend strength
+    rsi: float  # Wilder RSI of the close series
+    vol30: float  # realized 30-min volatility (stdev of 1-min returns x sqrt(30))
 
 
 @dataclass
@@ -171,7 +170,7 @@ class Candidate:
     score: float
     activity: float
     trend: float
-    stop_pct: float     # vol-scaled stop width used for sizing and brackets
+    stop_pct: float  # vol-scaled stop width used for sizing and brackets
 
 
 class TopTradeRateAlgo:
@@ -179,7 +178,7 @@ class TopTradeRateAlgo:
         self.backend = BackendClient(log=log)
         # Insertion-ordered FIFO set of symbols awaiting an entry; oldest evicted
         # once it grows past MAX_PENDING.
-        self.potential_trading_list: "OrderedDict[str, None]" = OrderedDict()
+        self.potential_trading_list: OrderedDict[str, None] = OrderedDict()
         self.active_positions: dict[str, ActivePosition] = {}
         self.cooldowns: dict[str, datetime] = {}
         self.daily_pnl: float = 0.0
@@ -229,10 +228,8 @@ class TopTradeRateAlgo:
 
     # --- signal helpers ---
 
-    async def _trend_metrics(self, symbol: str) -> Optional[TrendMetrics]:
-        bars = await self.backend.history(
-            symbol, TREND_BAR_SIZE, TREND_DURATION, use_rth=True
-        )
+    async def _trend_metrics(self, symbol: str) -> TrendMetrics | None:
+        bars = await self.backend.history(symbol, TREND_BAR_SIZE, TREND_DURATION, use_rth=True)
         bars = bars[-TREND_WINDOW_BARS:]  # most-recent window for the signal
         closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + 1:
@@ -242,7 +239,11 @@ class TopTradeRateAlgo:
             return None
 
         vwap = (
-            sum(((b["high"] + b["low"] + b["close"]) / 3.0) * b["volume"] for b in bars if b.get("volume"))
+            sum(
+                ((b["high"] + b["low"] + b["close"]) / 3.0) * b["volume"]
+                for b in bars
+                if b.get("volume")
+            )
             / total_vol
         )
         last = closes[-1]
@@ -259,7 +260,7 @@ class TopTradeRateAlgo:
         rets = [closes[i] / closes[i - 1] - 1.0 for i in range(1, len(closes)) if closes[i - 1]]
         mean_ret = sum(rets) / len(rets)
         var = sum((r - mean_ret) ** 2 for r in rets) / len(rets)
-        vol30 = (var ** 0.5) * (30 ** 0.5)
+        vol30 = (var**0.5) * (30**0.5)
 
         # Genuine uptrend: EMA stack aligned (fast above slow), price above VWAP,
         # bullish (not blow-off) RSI, and positive short-term rate-of-change. No
@@ -271,13 +272,21 @@ class TopTradeRateAlgo:
             and roc >= ROC_THRESHOLD
         )
         return TrendMetrics(
-            passes=passes, vwap_dist=vwap_dist, momentum=roc, ema_sep=ema_sep,
-            rsi=rsi_val, vol30=vol30,
+            passes=passes,
+            vwap_dist=vwap_dist,
+            momentum=roc,
+            ema_sep=ema_sep,
+            rsi=rsi_val,
+            vol30=vol30,
         )
 
     async def _held_symbols(self) -> set[str]:
         """Symbols with a live broker position (any client), to block re-entry."""
-        return {sym for sym, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0}
+        return {
+            sym
+            for sym, p in (await self.backend.positions()).items()
+            if (p.get("position") or 0) != 0
+        }
 
     # --- startup reconciliation ---
 
@@ -295,7 +304,8 @@ class TopTradeRateAlgo:
 
             stop = next(
                 (
-                    o for o in open_orders
+                    o
+                    for o in open_orders
                     if o["symbol"] == symbol
                     and o["action"] == "SELL"
                     and o["orderType"] in ("STP", "TRAIL")
@@ -320,7 +330,9 @@ class TopTradeRateAlgo:
             if stop is None and entry > 0:
                 stop_price = round(entry * (1 - HARD_STOP_PCT), 2)
                 pos.hard_stop_id = await self.backend.place_stop(symbol, shares, stop_price)
-                log(f"[{symbol}] adopted {shares} @ {entry:.2f}; placed missing hard stop @ {stop_price:.2f}")
+                log(
+                    f"[{symbol}] adopted {shares} @ {entry:.2f}; placed missing hard stop @ {stop_price:.2f}"
+                )
             else:
                 kind = "trailing" if is_trail else "stop"
                 log(f"[{symbol}] adopted {shares} @ {entry:.2f}; existing {kind} order")
@@ -360,7 +372,9 @@ class TopTradeRateAlgo:
             log("entries paused: within no-entry window before close")
             return
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
-            log(f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})")
+            log(
+                f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})"
+            )
             return
 
         # Score eligible candidates concurrently (bounded), then enter the best
@@ -377,7 +391,7 @@ class TopTradeRateAlgo:
 
         semaphore = asyncio.Semaphore(SCORE_CONCURRENCY)
 
-        async def bounded_score(symbol: str) -> Optional[Candidate]:
+        async def bounded_score(symbol: str) -> Candidate | None:
             async with semaphore:
                 try:
                     return await self._score_candidate(symbol, rank, n)
@@ -405,9 +419,7 @@ class TopTradeRateAlgo:
             await self._open_position(cand.symbol, cand.shares, cand.price, cand.stop_pct)
             self.potential_trading_list.pop(cand.symbol, None)
 
-    async def _score_candidate(
-        self, symbol: str, rank: dict[str, int], n: int
-    ) -> Optional[Candidate]:
+    async def _score_candidate(self, symbol: str, rank: dict[str, int], n: int) -> Candidate | None:
         """Price/size/trend filter a symbol and, if it clears the quality gate,
         return a scored Candidate. Returns None to skip (and drops from the
         potential list only on hard disqualifiers like price/size)."""
@@ -437,8 +449,8 @@ class TopTradeRateAlgo:
         if not trend.passes:
             log(
                 f"[{symbol}] skip: no uptrend "
-                f"(ema_sep={trend.ema_sep*100:.2f}% rsi={trend.rsi:.0f} "
-                f"roc={trend.momentum*100:.2f}% vwap_dist={trend.vwap_dist*100:.2f}%)"
+                f"(ema_sep={trend.ema_sep * 100:.2f}% rsi={trend.rsi:.0f} "
+                f"roc={trend.momentum * 100:.2f}% vwap_dist={trend.vwap_dist * 100:.2f}%)"
             )
             return None  # leave on list — trend may form on a later poll
 
@@ -447,9 +459,7 @@ class TopTradeRateAlgo:
         trend_score = min(max(trend.ema_sep / EMA_SEP_SCALE, 0.0), 1.0)
         mom_score = min(max(trend.momentum / ROC_SCALE, 0.0), 1.0)
         score = (
-            ACTIVITY_WEIGHT * activity
-            + TREND_WEIGHT * trend_score
-            + MOMENTUM_WEIGHT * mom_score
+            ACTIVITY_WEIGHT * activity + TREND_WEIGHT * trend_score + MOMENTUM_WEIGHT * mom_score
         )
         if score < MIN_SCORE:
             log(f"[{symbol}] skip: score {score:.2f} < MIN_SCORE {MIN_SCORE}")
@@ -475,7 +485,9 @@ class TopTradeRateAlgo:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
-            log(f"[{symbol}] entry skipped: spread {spread*100:.2f}% > {MAX_SPREAD_PCT*100:.2f}%")
+            log(
+                f"[{symbol}] entry skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%"
+            )
             return
         ask = quote.get("ask") if quote else None
         if ask:
@@ -504,7 +516,7 @@ class TopTradeRateAlgo:
         hard_stop_id = result["stopOrderId"]
         log(
             f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
-            f"vol-scaled stop @ {stop_price:.2f} ({stop_pct*100:.2f}%)"
+            f"vol-scaled stop @ {stop_price:.2f} ({stop_pct * 100:.2f}%)"
         )
 
         self.active_positions[symbol] = ActivePosition(
@@ -639,7 +651,7 @@ class TopTradeRateAlgo:
                 pos.shares -= filled
                 pos.scaled_out = True
                 log(
-                    f"[{pos.symbol}] +{pnl_pct*100:.2f}% -> banked {filled} @ {fill_price:.2f} "
+                    f"[{pos.symbol}] +{pnl_pct * 100:.2f}% -> banked {filled} @ {fill_price:.2f} "
                     f"({banked:+.2f}) | dailyPnL={self.daily_pnl:+.2f}"
                 )
             else:
@@ -669,7 +681,7 @@ class TopTradeRateAlgo:
         """Time stop: the momentum thesis expired without paying. Cancel our
         protective stop first (so the closing order can't collide with a live
         SELL stop and oversell), then flatten via the backend."""
-        log(f"[{symbol}] stall exit: {STALL_EXIT_MINUTES}m old at {pnl_pct*100:+.2f}%")
+        log(f"[{symbol}] stall exit: {STALL_EXIT_MINUTES}m old at {pnl_pct * 100:+.2f}%")
         await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
         if not await self.backend.close_symbol(symbol):
@@ -706,7 +718,7 @@ class TopTradeRateAlgo:
         pos.trailing_id = await self.backend.place_trailing(pos.symbol, pos.shares, trail)
         pos.trailing_placed = True
         pos.trail_pct = trail
-        log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct*100:.2f}%) -> trailing {trail}% placed")
+        log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct * 100:.2f}%) -> trailing {trail}% placed")
 
     async def _maybe_widen_trail(self, pos: ActivePosition, pnl_pct: float) -> None:
         """Widen-only dynamic trail: as the position runs into higher profit tiers,
@@ -722,7 +734,9 @@ class TopTradeRateAlgo:
             log(f"[{pos.symbol}] widen trail to {target}% failed; will retry next tick")
             pos.trailing_id = None
             return
-        log(f"[{pos.symbol}] +{pnl_pct*100:.2f}% -> widen trail {pos.trail_pct:.1f}%->{target:.1f}%")
+        log(
+            f"[{pos.symbol}] +{pnl_pct * 100:.2f}% -> widen trail {pos.trail_pct:.1f}%->{target:.1f}%"
+        )
         pos.trailing_id = new_id
         pos.trail_pct = target
 

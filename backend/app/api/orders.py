@@ -21,36 +21,64 @@ async def place_market_order(req: MarketOrderRequest):
 
 @router.post("/limit")
 async def place_limit_order(req: LimitOrderRequest):
-    return ok(await order_service.place_limit_order(
-        req.symbol, req.action, req.quantity, req.limit_price,
-        outside_rth=req.outside_rth, tif=req.tif,
-        exchange=req.exchange, wait_fill=req.wait_fill,
-    ))
+    return ok(
+        await order_service.place_limit_order(
+            req.symbol,
+            req.action,
+            req.quantity,
+            req.limit_price,
+            outside_rth=req.outside_rth,
+            tif=req.tif,
+            exchange=req.exchange,
+            wait_fill=req.wait_fill,
+        )
+    )
 
 
 @router.post("/stop")
 async def place_stop_order(req: StopOrderRequest):
-    return ok(await order_service.place_stop_order(
-        req.symbol, req.action, req.quantity, req.stop_price,
-        tif=req.tif, outside_rth=req.outside_rth,
-    ))
+    return ok(
+        await order_service.place_stop_order(
+            req.symbol,
+            req.action,
+            req.quantity,
+            req.stop_price,
+            tif=req.tif,
+            outside_rth=req.outside_rth,
+        )
+    )
 
 
 @router.post("/trailing-stop")
 async def place_trailing_stop_order(req: TrailingStopOrderRequest):
-    return ok(await order_service.place_trailing_stop_order(
-        req.symbol, req.action, req.quantity, req.trailing_percent, req.stop_price,
-        tif=req.tif, outside_rth=req.outside_rth,
-    ))
+    return ok(
+        await order_service.place_trailing_stop_order(
+            req.symbol,
+            req.action,
+            req.quantity,
+            req.trailing_percent,
+            req.stop_price,
+            tif=req.tif,
+            outside_rth=req.outside_rth,
+        )
+    )
 
 
 @router.post("/bracket")
 async def place_bracket_order(req: BracketOrderRequest):
-    return ok(await order_service.place_bracket_order(
-        req.symbol, req.action, req.quantity, req.limit_price, req.stop_loss_price,
-        take_profit_price=req.take_profit_price,
-        tif=req.tif, outside_rth=req.outside_rth, wait_fill=req.wait_fill,
-    ))
+    return ok(
+        await order_service.place_bracket_order(
+            req.symbol,
+            req.action,
+            req.quantity,
+            req.limit_price,
+            req.stop_loss_price,
+            take_profit_price=req.take_profit_price,
+            tif=req.tif,
+            outside_rth=req.outside_rth,
+            wait_fill=req.wait_fill,
+        )
+    )
 
 
 @router.post("/quick")
