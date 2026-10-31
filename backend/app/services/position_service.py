@@ -1,3 +1,4 @@
+from copy import copy
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
@@ -45,25 +46,43 @@ class PositionService:
 
         return position_list
 
-    async def close_position(self, symbol: str):
+    @staticmethod
+    def _stock_positions():
+        """Open stock positions. Close endpoints are symbol-addressed and priced
+        as stock, so options/futures sharing an underlying's symbol must never
+        be matched (closing them as ``Stock(symbol)`` would trade the wrong
+        instrument and open a naked stock position)."""
         ib = ib_connection.get_ib()
+        return [p for p in ib.positions() if p.contract.secType == 'STK' and p.position]
 
-        position_to_close = next(
-            (p for p in ib.positions() if p.contract.symbol == symbol), None
+    async def close_position(self, symbol: str):
+        position = next(
+            (p for p in self._stock_positions() if p.contract.symbol == symbol), None
         )
-        if not position_to_close:
-            raise Exception(f"No position found for symbol: {symbol}")
-
-        quantity = abs(position_to_close.position)
-        action = 'SELL' if position_to_close.position > 0 else 'BUY'
-
-        contract = await order_service.get_qualified_contract(symbol)
+        if not position:
+            raise Exception(f"No stock position found for symbol: {symbol}")
 
         # Same market-vs-marketable-limit decision as close_all_positions:
         # outside RTH a plain market order would be rejected.
+        return await self._close(position, _is_extended_hours())
+
+    async def _close(self, position, extended_hours: bool) -> dict:
+        """Flatten one position using its own contract (exact conId) in the
+        account that holds it."""
+        ib = ib_connection.get_ib()
+        symbol = position.contract.symbol
+        quantity = abs(position.position)
+        action = 'SELL' if position.position > 0 else 'BUY'
+
+        # Position contracts arrive without a routable exchange; copy so the
+        # ib_async-owned object isn't mutated.
+        contract = copy(position.contract)
+        contract.exchange = 'SMART'
+
         order, order_type, limit_price = await self._build_close_order(
-            symbol, action, quantity, _is_extended_hours()
+            contract, action, quantity, extended_hours
         )
+        order.account = position.account
         trade = ib.placeOrder(contract, order)
 
         return {
@@ -76,7 +95,7 @@ class PositionService:
             'status': trade.orderStatus.status
         }
 
-    async def _build_close_order(self, symbol: str, action: str, quantity: int,
+    async def _build_close_order(self, contract, action: str, quantity: float,
                                  extended_hours: bool):
         """Build the order used to flatten a position. In RTH a plain market
         order; outside RTH a marketable limit (crossing the spread) with
@@ -84,7 +103,7 @@ class PositionService:
         if not extended_hours:
             return MarketOrder(action, quantity), 'MARKET', None
 
-        price = await order_service.get_stock_price(symbol)
+        price = await order_service.get_contract_price(contract)
         if action == 'SELL':
             limit_price = round(price * (1 - EXT_HOURS_SLIPPAGE_PCT), 2)
         else:
@@ -94,34 +113,22 @@ class PositionService:
         return order, 'LIMIT', limit_price
 
     async def close_all_positions(self):
-        ib = ib_connection.get_ib()
-        positions = ib.positions()
-
+        """Close every stock position. Each symbol is attempted independently:
+        one failure (e.g. no price outside RTH) must not leave the remaining
+        positions open. Failures are reported per symbol with status 'Error'."""
         # Outside RTH, market orders are rejected; close with marketable limits.
         extended_hours = _is_extended_hours()
 
         results = []
-        for position in positions:
-            symbol = position.contract.symbol
-            quantity = abs(position.position)
-            action = 'SELL' if position.position > 0 else 'BUY'
-
-            contract = await order_service.get_qualified_contract(symbol)
-
-            order, order_type, limit_price = await self._build_close_order(
-                symbol, action, quantity, extended_hours
-            )
-            trade = ib.placeOrder(contract, order)
-
-            results.append({
-                'orderId': trade.order.orderId,
-                'symbol': symbol,
-                'action': action,
-                'quantity': quantity,
-                'orderType': order_type,
-                'limitPrice': limit_price,
-                'status': trade.orderStatus.status
-            })
+        for position in self._stock_positions():
+            try:
+                results.append(await self._close(position, extended_hours))
+            except Exception as e:
+                results.append({
+                    'symbol': position.contract.symbol,
+                    'status': 'Error',
+                    'error': str(e),
+                })
 
         return results
 

@@ -435,3 +435,31 @@ def test_top_trade_rate_vol_scaled_brackets():
     # Deep in profit the trail widens, never past the cap.
     deep = tt.TopTradeRateAlgo._trail_pct_for_profit(0.20, stop_pct=0.025)
     assert deep == tt.TRAIL_MAX_PCT
+
+
+def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch):
+    """End-of-day flatten must close only this algo's symbols — never
+    close-all, which would liquidate other algos' holdings in the account."""
+    import top_trade_rate_algo as tt
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        algo.active_positions["ABC"] = tt.ActivePosition(
+            symbol="ABC", shares=7, entry_price=100.0, entry_time=FAKE_NOW,
+            last_market_price=101.0, hard_stop_id=50)
+        broker.positions["ABC"] = {"symbol": "ABC", "position": 7}
+        # Another algo's holding (e.g. dual momentum) in the same account.
+        broker.positions["SPY"] = {"symbol": "SPY", "position": 4}
+
+        await algo._flatten_all()
+
+        assert "ABC" not in broker.positions
+        assert "SPY" in broker.positions, "flatten liquidated another algo's position"
+        assert 50 in broker.cancelled
+        assert not algo.active_positions
+        await algo.backend.aclose()
+
+    asyncio.run(run())

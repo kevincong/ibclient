@@ -75,9 +75,11 @@ class OrderService:
         if wait_fill:
             # Marketable limits usually fill in well under a second; a tight
             # poll returns the moment the order reaches a terminal state.
+            # isDone() includes 'Inactive' (IB's status for a rejected order),
+            # so a rejection returns immediately instead of after the timeout.
             deadline = asyncio.get_event_loop().time() + WAIT_FILL_TIMEOUT
             while asyncio.get_event_loop().time() < deadline:
-                if trade.orderStatus.status in ('Filled', 'Cancelled', 'ApiCancelled'):
+                if trade.isDone():
                     break
                 await asyncio.sleep(WAIT_FILL_POLL)
 
@@ -159,7 +161,7 @@ class OrderService:
         # Reject None, non-positive, and NaN (nan != nan).
         return value is not None and value == value and value > 0
 
-    async def _get_price_for_contract(self, contract):
+    async def get_contract_price(self, contract):
         """Get current market price for a qualified contract.
 
         Polls the ticker and returns as soon as any usable price arrives
@@ -184,7 +186,7 @@ class OrderService:
     async def get_stock_price(self, symbol: str):
         """Get current market price for a stock."""
         contract = await self.get_qualified_contract(symbol)
-        return await self._get_price_for_contract(contract)
+        return await self.get_contract_price(contract)
 
     async def _check_shortable(self, contract) -> bool:
         """Whether a stock can be sold short, defaulting to True when unknown.
@@ -209,10 +211,11 @@ class OrderService:
             return True  # Default to True if check fails
 
     def _get_position(self, symbol: str):
-        """Get current position for a symbol."""
+        """Current stock position for a symbol (options/futures on the same
+        underlying are ignored — quick orders trade the stock)."""
         ib = ib_connection.get_ib()
         for pos in ib.positions():
-            if pos.contract.symbol == symbol:
+            if pos.contract.symbol == symbol and pos.contract.secType == 'STK':
                 return int(pos.position)
         return 0
 
@@ -230,7 +233,7 @@ class OrderService:
         order_amount = get_quick_order_amount()
 
         contract = await self.get_qualified_contract(symbol)
-        price = await self._get_price_for_contract(contract)
+        price = await self.get_contract_price(contract)
         quantity = max(1, int(order_amount / price))
 
         current_position = self._get_position(symbol)

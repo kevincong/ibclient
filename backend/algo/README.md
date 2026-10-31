@@ -172,7 +172,10 @@ If you start/stop them manually:
   survives, but the software management (breakeven/trailing ratchets, time
   stops, the 15:55 flatten) dies with the process — and protective stops are
   DAY orders, so an abandoned position goes into the close with an expiring
-  stop. Flatten first (`POST /positions/close-all` or the frontend's exit-all).
+  stop. Flatten that algo's symbols first (`POST /positions/close/{symbol}`)
+  and cancel its stops. Avoid `close-all` / the frontend's exit-all while other
+  algos run: it also liquidates their holdings (e.g. the dual-momentum ETF,
+  open pairs) and leaves their resting stops live against flat positions.
 - **Early-close days** (Jul 3, day after Thanksgiving, Christmas Eve): the
   market closes 13:00 ET, so the hardcoded 15:55 flatten never fires. Don't
   run the RTH algos those days, or flatten manually before ~12:55.

@@ -23,6 +23,12 @@ async def close_position(symbol: str):
 async def close_all_positions():
     try:
         results = await position_service.close_all_positions()
+        failed = [r['symbol'] for r in results if r.get('status') == 'Error']
+        if failed:
+            # Partial close: report it as a failure but keep the per-symbol
+            # results so the caller can see what did close.
+            return {"success": False, "data": results,
+                    "detail": f"Failed to close: {', '.join(failed)}"}
         return {"success": True, "data": results}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
