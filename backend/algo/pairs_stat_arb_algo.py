@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
 
 # Pairs as A:B, comma-separated. Same-industry / same-index ETFs whose spread
 # has a reason to mean-revert: XLK vs QQQ (tech sector vs Nasdaq-100), EWA vs
@@ -52,8 +52,6 @@ PAIRS: list[tuple[str, str]] = [
 # needs occasional looks — but exits are checked every cycle while a pair is
 # open (a z-stop that waits an hour isn't a stop).
 CYCLE_SECONDS = 300
-RTH_OPEN = time(9, 30)
-RTH_CLOSE = time(16, 0)
 ENTRY_START = time(10, 0)    # let the open settle before trusting the spread
 ENTRY_END = time(15, 30)
 
@@ -282,10 +280,6 @@ class PairsStatArbAlgo:
 
     # --- gating ---
 
-    def _is_rth(self) -> bool:
-        now = now_ny()
-        return now.weekday() < 5 and RTH_OPEN <= now.time() < RTH_CLOSE
-
     def _entry_window(self) -> bool:
         t = now_ny().time()
         return ENTRY_START <= t < ENTRY_END
@@ -318,7 +312,7 @@ class PairsStatArbAlgo:
     # --- main loop ---
 
     async def _cycle(self) -> None:
-        if not self._is_rth():
+        if not is_rth(now_ny()):
             return
         positions = await self.backend.positions()
         await self._monitor(positions)

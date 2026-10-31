@@ -8,29 +8,46 @@ This module collects what they all share:
     the error handling every algo repeated (log-and-return-None on failure).
   * ``make_logger`` — console + per-run file logging via ``run_logger``.
   * ``ema`` / ``rsi`` — the indicator math used by the signals.
-  * ``now_ny`` / ``NY`` — US-Eastern session clock.
+  * ``now_ny`` / ``NY`` — US-Eastern clock; ``session`` / ``is_rth`` /
+    ``order_flags`` — the session calendar (holidays, early closes) shared
+    with the backend via ``app.core.market_calendar``.
 
 Strategy logic, session gating, and position management stay in each algo —
 only mechanics live here.
 """
 
 import os
-from datetime import datetime
+import sys
 from typing import Callable, Optional
-from zoneinfo import ZoneInfo
 
 import httpx
 
 import run_logger
 
+# The session calendar is pure Python shared with the backend (no IB import).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app.core.market_calendar import NY, is_rth, now_ny, session  # noqa: E402
+
+__all__ = [
+    "BACKEND_URL", "NY", "OVERNIGHT_VENUE", "BackendClient", "ema", "is_rth",
+    "make_logger", "now_ny", "order_flags", "rsi", "session",
+]
+
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
-NY = ZoneInfo("America/New_York")
+# IBKR's overnight session venue (20:00-04:00 ET); requires overnight permission.
+OVERNIGHT_VENUE = "OVERNIGHT"
 
 
-def now_ny() -> datetime:
-    return datetime.now(NY)
+def order_flags(session_name: str) -> dict:
+    """Limit-order routing fields for a session: RTH plain SMART; extended
+    hours SMART with outside_rth; overnight routed to the OVERNIGHT venue."""
+    if session_name == "RTH":
+        return {"outside_rth": False, "tif": "DAY", "exchange": "SMART"}
+    if session_name == "EXT":
+        return {"outside_rth": True, "tif": "DAY", "exchange": "SMART"}
+    return {"outside_rth": True, "tif": "DAY", "exchange": OVERNIGHT_VENUE}
 
 
 def make_logger(name: str, time_fmt: str = "%H:%M:%S") -> Callable[[str], None]:

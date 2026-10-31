@@ -45,10 +45,10 @@ Run (backend must be up):
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags, session as market_session
 
 LONG_SYMBOL = "SOXL"   # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
@@ -83,11 +83,6 @@ COOLDOWN_MINUTES = 3         # block re-entry after a stop fires
 WORKING_ORDER_STATES = {"Submitted", "PreSubmitted", "PendingSubmit", "ApiPending"}
 
 # Sessions (US Eastern)
-RTH_OPEN = time(9, 30)
-RTH_CLOSE = time(16, 0)
-EXT_PRE_OPEN = time(4, 0)
-EXT_POST_CLOSE = time(20, 0)
-OVERNIGHT_VENUE = "OVERNIGHT"  # IBKR overnight session venue (requires permission)
 
 log = make_logger("soxl_soxs", time_fmt="%m-%d %H:%M:%S")
 
@@ -160,39 +155,6 @@ class SoxlSoxsMomentumAlgo:
                     entry_price=float(item.get("avgCost") or item.get("marketPrice") or 0.0),
                 )
         return None
-
-    # --- sessions ---
-
-    def _session(self) -> str:
-        """Return RTH | EXT | OVERNIGHT | CLOSED for the current NY time."""
-        now = now_ny()
-        wd = now.weekday()  # 0=Mon .. 6=Sun
-        t = now.time()
-
-        if wd == 5:  # Saturday
-            return "CLOSED"
-        if wd == 6:  # Sunday — overnight session reopens ~8pm ET
-            return "OVERNIGHT" if t >= EXT_POST_CLOSE else "CLOSED"
-
-        if RTH_OPEN <= t < RTH_CLOSE:
-            return "RTH"
-        if EXT_PRE_OPEN <= t < RTH_OPEN:
-            return "EXT"
-        if RTH_CLOSE <= t < EXT_POST_CLOSE:
-            return "EXT"
-        # 20:00–04:00 overnight; Friday night is closed until Sunday evening
-        if t >= EXT_POST_CLOSE:
-            return "CLOSED" if wd == 4 else "OVERNIGHT"
-        return "OVERNIGHT"  # 00:00–04:00 Tue–Fri
-
-    @staticmethod
-    def _order_flags(session: str) -> dict:
-        if session == "RTH":
-            return {"outside_rth": False, "tif": "DAY", "exchange": "SMART"}
-        if session == "EXT":
-            return {"outside_rth": True, "tif": "DAY", "exchange": "SMART"}
-        # OVERNIGHT routes to IBKR's overnight venue as limit/outsideRth.
-        return {"outside_rth": True, "tif": "DAY", "exchange": OVERNIGHT_VENUE}
 
     # --- momentum signal ---
 
@@ -277,7 +239,7 @@ class SoxlSoxsMomentumAlgo:
             limit_price = round(price * (1 + slip), 2)
         log(f"[{symbol}] {action} {shares} limit @ {limit_price:.2f} ({session})")
         data = await self.backend.place_limit(
-            symbol, action, shares, limit_price, **self._order_flags(session)
+            symbol, action, shares, limit_price, **order_flags(session)
         )
         if data is None:
             return None
@@ -371,7 +333,7 @@ class SoxlSoxsMomentumAlgo:
         return self._pending_count >= SIGNAL_CONFIRM_CYCLES
 
     async def _cycle(self) -> None:
-        session = self._session()
+        session = market_session(now_ny())
         if session == "CLOSED":
             return
 

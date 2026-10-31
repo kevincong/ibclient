@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException
-from app.services.order_service import order_service
+from fastapi import APIRouter
+
+from app.api.responses import ok
 from app.models.order_models import (
     MarketOrderRequest,
     LimitOrderRequest,
@@ -7,88 +8,49 @@ from app.models.order_models import (
     TrailingStopOrderRequest,
     QuickOrderRequest
 )
+from app.services.order_service import order_service
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
+
 @router.post("/market")
-async def place_market_order(order_request: MarketOrderRequest):
-    try:
-        result = await order_service.place_market_order(
-            order_request.symbol,
-            order_request.action,
-            order_request.quantity
-        )
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def place_market_order(req: MarketOrderRequest):
+    return ok(await order_service.place_market_order(req.symbol, req.action, req.quantity))
+
 
 @router.post("/limit")
-async def place_limit_order(order_request: LimitOrderRequest):
-    try:
-        result = await order_service.place_limit_order(
-            order_request.symbol,
-            order_request.action,
-            order_request.quantity,
-            order_request.limit_price,
-            outside_rth=order_request.outside_rth,
-            tif=order_request.tif,
-            exchange=order_request.exchange,
-            wait_fill=order_request.wait_fill
-        )
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def place_limit_order(req: LimitOrderRequest):
+    return ok(await order_service.place_limit_order(
+        req.symbol, req.action, req.quantity, req.limit_price,
+        outside_rth=req.outside_rth, tif=req.tif,
+        exchange=req.exchange, wait_fill=req.wait_fill,
+    ))
+
 
 @router.post("/stop")
-async def place_stop_order(order_request: StopOrderRequest):
-    try:
-        result = await order_service.place_stop_order(
-            order_request.symbol,
-            order_request.action,
-            order_request.quantity,
-            order_request.stop_price
-        )
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def place_stop_order(req: StopOrderRequest):
+    return ok(await order_service.place_stop_order(
+        req.symbol, req.action, req.quantity, req.stop_price
+    ))
+
 
 @router.post("/trailing-stop")
-async def place_trailing_stop_order(order_request: TrailingStopOrderRequest):
-    try:
-        result = await order_service.place_trailing_stop_order(
-            order_request.symbol,
-            order_request.action,
-            order_request.quantity,
-            order_request.trailing_percent,
-            order_request.stop_price
-        )
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def place_trailing_stop_order(req: TrailingStopOrderRequest):
+    return ok(await order_service.place_trailing_stop_order(
+        req.symbol, req.action, req.quantity, req.trailing_percent, req.stop_price
+    ))
+
 
 @router.get("/open")
 async def get_open_orders():
-    try:
-        orders = await order_service.get_open_orders()
-        return {"success": True, "data": orders}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return ok(await order_service.get_open_orders())
+
 
 @router.post("/cancel/{order_id}")
 async def cancel_order(order_id: int):
-    try:
-        result = await order_service.cancel_order(order_id)
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return ok(await order_service.cancel_order(order_id))
+
 
 @router.post("/quick")
-async def place_quick_order(order_request: QuickOrderRequest):
-    try:
-        result = await order_service.place_quick_order(
-            order_request.symbol,
-            order_request.action
-        )
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+async def place_quick_order(req: QuickOrderRequest):
+    return ok(await order_service.place_quick_order(req.symbol, req.action))

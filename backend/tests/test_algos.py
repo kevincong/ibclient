@@ -295,7 +295,7 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         # Regime flip: both risk assets under the hurdle -> defensive (IEF).
         broker.history["SPY"] = daily_bars([100 - 5 * i / n for i in range(n)])
         broker.history["EFA"] = daily_bars([100 - 8 * i / n for i in range(n)])
-        clock["now"] = FAKE_NOW.replace(day=3, hour=15, minute=45)  # next day's window
+        clock["now"] = FAKE_NOW.replace(day=6, hour=15, minute=45)  # next trading day (Jul 3 is a holiday)
         await algo._cycle()
         assert algo.holding == "IEF"
         assert "SPY" not in broker.positions, "rotation did not sell the old holding"

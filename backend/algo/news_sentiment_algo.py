@@ -37,10 +37,10 @@ Run (backend must be up):
 import asyncio
 import os
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, NY
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, order_flags, session as market_session, NY
 
 # Watchlist: liquid, heavily-covered names that generate tradable news.
 SYMBOLS = [
@@ -74,11 +74,6 @@ QUOTE_BUFFER_PCT = 0.001    # cross the touch by this much
 MAX_SPREAD_PCT = 0.004      # skip NEW entries when the book is wider than this
 
 # Sessions (US Eastern)
-RTH_OPEN = time(9, 30)
-RTH_CLOSE = time(16, 0)
-EXT_PRE_OPEN = time(4, 0)
-EXT_POST_CLOSE = time(20, 0)
-OVERNIGHT_VENUE = "OVERNIGHT"
 
 # --- earnings-aware sentiment lexicon --------------------------------------
 # Weighted phrases. Report-related terms bump a headline's weight because
@@ -163,35 +158,6 @@ class NewsSentimentAlgo:
 
     async def close(self) -> None:
         await self.backend.aclose()
-
-    # --- sessions ---
-
-    def _session(self) -> str:
-        """RTH | EXT | OVERNIGHT | CLOSED for the current NY time."""
-        now = now_ny()
-        wd = now.weekday()
-        t = now.time()
-        if wd == 5:
-            return "CLOSED"
-        if wd == 6:
-            return "OVERNIGHT" if t >= EXT_POST_CLOSE else "CLOSED"
-        if RTH_OPEN <= t < RTH_CLOSE:
-            return "RTH"
-        if EXT_PRE_OPEN <= t < RTH_OPEN:
-            return "EXT"
-        if RTH_CLOSE <= t < EXT_POST_CLOSE:
-            return "EXT"
-        if t >= EXT_POST_CLOSE:
-            return "CLOSED" if wd == 4 else "OVERNIGHT"
-        return "OVERNIGHT"
-
-    @staticmethod
-    def _order_flags(session: str) -> dict:
-        if session == "RTH":
-            return {"outside_rth": False, "tif": "DAY", "exchange": "SMART"}
-        if session == "EXT":
-            return {"outside_rth": True, "tif": "DAY", "exchange": "SMART"}
-        return {"outside_rth": True, "tif": "DAY", "exchange": OVERNIGHT_VENUE}
 
     # --- news freshness ---
 
@@ -297,7 +263,7 @@ class NewsSentimentAlgo:
 
         log(f"[{symbol}] NEWS BUY {shares} @ {limit_price:.2f} (score {score:+d}, {session})")
         result = await self.backend.place_limit(
-            symbol, "BUY", shares, limit_price, **self._order_flags(session)
+            symbol, "BUY", shares, limit_price, **order_flags(session)
         )
         if result is None:
             return
@@ -328,7 +294,7 @@ class NewsSentimentAlgo:
         if not self.active:
             return
         positions = await self.backend.positions()
-        session = self._session()
+        session = market_session(now_ny())
         for symbol, pos in list(self.active.items()):
             port = positions.get(symbol)
             if port is None or (port.get("position") or 0) == 0:
@@ -386,7 +352,7 @@ class NewsSentimentAlgo:
             log(f"[{pos.symbol}] exit deferred: no price ({reason})")
             return
         result = await self.backend.place_limit(
-            pos.symbol, "SELL", pos.shares, limit_price, **self._order_flags(session)
+            pos.symbol, "SELL", pos.shares, limit_price, **order_flags(session)
         )
         filled = int(result.get("filled") or 0) if result else 0
         if filled < pos.shares:
@@ -434,7 +400,7 @@ class NewsSentimentAlgo:
     # --- main loop ---
 
     async def _cycle(self) -> None:
-        session = self._session()
+        session = market_session(now_ny())
         if session == "CLOSED":
             return
 

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
 
 # Liquid, high-beta names where the opening range is well-defined and the
 # spread is a rounding error relative to the range.
@@ -130,10 +130,6 @@ class OpeningRangeBreakoutAlgo:
         return [b for b in bars if str(b.get("date", "")).replace("-", "")[:8] == today]
 
     # --- session gating ---
-
-    def _is_rth(self) -> bool:
-        now = now_ny()
-        return now.weekday() < 5 and RTH_OPEN <= now.time() < RTH_CLOSE
 
     def _entry_window(self) -> bool:
         t = now_ny().time()
@@ -378,7 +374,7 @@ class OpeningRangeBreakoutAlgo:
 
     async def _cycle(self) -> None:
         self._reset_day_if_needed()
-        if not self._is_rth():
+        if not is_rth(now_ny()):
             return
         if self._time_to_flatten():
             await self._flatten_all()

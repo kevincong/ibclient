@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, rsi
+from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, is_rth, rsi
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60       # scanner refresh
@@ -132,7 +132,6 @@ NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
 FLATTEN_BEFORE_CLOSE_MINUTES = 5   # liquidate all open positions ~3:55 PM ET, before the close
 
 # Trading hours (regular US session)
-RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)
 
 log = make_logger("top_trade_rate")
@@ -194,17 +193,11 @@ class TopTradeRateAlgo:
 
     async def fetch_top_trade_rate(self, limit: int = 20) -> list[str]:
         data = await self.backend.get("/watchlist/top-trade-rate", params={"limit": limit})
-        if not data:
+        if not data or not data.get("success"):
             return []
-        return list(dict.fromkeys(data.get("symbols", [])))
+        return list(dict.fromkeys(data["data"].get("symbols", [])))
 
     # --- gating ---
-
-    def _is_rth(self) -> bool:
-        now = now_ny()
-        if now.weekday() >= 5:
-            return False
-        return RTH_OPEN <= now.time() <= RTH_CLOSE
 
     def _too_close_to_close(self) -> bool:
         now = now_ny()
@@ -360,7 +353,7 @@ class TopTradeRateAlgo:
             f"held={', '.join(sorted(held)) or '(none)'} active={len(self.active_positions)}"
         )
 
-        if not self._is_rth():
+        if not is_rth(now_ny()):
             log("entries paused: outside RTH")
             return
         if self._too_close_to_close():
@@ -739,7 +732,7 @@ class TopTradeRateAlgo:
     async def _scan_loop(self) -> None:
         while self._running:
             try:
-                if self._is_rth():
+                if is_rth(now_ny()):
                     symbols = await self.fetch_top_trade_rate()
                     await self.evaluate_candidates(symbols)
             except Exception as e:

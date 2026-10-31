@@ -3,18 +3,13 @@
   "paper_trading": {
     "host": "127.0.0.1",
     "port": 7497,
-    "client_id": 1,
-    "username": "your_paper_username",
-    "password": "YOUR_PASSWORD_HERE"
+    "client_id": 1
   },
   "live_trading": {
     "host": "127.0.0.1",
     "port": 7496,
-    "client_id": 2,
-    "username": "your_live_username",
-    "password": "YOUR_PASSWORD_HERE"
+    "client_id": 2
   },
   "default_mode": "paper_trading",
-  "watchlists": {
-  }
+  "watchlists": {}
 }

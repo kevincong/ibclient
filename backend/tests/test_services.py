@@ -7,9 +7,12 @@ import pytest
 from ib_async import Option, Stock
 from ib_async.order import OrderStatus
 
+from app.core.contracts import contracts
+from app.core.errors import MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.services import order_service as order_mod
 from app.services import position_service as position_mod
+from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
 
@@ -45,10 +48,10 @@ def _pos(contract, qty, account="DU1"):
 
 @pytest.fixture
 def fake_ib(monkeypatch):
-    def install(positions, extended_hours=False):
+    def install(positions, session="RTH"):
         ib = FakeIB(positions)
         monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
-        monkeypatch.setattr(position_mod, "_is_extended_hours", lambda: extended_hours)
+        monkeypatch.setattr(position_mod, "_current_session", lambda: session)
         return ib
     return install
 
@@ -59,7 +62,7 @@ def test_close_position_ignores_options_on_same_symbol(fake_ib):
     opt = Option("AAPL", "20261218", 200, "C", "SMART", conId=999)
     ib = fake_ib([_pos(opt, 2)])
 
-    with pytest.raises(Exception, match="No stock position"):
+    with pytest.raises(NotFoundError, match="No stock position"):
         asyncio.run(position_service.close_position("AAPL"))
     assert ib.placed == []
 
@@ -80,19 +83,20 @@ def test_close_position_uses_position_contract_and_account(fake_ib):
 
 
 def test_close_all_continues_past_a_failure(fake_ib, monkeypatch):
-    """Outside RTH, a symbol that can't be priced is reported and skipped;
-    the remaining positions still get closed. Non-stock positions are left
-    alone."""
+    """Outside RTH, a symbol that can't be quoted is reported and skipped;
+    the remaining positions still get closed, priced off the touch (ask for
+    a buy-to-cover). Non-stock positions are left alone."""
     bad = Stock("BAD", "", "USD", conId=1)
     good = Stock("GOOD", "", "USD", conId=2)
     opt = Option("GOOD", "20261218", 50, "P", "SMART", conId=3)
-    ib = fake_ib([_pos(bad, 5), _pos(opt, 1), _pos(good, -3)], extended_hours=True)
+    ib = fake_ib([_pos(bad, 5), _pos(opt, 1), _pos(good, -3)], session="EXT")
 
-    async def price(contract):
+    async def quote(contract):
         if contract.symbol == "BAD":
-            raise Exception("Could not get price for BAD")
-        return 100.0
-    monkeypatch.setattr(order_service, "get_contract_price", price)
+            raise MarketDataError("Could not get price for BAD")
+        return {"symbol": contract.symbol, "bid": 99.0, "ask": 100.0,
+                "last": 99.5, "spread_pct": 0.01}
+    monkeypatch.setattr(market_service, "get_contract_quote", quote)
 
     results = asyncio.run(position_service.close_all_positions())
 
@@ -100,8 +104,26 @@ def test_close_all_continues_past_a_failure(fake_ib, monkeypatch):
     assert results[0]["status"] == "Error" and "BAD" in results[0]["error"]
     assert len(ib.placed) == 1
     contract, order = ib.placed[0]
-    assert contract.conId == 2
+    assert contract.conId == 2 and contract.exchange == "SMART"
     assert order.action == "BUY" and order.lmtPrice == 100.5 and order.outsideRth
+
+
+def test_close_overnight_routes_to_overnight_venue(fake_ib, monkeypatch):
+    """In the overnight session the closing limit goes to the OVERNIGHT venue
+    and a sell is priced off the bid."""
+    stock = Stock("TSLA", "", "USD", conId=7)
+    ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT")
+
+    async def quote(contract):
+        return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5,
+                "spread_pct": 0.005}
+    monkeypatch.setattr(market_service, "get_contract_quote", quote)
+
+    result = asyncio.run(position_service.close_position("TSLA"))
+
+    contract, order = ib.placed[0]
+    assert contract.exchange == "OVERNIGHT" and result["exchange"] == "OVERNIGHT"
+    assert order.action == "SELL" and order.lmtPrice == 199.0 and order.outsideRth
 
 
 def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
@@ -112,7 +134,7 @@ def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
 
     async def contract(symbol, exchange="SMART"):
         return Stock(symbol, exchange, "USD", conId=1)
-    monkeypatch.setattr(order_service, "get_qualified_contract", contract)
+    monkeypatch.setattr(contracts, "stock", contract)
     monkeypatch.setattr(order_mod, "WAIT_FILL_TIMEOUT", 2.0)
 
     async def run():

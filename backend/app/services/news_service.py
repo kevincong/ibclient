@@ -1,5 +1,4 @@
-from ib_async import Stock
-
+from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 
 
@@ -18,12 +17,6 @@ class NewsService:
         providers = await ib.reqNewsProvidersAsync()
         return [{"code": p.code, "name": p.name} for p in providers]
 
-    async def _con_id(self, symbol: str) -> int:
-        ib = ib_connection.get_ib()
-        contract = Stock(symbol, "SMART", "USD")
-        await ib.qualifyContractsAsync(contract)
-        return contract.conId
-
     async def get_headlines(self, symbol: str, provider_codes: str = "",
                             total_results: int = 20, start: str = "",
                             end: str = "") -> list[dict]:
@@ -34,7 +27,7 @@ class NewsService:
         start/end let IBKR pick its default lookback window.
         """
         ib = ib_connection.get_ib()
-        con_id = await self._con_id(symbol)
+        con_id = (await contracts.stock(symbol)).conId
         if not provider_codes:
             providers = await ib.reqNewsProvidersAsync()
             provider_codes = "+".join(p.code for p in providers)
