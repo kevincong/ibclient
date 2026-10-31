@@ -3,7 +3,7 @@ import os
 import json
 from contextlib import asynccontextmanager
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 # Add backend to path so we can import app modules
 sys.path.insert(0, os.path.dirname(__file__))
@@ -17,16 +17,17 @@ from app.services.watchlist_service import watchlist_service
 
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP):
+async def server_lifespan(server: MCPServer):
     """Connect to IBKR on startup, disconnect on shutdown."""
-    print("MCP Server starting - connecting to IBKR...")
+    # stdout is the MCP stdio protocol stream; diagnostics must go to stderr.
+    print("MCP Server starting - connecting to IBKR...", file=sys.stderr)
     await ib_connection.connect()
     yield
-    print("MCP Server shutting down - disconnecting from IBKR...")
+    print("MCP Server shutting down - disconnecting from IBKR...", file=sys.stderr)
     await ib_connection.disconnect()
 
 
-mcp = FastMCP(
+mcp = MCPServer(
     "IBKR Trading",
     instructions=(
         "You are a trading assistant connected to Interactive Brokers. "

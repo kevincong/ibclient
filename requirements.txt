@@ -1,5 +1,5 @@
 ib_async>=2.1.0
-fastapi[standard]
-mcp[cli]
-httpx
-python-dotenv
+fastapi[standard]>=0.162
+mcp[cli]>=2.3,<3
+httpx>=0.28
+python-dotenv>=1.2

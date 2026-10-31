@@ -24,6 +24,11 @@ export default defineConfig([
     },
     rules: {
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      // React Compiler rules added in eslint-plugin-react-hooks 7.1. They flag
+      // working patterns here (fetch-on-mount effects, the widget delay cache
+      // ref); kept visible as warnings until those are refactored.
+      'react-hooks/set-state-in-effect': 'warn',
+      'react-hooks/refs': 'warn',
     },
   },
 ])

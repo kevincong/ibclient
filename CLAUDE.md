@@ -19,7 +19,7 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Support for multiple widgets on one page
 
 **MCP Server:**
-- FastMCP-based server for Claude Code integration
+- MCP server (mcp SDK 2.x `MCPServer`, stdio) for Claude Code integration
 - Exposes trading operations as MCP tools
 
 ## Project Structure

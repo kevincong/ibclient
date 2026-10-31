@@ -50,25 +50,15 @@ function App() {
         }
         setPositions(posMap)
       }
-    } catch (err) {
+    } catch {
       // Silently fail - positions will show as 0
     }
   }
 
-  useEffect(() => {
-    fetchTopTradeRate()
-    fetchPositions()
-    const posInterval = setInterval(fetchPositions, POSITIONS_REFRESH_INTERVAL)
-    const activeInterval = setInterval(fetchTopTradeRate, TOP_TRADE_RATE_REFRESH_INTERVAL)
-    return () => {
-      clearInterval(posInterval)
-      clearInterval(activeInterval)
-    }
-  }, [])
-
+  // `loading` is only true until the first scan arrives: periodic refreshes
+  // must not unmount the cards (that reloads every chart and wipes forms).
   const fetchTopTradeRate = async () => {
     try {
-      setLoading(true)
       const res = await fetch(API_ENDPOINTS.topTradeRate)
       if (!res.ok) throw new Error('Failed to fetch Top Trade Rate')
       const { data } = await res.json()
@@ -85,6 +75,17 @@ function App() {
       setLoading(false)
     }
   }
+
+  useEffect(() => {
+    fetchTopTradeRate()
+    fetchPositions()
+    const posInterval = setInterval(fetchPositions, POSITIONS_REFRESH_INTERVAL)
+    const activeInterval = setInterval(fetchTopTradeRate, TOP_TRADE_RATE_REFRESH_INTERVAL)
+    return () => {
+      clearInterval(posInterval)
+      clearInterval(activeInterval)
+    }
+  }, [])
 
   return (
     <div className="app">
@@ -108,7 +109,7 @@ function App() {
         </div>
       )}
 
-      {!loading && !error && orderedSymbols.length > 0 && (
+      {orderedSymbols.length > 0 && (
         <div className="symbols-grid">
           {orderedSymbols.map(symbol => (
             <SymbolCard
