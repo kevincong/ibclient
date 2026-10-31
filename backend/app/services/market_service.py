@@ -42,7 +42,11 @@ class MarketService:
         bar close when no streaming quote is available (e.g. no market-data
         subscription, or extended/overnight hours).
         """
-        contract = await contracts.stock(symbol)
+        return await self.get_contract_price_or_last(await contracts.stock(symbol))
+
+    async def get_contract_price_or_last(self, contract) -> float:
+        """Live/delayed price, else the latest 1-min bar close (weekends,
+        overnight, symbols without a streaming feed)."""
         try:
             return await self.get_contract_price(contract)
         except MarketDataError:

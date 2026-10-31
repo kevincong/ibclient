@@ -25,6 +25,11 @@ def _num(value) -> Optional[float]:
     return float(value)
 
 
+def _price(value) -> Optional[float]:
+    """Like _num, but 0 also means 'not set' (e.g. auxPrice on a LMT order)."""
+    return _num(value) or None
+
+
 def trade_info(trade) -> dict:
     """Full status of one order: identity, prices, fill progress, and any
     IB messages (rejection reasons arrive as error log entries)."""
@@ -38,10 +43,10 @@ def trade_info(trade) -> dict:
         'action': o.action,
         'orderType': o.orderType,
         'quantity': float(o.totalQuantity),
-        'limitPrice': _num(o.lmtPrice),
-        'auxPrice': _num(o.auxPrice),
-        'trailingPercent': _num(o.trailingPercent),
-        'trailStopPrice': _num(o.trailStopPrice),
+        'limitPrice': _price(o.lmtPrice),
+        'auxPrice': _price(o.auxPrice),
+        'trailingPercent': _price(o.trailingPercent),
+        'trailStopPrice': _price(o.trailStopPrice),
         'tif': o.tif,
         'outsideRth': o.outsideRth,
         'parentId': o.parentId or None,
@@ -276,7 +281,9 @@ class OrderService:
         order_amount = get_quick_order_amount()
 
         contract = await contracts.stock(symbol)
-        price = await market_service.get_contract_price(contract)
+        # Sizing only needs an approximate price; fall back to the last bar
+        # close when no live/delayed quote streams (weekends, overnight).
+        price = await market_service.get_contract_price_or_last(contract)
         quantity = max(1, int(order_amount / price))
 
         current_position = self._get_position(symbol)

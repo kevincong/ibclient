@@ -1,5 +1,11 @@
+import re
+
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection, ib_request
+
+
+# Dow Jones headlines arrive prefixed with IB metadata, e.g. "{A:800015:L:en}".
+_HEADLINE_META = re.compile(r"^\{[^}]*\}\s*")
 
 
 class NewsService:
@@ -43,7 +49,7 @@ class NewsService:
                 "time": str(h.time),
                 "providerCode": h.providerCode,
                 "articleId": h.articleId,
-                "headline": h.headline,
+                "headline": _HEADLINE_META.sub("", h.headline or ""),
             }
             for h in (headlines or [])
         ]
