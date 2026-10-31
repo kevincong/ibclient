@@ -47,7 +47,7 @@ colors = [
     for n in notional
 ]
 bars = ax.bar(xs, notional, width=0.006, color=colors, edgecolor="k", zorder=3)
-for e, n, b in zip(exits, notional, bars):
+for e, n, b in zip(exits, notional, bars, strict=True):
     ax.annotate(
         f"{e[1]} {e[2]}sh\n${n:,.0f}\n({n / TARGET:.1f}x)",
         (b.get_x() + b.get_width() / 2, n),

@@ -13,10 +13,6 @@ SUB_PENNY = Decimal("0.0001")
 _MODES = {"nearest": ROUND_HALF_UP, "down": ROUND_FLOOR, "up": ROUND_CEILING}
 
 
-def tick_size(price: float) -> float:
-    return float(PENNY if price >= 1 else SUB_PENNY)
-
-
 def round_to_tick(price: float, mode: str = "nearest") -> float:
     """Snap ``price`` to a valid increment. ``down``/``up`` let marketable
     orders round toward more aggressive (sells down, buys up)."""

@@ -88,7 +88,7 @@ class EtfDualMomentumAlgo:
         """The asset dual momentum says to hold right now, or None if the
         signal can't be computed (missing history on any leg)."""
         returns: dict[str, float] = {}
-        for symbol in RISK_SYMBOLS + [CASH_PROXY]:
+        for symbol in [*RISK_SYMBOLS, CASH_PROXY]:
             r = await self._twelve_month_return(symbol)
             if r is None:
                 return None
@@ -208,7 +208,7 @@ class EtfDualMomentumAlgo:
         """Adopt an existing long in the universe so a restart doesn't
         double-buy; largest position wins if several exist."""
         positions = await self.backend.positions()
-        universe = RISK_SYMBOLS + [DEFENSIVE_SYMBOL]
+        universe = [*RISK_SYMBOLS, DEFENSIVE_SYMBOL]
         held = [
             (s, p) for s, p in positions.items() if s in universe and (p.get("position") or 0) > 0
         ]

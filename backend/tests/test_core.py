@@ -4,16 +4,16 @@ server's tool wiring."""
 
 import asyncio
 from datetime import datetime
+from typing import ClassVar
 
-import httpx
 from eventkit import Event
 
-import main
 from app.core import ib_connection as conn_mod
 from app.core import market_calendar as mc
 from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.watchlist_service import watchlist_service
+from conftest import api_request
 
 
 def ny(y, m, d, hh, mm=0):
@@ -55,17 +55,8 @@ def test_algo_order_flags():
     assert algo_common.order_flags("OVERNIGHT")["exchange"] == "OVERNIGHT"
 
 
-def _request(method, path, **kwargs):
-    async def run():
-        transport = httpx.ASGITransport(app=main.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.request(method, path, **kwargs)
-
-    return asyncio.run(run())
-
-
 def test_not_connected_maps_to_503_envelope():
-    response = _request("GET", "/positions/")
+    response = api_request("GET", "/positions/")
     assert response.status_code == 503
     assert response.json()["success"] is False
     assert "Not connected" in response.json()["detail"]
@@ -76,7 +67,7 @@ def test_unexpected_error_maps_to_500_envelope(monkeypatch):
         raise RuntimeError("kaboom")
 
     monkeypatch.setattr(watchlist_service, "get_most_active", boom)
-    response = _request("GET", "/watchlist/most-active")
+    response = api_request("GET", "/watchlist/most-active")
     assert response.status_code == 500
     assert response.json() == {"success": False, "detail": "kaboom"}
 
@@ -90,12 +81,12 @@ def test_order_input_is_normalized_and_validated(monkeypatch):
 
     monkeypatch.setattr(order_service, "place_market_order", fake_market)
 
-    ok = _request(
+    ok = api_request(
         "POST", "/orders/market", json={"symbol": " aapl", "action": "buy", "quantity": 3}
     )
     assert ok.status_code == 200 and calls == [("AAPL", "BUY", 3)]
 
-    bad = _request(
+    bad = api_request(
         "POST", "/orders/market", json={"symbol": "AAPL", "action": "HOLD", "quantity": 3}
     )
     assert bad.status_code == 422 and len(calls) == 1
@@ -103,14 +94,14 @@ def test_order_input_is_normalized_and_validated(monkeypatch):
 
 def test_watchlist_uses_standard_envelope(monkeypatch):
     monkeypatch.setattr(watchlist_service, "get_watchlist", lambda name: [])
-    missing = _request("GET", "/watchlist/nope")
+    missing = api_request("GET", "/watchlist/nope")
     assert missing.status_code == 404 and missing.json()["success"] is False
 
     async def scan(limit=20):
         return ["NVDA", "TSLA"]
 
     monkeypatch.setattr(watchlist_service, "get_top_trade_rate", scan)
-    body = _request("GET", "/watchlist/top-trade-rate").json()
+    body = api_request("GET", "/watchlist/top-trade-rate").json()
     assert body == {
         "success": True,
         "data": {"name": "top-trade-rate", "symbols": ["NVDA", "TSLA"]},
@@ -118,15 +109,15 @@ def test_watchlist_uses_standard_envelope(monkeypatch):
 
 
 def test_health_reports_ib_connection():
-    body = _request("GET", "/health").json()
+    body = api_request("GET", "/health").json()
     assert body["ib_connected"] is False and body["status"] == "degraded"
 
 
 class FakeConnIB:
     """Stand-in for ib_async.IB: ``attempts`` scripts each connect's outcome."""
 
-    attempts = []
-    instances = []
+    attempts: ClassVar[list] = []
+    instances: ClassVar[list] = []
 
     def __init__(self):
         self.up = False
@@ -193,9 +184,17 @@ def test_mcp_server_registers_tools_and_calls_services(monkeypatch):
     assert {
         "get_positions",
         "get_stock_price",
+        "get_quote",
+        "get_pnl",
         "place_market_order",
         "place_limit_order",
         "place_quick_order",
+        "place_bracket_order",
+        "cancel_order",
+        "cancel_all_orders",
+        "get_open_orders",
+        "get_order_status",
+        "get_executions",
         "close_position",
         "close_all_positions",
         "get_top_trade_rate",
@@ -210,21 +209,9 @@ def test_mcp_server_registers_tools_and_calls_services(monkeypatch):
     assert "123.45" in str(result)
 
 
-def test_mcp_server_validates_and_exposes_new_tools(monkeypatch):
+def test_mcp_server_validates_input_and_uses_offset_client_id(monkeypatch):
     import mcp_server
     from app.core.config import get_connection_settings
-
-    tools = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
-    assert {
-        "place_bracket_order",
-        "cancel_order",
-        "cancel_all_orders",
-        "get_open_orders",
-        "get_order_status",
-        "get_executions",
-        "get_pnl",
-        "get_quote",
-    } <= tools
 
     calls = []
 

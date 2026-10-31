@@ -174,7 +174,7 @@ class MockBroker:
             transport=httpx.MockTransport(self.handler), base_url="http://mock"
         )
 
-    def orders_of(self, kind: str, action: str = None) -> list:
+    def orders_of(self, kind: str, action: str | None = None) -> list:
         """Placed orders filtered by kind (limit/stop/trailing-stop) and action."""
         return [
             o
@@ -209,3 +209,17 @@ def bars_for(day: str, specs) -> list[dict]:
         }
         for (h, m, o, hi, lo, c, v) in specs
     ]
+
+
+def api_request(method: str, path: str, **kwargs) -> httpx.Response:
+    """One request against the real FastAPI app over an in-process ASGI transport."""
+    import asyncio
+
+    import main
+
+    async def run():
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.request(method, path, **kwargs)
+
+    return asyncio.run(run())

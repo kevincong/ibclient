@@ -192,12 +192,6 @@ class BackendClient:
 
     # --- news ---
 
-    async def news_providers(self) -> list[dict]:
-        data = await self.get("/news/providers")
-        if not data or not data.get("success"):
-            return []
-        return data.get("data", [])
-
     async def news_headlines(
         self, symbol: str, provider_codes: str = "", total_results: int = 20
     ) -> list[dict]:

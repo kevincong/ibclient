@@ -191,7 +191,6 @@ class ActivePosition:
     high_water: float = 0.0
     profit_locked: bool = False
     broker_trail_id: int | None = None
-    trigger_headline: str = ""
 
     @property
     def floor(self) -> float:
@@ -240,14 +239,13 @@ class NewsSentimentAlgo:
             if headlines:
                 log(f"[{symbol}] baseline: {len(headlines)} existing headline(s) marked seen")
 
-    async def _poll_symbol_news(self, symbol: str) -> tuple[int, str]:
-        """Return the strongest fresh net score for a symbol and its headline.
+    async def _poll_symbol_news(self, symbol: str) -> int:
+        """Return the strongest fresh net score among a symbol's headlines.
 
         Records every headline as seen so it fires only once.
         """
         headlines = await self.backend.news_headlines(symbol, total_results=HEADLINES_PER_SYMBOL)
         best_score = 0
-        best_headline = ""
         for h in headlines:
             article_id = h.get("articleId", "")
             headline = h.get("headline", "")
@@ -265,8 +263,7 @@ class NewsSentimentAlgo:
             )
             if abs(score) > abs(best_score):
                 best_score = score
-                best_headline = headline
-        return best_score, best_headline
+        return best_score
 
     # --- cooldown ---
 
@@ -301,7 +298,7 @@ class NewsSentimentAlgo:
 
     # --- entries ---
 
-    async def _enter(self, symbol: str, session: str, score: int, headline: str) -> None:
+    async def _enter(self, symbol: str, session: str, score: int) -> None:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
@@ -339,7 +336,6 @@ class NewsSentimentAlgo:
             entry_time=now_ny(),
             last_market_price=fill_price,
             high_water=fill_price,
-            trigger_headline=headline,
         )
         log(
             f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
@@ -485,7 +481,7 @@ class NewsSentimentAlgo:
         }
         for symbol in SYMBOLS:
             try:
-                score, headline = await self._poll_symbol_news(symbol)
+                score = await self._poll_symbol_news(symbol)
             except Exception as e:
                 log(f"[{symbol}] news poll error: {e}")
                 continue
@@ -503,7 +499,7 @@ class NewsSentimentAlgo:
             if self._in_cooldown(symbol):
                 log(f"[{symbol}] bullish news but in cooldown; skip")
                 continue
-            await self._enter(symbol, session, score, headline)
+            await self._enter(symbol, session, score)
 
     async def run(self) -> None:
         await self._reconcile()

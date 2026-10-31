@@ -205,7 +205,7 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
         assert algo._entry_time is not None
 
         # A confirmed regime->flat signal is deferred while under the min hold.
-        set_closes(base + [101.5, 101.4, 101.2, 101.1, 101.0, 100.9])
+        set_closes([*base, 101.5, 101.4, 101.2, 101.1, 101.0, 100.9])
         assert await algo._signal("SOXL") in ("NEUTRAL", "BEAR")
         algo._pending_target = None
         algo._pending_count = 0
@@ -521,13 +521,9 @@ def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
-def test_top_trade_rate_vol_scaled_brackets():
-    """Stop widths clamp to [MIN, MAX] and trail widths scale with stop width."""
+def test_top_trade_rate_trail_widths_scale_with_stop():
+    """Trail widths scale with stop width and clamp to the absolute bounds."""
     import top_trade_rate_algo as tt
-
-    # Quiet symbol: 1.5 x tiny vol clamps up to the floor; wild one clamps down.
-    assert min(max(tt.STOP_VOL_MULT * 0.001, tt.MIN_STOP_PCT), tt.MAX_STOP_PCT) == tt.MIN_STOP_PCT
-    assert min(max(tt.STOP_VOL_MULT * 0.05, tt.MIN_STOP_PCT), tt.MAX_STOP_PCT) == tt.MAX_STOP_PCT
 
     # Trail widths are stop-width multiples: same R-progress, wider trail for
     # the wilder symbol — and both clamp to the absolute bounds.

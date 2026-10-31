@@ -20,7 +20,7 @@ def write_line(prefix: str, line: str) -> None:
     if sink is None:
         os.makedirs(LOG_DIR, exist_ok=True)
         path = os.path.join(LOG_DIR, f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}.log")
-        sink = open(path, "a", buffering=1)  # line-buffered
+        sink = open(path, "a", buffering=1)  # noqa: SIM115 - line-buffered, kept open for the run
         _sinks[prefix] = sink
         print(f"logging to {path}", flush=True)
     sink.write(line + "\n")

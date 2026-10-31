@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from collections.abc import Awaitable
-from typing import TypeVar
 
 from ib_async import IB
 
@@ -23,10 +22,8 @@ ERR_SERVER_LOST = 1100
 ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
 
-T = TypeVar("T")
 
-
-async def ib_request(awaitable: Awaitable[T], what: str, timeout: float = REQUEST_TIMEOUT) -> T:
+async def ib_request[T](awaitable: Awaitable[T], what: str, timeout: float = REQUEST_TIMEOUT) -> T:
     """Await an IB request with a ceiling; a timeout becomes a 504."""
     try:
         return await asyncio.wait_for(awaitable, timeout)
@@ -102,7 +99,7 @@ class IBConnection:
         log.warning("Lost IBKR connection; reconnecting in background")
         self._schedule_reconnect()
 
-    def _on_error(self, reqId, errorCode, errorString, contract):
+    def _on_error(self, _req_id, errorCode, errorString, contract):
         if errorCode == ERR_SERVER_LOST:
             self.server_connected = False
             log.warning("TWS lost connectivity to IB servers: %s", errorString)

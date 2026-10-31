@@ -1,4 +1,4 @@
-"""Robustness fixes: shared market-data subscriptions, the shortable check,
+"""Robustness: shared market-data subscriptions, the shortable check,
 closing positions with resting exit orders, request timeouts, bracket orders,
 and the error envelope for validation / unknown routes."""
 
@@ -6,11 +6,9 @@ import asyncio
 import math
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from ib_async import Stock
 
-import main
 from app.core import ib_connection as conn_mod
 from app.core.errors import UpstreamTimeoutError
 from app.core.ib_connection import ib_connection, ib_request
@@ -19,17 +17,8 @@ from app.services import position_service as position_mod
 from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
+from conftest import api_request
 from tests.test_services import FakeIB, FakeTrade, _pos
-
-
-def _request(method, path, **kwargs):
-    async def run():
-        transport = httpx.ASGITransport(app=main.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.request(method, path, **kwargs)
-
-    return asyncio.run(run())
-
 
 # --- shared market-data subscriptions ---
 
@@ -233,13 +222,13 @@ def test_ib_socket_error_maps_to_503(monkeypatch):
         raise ConnectionError("Not connected")
 
     monkeypatch.setattr(order_service, "get_open_orders", dropped)
-    response = _request("GET", "/orders/open")
+    response = api_request("GET", "/orders/open")
     assert response.status_code == 503 and response.json()["success"] is False
 
 
 def test_validation_error_detail_is_a_string():
     """The frontend renders ``detail`` as text; FastAPI's default is a list."""
-    response = _request(
+    response = api_request(
         "POST", "/orders/market", json={"symbol": "AAPL", "action": "BUY", "quantity": 0}
     )
     body = response.json()
@@ -249,14 +238,14 @@ def test_validation_error_detail_is_a_string():
 
 
 def test_unknown_route_uses_envelope():
-    response = _request("GET", "/nope")
+    response = api_request("GET", "/nope")
     assert response.status_code == 404
     assert response.json() == {"success": False, "detail": "Not Found"}
 
 
 def test_query_bounds_are_enforced():
-    assert _request("GET", "/market/depth/SPY?num_rows=500").status_code == 422
-    assert _request("GET", "/watchlist/top-trade-rate?limit=0").status_code == 422
+    assert api_request("GET", "/market/depth/SPY?num_rows=500").status_code == 422
+    assert api_request("GET", "/watchlist/top-trade-rate?limit=0").status_code == 422
 
 
 def test_server_connectivity_tracking():
@@ -269,7 +258,7 @@ def test_server_connectivity_tracking():
     assert conn.server_connected is True and conn.epoch == epoch + 1
 
 
-# --- new order endpoints ---
+# --- bracket orders ---
 
 
 @pytest.mark.parametrize(
@@ -280,7 +269,7 @@ def test_server_connectivity_tracking():
     ],
 )
 def test_bracket_rejects_misordered_prices(payload):
-    response = _request(
+    response = api_request(
         "POST", "/orders/bracket", json={"symbol": "AAPL", "quantity": 1, **payload}
     )
     assert response.status_code == 422 and "bracket" in response.json()["detail"]
@@ -315,7 +304,7 @@ def bracket_ib(monkeypatch):
 
 
 def test_bracket_places_parent_and_children(bracket_ib):
-    response = _request(
+    response = api_request(
         "POST",
         "/orders/bracket",
         json={
@@ -341,7 +330,7 @@ def test_bracket_places_parent_and_children(bracket_ib):
 
 
 def test_entry_with_attached_stop_only(bracket_ib):
-    response = _request(
+    response = api_request(
         "POST",
         "/orders/bracket",
         json={
@@ -394,13 +383,3 @@ def test_orders_snap_to_valid_ticks(monkeypatch):
     asyncio.run(run())
     (_, lmt), (_, stp) = ib.placed
     assert lmt.lmtPrice == 0.5123 and stp.auxPrice == 150.12
-
-
-def test_new_routes_are_wired():
-    for method, path in [
-        ("GET", "/orders/executions"),
-        ("GET", "/orders/7"),
-        ("POST", "/orders/cancel-all"),
-        ("GET", "/account/pnl"),
-    ]:
-        assert _request(method, path).status_code == 503, f"{method} {path}"

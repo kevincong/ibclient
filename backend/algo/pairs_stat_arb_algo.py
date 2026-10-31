@@ -90,7 +90,6 @@ class OpenPair:
     direction: str  # "short_a" (A rich) or "long_a" (A cheap)
     shares_a: int
     shares_b: int
-    entry_z: float
     entry_time: datetime
 
 
@@ -129,9 +128,9 @@ class PairsStatArbAlgo:
         var_x = sum((x - mean_x) ** 2 for x in xs)
         if var_x <= 0:
             return None
-        beta = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / var_x
+        beta = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True)) / var_x
 
-        spreads = [y - beta * x for x, y in zip(xs, ys)]
+        spreads = [y - beta * x for x, y in zip(xs, ys, strict=True)]
         mean_s = sum(spreads) / n
         std_s = math.sqrt(sum((s - mean_s) ** 2 for s in spreads) / n)
         if std_s <= 0:
@@ -206,7 +205,6 @@ class PairsStatArbAlgo:
             direction=direction,
             shares_a=filled_a,
             shares_b=filled_b,
-            entry_z=stats.z,
             entry_time=now_ny(),
         )
         log(f"[{sym_a}/{sym_b}] pair open ({direction}) {filled_a}/{filled_b} shares")
@@ -307,14 +305,12 @@ class PairsStatArbAlgo:
             if pos_a == 0 or pos_b == 0 or (pos_a > 0) == (pos_b > 0):
                 continue
             direction = "short_a" if pos_a < 0 else "long_a"
-            stats = await self._spread_stats(sym_a, sym_b)
             self.open_pairs[(sym_a, sym_b)] = OpenPair(
                 sym_a=sym_a,
                 sym_b=sym_b,
                 direction=direction,
                 shares_a=int(abs(pos_a)),
                 shares_b=int(abs(pos_b)),
-                entry_z=stats.z if stats else 0.0,
                 entry_time=now_ny(),
             )
             log(
