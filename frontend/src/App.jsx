@@ -71,7 +71,8 @@ function App() {
       setLoading(true)
       const res = await fetch(API_ENDPOINTS.topTradeRate)
       if (!res.ok) throw new Error('Failed to fetch Top Trade Rate')
-      const { symbols = [] } = await res.json()
+      const { data } = await res.json()
+      const symbols = data?.symbols ?? []
       setWatchlistSymbols(prev => {
         const seen = new Set(prev)
         const additions = symbols.filter(s => !seen.has(s))

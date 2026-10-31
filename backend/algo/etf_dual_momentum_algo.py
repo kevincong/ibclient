@@ -35,7 +35,7 @@ import os
 from datetime import date, time
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
 
 # Universe: deep-liquidity asset-class ETFs. RISK are ranked against each
 # other; the winner must beat CASH_PROXY's return or the money sits in
@@ -50,8 +50,6 @@ CASH_PROXY = os.environ.get("DM_CASH_PROXY", "BIL").upper()  # signal only, neve
 
 # Cadence / session
 CYCLE_SECONDS = 60
-RTH_OPEN = time(9, 30)
-RTH_CLOSE = time(16, 0)
 DECIDE_START = time(15, 40)  # decide near the close, on nearly-final daily bars
 DECIDE_END = time(15, 55)
 
@@ -207,10 +205,6 @@ class EtfDualMomentumAlgo:
         now = now_ny()
         return now.weekday() < 5 and DECIDE_START <= now.time() < DECIDE_END
 
-    def _is_rth(self) -> bool:
-        now = now_ny()
-        return now.weekday() < 5 and RTH_OPEN <= now.time() < RTH_CLOSE
-
     # --- startup reconciliation ---
 
     async def _reconcile(self) -> None:
@@ -236,7 +230,7 @@ class EtfDualMomentumAlgo:
         today = now_ny().date()
         if self._decided_day == today:
             return
-        if not self._is_rth():
+        if not is_rth(now_ny()):
             return
         if self.holding is not None and not self._in_decision_window():
             return

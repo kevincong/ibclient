@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, rsi
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth, rsi
 
 # Deep-liquidity index ETFs only: penny-wide books make the reversion edge
 # collectable, and diversified underlyings avoid single-name news gaps.
@@ -48,7 +48,6 @@ CYCLE_SECONDS = 20
 
 # Session windows (US Eastern). Entries skip the trendy first 30 minutes (dips
 # there are usually momentum, not stretch) and the drift-prone final hour.
-RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)
 ENTRY_START = time(10, 0)
 ENTRY_END = time(15, 0)
@@ -155,10 +154,6 @@ class VwapReversionAlgo:
         )
 
     # --- gating ---
-
-    def _is_rth(self) -> bool:
-        now = now_ny()
-        return now.weekday() < 5 and RTH_OPEN <= now.time() < RTH_CLOSE
 
     def _entry_window(self) -> bool:
         t = now_ny().time()
@@ -343,7 +338,7 @@ class VwapReversionAlgo:
 
     async def _cycle(self) -> None:
         self._reset_day_if_needed()
-        if not self._is_rth():
+        if not is_rth(now_ny()):
             return
         if self._time_to_flatten():
             await self._flatten_all()

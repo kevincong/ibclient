@@ -1,4 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+
+from app.api.responses import ok
+from app.core.errors import NotFoundError
 from app.services.watchlist_service import watchlist_service
 
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
@@ -7,56 +10,34 @@ router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 @router.get("/")
 async def list_watchlists():
     """Get all available watchlist names."""
-    names = watchlist_service.list_watchlist_names()
-    return {"watchlists": names}
+    return ok({"watchlists": watchlist_service.list_watchlist_names()})
 
 
 @router.get("/most-active")
 async def get_most_active(limit: int = 20):
-    """
-    Get IBKR's most-active US stocks via market scanner.
-
-    Args:
-        limit: Maximum number of symbols (default 20).
-    """
-    try:
-        symbols = await watchlist_service.get_most_active(limit=limit)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Scanner request failed: {e}")
-    return {"name": "most-active", "symbols": symbols}
+    """IBKR's most-active US stocks via market scanner (up to ``limit``)."""
+    symbols = await watchlist_service.get_most_active(limit=limit)
+    return ok({"name": "most-active", "symbols": symbols})
 
 
 @router.get("/top-trade-rate")
 async def get_top_trade_rate(limit: int = 20):
-    """
-    Get IBKR's 'Top Trade Rate' US stocks via market scanner.
-
-    Args:
-        limit: Maximum number of symbols (default 20).
-    """
-    try:
-        symbols = await watchlist_service.get_top_trade_rate(limit=limit)
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Scanner request failed: {e}")
-    return {"name": "top-trade-rate", "symbols": symbols}
+    """IBKR's 'Top Trade Rate' US stocks via market scanner (up to ``limit``)."""
+    symbols = await watchlist_service.get_top_trade_rate(limit=limit)
+    return ok({"name": "top-trade-rate", "symbols": symbols})
 
 
 @router.get("/{name}")
 async def get_watchlist(name: str):
-    """
-    Get symbols from a specific watchlist.
-
-    Args:
-        name: The name of the watchlist (e.g., 'rsi')
-    """
+    """Symbols in a configured watchlist (e.g. 'rsi')."""
     symbols = watchlist_service.get_watchlist(name)
     if not symbols:
-        raise HTTPException(status_code=404, detail=f"Watchlist '{name}' not found or empty")
-    return {"name": name, "symbols": symbols}
+        raise NotFoundError(f"Watchlist '{name}' not found or empty")
+    return ok({"name": name, "symbols": symbols})
 
 
 @router.post("/reload")
 async def reload_watchlists():
     """Reload watchlist configuration from config file."""
     watchlist_service.reload_config()
-    return {"message": "Watchlists reloaded successfully"}
+    return ok({"message": "Watchlists reloaded successfully"})

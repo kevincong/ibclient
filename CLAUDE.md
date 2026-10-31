@@ -35,7 +35,7 @@ backend/
   └── config.json    # IBKR connection settings
 frontend/            # React + Vite frontend
 start.sh             # Start/stop all services
-.env                 # Environment variables (credentials)
+.env                 # Optional IB_MODE / IB_HOST / IB_PORT / IB_CLIENT_ID overrides
 ```
 
 ## Development Commands
@@ -62,8 +62,27 @@ python -m pyflakes backend/app backend/algo backend/tests backend/main.py
 ## Configuration
 
 - Connection settings in `backend/config.json`
-- Credentials in `.env` (copy from `.env.example`)
-- IBKR connection via TWS/Gateway
+- Optional overrides in `.env` (copy from `.env.example`): `IB_MODE`
+  (paper_trading | live_trading), `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID`
+- IBKR connection via TWS/Gateway (login happens there, not in this app). The
+  backend reconnects automatically if TWS/Gateway is down or restarts;
+  `GET /health` reports `ib_connected` and the active `mode`
+
+## Backend Layout (`backend/app/`)
+
+- `core/`: `ib_connection` (single IB session + auto-reconnect), `contracts`
+  (qualified-contract cache), `market_calendar` (RTH/EXT/OVERNIGHT/CLOSED
+  with NYSE holidays and early closes; shared with the algos), `errors`
+  (typed errors), `config`
+- `services/`: `market_service` owns all market data (price/quote/depth/
+  history/shortable); `order_service` only places/tracks orders;
+  `position_service` closes positions (RTH market order; otherwise a
+  marketable limit off bid/ask, routed to `OVERNIGHT` in the overnight session)
+- `api/`: thin routes. Every response is `{"success": true, "data": ...}`;
+  errors are `{"success": false, "detail": ...}` with the status from the
+  service's typed error (400 bad request, 404 not found, 503 not connected /
+  no market data, 500 otherwise). Order `action` must be BUY/SELL
+  (case-insensitive) and symbols are upper-cased at the API boundary
 
 ## Core Features
 

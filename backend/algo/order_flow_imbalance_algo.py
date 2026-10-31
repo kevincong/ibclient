@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, make_logger, now_ny, is_rth
 
 # One or two deep-book names at most: each cycle polls depth per symbol, and
 # the signal only means anything on thick, penny-wide books.
@@ -53,8 +53,6 @@ SYMBOLS = [
 # Cadence / session. Skips the opening rotation (the book is theater until
 # ~9:45) and stops entering before the closing auction imbalances take over.
 POLL_SECONDS = 2.0
-RTH_OPEN = time(9, 30)
-RTH_CLOSE = time(16, 0)
 ENTRY_START = time(9, 45)
 ENTRY_END = time(15, 30)
 FLATTEN_AT = time(15, 50)
@@ -258,10 +256,6 @@ class OrderFlowImbalanceAlgo:
 
     # --- gating / bookkeeping ---
 
-    def _is_rth(self) -> bool:
-        now = now_ny()
-        return now.weekday() < 5 and RTH_OPEN <= now.time() < RTH_CLOSE
-
     def _entry_window(self) -> bool:
         t = now_ny().time()
         return ENTRY_START <= t < ENTRY_END
@@ -298,7 +292,7 @@ class OrderFlowImbalanceAlgo:
 
     async def _cycle(self) -> None:
         self._reset_day_if_needed()
-        if not self._is_rth():
+        if not is_rth(now_ny()):
             await asyncio.sleep(10)  # no reason to spin the poll loop overnight
             return
         if FLATTEN_AT <= now_ny().time():

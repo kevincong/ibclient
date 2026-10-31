@@ -1,9 +1,17 @@
 import json
+import os
 from pathlib import Path
 
-_config = None
+from dotenv import load_dotenv
 
 CONFIG_PATH = Path(__file__).parent.parent.parent / "config.json"
+ENV_PATH = Path(__file__).parent.parent.parent.parent / ".env"
+
+# Environment overrides (IB_MODE, IB_HOST, ...) may live in the repo-root .env;
+# real environment variables take precedence over it.
+load_dotenv(ENV_PATH)
+
+_config = None
 
 
 def load_config(force_reload: bool = False):
@@ -18,3 +26,21 @@ def load_config(force_reload: bool = False):
 def get_quick_order_amount():
     """Get the quick order amount from config."""
     return load_config().get('quick_order_amount', 500)
+
+
+def get_connection_settings() -> dict:
+    """TWS/Gateway connection for the active mode.
+
+    ``IB_MODE`` (paper_trading | live_trading) overrides ``default_mode``;
+    ``IB_HOST`` / ``IB_PORT`` / ``IB_CLIENT_ID`` override that mode's fields.
+    """
+    config = load_config()
+    mode = os.environ.get('IB_MODE') or config.get('default_mode', 'paper_trading')
+    if mode not in config:
+        raise ValueError(f"Unknown IB mode {mode!r}; expected a section of config.json")
+    settings = dict(config[mode])
+    settings['host'] = os.environ.get('IB_HOST', settings['host'])
+    settings['port'] = int(os.environ.get('IB_PORT', settings['port']))
+    settings['client_id'] = int(os.environ.get('IB_CLIENT_ID', settings['client_id']))
+    settings['mode'] = mode
+    return settings

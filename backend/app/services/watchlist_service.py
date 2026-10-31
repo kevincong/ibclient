@@ -3,6 +3,7 @@ import asyncio
 from ib_async import ScannerSubscription
 
 from app.core.config import load_config
+from app.core.errors import MarketDataError
 from app.core.ib_connection import ib_connection
 
 
@@ -38,7 +39,10 @@ class WatchlistService:
                 scanCode=scan_code,
                 numberOfRows=limit,
             )
-            scan_data = await ib.reqScannerDataAsync(sub)
+            try:
+                scan_data = await ib.reqScannerDataAsync(sub)
+            except Exception as e:
+                raise MarketDataError(f"Scanner request failed: {e}") from e
             return list(dict.fromkeys(row.contractDetails.contract.symbol for row in scan_data))
 
     async def get_most_active(self, limit: int = 20, location: str = "STK.US.MAJOR") -> list:

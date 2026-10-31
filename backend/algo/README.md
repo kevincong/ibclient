@@ -176,9 +176,14 @@ If you start/stop them manually:
   and cancel its stops. Avoid `close-all` / the frontend's exit-all while other
   algos run: it also liquidates their holdings (e.g. the dual-momentum ETF,
   open pairs) and leaves their resting stops live against flat positions.
-- **Early-close days** (Jul 3, day after Thanksgiving, Christmas Eve): the
-  market closes 13:00 ET, so the hardcoded 15:55 flatten never fires. Don't
-  run the RTH algos those days, or flatten manually before ~12:55.
+- **Holidays** are handled: the shared session calendar
+  (`app/core/market_calendar.py`, re-exported by `algo_common`) treats NYSE
+  holidays as CLOSED, so the RTH algos idle. The holiday / early-close tables
+  are hardcoded through 2027 — extend them each year.
+- **Early-close days** (day after Thanksgiving, Christmas Eve): the calendar
+  ends RTH at 13:00 ET, so the algos stop managing positions then — but their
+  15:55 flatten never fires. Don't run the RTH algos those days, or flatten
+  manually before ~12:55.
 - Days with a scheduled open shock (CPI, FOMC) are reasonable manual skips
   for ORB — the opening range on those days is news, not structure.
 

@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from app.core.ib_connection import ib_connection
 from app.services.account_service import account_service
+from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
 from app.services.watchlist_service import watchlist_service
@@ -119,7 +120,7 @@ async def get_stock_price(symbol: str) -> str:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
     """
     try:
-        price = await order_service.get_stock_price(symbol)
+        price = await market_service.get_price(symbol.upper())
         return json.dumps({"symbol": symbol, "price": price}, indent=2)
     except Exception as e:
         return f"Error: {e}"

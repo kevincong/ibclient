@@ -1,50 +1,47 @@
 from copy import copy
-from datetime import datetime, time
-from zoneinfo import ZoneInfo
 
 from ib_async import MarketOrder, LimitOrder
-from app.core.ib_connection import ib_connection
-from app.services.order_service import order_service
 
-# Marketable-limit buffer used to cross the spread when closing outside RTH,
-# where plain market orders are not accepted.
+from app.core import market_calendar
+from app.core.errors import MarketDataError, NotFoundError
+from app.core.ib_connection import ib_connection
+from app.services.market_service import market_service
+
+# Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
+# cross the spread when closing outside RTH, where market orders are rejected.
 EXT_HOURS_SLIPPAGE_PCT = 0.005
 
-# Regular US trading hours, used to decide market vs. marketable-limit closing.
-NY = ZoneInfo("America/New_York")
-RTH_OPEN = time(9, 30)
-RTH_CLOSE = time(16, 0)
+# IBKR's overnight venue (20:00-04:00 ET); requires overnight trading permission.
+OVERNIGHT_VENUE = 'OVERNIGHT'
 
 
-def _is_extended_hours() -> bool:
-    """True when the current NY time is outside regular trading hours, where
-    plain market orders are rejected and a marketable limit is required."""
-    now = datetime.now(NY)
-    if now.weekday() >= 5:
-        return True
-    return not (RTH_OPEN <= now.time() <= RTH_CLOSE)
+def _current_session() -> str:
+    return market_calendar.session(market_calendar.now_ny())
+
+
+def portfolio_items() -> list[dict]:
+    """Portfolio rows with market value and P&L (shared by /positions and
+    /account/portfolio)."""
+    ib = ib_connection.get_ib()
+    return [
+        {
+            'account': item.account,
+            'symbol': item.contract.symbol,
+            'secType': item.contract.secType,
+            'position': item.position,
+            'avgCost': item.averageCost,
+            'marketPrice': item.marketPrice,
+            'marketValue': item.marketValue,
+            'unrealizedPNL': item.unrealizedPNL,
+            'realizedPNL': item.realizedPNL,
+        }
+        for item in ib.portfolio()
+    ]
 
 
 class PositionService:
     async def get_positions(self):
-        ib = ib_connection.get_ib()
-        portfolio = ib.portfolio()
-
-        position_list = []
-        for item in portfolio:
-            position_list.append({
-                'account': item.account,
-                'symbol': item.contract.symbol,
-                'secType': item.contract.secType,
-                'position': item.position,
-                'avgCost': item.averageCost,
-                'marketPrice': item.marketPrice,
-                'marketValue': item.marketValue,
-                'unrealizedPNL': item.unrealizedPNL,
-                'realizedPNL': item.realizedPNL
-            })
-
-        return position_list
+        return portfolio_items()
 
     @staticmethod
     def _stock_positions():
@@ -60,13 +57,10 @@ class PositionService:
             (p for p in self._stock_positions() if p.contract.symbol == symbol), None
         )
         if not position:
-            raise Exception(f"No stock position found for symbol: {symbol}")
+            raise NotFoundError(f"No stock position found for symbol: {symbol}")
+        return await self._close(position, _current_session())
 
-        # Same market-vs-marketable-limit decision as close_all_positions:
-        # outside RTH a plain market order would be rejected.
-        return await self._close(position, _is_extended_hours())
-
-    async def _close(self, position, extended_hours: bool) -> dict:
+    async def _close(self, position, session: str) -> dict:
         """Flatten one position using its own contract (exact conId) in the
         account that holds it."""
         ib = ib_connection.get_ib()
@@ -77,10 +71,10 @@ class PositionService:
         # Position contracts arrive without a routable exchange; copy so the
         # ib_async-owned object isn't mutated.
         contract = copy(position.contract)
-        contract.exchange = 'SMART'
+        contract.exchange = OVERNIGHT_VENUE if session == 'OVERNIGHT' else 'SMART'
 
         order, order_type, limit_price = await self._build_close_order(
-            contract, action, quantity, extended_hours
+            contract, action, quantity, session
         )
         order.account = position.account
         trade = ib.placeOrder(contract, order)
@@ -92,22 +86,31 @@ class PositionService:
             'quantity': quantity,
             'orderType': order_type,
             'limitPrice': limit_price,
+            'exchange': contract.exchange,
             'status': trade.orderStatus.status
         }
 
-    async def _build_close_order(self, contract, action: str, quantity: float,
-                                 extended_hours: bool):
-        """Build the order used to flatten a position. In RTH a plain market
-        order; outside RTH a marketable limit (crossing the spread) with
-        ``outsideRth`` set, since market orders are rejected in extended hours."""
-        if not extended_hours:
+    async def _build_close_order(self, contract, action: str, quantity: float, session: str):
+        """Build the order used to flatten a position.
+
+        RTH: a plain market order. Otherwise (extended, overnight, or closed —
+        where it queues for the next session) a marketable limit priced off
+        the touch with ``outsideRth`` set, since market orders are rejected
+        outside RTH.
+        """
+        if session == 'RTH':
             return MarketOrder(action, quantity), 'MARKET', None
 
-        price = await order_service.get_contract_price(contract)
+        quote = await market_service.get_contract_quote(contract)
         if action == 'SELL':
-            limit_price = round(price * (1 - EXT_HOURS_SLIPPAGE_PCT), 2)
+            ref = quote['bid'] or quote['last']
+            factor = 1 - EXT_HOURS_SLIPPAGE_PCT
         else:
-            limit_price = round(price * (1 + EXT_HOURS_SLIPPAGE_PCT), 2)
+            ref = quote['ask'] or quote['last']
+            factor = 1 + EXT_HOURS_SLIPPAGE_PCT
+        if not ref:
+            raise MarketDataError(f"No quote to price the closing order for {contract.symbol}")
+        limit_price = round(ref * factor, 2)
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = True
         return order, 'LIMIT', limit_price
@@ -116,13 +119,12 @@ class PositionService:
         """Close every stock position. Each symbol is attempted independently:
         one failure (e.g. no price outside RTH) must not leave the remaining
         positions open. Failures are reported per symbol with status 'Error'."""
-        # Outside RTH, market orders are rejected; close with marketable limits.
-        extended_hours = _is_extended_hours()
+        session = _current_session()
 
         results = []
         for position in self._stock_positions():
             try:
-                results.append(await self._close(position, extended_hours))
+                results.append(await self._close(position, session))
             except Exception as e:
                 results.append({
                     'symbol': position.contract.symbol,
@@ -131,5 +133,6 @@ class PositionService:
                 })
 
         return results
+
 
 position_service = PositionService()
