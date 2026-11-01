@@ -39,7 +39,15 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    close_shifted,
+    is_rth,
+    make_logger,
+    now_ny,
+    run_algo,
+)
 
 # One or two deep-book names at most: each cycle polls depth per symbol, and
 # the signal only means anything on thick, penny-wide books.
@@ -260,8 +268,8 @@ class OrderFlowImbalanceAlgo:
     # --- gating / bookkeeping ---
 
     def _entry_window(self) -> bool:
-        t = now_ny().time()
-        return ENTRY_START <= t < ENTRY_END
+        now = now_ny()
+        return ENTRY_START <= now.time() < close_shifted(ENTRY_END, now)
 
     def _in_cooldown(self, symbol: str) -> bool:
         since = self.cooldowns.get(symbol)
@@ -301,7 +309,7 @@ class OrderFlowImbalanceAlgo:
         if not is_rth(now_ny()):
             await asyncio.sleep(10)  # no reason to spin the poll loop overnight
             return
-        if now_ny().time() >= FLATTEN_AT:
+        if now_ny().time() >= close_shifted(FLATTEN_AT, now_ny()):
             for scalp in list(self.active.values()):
                 await self._exit(scalp, None, "eod-flatten")
             return

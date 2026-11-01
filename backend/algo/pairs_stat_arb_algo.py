@@ -35,7 +35,15 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    close_shifted,
+    is_rth,
+    make_logger,
+    now_ny,
+    run_algo,
+)
 
 # Pairs as A:B, comma-separated. Same-industry / same-index ETFs whose spread
 # has a reason to mean-revert: XLK vs QQQ (tech sector vs Nasdaq-100), EWA vs
@@ -283,8 +291,8 @@ class PairsStatArbAlgo:
     # --- gating ---
 
     def _entry_window(self) -> bool:
-        t = now_ny().time()
-        return ENTRY_START <= t < ENTRY_END
+        now = now_ny()
+        return ENTRY_START <= now.time() < close_shifted(ENTRY_END, now)
 
     def _in_cooldown(self, key: tuple[str, str]) -> bool:
         since = self.cooldowns.get(key)

@@ -34,7 +34,15 @@ import asyncio
 import os
 from datetime import date, time
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    close_shifted,
+    is_rth,
+    make_logger,
+    now_ny,
+    run_algo,
+)
 
 # Universe: deep-liquidity asset-class ETFs. RISK are ranked against each
 # other; the winner must beat CASH_PROXY's return or the money sits in
@@ -196,7 +204,8 @@ class EtfDualMomentumAlgo:
 
     def _in_decision_window(self) -> bool:
         now = now_ny()
-        return now.weekday() < 5 and DECIDE_START <= now.time() < DECIDE_END
+        start, end = close_shifted(DECIDE_START, now), close_shifted(DECIDE_END, now)
+        return now.weekday() < 5 and start <= now.time() < end
 
     # --- startup reconciliation ---
 

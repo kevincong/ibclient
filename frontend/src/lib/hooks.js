@@ -21,9 +21,10 @@ export const useQuote = (symbol) =>
 export function useAlgoAction() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ key, action }) =>
+    mutationFn: ({ key, action, sessions }) =>
       api(action === 'start' ? `/algos/${key}/start` : `/algos/${key}/stop${action === 'flatten' ? '?flatten=true' : ''}`, {
         method: 'POST',
+        body: action === 'start' && sessions ? { sessions } : undefined,
       }),
     onSettled: () => {
       for (const key of [['algos'], ['positions'], ['orders']]) qc.invalidateQueries({ queryKey: key })

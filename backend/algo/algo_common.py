@@ -29,13 +29,14 @@ import run_logger
 
 # The session calendar is pure Python shared with the backend (no IB import).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.core.market_calendar import NY, is_rth, now_ny, session
+from app.core.market_calendar import NY, close_shifted, is_rth, now_ny, session, session_end
 
 __all__ = [
     "BACKEND_URL",
     "NY",
     "OVERNIGHT_VENUE",
     "BackendClient",
+    "close_shifted",
     "ema",
     "is_rth",
     "make_logger",
@@ -44,6 +45,7 @@ __all__ = [
     "rsi",
     "run_algo",
     "session",
+    "session_end",
 ]
 
 
@@ -222,9 +224,12 @@ class BackendClient:
         data = await self.get(f"/market/flow/{symbol}", params={"seconds": seconds})
         return data.get("data") if data and data.get("success") else None
 
-    async def rvol(self, symbol: str) -> float | None:
-        """Time-of-day relative volume (1.0 = a normal day so far); None on failure."""
-        data = await self.get(f"/market/rvol/{symbol}")
+    async def rvol(self, symbol: str, use_rth: bool = True) -> float | None:
+        """Time-of-day relative volume (1.0 = a normal day so far); None on
+        failure. ``use_rth=False`` compares extended-hours volume too."""
+        data = await self.get(
+            f"/market/rvol/{symbol}", params={"use_rth": "true" if use_rth else "false"}
+        )
         value = (data.get("data") or {}).get("rvol") if data and data.get("success") else None
         return float(value) if value is not None else None
 

@@ -41,7 +41,9 @@ ALGOS = [
         "style": "Momentum",
         "summary": "Scans the most active stocks, enters genuine uptrends with a "
         "vol-scaled stop, banks half at +0.5x stop, trails the runner.",
-        "sessions": ["RTH"],
+        "sessions": ["RTH"],  # default; choose per run (session_env)
+        "configurable_sessions": ["RTH", "EXT", "OVERNIGHT"],
+        "session_env": "TTR_SESSIONS",
         "horizon": "Intraday",
     },
     {
@@ -135,6 +137,7 @@ _LIFECYCLE = re.compile(r"^(algo running via|flatten requested|flatten finished|
 _LINE = re.compile(r"^\[(?P<time>[\d\-: ]+)\]\s*(?P<text>.*)$")
 _SYMBOL = re.compile(r"^\[(?P<sym>[A-Z0-9./]+)\]")
 _REALIZED = re.compile(r"(?:realized|pnl)=(?P<v>[+-]?\d+(?:\.\d+)?)")
+_SESSIONS_BANNER = re.compile(r"\bsessions=(?P<s>[A-Z,]+)")
 _RUN_FILE = re.compile(r"^(?P<key>.+)_(?P<ts>\d{8}_\d{6})\.log$")
 
 
@@ -211,11 +214,22 @@ class AlgoService:
             raise NotFoundError(f"Unknown algo '{key}'")
         return algo
 
-    def start(self, key: str) -> dict:
-        """Launch an algo as a detached process. Refuses if it's already running."""
+    def start(self, key: str, sessions: list[str] | None = None) -> dict:
+        """Launch an algo as a detached process. Refuses if it's already
+        running. ``sessions`` (algos with configurable sessions only) picks
+        the sessions it trades, passed via its session env variable."""
         algo = self._algo(key)
         if (pid := self._running_pid(key)) is not None:
             raise BadRequestError(f"{algo['title']} is already running (pid {pid})")
+        env = os.environ.copy()
+        if sessions is not None:
+            allowed = algo.get("configurable_sessions")
+            if not allowed:
+                raise BadRequestError(f"{algo['title']} trades fixed sessions: {algo['sessions']}")
+            chosen = [s for s in allowed if s in {x.upper() for x in sessions}]
+            if not chosen or len(chosen) != len(set(sessions)):
+                raise BadRequestError(f"sessions must be a non-empty subset of {allowed}")
+            env[algo["session_env"]] = ",".join(chosen)
         os.makedirs(self.log_dir, exist_ok=True)
         console = os.path.join(self.log_dir, f"{key}.console.log")
         with open(console, "ab") as out:
@@ -228,6 +242,7 @@ class AlgoService:
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,  # survives backend reloads / Ctrl+C
+                env=env,
             )
         self._procs[key] = proc
         deadline = time.monotonic() + START_CHECK_SECONDS
@@ -239,7 +254,12 @@ class AlgoService:
                 f"{algo['title']} exited immediately (code {proc.returncode}): "
                 f"{self._console_tail(console)}"
             )
-        return {"key": key, "pid": proc.pid, "status": "started"}
+        return {
+            "key": key,
+            "pid": proc.pid,
+            "status": "started",
+            "sessions": env.get(algo.get("session_env") or "", "").split(",") if sessions else None,
+        }
 
     def stop(self, key: str, flatten: bool = False) -> dict:
         """Signal a running algo to stop. With ``flatten`` it first closes its
@@ -281,6 +301,7 @@ class AlgoService:
         counts = {kind: 0 for kind, _ in _KINDS} | {"info": 0}
         realized, lines, last = 0.0, 0, None
         symbols: dict[str, None] = {}  # symbols this run got fills in, first-seen order
+        sessions = None  # from the start banner of algos with configurable sessions
         with open(path, errors="replace") as f:
             for raw in f:
                 if not raw.strip():
@@ -293,6 +314,8 @@ class AlgoService:
                     realized += float(m["v"])
                 lines += 1
                 last = entry
+                if sessions is None and (m := _SESSIONS_BANNER.search(entry["text"])):
+                    sessions = m["s"].split(",")
         started = _RUN_FILE.match(os.path.basename(path))["ts"]
         summary = {
             "file": os.path.basename(path),
@@ -302,6 +325,7 @@ class AlgoService:
             "counts": counts,
             "realized": round(realized, 2),
             "symbols": list(symbols),
+            "sessions": sessions,
             "last_line": last,
         }
         self._summary_cache[path] = (sig, summary)
@@ -312,12 +336,15 @@ class AlgoService:
         for algo in ALGOS:
             path = self._latest_log(algo["key"])
             pid = self._running_pid(algo["key"])
+            run = self._summarize(path) if path else None
             result.append(
                 {
                     **algo,
                     "running": pid is not None,
                     "pid": pid,
-                    "last_run": self._summarize(path) if path else None,
+                    # What this run trades (or the last run traded).
+                    "active_sessions": (run or {}).get("sessions") or algo["sessions"],
+                    "last_run": run,
                 }
             )
         return result

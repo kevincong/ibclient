@@ -88,6 +88,35 @@ def session(now: datetime) -> str:
     return "CLOSED"
 
 
+def session_end(now: datetime) -> datetime | None:
+    """When the session ``now`` is in ends (None when CLOSED): today's real
+    close for RTH (13:00 on early-close days), 9:30 for pre-market, the
+    extended-hours close (20:00, or 17:00 on early-close days) for
+    after-hours, and 4:00 of its trading day for overnight."""
+    name = session(now)
+    d, t = now.date(), now.time()
+    if name == "RTH":
+        return datetime.combine(d, rth_close(d), NY)
+    if name == "EXT":
+        if t < RTH_OPEN:
+            return datetime.combine(d, RTH_OPEN, NY)
+        post = EARLY_EXT_POST_CLOSE if d in EARLY_CLOSES else EXT_POST_CLOSE
+        return datetime.combine(d, post, NY)
+    if name == "OVERNIGHT":
+        day = d + timedelta(days=1) if t >= EXT_POST_CLOSE else d
+        return datetime.combine(day, EXT_PRE_OPEN, NY)
+    return None
+
+
+def close_shifted(t: time, now: datetime) -> time:
+    """A clock time written for a normal 16:00 close, moved by as much as
+    today's close moves: on a 13:00 early close, 15:55 becomes 12:55. For
+    times measured from the close (flatten, late entry cutoffs) only."""
+    d = now.date()
+    shift = datetime.combine(d, RTH_CLOSE) - datetime.combine(d, rth_close(d))
+    return (datetime.combine(d, t) - shift).time()
+
+
 def is_rth(now: datetime) -> bool:
     return session(now) == "RTH"
 

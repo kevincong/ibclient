@@ -198,3 +198,40 @@ def test_start_reports_an_immediate_crash(controls):
     assert response.status_code == 400
     assert "exited immediately" in response.json()["detail"]
     assert "bad config" in response.json()["detail"]
+
+
+REAL_ALGO_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "algo"))
+
+
+def test_start_with_sessions_passes_them_to_the_algo(controls):
+    """Algos with configurable sessions get the chosen ones via their env
+    variable; fixed-session algos and unknown sessions are refused."""
+    _, marks, algo_dir = controls
+    script = FAKE_ALGO.replace(
+        'note("running")', 'note("sessions:" + __import__("os").environ.get("TTR_SESSIONS", "-"))'
+    )
+    (algo_dir / "top_trade_rate_algo.py").write_text(
+        script.format(algo_dir=REAL_ALGO_DIR, mark=str(algo_dir.parent / "marks.txt"))
+    )
+    started = api_request(
+        "POST", "/algos/top_trade_rate/start", json={"sessions": ["ext", "RTH"]}
+    ).json()
+    assert started["success"], started
+    assert started["data"]["sessions"] == ["RTH", "EXT"]
+    assert _wait_for(lambda: "sessions:RTH,EXT" in marks())
+    api_request("POST", "/algos/top_trade_rate/stop")
+
+    fixed = api_request("POST", "/algos/orb/start", json={"sessions": ["EXT"]})
+    assert fixed.status_code == 400 and "fixed sessions" in fixed.json()["detail"]
+    bad = api_request("POST", "/algos/top_trade_rate/start", json={"sessions": ["WEEKEND"]})
+    assert bad.status_code == 400 and "subset" in bad.json()["detail"]
+
+
+def test_active_sessions_come_from_the_run_banner(logs):
+    (logs / "top_trade_rate_20260703_090000.log").write_text(
+        "[09:00:00] algo running via http://x | sessions=RTH,EXT max_open=4\n"
+    )
+    algos = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
+    assert algos["top_trade_rate"]["active_sessions"] == ["RTH", "EXT"]
+    assert algos["top_trade_rate"]["configurable_sessions"] == ["RTH", "EXT", "OVERNIGHT"]
+    assert algos["orb"]["active_sessions"] == ["RTH"]  # fixed default

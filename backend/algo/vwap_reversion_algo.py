@@ -32,7 +32,16 @@ import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, rsi, run_algo
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    close_shifted,
+    is_rth,
+    make_logger,
+    now_ny,
+    rsi,
+    run_algo,
+)
 
 # Deep-liquidity index ETFs only: penny-wide books make the reversion edge
 # collectable, and diversified underlyings avoid single-name news gaps.
@@ -155,12 +164,13 @@ class VwapReversionAlgo:
     # --- gating ---
 
     def _entry_window(self) -> bool:
-        t = now_ny().time()
-        return ENTRY_START <= t < ENTRY_END
+        now = now_ny()
+        return ENTRY_START <= now.time() < close_shifted(ENTRY_END, now)
 
     def _time_to_flatten(self) -> bool:
-        t = now_ny().time()
-        return FLATTEN_AT <= t < RTH_CLOSE
+        # Anchored to today's real close: 12:55 on a 13:00 early-close day.
+        now = now_ny()
+        return close_shifted(FLATTEN_AT, now) <= now.time() < close_shifted(RTH_CLOSE, now)
 
     def _in_cooldown(self, symbol: str) -> bool:
         since = self.cooldowns.get(symbol)

@@ -1,6 +1,7 @@
 import asyncio
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
 from app.api.responses import ok
 from app.services.algo_service import algo_service
@@ -20,10 +21,17 @@ async def algo_log(key: str, lines: int = Query(200, ge=1, le=2000)):
     return ok(algo_service.tail(key, lines))
 
 
+class StartRequest(BaseModel):
+    sessions: list[str] | None = Field(
+        None, description="Sessions to trade (RTH/EXT/OVERNIGHT) for algos that support it"
+    )
+
+
 @router.post("/{key}/start")
-async def start_algo(key: str):
+async def start_algo(key: str, req: StartRequest | None = None):
     """Launch the algo as a detached process (400 if it's already running)."""
-    return ok(await asyncio.to_thread(algo_service.start, key))
+    sessions = req.sessions if req else None
+    return ok(await asyncio.to_thread(algo_service.start, key, sessions))
 
 
 @router.post("/{key}/stop")

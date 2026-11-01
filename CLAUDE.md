@@ -86,7 +86,9 @@ ruff format backend
   `polling` (`poll_until`), `ticks` (`round_to_tick`: every order price is
   snapped to $0.01 at or above $1 and $0.0001 below), `contracts`
   (qualified-contract cache), `market_calendar` (RTH/EXT/OVERNIGHT/CLOSED
-  with NYSE holidays and early closes; shared with the algos), `errors`
+  with NYSE holidays and early closes, `session_end`, and `close_shifted` so
+  close-anchored times like a 15:55 flatten become 12:55 on a 13:00 early
+  close; shared with the algos), `errors`
   (typed errors), `config`
 - `services/`: `market_service` owns all market data (price/quote/depth/
   history/shortable); `order_service` only places/tracks orders;
@@ -165,7 +167,7 @@ ruff format backend
   `anchor=last` ends the window at the last trade (closed markets)
 - Relative volume: `GET /market/rvol/{symbol}` — today's volume so far vs the
   average up to the same time of day over the prior sessions of the last
-  week (1-min RTH bars); cached 60 s. Pure math in `app/core/order_flow.py`
+  week (1-min RTH bars; `use_rth=false` includes extended hours); cached 60 s. Pure math in `app/core/order_flow.py`
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)
@@ -209,7 +211,13 @@ replaced if IB rejected it.
   (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,
   ≤$1.5k). Mini-profit ladder: at +0.5×stop sell half at the bid + breakeven
   the rest; at +1×stop trail the runner (stop-width tiers). Stall time-stop
-  45 min; cooldown 30 min after losers, 10 min after winners. RTH only.
+  45 min; cooldown 30 min after losers, 10 min after winners. Sessions are
+  switchable per run (`TTR_SESSIONS`, any of RTH/EXT/OVERNIGHT, default RTH;
+  dashboard Start dialog): positions carry across adjacent enabled sessions
+  and are flattened before the enabled block ends. Outside RTH: half risk,
+  0.3% spread gate, session-routed limits, software stop / half take-profit /
+  trail off the live bid; broker and software protection hand over at
+  session changes.
   Exits are broker-managed by default (`TTR_NATIVE_EXITS`): half take-profit
   at +0.5×stop plus an adjustable stop IB converts there into a trail from
   entry (0.66×stop behind the high); software widens the trail in tiers.
