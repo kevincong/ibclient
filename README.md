@@ -9,7 +9,7 @@ Claude Code integration.
 
 ```
 ┌────────────────┐   ┌─────────────────────┐
-│ React frontend │   │ Trading algos (x4)  │      backend/algo/
+│ React frontend │   │ Trading algos (x8)  │      backend/algo/
 │ localhost:5173 │   │ separate processes  │
 └───────┬────────┘   └──────────┬──────────┘
         │ HTTP                  │ HTTP
@@ -19,36 +19,41 @@ Claude Code integration.
 │ holds the ONE IBKR API session            │ IB │ 7497 paper   │
 └───────────────────────────────────────────┘    │ 7496 live    │
 ┌───────────────────────────────────────────┐    │              │
-│ MCP server (Claude Code tools)            │←──→│              │
-│ separate process, own IB client id        │    └──────────────┘
+│ MCP server(s) (Claude app / Claude Code)  │←──→│              │
+│ own IB session, client id 101-110         │    └──────────────┘
 └───────────────────────────────────────────┘
 ```
 
 The design rule: **only the backend talks to IBKR** for trading and market
 data. Frontend and algos are HTTP clients, which avoids TWS session conflicts
 and keeps risk state in one place. (The MCP server is an optional separate
-process with its own connection; it adds `IB_CLIENT_ID_OFFSET`, default 100,
-to the configured `client_id` so it never collides with the backend.)
+process with its own connection: client id + `IB_CLIENT_ID_OFFSET` (100),
+taking the first free id of 101-110 so several MCP servers can run at once.)
 
 ## Features
 
-- **REST API** for account info, orders (market / limit / stop / trailing
-  stop, with outside-RTH and overnight-venue support), positions with bulk
-  exit, live quotes (bid/ask/spread), historical bars, and IBKR market
-  scanners
-- **Four trading algos** (scanner momentum, SOXL/SOXS regime switch, opening
-  range breakout, VWAP mean reversion) — see the
-  [algo runbook](backend/algo/README.md)
-- **React frontend**: TradingView charts, order entry, position monitoring,
-  one-click exit-all
-- **MCP server** exposing trading operations as Claude Code tools
-- **Test suite** that exercises API wiring and full strategy behavior against
-  a mocked backend — no IBKR connection needed
+- **REST API**: account and P&L, orders (market / limit / stop / trailing /
+  bracket with IB adjustable stops and OCA, quick orders), order status,
+  executions, cancel / cancel-all, positions with safe closes (cancels resting
+  exits first, whole shares only), quotes with a live/delayed flag, history,
+  Level 2 depth, order flow, relative volume, contract info, news, scanners
+- **Eight trading algos** — see the [algo runbook](backend/algo/README.md).
+  Each only manages positions it opened (ownership ledger + IB `orderRef`
+  tags), pauses when market data isn't live, and can be started, stopped or
+  stopped-and-flattened from the dashboard
+- **Dashboard** (React + Tailwind): KPIs, scanner watchlist, chart, order
+  ticket with risk sizing, positions with stop protection, exposure, orders
+  and fills with their source, algo monitor with live logs and session
+  switches, kill switches — see [frontend/README.md](frontend/README.md)
+- **MCP server** for the Claude app / Claude Code, incl. `get_status`
+  (connection, live data, which algos own which symbols); usable from the
+  phone via Remote Control (step 8)
+- **Test suite** (167 tests) that runs without IBKR
 
 ## Prerequisites
 
-- Python 3.10+
-- Node.js 16+ (for frontend)
+- Python 3.14+
+- Node.js 20.19+ or 22.12+ (for the frontend; Vite 8)
 - Interactive Brokers account (paper or live)
 - TWS (Trader Workstation) or IB Gateway running locally
 
@@ -105,7 +110,13 @@ python backend/algo/top_trade_rate_algo.py
 python backend/algo/soxl_soxs_momentum_algo.py
 python backend/algo/opening_range_breakout_algo.py
 python backend/algo/vwap_reversion_algo.py
+python backend/algo/news_sentiment_algo.py
+python backend/algo/etf_dual_momentum_algo.py
+python backend/algo/pairs_stat_arb_algo.py
+python backend/algo/order_flow_imbalance_algo.py
 ```
+
+or use **Start / Stop / Stop & flatten** on the dashboard's algo cards.
 
 Strategy details, risk conventions, and when to turn each algo on/off:
 [backend/algo/README.md](backend/algo/README.md).
@@ -143,27 +154,23 @@ Keep in mind:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET  | `/health` | Health check |
-| GET  | `/account/profile` | Account summary (net liq, cash, buying power) |
-| GET  | `/account/portfolio` | Portfolio with P&L details |
-| GET  | `/market/price/{symbol}` | Current price (falls back to last bar close) |
-| GET  | `/market/quote/{symbol}` | Live `bid`/`ask`/`last`/`spread_pct` |
-| GET  | `/market/history/{symbol}` | Historical bars (`bar_size`, `duration`, `use_rth`) |
-| POST | `/orders/market` | Place market order |
-| POST | `/orders/limit` | Place limit order (`outside_rth`, `tif`, `exchange`, `wait_fill`) |
-| POST | `/orders/stop` | Place stop order |
-| POST | `/orders/trailing-stop` | Place trailing stop (percent, optional initial stop) |
-| POST | `/orders/quick` | Quick order for the configured dollar amount |
-| GET  | `/orders/open` | List live orders |
-| POST | `/orders/cancel/{order_id}` | Cancel a live order |
-| GET  | `/positions/` | Current positions |
-| POST | `/positions/close/{symbol}` | Close one position (extended-hours aware) |
-| POST | `/positions/close-all` | Close all positions (extended-hours aware) |
-| GET  | `/watchlist/` | List configured watchlists |
-| GET  | `/watchlist/{name}` | Symbols in a watchlist |
-| GET  | `/watchlist/most-active` | IBKR MOST_ACTIVE scanner |
-| GET  | `/watchlist/top-trade-rate` | IBKR TOP_TRADE_RATE scanner |
-| POST | `/watchlist/reload` | Reload watchlists from config |
+| GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked) |
+| GET  | `/account/profile`, `/account/portfolio`, `/account/pnl` | Account summary, portfolio, daily/unrealized/realized P&L |
+| GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live` |
+| GET  | `/market/history/{symbol}` | Historical bars |
+| GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription) |
+| GET  | `/market/flow/{symbol}` | Buy- vs sell-initiated volume (Lee-Ready) |
+| GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
+| GET  | `/market/contract/{symbol}` | Stock type, industry, listing |
+| POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick` | Place orders (tag with `X-Order-Ref`) |
+| GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills, one order |
+| POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
+| GET  | `/positions/` | Positions |
+| POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |
+| GET  | `/news/providers`, `/news/headlines/{symbol}`, `/news/article/{provider}/{id}` | News |
+| GET  | `/watchlist/`, `/watchlist/{name}`, `/watchlist/most-active`, `/watchlist/top-trade-rate` | Watchlists and scanners |
+| GET  | `/algos/`, `/algos/{key}/log` | Algo status, owned symbols, log tail |
+| POST | `/algos/{key}/start`, `/algos/{key}/stop?flatten=` | Start (optional `sessions`) / stop / stop & flatten |
 
 Full interactive documentation at `/docs` when running.
 
@@ -245,13 +252,19 @@ docker run -d \
 **Connection refused** — TWS/Gateway not running, API not enabled, or the
 port in `config.json` doesn't match TWS.
 
-**"Client id already in use"** — two processes are connecting with the same
-`client_id`. The MCP server offsets its id by `IB_CLIENT_ID_OFFSET` (default
-100); if you run two backends, give each its own `IB_CLIENT_ID`.
+**"Client id already in use"** — MCP servers take the first free id of
+101-110 automatically; if you run two backends, give each its own
+`IB_CLIENT_ID`.
 
-**"TWS session connected from a different IP"** — something besides the
-backend opened an IBKR session. Trading algos must go through the backend
-REST API, never connect directly.
+**Red "Another session is logged in" banner / "TWS session connected from a
+different IP"** — the same IBKR username is logged in elsewhere (usually the
+IBKR mobile app): live prices go delayed and history/scanner are refused, so
+the algos pause. Use the app's *Log Out* (closing it isn't enough), or give
+the phone its own IBKR username.
+
+**MCP tools missing or stale in the Claude app** — its MCP servers run the
+code that was checked out when they started. After pulling or switching
+branches, quit and reopen the Claude app (⌘Q) or run `/mcp` in Claude Code.
 
 **Orders rejected outside RTH** — IBKR rejects plain market orders in
 extended hours. Use limit orders with `outside_rth: true` (the close
