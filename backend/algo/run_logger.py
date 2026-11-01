@@ -4,14 +4,39 @@ Each algo run appends its console output to a timestamped file under
 ``backend/algo/logs/`` so sessions are persisted for later analysis. The sink
 is opened lazily on the first log line, so merely importing an algo module
 creates no file.
+
+Opening the sink also writes ``logs/<prefix>.pid`` (removed on exit) so the
+backend's ``/algos`` endpoint can tell which algos are currently running.
 """
 
+import atexit
 import os
 from datetime import datetime
 
 LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
 
 _sinks: dict[str, object] = {}
+
+
+def pid_path(prefix: str) -> str:
+    return os.path.join(LOG_DIR, f"{prefix}.pid")
+
+
+def _write_pid(prefix: str) -> None:
+    path, pid = pid_path(prefix), str(os.getpid())
+    with open(path, "w") as f:
+        f.write(pid)
+
+    def remove() -> None:
+        # Only remove our own marker: a newer run of the same algo may own it.
+        try:
+            with open(path) as f:
+                if f.read().strip() == pid:
+                    os.remove(path)
+        except OSError:
+            pass
+
+    atexit.register(remove)
 
 
 def write_line(prefix: str, line: str) -> None:
@@ -22,5 +47,6 @@ def write_line(prefix: str, line: str) -> None:
         path = os.path.join(LOG_DIR, f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}.log")
         sink = open(path, "a", buffering=1)  # noqa: SIM115 - line-buffered, kept open for the run
         _sinks[prefix] = sink
+        _write_pid(prefix)
         print(f"logging to {path}", flush=True)
     sink.write(line + "\n")

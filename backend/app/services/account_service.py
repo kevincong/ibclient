@@ -10,6 +10,10 @@ SUMMARY_TAGS = (
     "AvailableFunds",
     "ExcessLiquidity",
     "MaintMarginReq",
+    # Per-currency rate into the account's base currency (CAD base -> the USD
+    # row is CAD per USD). Lets clients put USD position values and
+    # base-currency account values on one scale.
+    "ExchangeRate",
 )
 PNL_FIRST_UPDATE_TIMEOUT = 2.0
 

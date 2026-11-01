@@ -1,100 +1,86 @@
-# IBKR Trading Platform - Frontend
+# IBKR Desk - Frontend
 
-React-based frontend for the IBKR algorithmic trading platform.
+Single-page trading desk for the IBKR algorithmic trading platform: account
+health, a scanner-driven watchlist, charting, order entry with risk sizing,
+positions with stop-protection status, orders/fills, and a monitor for the
+standalone algos.
 
 ## Features
 
-- **TradingView Charts**: Real-time stock charts with TradingView widget integration
-- **Order Entry**: Place market, limit, stop, and trailing stop orders
-- **Position Management**: View current positions and P&L
-- **One-Click Exit**: Close individual positions or all positions at once
+- **Top bar**: paper/LIVE mode, TWS and IB-server connectivity, current US
+  market session with the New York clock, theme toggle, and the two kill
+  switches (cancel all orders, flatten all), both behind a confirmation.
+- **KPI strip**: net liquidation, day / unrealized / realized P&L, gross
+  exposure and leverage, open risk to stops (with an unprotected-position
+  count), buying power, margin cushion, fills and fees today.
+- **Watchlist**: holdings first, then the Top Trade Rate scanner in rank
+  order, plus a lookup for any symbol. A bot icon marks symbols an algo traded.
+- **Chart**: one TradingView chart (1-min, VWAP + volume) for the selected
+  symbol, following the app theme.
+- **Order ticket**: live bid/ask/spread (flags spreads wider than the algos'
+  0.40% gate; click a side to use it as the price), market / limit / bracket /
+  stop / trailing-stop orders, TIF and extended hours. Brackets have
+  risk-based sizing (risk $ / stop distance, like the algos), risk as % of
+  net liq, and reward:risk. **Protect** pre-fills a GTC stop for the held
+  position. Quick buy/sell uses the backend's preset dollar amount. On a LIVE
+  account every order asks for confirmation.
+- **Positions**: per position the algo that opened it (from algo logs) or
+  "Manual", P&L $ and %, weight of net liq, and protection: the working exit
+  stop/trail, its level and distance, or a red **None**. A banner lists
+  unprotected positions.
+- **Exposure**: long / short / net exposure and a diverging bar per symbol.
+- **Orders**: working orders (bracket children marked, cancel per order) and
+  today's fills with commission and realized P&L.
+- **Algos**: every algo in `backend/algo/`, whether it's running, whether the
+  current session is one it trades, and its latest run's orders / fills /
+  exits / errors and logged P&L. **Log** opens a live tail filtered to trades &
+  risk, all lines, or errors. Stopped algos show their run command to copy.
 
 ## Tech Stack
 
-- React 19
-- Vite (build tool)
-- Native Fetch API for HTTP requests
-- TradingView Widget Library
-
-## Prerequisites
-
-- Node.js (v16 or higher)
-- Running FastAPI backend on `http://localhost:8000`
-
-## Installation
-
-```bash
-# Install dependencies
-npm install
-```
+- React 19 + Vite
+- Tailwind CSS v4 (theme tokens in `src/index.css`, dark default + light)
+- TanStack Query for polling, caching, and mutations
+- lucide-react icons
+- TradingView widget library
 
 ## Development
 
 ```bash
-# Start development server (default: http://localhost:5173)
-npm run dev
-```
-
-The development server will start with hot module replacement (HMR) enabled.
-
-## Build for Production
-
-```bash
-# Build optimized production bundle
+npm install
+npm run dev     # http://localhost:5173 (backend must be up on :8000)
+npm run lint
 npm run build
-
-# Preview production build
-npm run preview
 ```
+
+Set `VITE_API_BASE_URL` to point at a different backend (default
+`http://localhost:8000`).
 
 ## Project Structure
 
 ```
-frontend/
-├── src/
-│   ├── components/
-│   │   ├── TradingViewWidget.jsx    # TradingView chart component
-│   │   ├── SymbolCard.jsx           # Per-symbol card: chart, order entry, quick buy/sell
-│   │   ├── SymbolCard.css
-│   │   ├── AccountInfo.jsx          # Account summary display
-│   │   ├── AccountInfo.css
-│   │   ├── PositionsPanel.jsx       # Positions display & management
-│   │   └── PositionsPanel.css
-│   ├── config/api.js                # Backend URL and refresh intervals
-│   ├── App.jsx                      # Main application component
-│   ├── App.css
-│   ├── index.css                    # Global styles
-│   └── main.jsx                     # Application entry point
-├── public/
-├── index.html
-└── package.json
+src/
+├── App.jsx                  # Layout; derives shared stats from one data snapshot
+├── main.jsx                 # QueryClient + toast providers
+├── index.css                # Tailwind import + semantic color tokens (dark/light)
+├── lib/
+│   ├── api.js               # fetch wrapper that unwraps {success, data | detail}
+│   ├── hooks.js             # polled queries + trade mutations
+│   ├── insights.js          # account totals, stop protection, algo attribution
+│   ├── format.js            # money / pct / price formatting
+│   └── toast.js             # toast context hook
+└── components/
+    ├── TopBar.jsx  KpiStrip.jsx  Watchlist.jsx  TradingViewWidget.jsx
+    ├── OrderTicket.jsx  PositionsTable.jsx  ExposureChart.jsx
+    ├── OrdersPanel.jsx  AlgosPanel.jsx
+    ├── Toast.jsx            # toast provider
+    └── ui.jsx               # Card, Badge, Button, Segmented, Field, ConfirmDialog…
 ```
 
-## Usage
+## Backend endpoints used
 
-1. Start the backend server first (see the root README)
-2. Start the frontend development server: `npm run dev`
-3. Open http://localhost:5173 in your browser
-4. Symbols with open positions are shown first, followed by the Top Trade Rate scanner results
-5. Place orders from a symbol's card
-6. Monitor and close positions in the positions panel
-
-## API Integration
-
-The frontend connects to the FastAPI backend at `http://localhost:8000` with the following endpoints:
-
-- `GET /account/profile` - Account summary
-- `GET /watchlist/top-trade-rate` - Top Trade Rate scanner symbols
-- `POST /orders/market` - Place market order
-- `POST /orders/limit` - Place limit order
-- `POST /orders/stop` - Place stop order
-- `POST /orders/trailing-stop` - Place trailing stop order
-- `POST /orders/quick` - Fixed-notional quick buy/sell
-- `GET /positions/` - Get all positions
-- `POST /positions/close/{symbol}` - Close specific position
-- `POST /positions/close-all` - Close all positions
-
-## Configuration
-
-Set `VITE_API_BASE_URL` to point at a different backend; the default
-(`http://localhost:8000`) and the refresh intervals live in `src/config/api.js`.
+`/health`, `/account/profile`, `/account/pnl`, `/positions/`,
+`/positions/close/{symbol}`, `/positions/close-all`, `/orders/open`,
+`/orders/executions`, `/orders/{market,limit,stop,trailing-stop,bracket,quick}`,
+`/orders/cancel/{id}`, `/orders/cancel-all`, `/market/quote/{symbol}`,
+`/watchlist/top-trade-rate`, `/algos/`, `/algos/{key}/log`.
