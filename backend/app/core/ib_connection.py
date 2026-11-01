@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable
 
 from ib_async import IB
@@ -21,6 +22,19 @@ REQUEST_TIMEOUT = 15.0
 ERR_SERVER_LOST = 1100
 ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
+# "No market data during competing live session": the same IBKR username is
+# logged in elsewhere (e.g. the IBKR mobile app) and holds the live market
+# data. A paper login borrows the live login's data, so this hits it too.
+# Data falls back to delayed/frozen until the other session lets go.
+ERR_COMPETING_SESSION = 10197
+# Historical-data requests report the same situation as error 162 with this
+# text instead of 10197.
+ERR_HISTORICAL_DATA = 162
+COMPETING_SESSION_TEXT = "connected from a different ip address"
+# Reference symbol for the live-feed check: a delayed quote for it means the
+# live feed isn't ours (a competing session doesn't always raise 10197).
+# Only this symbol can flag that, so an unsubscribed name can't.
+DATA_REFERENCE_SYMBOL = "SPY"
 
 # Order fields TWS sets or rewrites on our own orders that ib_async's
 # openOrder handler doesn't copy back into Trade.order (it syncs only permId,
@@ -84,6 +98,9 @@ class IBConnection:
         self.epoch = 0
         self._reconnect_task: asyncio.Task | None = None
         self._closing = False
+        self.data_competing_at: float | None = None  # latest competing signal (epoch s)
+        self.data_lost_since: float | None = None  # start of the current outage
+        self.live_data_at: float | None = None  # last quote with live data
 
     @property
     def connected(self) -> bool:
@@ -134,8 +151,46 @@ class IBConnection:
         log.warning("Lost IBKR connection; reconnecting in background")
         self._schedule_reconnect()
 
+    # --- live market data state (competing sessions) ---
+
+    @property
+    def market_data_live(self) -> bool:
+        """False from a competing-session signal (error 10197/162, or a
+        delayed reference quote) until a quote shows our live feed again."""
+        lost = self.data_competing_at
+        return lost is None or (self.live_data_at is not None and self.live_data_at > lost)
+
+    def note_live_data(self) -> None:
+        """A quote arrived from our own feed (live, or frozen while closed)."""
+        was_live = self.market_data_live
+        self.live_data_at = time.time()
+        if not was_live:
+            log.info("Live market data restored")
+
+    def note_quote(self, symbol: str, data_type: str, has_book: bool) -> None:
+        """Feed-state evidence from a quote: a live/frozen book is our feed;
+        a delayed reference quote means another session holds it."""
+        if has_book and data_type in ("live", "frozen"):
+            self.note_live_data()
+        elif symbol == DATA_REFERENCE_SYMBOL and data_type in ("delayed", "delayed-frozen"):
+            self._lose_data(f"{symbol} quote is {data_type}")
+
+    def _lose_data(self, why: str) -> None:
+        now = time.time()
+        if self.market_data_live:
+            log.warning(
+                "Live market data lost: competing session (IBKR mobile/web logged in?): %s", why
+            )
+            self.data_lost_since = now  # first signal of this outage
+        self.data_competing_at = now  # latest signal
+
     def _on_error(self, _req_id, errorCode, errorString, contract):
-        if errorCode == ERR_SERVER_LOST:
+        competing = errorCode == ERR_COMPETING_SESSION or (
+            errorCode == ERR_HISTORICAL_DATA and COMPETING_SESSION_TEXT in str(errorString).lower()
+        )
+        if competing:
+            self._lose_data(errorString)
+        elif errorCode == ERR_SERVER_LOST:
             self.server_connected = False
             log.warning("TWS lost connectivity to IB servers: %s", errorString)
         elif errorCode in (ERR_SERVER_RESTORED, ERR_SERVER_RESTORED_DATA_LOST):

@@ -7,7 +7,9 @@ standalone algos.
 
 ## Features
 
-- **Top bar**: paper/LIVE mode, TWS and IB-server connectivity, current US
+- **Top bar**: paper/LIVE mode, TWS / IB-server / live-data status (a red
+  banner when another session such as the IBKR mobile app holds the live
+  market data; the order ticket then tags quotes DELAYED / FROZEN), current US
   market session with the New York clock, theme toggle, and the two kill
   switches (cancel all orders, flatten all), both behind a confirmation.
 - **KPI strip**: net liquidation, day / unrealized / realized P&L, gross

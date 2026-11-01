@@ -169,6 +169,8 @@ class OrderFlowImbalanceAlgo:
         )
 
     async def _try_enter(self, symbol: str, read: BookRead) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         spread_pct = (read.ask - read.bid) / ((read.ask + read.bid) / 2)
         if spread_pct > MAX_SPREAD_PCT:
             return  # silently: at 2s cadence this would spam the log

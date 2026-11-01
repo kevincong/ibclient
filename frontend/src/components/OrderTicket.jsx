@@ -25,6 +25,7 @@ const num = (v) => {
 function QuoteBar({ quote, isError, onPick }) {
   const q = quote ?? {}
   const wide = q.spread_pct != null && q.spread_pct > MAX_SPREAD
+  const stale = q.live === false
   const cell = (label, v, side) => (
     <button
       type="button"
@@ -44,7 +45,15 @@ function QuoteBar({ quote, isError, onPick }) {
       {cell('Last', q.last)}
       {cell('Ask', q.ask, 'BUY')}
       <div className="flex flex-col items-end px-2">
-        <span className="text-[10px] font-medium text-ink-3 uppercase">Spread</span>
+        <span className="text-[10px] font-medium text-ink-3 uppercase">
+          {stale ? (
+            <span className="rounded bg-warn/15 px-1 text-warn" title="Not a live quote: prices may be delayed or frozen">
+              {q.data_type === 'live' ? 'stale' : q.data_type}
+            </span>
+          ) : (
+            'Spread'
+          )}
+        </span>
         {isError ? (
           <span className="text-xs text-ink-3">no quote</span>
         ) : (

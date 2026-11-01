@@ -606,6 +606,9 @@ class TopTradeRateAlgo:
         if not allowed:
             log(f"entries paused: {why}")
             return
+        if not await self.backend.market_data_live():
+            log("entries paused: market data not live (competing session?)")
+            return
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
             log(
                 f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})"
@@ -884,6 +887,9 @@ class TopTradeRateAlgo:
         # wider than MAX_SPREAD_PCT is a hard skip — the round-trip cost there
         # eats most of the profit trigger.
         quote = await self.backend.quote(symbol)
+        if quote and quote.get("live") is False:
+            log(f"[{symbol}] entry skipped: quote is {quote.get('data_type')}, not live")
+            return False
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
             log(
@@ -974,6 +980,9 @@ class TopTradeRateAlgo:
         stop (IB stops don't reliably work there); protection is software-
         managed by the monitor."""
         quote = await self.backend.quote(symbol)
+        if quote and quote.get("live") is False:
+            log(f"[{symbol}] {session} entry skipped: quote is {quote.get('data_type')}, not live")
+            return False
         spread = quote.get("spread_pct") if quote else None
         ask = quote.get("ask") if quote else None
         if not ask or spread is None or spread > MAX_SPREAD_PCT_EXT:
@@ -1233,6 +1242,8 @@ class TopTradeRateAlgo:
         if 0 < broker_qty < pos.shares:
             pos.shares = broker_qty  # sold elsewhere (e.g. a fill that raced us)
         quote = await self.backend.quote(pos.symbol)
+        if quote and quote.get("live") is False:
+            return  # stale price: hold the last trusted stop level, act on nothing
         bid = (quote or {}).get("bid") or pos.last_market_price
         if not bid:
             return

@@ -74,6 +74,15 @@ ruff format backend
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts;
   `GET /health` reports `ib_connected` and the active `mode`
+- Competing sessions: IBKR streams a username's market data to one session
+  at a time, and a paper login borrows the live login's data — so the IBKR
+  mobile app on the same username silently degrades TWS to delayed/frozen
+  data. The backend detects it (errors 10197 / 162 "different IP address",
+  or a delayed `SPY` reference quote; probed on startup and from `/health`)
+  and reports `market_data.live` in `/health`; quotes carry `data_type` and
+  `live`. Algos call `BackendClient.market_data_live()` before every entry
+  and before acting on software stops, and pause while it's false. Best
+  avoided altogether with a second IBKR username for the phone
 
 ## Backend Layout (`backend/app/`)
 

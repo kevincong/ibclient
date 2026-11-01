@@ -90,6 +90,7 @@ export default function TopBar() {
             <>
               <Dot ok={!!health?.ib_connected} label="TWS" />
               <Dot ok={!!health?.ib_server_connected} label="IB servers" />
+              {health?.market_data && <Dot ok={health.market_data.live} label="Live data" />}
             </>
           )}
         </div>
@@ -113,6 +114,15 @@ export default function TopBar() {
       {isError && (
         <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss">
           Can't reach the backend. Start it with <code className="num">./start.sh start</code>. Data shown may be stale.
+        </div>
+      )}
+      {!isError && health?.market_data?.live === false && (
+        <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss" role="alert">
+          <b>Live market data lost</b>
+          {health.market_data.competing_since &&
+            ` since ${new Date(health.market_data.competing_since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false })} ET`}{' '}
+          — another session on your IBKR username (e.g. the mobile app) holds it. Prices may be delayed or frozen; algos have paused
+          new entries and software stops until it's back.
         </div>
       )}
 

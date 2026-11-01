@@ -190,6 +190,8 @@ class EtfDualMomentumAlgo:
         self.holding = target
 
     async def _rebalance(self, target: str) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         if target == self.holding:
             return
         positions = await self.backend.positions()

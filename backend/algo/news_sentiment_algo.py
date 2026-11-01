@@ -300,6 +300,8 @@ class NewsSentimentAlgo:
     # --- entries ---
 
     async def _enter(self, symbol: str, session: str, score: int) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
@@ -348,6 +350,7 @@ class NewsSentimentAlgo:
             return
         positions = await self.backend.positions()
         session = market_session(now_ny())
+        data_live = await self.backend.market_data_live()
         for symbol, pos in list(self.active.items()):
             port = positions.get(symbol)
             if port is None or (port.get("position") or 0) == 0:
@@ -358,6 +361,9 @@ class NewsSentimentAlgo:
                 continue
             pos.last_market_price = price
             pos.high_water = max(pos.high_water, price)
+
+            if not data_live:
+                continue  # stale prices: keep levels, decide nothing until live again
 
             if pos.pending_exit:
                 # An earlier exit left shares behind (unfilled or partial); keep

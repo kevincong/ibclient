@@ -252,6 +252,8 @@ class SoxlSoxsMomentumAlgo:
     # --- position transitions ---
 
     async def _enter(self, symbol: str, session: str) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         # Spread gate: a wide book means the round-trip cost dwarfs the
         # momentum edge — don't open a NEW position into it. Exits never gate.
         quote = await self.backend.quote(symbol)
@@ -302,6 +304,8 @@ class SoxlSoxsMomentumAlgo:
         return True
 
     async def _stop_breached(self, holding: Holding) -> bool:
+        if not await self.backend.market_data_live():
+            return False  # stale prices: hold, decide nothing until live again
         price = await self._price(holding.symbol)
         if price is None:
             # Fail-safe: never silently treat "unknown price" as "stop OK".
