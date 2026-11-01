@@ -15,6 +15,8 @@ ROUTES = [
     ("GET", "/market/history/SPY"),
     ("GET", "/market/depth/SPY"),
     ("GET", "/market/contract/SPY"),
+    ("GET", "/market/flow/SPY"),
+    ("GET", "/market/rvol/SPY"),
     ("GET", "/algos/"),
     ("GET", "/orders/open"),
     ("GET", "/orders/executions"),

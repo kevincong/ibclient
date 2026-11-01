@@ -217,6 +217,17 @@ class BackendClient:
         data = await self.get(f"/market/contract/{symbol}")
         return data.get("data") if data and data.get("success") else None
 
+    async def flow(self, symbol: str, seconds: float = 60.0) -> dict | None:
+        """Buy- vs sell-initiated volume over the last ``seconds``; None on failure."""
+        data = await self.get(f"/market/flow/{symbol}", params={"seconds": seconds})
+        return data.get("data") if data and data.get("success") else None
+
+    async def rvol(self, symbol: str) -> float | None:
+        """Time-of-day relative volume (1.0 = a normal day so far); None on failure."""
+        data = await self.get(f"/market/rvol/{symbol}")
+        value = (data.get("data") or {}).get("rvol") if data and data.get("success") else None
+        return float(value) if value is not None else None
+
     async def executions(self) -> list[dict] | None:
         """Today's fills with commissions; None (not []) when unreachable so
         callers can tell "no fills" from "couldn't ask"."""

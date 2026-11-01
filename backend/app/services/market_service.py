@@ -1,7 +1,12 @@
+import asyncio
+import time
+from datetime import UTC, datetime
+
 from app.core.contracts import contracts
 from app.core.errors import MarketDataError
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.market_data import market_data, market_depth
+from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
 from app.core.polling import poll_until
 
 # Snapshot fields arrive asynchronously after a subscription starts; poll and
@@ -10,6 +15,12 @@ from app.core.polling import poll_until
 SNAPSHOT_TIMEOUT = 1.5
 SHORTABLE_TIMEOUT = 0.5
 HISTORY_TIMEOUT = 30.0
+# Order flow comes from IB historical ticks: one request returns at most 1000
+# ticks (about 15 s of trades on a name like NVDA mid-session). Results are
+# cached briefly so polling algos don't trip IB's historical-data pacing.
+FLOW_MAX_TICKS = 1000
+FLOW_CACHE_SECONDS = 5.0
+RVOL_CACHE_SECONDS = 60.0
 
 
 def valid_price(value) -> bool:
@@ -29,6 +40,75 @@ class MarketService:
     def __init__(self) -> None:
         # Contract details don't change intraday: one IB round-trip per symbol.
         self._info_cache: dict[str, dict] = {}
+        self._flow_cache: dict[tuple, tuple[float, dict]] = {}
+        self._rvol_cache: dict[str, tuple[float, dict]] = {}
+
+    async def get_order_flow(self, symbol: str, seconds: float = 60.0, anchor: str = "now") -> dict:
+        """Who is initiating trades: buy- vs sell-initiated volume over the
+        last ``seconds`` (Lee-Ready, from IB historical TRADES + BID_ASK ticks;
+        late/unreported prints excluded). ``span_s`` is how much of the window
+        the last FLOW_MAX_TICKS trades actually cover. ``anchor="last"`` ends
+        the window at the latest trade instead of now (for closed markets)."""
+        key = (symbol, seconds, anchor)
+        cached = self._flow_cache.get(key)
+        if cached and time.monotonic() - cached[0] < FLOW_CACHE_SECONDS:
+            return cached[1]
+        contract = await contracts.stock(symbol)
+        ib = ib_connection.get_ib()
+        now = datetime.now(UTC)
+
+        def ticks(what: str):
+            return ib_request(
+                ib.reqHistoricalTicksAsync(contract, "", now, FLOW_MAX_TICKS, what, useRth=False),
+                f"{what.lower()} ticks for {symbol}",
+            )
+
+        raw_trades, raw_quotes = await asyncio.gather(ticks("TRADES"), ticks("BID_ASK"))
+        trades = [
+            Trade(t.time, t.price, t.size)
+            for t in raw_trades or []
+            if t.price > 0 and t.size > 0 and not t.tickAttribLast.unreported
+        ]
+        quotes = [Quote(q.time, q.priceBid, q.priceAsk) for q in raw_quotes or []]
+        last = max((t.time for t in trades), default=None)
+        end = last if anchor == "last" and last else now
+        result = {
+            "symbol": symbol,
+            "window_s": seconds,
+            **flow_stats(trades, quotes, end, seconds),
+            "last_trade_age_s": round((now - last).total_seconds(), 1) if last else None,
+        }
+        self._flow_cache[key] = (time.monotonic(), result)
+        return result
+
+    async def get_relative_volume(self, symbol: str) -> dict:
+        """Time-of-day relative volume: today's volume so far vs the average
+        volume up to the same time over the prior sessions of the last week."""
+        cached = self._rvol_cache.get(symbol)
+        if cached and time.monotonic() - cached[0] < RVOL_CACHE_SECONDS:
+            return cached[1]
+        contract = await contracts.stock(symbol)
+        ib = ib_connection.get_ib()
+        bars = await ib_request(
+            ib.reqHistoricalDataAsync(
+                contract,
+                endDateTime="",
+                durationStr="1 W",
+                barSizeSetting="1 min",
+                whatToShow="TRADES",
+                useRTH=True,
+                formatDate=1,
+                timeout=HISTORY_TIMEOUT,
+            ),
+            f"relative volume history for {symbol}",
+            timeout=HISTORY_TIMEOUT + 5,
+        )
+        result = relative_volume(bars or [])
+        if result is None:
+            raise MarketDataError(f"Not enough intraday history for {symbol} relative volume")
+        result = {"symbol": symbol, **result}
+        self._rvol_cache[symbol] = (time.monotonic(), result)
+        return result
 
     async def get_contract_info(self, symbol: str) -> dict:
         """Static facts about a stock: its type (``COMMON``, ``ETF``, ``ADR``,

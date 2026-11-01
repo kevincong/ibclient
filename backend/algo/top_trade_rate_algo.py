@@ -53,6 +53,12 @@ sub-$5 names, leveraged ETFs, simultaneous entries, and chased re-entries):
     scan, one position per industry category
   * no chasing: an entry that doesn't fill (or a too-wide spread) puts the
     symbol on a back-off; the move already left without us
+  * in play, by volume: time-of-day relative volume (today so far vs the
+    same time on prior sessions) must be >= MIN_RVOL, and feeds the score —
+    the Zarattini/Barbon/Aziz "stocks in play" measure, which a raw trade-rate
+    rank (dominated by cheap, always-busy names) only approximates
+  * buyers in control: right before entry, the last minute of trades must be
+    mostly buyer-initiated (Lee-Ready on IB ticks, Level 1 data only)
 
 Every closed trade is journaled to logs/top_trade_rate_journal.csv with its
 entry features, real fills and commissions (from /orders/executions), the
@@ -108,6 +114,19 @@ MAX_PER_CATEGORY = 1  # positions per IB industry category (e.g. Semiconductors)
 # the price ran away; a wide spread rarely tightens within one scan.
 UNFILLED_COOLDOWN_MINUTES = 15
 SPREAD_COOLDOWN_MINUTES = 5
+
+# Relative volume (GET /market/rvol): gate and score. RVOL_SCALE saturates the
+# score (3x a normal day = full marks).
+MIN_RVOL = float(os.environ.get("TTR_MIN_RVOL", "1.5"))
+RVOL_SCALE = 3.0
+# Order-flow confirmation (GET /market/flow) right before entry: over the last
+# FLOW_WINDOW_SECONDS, at least MIN_FLOW_TRADES reported trades and a
+# buyer-initiated share >= MIN_BUY_RATIO. TTR_FLOW_CONFIRM=0 disables.
+FLOW_CONFIRM = os.environ.get("TTR_FLOW_CONFIRM", "1") != "0"
+FLOW_WINDOW_SECONDS = 60
+MIN_FLOW_TRADES = 20
+MIN_BUY_RATIO = 0.55
+FLOW_COOLDOWN_MINUTES = 3  # sellers in control now; look again shortly
 
 # Market regime gate: longs only while every index here is above its session
 # VWAP and higher than REGIME_SLOPE_BARS minutes ago. TTR_REGIME_GATE=0 disables.
@@ -202,6 +221,9 @@ JOURNAL_FEATURES = [
     "vol30_pct",
     "spread_pct",
     "category",
+    "rvol",
+    "buy_ratio",
+    "flow_trades",
 ]
 
 log = make_logger("top_trade_rate")
@@ -263,6 +285,7 @@ class Candidate:
     stop_pct: float  # vol-scaled stop width used for sizing and brackets
     metrics: TrendMetrics | None = None
     category: str | None = None
+    rvol: float | None = None
 
 
 class TopTradeRateAlgo:
@@ -573,16 +596,52 @@ class TopTradeRateAlgo:
             if cand.category and held_categories.count(cand.category) >= MAX_PER_CATEGORY:
                 log(f"[{cand.symbol}] skip: already holding a {cand.category} name")
                 continue
+            features = self._features(cand)
+            if FLOW_CONFIRM:
+                ok, flow = await self._flow_confirms(cand.symbol)
+                if not ok:
+                    continue
+                if flow:
+                    features |= {
+                        "buy_ratio": flow.get("buy_ratio"),
+                        "flow_trades": flow.get("trades"),
+                    }
             if await self._open_position(
                 cand.symbol,
                 cand.shares,
                 cand.price,
                 cand.stop_pct,
-                features=self._features(cand),
+                features=features,
                 category=cand.category,
             ):
                 opened += 1
             self.potential_trading_list.pop(cand.symbol, None)
+
+    async def _flow_confirms(self, symbol: str) -> tuple[bool, dict | None]:
+        """Are buyers initiating the trades right now? Thin flow means the
+        name isn't actually in play this minute; mostly seller-initiated flow
+        means the uptrend on the 1-min bars is being sold into. Missing data
+        fails open, like the regime gate."""
+        flow = await self.backend.flow(symbol, FLOW_WINDOW_SECONDS)
+        if flow is None:
+            log(f"[{symbol}] order flow unavailable; entering without confirmation")
+            return True, None
+        trades, ratio = flow.get("trades") or 0, flow.get("buy_ratio")
+        if trades < MIN_FLOW_TRADES:
+            log(f"[{symbol}] skip: only {trades} trades in {FLOW_WINDOW_SECONDS}s (thin tape)")
+            self._back_off(symbol, FLOW_COOLDOWN_MINUTES)
+            return False, flow
+        if ratio is None or ratio < MIN_BUY_RATIO:
+            shown = f"{ratio:.0%}" if ratio is not None else "n/a"
+            log(
+                f"[{symbol}] skip: buyers {shown} of {trades} trades < {MIN_BUY_RATIO:.0%} (sellers in control)"
+            )
+            self._back_off(symbol, FLOW_COOLDOWN_MINUTES)
+            return False, flow
+        log(
+            f"[{symbol}] order flow ok: buyers {ratio:.0%} of {trades} trades / {flow.get('span_s')}s"
+        )
+        return True, flow
 
     @staticmethod
     def _features(cand: Candidate) -> dict:
@@ -597,6 +656,7 @@ class TopTradeRateAlgo:
             "vwap_dist_pct": round(m.vwap_dist * 100, 3) if m else None,
             "vol30_pct": round(m.vol30 * 100, 3) if m else None,
             "category": cand.category,
+            "rvol": cand.rvol,
         }
 
     async def _score_candidate(self, symbol: str, rank: dict[str, int], n: int) -> Candidate | None:
@@ -643,8 +703,19 @@ class TopTradeRateAlgo:
             )
             return None  # leave on list — trend may form on a later poll
 
-        # Composite score in [0, 1]: scanner activity + trend strength + momentum.
-        activity = 1.0 - rank.get(symbol, n) / n
+        rvol = await self.backend.rvol(symbol)
+        if rvol is not None and rvol < MIN_RVOL:
+            log(f"[{symbol}] skip: relative volume {rvol:.2f}x < {MIN_RVOL}x (not in play)")
+            return None  # leave on list — volume may pick up
+
+        # Composite score in [0, 1]: activity (scanner rank blended with
+        # relative volume) + trend strength + momentum.
+        rank_score = 1.0 - rank.get(symbol, n) / n
+        if rvol is None:
+            activity = rank_score
+        else:
+            rvol_score = min(max((rvol - 1.0) / (RVOL_SCALE - 1.0), 0.0), 1.0)
+            activity = 0.5 * rank_score + 0.5 * rvol_score
         trend_score = min(max(trend.ema_sep / EMA_SEP_SCALE, 0.0), 1.0)
         mom_score = min(max(trend.momentum / ROC_SCALE, 0.0), 1.0)
         score = (
@@ -664,6 +735,7 @@ class TopTradeRateAlgo:
             stop_pct=stop_pct,
             metrics=trend,
             category=(info or {}).get("category"),
+            rvol=rvol,
         )
 
     @staticmethod
@@ -1221,7 +1293,8 @@ class TopTradeRateAlgo:
         self._running = True
         log(
             f"algo running via {BACKEND_URL} | max_open={MAX_OPEN_POSITIONS} "
-            f"new/scan={MAX_NEW_PER_SCAN} regime_gate={REGIME_GATE} native_exits={NATIVE_EXITS} | "
+            f"new/scan={MAX_NEW_PER_SCAN} regime_gate={REGIME_GATE} native_exits={NATIVE_EXITS} "
+            f"min_rvol={MIN_RVOL} flow_confirm={FLOW_CONFIRM} | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
             f"bank-half@{BREAKEVEN_FRACTION}xStop trail@{TRAIL_TRIGGER_FRACTION}xStop"
