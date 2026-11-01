@@ -108,10 +108,19 @@ sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
   IB industry category (e.g. one semiconductor at a time).
 - **No chasing**: an entry that doesn't fill backs the symbol off for 15 min;
   a too-wide spread for 5 min.
+- **In play, by volume**: time-of-day relative volume (`GET /market/rvol`:
+  today's volume so far vs the same time on the prior sessions) must be
+  ≥ 1.5× (`TTR_MIN_RVOL`), and makes up half of the activity score next to
+  the scanner rank — the paper's actual "stocks in play" measure.
+- **Buyers in control**: right before entry, the last minute of trades
+  (`GET /market/flow`, Lee-Ready on IB ticks, Level 1 data only) must hold
+  ≥ 20 reported trades and ≥ 55% buyer-initiated volume; otherwise the symbol
+  backs off 3 min. Missing flow data doesn't block entries.
+  `TTR_FLOW_CONFIRM=0` disables.
 
 Every closed trade appends a row to `logs/top_trade_rate_journal.csv` (kept
 across runs): entry features (score, EMA separation, ROC, RSI, VWAP distance,
-vol, spread, category), real exit price and commissions from
+vol, spread, category, relative volume, buy ratio and trade count), real exit price and commissions from
 `/orders/executions`, net P&L, the result in R, max favorable / adverse
 excursion in R, hold time and exit reason (stop / breakeven-stop / trail /
 stall / eod). Daily P&L and the loss limit use these real, after-fee numbers.
@@ -262,6 +271,10 @@ If you start/stop them manually:
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
+| `TTR_REGIME_GATE`     | `1` (`0` disables)          | top trade rate|
+| `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
+| `TTR_MIN_RVOL`        | `1.5`                       | top trade rate|
+| `TTR_FLOW_CONFIRM`    | `1` (`0` disables)          | top trade rate|
 
 Strategy parameters (thresholds, sizes, windows) are constants at the top of
 each algo file, documented inline.

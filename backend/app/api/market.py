@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Query
 
 from app.api.responses import ok
@@ -22,6 +24,24 @@ async def get_quote(symbol: Symbol):
 async def get_contract_info(symbol: Symbol):
     """Stock type (COMMON/ETF/...), industry/category and listing for a symbol."""
     return ok(await market_service.get_contract_info(symbol))
+
+
+@router.get("/flow/{symbol}")
+async def get_order_flow(
+    symbol: Symbol,
+    seconds: float = Query(60.0, gt=0, le=3600),
+    anchor: Literal["now", "last"] = "now",
+):
+    """Buy- vs sell-initiated volume over the last ``seconds`` (Lee-Ready on
+    IB historical ticks). Needs only Level 1 data, unlike /depth."""
+    return ok(await market_service.get_order_flow(symbol, seconds, anchor))
+
+
+@router.get("/rvol/{symbol}")
+async def get_relative_volume(symbol: Symbol):
+    """Today's volume so far vs the average up to the same time of day over
+    the prior sessions of the last week."""
+    return ok(await market_service.get_relative_volume(symbol))
 
 
 @router.get("/depth/{symbol}")

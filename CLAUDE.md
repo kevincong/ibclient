@@ -157,6 +157,15 @@ ruff format backend
   algo closes only its own positions, then exits). Every algo's `main()` is
   `algo_common.run_algo`, which handles those signals via `flatten_owned()`.
   `/health` also reports the market `session` and `ny_time`
+- Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated
+  volume (Lee-Ready: quote rule against the prevailing bid/ask, tick test as
+  fallback) from IB historical TRADES + BID_ASK ticks, unreported prints
+  excluded; Level 1 data only. One request covers at most 1000 trades (~15 s
+  on a mega-cap mid-session; `span_s` reports the coverage); cached 5 s.
+  `anchor=last` ends the window at the last trade (closed markets)
+- Relative volume: `GET /market/rvol/{symbol}` — today's volume so far vs the
+  average up to the same time of day over the prior sessions of the last
+  week (1-min RTH bars); cached 60 s. Pure math in `app/core/order_flow.py`
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)
@@ -206,7 +215,10 @@ replaced if IB rejected it.
   entry (0.66×stop behind the high); software widens the trail in tiers.
   Guards: price ≥ $5, exchange-listed stock/ADR only (no ETFs, no OTC/pink),
   SPY+QQQ above VWAP and rising, ≤4 open / ≤2 new per scan / 1 per industry
-  category, 15-min back-off after an unfilled entry. Each closed trade is
+  category, 15-min back-off after an unfilled entry, time-of-day relative
+  volume ≥ 1.5× (also half of the activity score), and right before entry
+  ≥ 55% buyer-initiated volume over ≥ 20 trades in the last minute
+  (`TTR_MIN_RVOL`, `TTR_FLOW_CONFIRM`). Each closed trade is
   journaled (`logs/top_trade_rate_journal.csv`) with entry features, real
   fills + commissions, R multiple and MFE/MAE.
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair

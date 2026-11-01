@@ -1228,3 +1228,45 @@ def test_top_trade_rate_restart_adopts_broker_take_profit(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_top_trade_rate_rvol_and_order_flow_gates(broker, monkeypatch):
+    """Relative volume gates and scores candidates; right before entry the
+    last minute's trades must be mostly buyer-initiated on a busy tape.
+    Missing flow data fails open."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "REGIME_GATE", False)
+    monkeypatch.setattr(tt, "FLOW_CONFIRM", True)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    scan = ["QUIET", "SOLD", "THIN", "GOOD"]
+    _ttr_market(broker, scan)
+    broker.contracts.update({s: {"symbol": s, "stockType": "COMMON", "category": s} for s in scan})
+    broker.rvol.update({"QUIET": 1.1, "SOLD": 2.0, "THIN": 2.0, "GOOD": 2.6})
+    broker.flow.update(
+        {
+            "SOLD": {"trades": 80, "buy_ratio": 0.38, "span_s": 40},
+            "THIN": {"trades": 6, "buy_ratio": 0.9, "span_s": 60},
+            "GOOD": {"trades": 120, "buy_ratio": 0.71, "span_s": 30},
+        }
+    )
+    monkeypatch.setattr(tt, "MAX_NEW_PER_SCAN", 4)
+
+    async def run():
+        await algo.evaluate_candidates(scan)
+        assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["GOOD"]
+        assert "QUIET" in algo.potential_trading_list and not algo._in_cooldown("QUIET")
+        assert algo._in_cooldown("SOLD") and algo._in_cooldown("THIN")
+        feats = algo.active_positions["GOOD"].features
+        assert feats["rvol"] == 2.6 and feats["buy_ratio"] == 0.71 and feats["flow_trades"] == 120
+
+        # Flow endpoint down: fail open (enter without confirmation).
+        broker.flow.clear()
+        algo.cooldowns.clear()
+        await algo.evaluate_candidates(["SOLD"])
+        assert "SOLD" in algo.active_positions
+        await algo.backend.aclose()
+
+    asyncio.run(run())
