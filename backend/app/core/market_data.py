@@ -128,6 +128,19 @@ class _Pool:
     def active(self) -> int:
         return len(self._subs)
 
+    def drop_all(self) -> None:
+        """Cancel and forget every subscription, so the next use re-requests
+        from scratch. After a competing session lets go of the live feed,
+        subscriptions IB rejected (10197) are not reliably resumed."""
+        for key, sub in list(self._subs.items()):
+            self._drop(key, sub)
+
+    def drop_idle(self, contract) -> None:
+        """Cancel an unused subscription so the next use is a fresh request."""
+        sub = self._subs.get(contract.conId)
+        if sub is not None and sub.refs == 0:
+            self._drop(contract.conId, sub)
+
 
 class _MktDataPool(_Pool):
     linger = MKT_LINGER
@@ -163,4 +176,6 @@ class _DepthPool(_Pool):
 
 
 market_data = _MktDataPool()
+# Live feed back after a competing session: re-subscribe everything fresh.
+ib_connection.data_restored_callbacks.append(market_data.drop_all)
 market_depth = _DepthPool()
