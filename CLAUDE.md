@@ -111,7 +111,11 @@ ruff format backend
   - Stop / trailing-stop orders accept `tif` (e.g. `GTC`) and `outside_rth`
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
-    `wait_fill` blocks on the entry like limit orders
+    `wait_fill` blocks on the entry like limit orders. Optional broker-side
+    exit management: `take_profit_quantity` (partial take-profit; exits then
+    share a reduce-on-fill OCA group, type 2) and `stop_adjust_trigger_price`
+    / `stop_adjust_stop_price` / `stop_adjust_trailing_amount` (IB adjustable
+    stop: at the trigger IB moves the stop, or converts it to a $-trail)
 - Order tracking: list open orders (`GET /orders/open`), one order's status /
   fills / rejection messages (`GET /orders/{order_id}`), today's executions with
   commissions (`GET /orders/executions`), cancel by id
@@ -183,6 +187,9 @@ replaced if IB rejected it.
   ≤$1.5k). Mini-profit ladder: at +0.5×stop sell half at the bid + breakeven
   the rest; at +1×stop trail the runner (stop-width tiers). Stall time-stop
   45 min; cooldown 30 min after losers, 10 min after winners. RTH only.
+  Exits are broker-managed by default (`TTR_NATIVE_EXITS`): half take-profit
+  at +0.5×stop plus an adjustable stop IB converts there into a trail from
+  entry (0.66×stop behind the high); software widens the trail in tiers.
   Guards: price ≥ $5, exchange-listed stock/ADR only (no ETFs, no OTC/pink),
   SPY+QQQ above VWAP and rising, ≤4 open / ≤2 new per scan / 1 per industry
   category, 15-min back-off after an unfilled entry. Each closed trade is

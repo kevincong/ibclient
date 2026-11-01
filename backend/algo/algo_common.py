@@ -309,16 +309,30 @@ class BackendClient:
         return data.get("data") if data and data.get("success") else None
 
     async def buy_with_stop(
-        self, symbol: str, shares: int, limit_price: float, stop_price: float
+        self,
+        symbol: str,
+        shares: int,
+        limit_price: float,
+        stop_price: float,
+        exits: dict | None = None,
     ) -> dict | None:
         """Marketable BUY limit with an attached protective SELL stop (one IB
         bracket), so the stop is live at the broker the instant the entry
         fills instead of an HTTP round-trip later.
 
+        ``exits`` adds broker-managed exit fields to the bracket
+        (``take_profit_price``/``take_profit_quantity`` and the
+        ``stop_adjust_*`` adjustable-stop fields of ``POST /orders/bracket``).
+        They are only kept on a clean, full fill with a working stop; on a
+        partial fill or a dead stop the take-profit is cancelled and a plain
+        stop protects the shares, and ``native`` comes back False so the
+        caller manages exits itself.
+
         Returns ``{"orderId", "filled", "avgFillPrice", "status",
-        "stopOrderId"}`` (``filled == 0`` means no position and nothing left
-        working), or None if the request failed. Keeps the cancel-then-place
-        convention: there is never more than one live SELL stop.
+        "stopOrderId", "takeProfitOrderId", "native"}`` (``filled == 0`` means
+        no position and nothing left working), or None if the request failed.
+        Keeps the cancel-then-place convention: there is never more than one
+        live SELL stop.
         """
         resp = await self.post(
             "/orders/bracket",
@@ -329,15 +343,21 @@ class BackendClient:
                 "limit_price": limit_price,
                 "stop_loss_price": stop_price,
                 "wait_fill": True,
+                **(exits or {}),
             },
         )
         if not resp or not resp.get("success"):
             return None
         parent, stop = resp["data"]["parent"], resp["data"]["stopLoss"]
         order_id, stop_id = parent.get("orderId"), stop.get("orderId")
+        tp_id = (resp["data"].get("takeProfit") or {}).get("orderId")
+        native = bool(exits)
         filled = int(parent.get("filled") or 0)
 
         if filled < shares:
+            # Broker-managed exits are sized for the full order: drop them.
+            await self.cancel(tp_id)
+            tp_id, native = None, False
             # Never leave a resting orphan: cancel the unfilled remainder (with
             # nothing filled IB cancels the attached stop along with it), then
             # re-read in case more shares filled before the cancel landed.
@@ -356,6 +376,10 @@ class BackendClient:
                 self.log(
                     f"[{symbol}] attached stop not working ({status}); placing standalone stop"
                 )
+                # The take-profit's OCA partner is gone; a lone take-profit
+                # next to a full-size standalone stop could over-sell.
+                await self.cancel(tp_id)
+                tp_id, native = None, False
                 stop_id = await self.place_stop(symbol, filled, stop_price)
 
         return {
@@ -364,6 +388,8 @@ class BackendClient:
             "avgFillPrice": float(parent.get("avgFillPrice") or 0.0),
             "status": parent.get("status"),
             "stopOrderId": stop_id,
+            "takeProfitOrderId": tp_id,
+            "native": native and filled > 0,
         }
 
     async def cancel(self, order_id: int | None) -> None:

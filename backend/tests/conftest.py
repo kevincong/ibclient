@@ -44,6 +44,7 @@ class MockBroker:
         self.status = {}  # orderId -> broker status
         self.contracts = {}  # symbol -> /market/contract data (default: COMMON stock)
         self.executions = []  # /orders/executions rows
+        self.open_orders = []  # /orders/open rows
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -90,7 +91,7 @@ class MockBroker:
                     self._apply_fill(order, late)
             return ok({"cancelled": True})
         if path == "/orders/open":
-            return ok([])
+            return ok(self.open_orders)
         if request.method == "GET" and re.fullmatch(r"/orders/\d+", path):
             oid = int(path.rsplit("/", 1)[1])
             order = next((o for o in self.orders if o["orderId"] == oid), None)
@@ -127,8 +128,22 @@ class MockBroker:
                 "_kind": "stop",
                 "orderId": self.next_id,
                 "parentId": parent["orderId"],
+                **{k: v for k, v in payload.items() if k.startswith("stop_adjust_")},
             }
             self.orders += [parent, stop]
+            take_profit = None
+            if payload.get("take_profit_price"):
+                self.next_id += 1
+                take_profit = {
+                    "symbol": payload["symbol"],
+                    "action": "SELL",
+                    "quantity": payload.get("take_profit_quantity") or payload["quantity"],
+                    "limit_price": payload["take_profit_price"],
+                    "_kind": "limit",
+                    "orderId": self.next_id,
+                    "parentId": parent["orderId"],
+                }
+                self.orders.append(take_profit)
             if self.dead_stops:
                 self.status[stop["orderId"]] = "Inactive"
             if filled:
@@ -141,7 +156,7 @@ class MockBroker:
                         "avgFillPrice": payload["limit_price"],
                         "status": "Filled" if filled == payload["quantity"] else "Submitted",
                     },
-                    "takeProfit": None,
+                    "takeProfit": {"orderId": take_profit["orderId"]} if take_profit else None,
                     "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
                 }
             )

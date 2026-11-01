@@ -77,6 +77,10 @@ async def place_bracket_order(req: BracketOrderRequest):
             tif=req.tif,
             outside_rth=req.outside_rth,
             wait_fill=req.wait_fill,
+            take_profit_quantity=req.take_profit_quantity,
+            stop_adjust_trigger_price=req.stop_adjust_trigger_price,
+            stop_adjust_stop_price=req.stop_adjust_stop_price,
+            stop_adjust_trailing_amount=req.stop_adjust_trailing_amount,
         )
     )
 

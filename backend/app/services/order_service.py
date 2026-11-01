@@ -178,12 +178,22 @@ class OrderService:
         tif: str = "DAY",
         outside_rth: bool = False,
         wait_fill: bool = False,
+        take_profit_quantity: int | None = None,
+        stop_adjust_trigger_price: float | None = None,
+        stop_adjust_stop_price: float | None = None,
+        stop_adjust_trailing_amount: float | None = None,
     ):
         """Entry limit with an attached stop-loss (and optional take-profit
         limit) as one IB bracket. Children are sent untransmitted and go out
         with the last leg, so the stop is live at IB the moment the entry
         fills; IB OCA-links the children so one exit cancels the other.
-        Without a take-profit this is an "entry with attached stop"."""
+        Without a take-profit this is an "entry with attached stop".
+
+        A partial take-profit (``take_profit_quantity`` < quantity) puts both
+        exits in an explicit OCA group of type 2 ("reduce remaining, with
+        block"): a take-profit fill shrinks the stop by the filled shares
+        instead of cancelling it. ``stop_adjust_*`` makes the stop an IB
+        adjustable stop that IB moves (or converts to a trail) at the trigger."""
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
         exit_action = "SELL" if action == "BUY" else "BUY"
@@ -194,31 +204,43 @@ class OrderService:
         parent = LimitOrder(
             action, quantity, limit_price, orderId=ib.client.getReqId(), transmit=False, **common
         )
+        partial_tp = take_profit_quantity is not None and take_profit_quantity < quantity
+        exits_common = dict(common)
+        if partial_tp:
+            exits_common |= {"ocaGroup": f"bracket-{parent.orderId}", "ocaType": 2}
         legs = [parent]
         if take_profit_price is not None:
             take_profit_price = round_to_tick(take_profit_price)
             legs.append(
                 LimitOrder(
                     exit_action,
-                    quantity,
+                    take_profit_quantity or quantity,
                     take_profit_price,
                     orderId=ib.client.getReqId(),
                     parentId=parent.orderId,
                     transmit=False,
-                    **common,
+                    **exits_common,
                 )
             )
-        legs.append(
-            StopOrder(
-                exit_action,
-                quantity,
-                stop_loss_price,
-                orderId=ib.client.getReqId(),
-                parentId=parent.orderId,
-                transmit=True,
-                **common,
-            )
+        stop = StopOrder(
+            exit_action,
+            quantity,
+            stop_loss_price,
+            orderId=ib.client.getReqId(),
+            parentId=parent.orderId,
+            transmit=True,
+            **exits_common,
         )
+        if stop_adjust_trigger_price is not None:
+            stop.triggerPrice = round_to_tick(stop_adjust_trigger_price)
+            stop.adjustedStopPrice = round_to_tick(stop_adjust_stop_price)
+            if stop_adjust_trailing_amount is not None:
+                stop.adjustedOrderType = "TRAIL"
+                stop.adjustedTrailingAmount = round_to_tick(stop_adjust_trailing_amount)
+                stop.adjustableTrailingUnit = 0  # amount, not percent
+            else:
+                stop.adjustedOrderType = "STP"
+        legs.append(stop)
         trades = [ib.placeOrder(contract, o) for o in legs]
         parent_trade, stop_trade = trades[0], trades[-1]
 

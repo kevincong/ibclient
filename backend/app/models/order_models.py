@@ -61,11 +61,33 @@ class BracketOrderRequest(SizedOrderRequest):
     """Limit entry with an attached take-profit limit and stop-loss, submitted
     atomically: the exits only go live once the entry fills, and filling one
     exit cancels the other (OCA). Omit the take-profit for an entry with just
-    an attached protective stop."""
+    an attached protective stop.
+
+    Optional extras for broker-side exit management:
+    - ``take_profit_quantity``: take profit on only part of the position (e.g.
+      half). The exits then share an explicit OCA group that *reduces* the
+      other leg by the filled amount, so the stop shrinks to what's left.
+    - ``stop_adjust_*``: an IB adjustable stop. When price touches
+      ``stop_adjust_trigger_price`` IB itself moves the stop to
+      ``stop_adjust_stop_price`` — as a plain stop, or, with
+      ``stop_adjust_trailing_amount``, as a trailing stop starting there and
+      trailing that many dollars behind the best price."""
 
     limit_price: float = Field(..., gt=0, description="Entry limit price")
     stop_loss_price: float = Field(..., gt=0, description="Stop-loss trigger price")
     take_profit_price: float | None = Field(None, gt=0, description="Optional take-profit limit")
+    take_profit_quantity: int | None = Field(
+        None, gt=0, description="Shares for the take-profit leg (default: all)"
+    )
+    stop_adjust_trigger_price: float | None = Field(
+        None, gt=0, description="Price that triggers the stop adjustment"
+    )
+    stop_adjust_stop_price: float | None = Field(
+        None, gt=0, description="Stop price after the adjustment (e.g. breakeven)"
+    )
+    stop_adjust_trailing_amount: float | None = Field(
+        None, gt=0, description="If set, the adjusted stop trails by this many dollars"
+    )
     tif: Tif = Field("DAY", description="Time in force for all legs")
     outside_rth: bool = Field(False, description="Allow the legs to work outside RTH")
     wait_fill: bool = Field(False, description="Block until the entry reaches a terminal state")
@@ -83,6 +105,31 @@ class BracketOrderRequest(SizedOrderRequest):
         if not (stop_ok and tp_ok):
             side = "stop_loss < limit < take_profit" if buy else "take_profit < limit < stop_loss"
             raise ValueError(f"{self.action} bracket needs {side}")
+        if self.take_profit_quantity is not None:
+            if tp is None:
+                raise ValueError("take_profit_quantity needs take_profit_price")
+            if self.take_profit_quantity > self.quantity:
+                raise ValueError("take_profit_quantity can't exceed quantity")
+        trigger, adj = self.stop_adjust_trigger_price, self.stop_adjust_stop_price
+        if (trigger is None) != (adj is None):
+            raise ValueError("stop_adjust_trigger_price and stop_adjust_stop_price go together")
+        if self.stop_adjust_trailing_amount is not None and trigger is None:
+            raise ValueError("stop_adjust_trailing_amount needs a stop adjustment")
+        if trigger is not None:
+            # The trigger is on the profit side; the adjusted stop tightens the
+            # original one but stays on the loss side of the trigger.
+            ok = (
+                trigger > self.limit_price and self.stop_loss_price < adj < trigger
+                if buy
+                else trigger < self.limit_price and trigger < adj < self.stop_loss_price
+            )
+            if not ok:
+                side = (
+                    "stop_loss < adjusted_stop < trigger"
+                    if buy
+                    else "trigger < adjusted_stop < stop_loss"
+                )
+                raise ValueError(f"{self.action} stop adjustment needs limit < trigger and {side}")
         return self
 
 
