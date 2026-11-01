@@ -109,7 +109,7 @@ class ActivePosition:
 
 class VwapReversionAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="vwap_reversion")
         self.active: dict[str, ActivePosition] = {}
         self.cooldowns: dict[str, datetime] = {}
         self.daily_pnl: float = 0.0
@@ -318,7 +318,7 @@ class VwapReversionAlgo:
     async def _reconcile(self) -> None:
         """Adopt existing long positions in our universe so a restart doesn't
         double-buy; ensure each has a protective stop and a sane target."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         for symbol, item in positions.items():
             if symbol not in SYMBOLS or (item.get("position") or 0) <= 0:
                 continue

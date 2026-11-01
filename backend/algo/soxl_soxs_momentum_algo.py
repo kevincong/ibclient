@@ -96,7 +96,7 @@ class Holding:
 
 class SoxlSoxsMomentumAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="soxl_soxs")
         self._pending_target: str | None = None  # "SOXL" | "SOXS" | None
         self._pending_count = 0
         self._cooldown_until: datetime | None = None
@@ -145,7 +145,7 @@ class SoxlSoxsMomentumAlgo:
 
     async def _current_holding(self) -> Holding | None:
         """Source of truth for what we hold: the backend portfolio."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         for sym, item in positions.items():
             pos = item.get("position") or 0
             if sym in (LONG_SYMBOL, SHORT_SYMBOL) and pos > 0:

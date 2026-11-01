@@ -6,6 +6,7 @@ from ib_async import LimitOrder, MarketOrder
 from app.core import market_calendar
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
+from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
@@ -141,7 +142,7 @@ class PositionService:
             contract, action, quantity, session
         )
         order.account = position.account
-        trade = ib.placeOrder(contract, order)
+        trade = ib.placeOrder(contract, tagged(order))
 
         return {
             "orderId": trade.order.orderId,

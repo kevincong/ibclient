@@ -15,6 +15,7 @@ stop — positions keep their broker stops — or SIGUSR1 to close the algo's
 own positions first.
 """
 
+import json
 import os
 import re
 import signal
@@ -194,6 +195,20 @@ class AlgoService:
         ]
         return os.path.join(self.log_dir, max(runs)) if runs else None
 
+    def owned(self, key: str) -> dict[str, float]:
+        """Symbols -> shares the algo opened and still holds (its ownership
+        ledger, logs/<key>.owned.json, kept by algo_common)."""
+        try:
+            with open(os.path.join(self.log_dir, f"{key}.owned.json")) as f:
+                data = json.load(f)
+        except OSError, ValueError:
+            return {}
+        return {
+            s: float(e.get("shares") or 0)
+            for s, e in data.items()
+            if isinstance(e, dict) and e.get("shares")
+        }
+
     def _running_pid(self, key: str) -> int | None:
         proc = self._procs.get(key)
         if proc is not None:
@@ -344,6 +359,8 @@ class AlgoService:
                     "pid": pid,
                     # What this run trades (or the last run traded).
                     "active_sessions": (run or {}).get("sessions") or algo["sessions"],
+                    # Symbols -> shares this algo opened and still holds.
+                    "owned": self.owned(algo["key"]),
                     "last_run": run,
                 }
             )

@@ -1,0 +1,82 @@
+"""Is our live market-data feed ours? Probes for a competing session.
+
+IBKR streams a username's market data to one session at a time; when the
+same username is logged in elsewhere (e.g. the IBKR mobile app) quotes go
+delayed/frozen and historical data + the scanner are refused. ib_connection
+keeps the flag; this module actively probes it: a fresh SPY quote plus a
+small SPY history request. Shared by the backend's /health and the MCP
+server's get_status, which run in separate processes with separate sessions.
+"""
+
+import asyncio
+import logging
+import time
+
+from app.core.contracts import contracts
+from app.core.ib_connection import ib_connection
+from app.core.market_data import market_data
+from app.services.market_service import market_service
+
+log = logging.getLogger(__name__)
+
+PROBE_LOST_SECONDS = 15.0  # while the feed isn't ours
+PROBE_LIVE_SECONDS = 60.0  # while it is
+PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
+
+_last_probe = float("-inf")  # probe right away after a (re)start
+
+
+def probe_due() -> bool:
+    every = PROBE_LIVE_SECONDS if ib_connection.market_data_live else PROBE_LOST_SECONDS
+    return ib_connection.connected and time.monotonic() - _last_probe > every
+
+
+def schedule_probe() -> None:
+    """Fire-and-forget probe when one is due (for /health polling)."""
+    global _last_probe
+    if probe_due():
+        _last_probe = time.monotonic()
+        asyncio.get_running_loop().create_task(probe())
+
+
+async def probe_if_due() -> None:
+    """Probe and wait for the answer when one is due (for on-demand status)."""
+    global _last_probe
+    if probe_due():
+        _last_probe = time.monotonic()
+        await probe()
+
+
+async def probe() -> None:
+    """Fresh SPY quote + history: sets or clears the competing-session flag."""
+    if not ib_connection.market_data_live:
+        # A fresh request each time: a subscription IB rejected with 10197
+        # isn't reliably resumed when the other session lets go.
+        try:
+            market_data.drop_idle(await contracts.stock("SPY"))
+        except Exception as e:  # best effort; still probe below
+            log.debug("market data probe: couldn't drop SPY subscription: %s", e)
+    lost_before = not ib_connection.market_data_live
+    signal_before = ib_connection.data_competing_at
+    try:
+        quote = await market_service.get_quote("SPY")
+        # Historical data is the other channel a competing session blocks
+        # (error 162/165 "different IP address"); 1-min bars aren't paced.
+        await market_service.get_history("SPY", "1 min", "1800 S", False)
+        await asyncio.sleep(PROBE_SETTLE_SECONDS)  # let a 10197/162/165 arrive
+        if (
+            lost_before
+            and not ib_connection.market_data_live
+            and ib_connection.data_competing_at == signal_before
+            and not (
+                quote.get("data_type") in ("delayed", "delayed-frozen")
+                and quote.get("bid") is not None
+                and quote.get("ask") is not None
+            )
+        ):
+            # Fresh quote + history drew no competing-session error and no
+            # delayed prices: nobody else holds the feed. (Between sessions
+            # there's no live tick to prove it positively.)
+            ib_connection.note_live_data()
+    except Exception as e:  # probe only; callers must not fail
+        log.debug("market data probe failed: %s", e)

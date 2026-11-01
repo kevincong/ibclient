@@ -6,7 +6,12 @@ export async function api(path, { method = 'GET', body } = {}) {
   try {
     res = await fetch(`${API_BASE_URL}${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      // Orders from the dashboard are tagged as manual (IB orderRef), so the
+      // algos never adopt them and TWS/fills show where they came from.
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(method !== 'GET' ? { 'X-Order-Ref': 'manual:dashboard' } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch {

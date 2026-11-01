@@ -1,6 +1,4 @@
-import asyncio
 import logging
-import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -12,12 +10,11 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import account, algos, market, news, orders, positions, watchlist
-from app.core.contracts import contracts
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny, session
-from app.core.market_data import market_data
-from app.services.market_service import market_service
+from app.core.order_tags import ORDER_REF, clean
+from app.services import data_feed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ibclient")
@@ -68,6 +65,16 @@ async def http_error_handler(request: Request, exc: StarletteHTTPException):
 
 
 @app.middleware("http")
+async def order_ref_middleware(request: Request, call_next):
+    """Tag orders placed by this request (X-Order-Ref) — see order_tags."""
+    token = ORDER_REF.set(clean(request.headers.get("x-order-ref")))
+    try:
+        return await call_next(request)
+    finally:
+        ORDER_REF.reset(token)
+
+
+@app.middleware("http")
 async def unhandled_error_middleware(request: Request, call_next):
     """Anything that isn't an AppError (raw IB/library errors) gets the same
     envelope instead of a bare traceback response: a dropped IB socket is a
@@ -112,60 +119,12 @@ async def root():
     return {"message": "IBKR Trading API", "status": "running"}
 
 
-_last_data_probe = float("-inf")  # probe right away after a (re)start
-DATA_PROBE_SECONDS = 15.0  # while the feed isn't ours
-DATA_PROBE_LIVE_SECONDS = 60.0  # while it is
-DATA_PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
-
-
-async def _probe_market_data() -> None:
-    """One reference quote: sets or clears the competing-session flag (e.g.
-    the phone app taking or releasing the live feed)."""
-    if not ib_connection.market_data_live:
-        # A fresh request each time: a subscription IB rejected with 10197
-        # isn't reliably resumed when the other session lets go.
-        try:
-            market_data.drop_idle(await contracts.stock("SPY"))
-        except Exception as e:  # best effort; still probe below
-            log.debug("market data probe: couldn't drop SPY subscription: %s", e)
-    lost_before = not ib_connection.market_data_live
-    signal_before = ib_connection.data_competing_at
-    try:
-        quote = await market_service.get_quote("SPY")
-        # Historical data is the other channel a competing session blocks
-        # (error 162/165 "different IP address"); 1-min bars aren't paced.
-        await market_service.get_history("SPY", "1 min", "1800 S", False)
-        if lost_before:
-            # Let a competing-session error for this fresh request arrive.
-            await asyncio.sleep(DATA_PROBE_SETTLE_SECONDS)
-            if (
-                not ib_connection.market_data_live
-                and ib_connection.data_competing_at == signal_before
-                and not (
-                    quote.get("data_type") in ("delayed", "delayed-frozen")
-                    and quote.get("bid") is not None
-                    and quote.get("ask") is not None
-                )
-            ):
-                # Fresh quote + history requests drew no 10197/162/165 and no
-                # delayed data:
-                # nobody else holds the feed. (Between sessions there's no
-                # live tick to prove it positively.)
-                ib_connection.note_live_data()
-    except Exception as e:  # probe only; health must not fail
-        log.debug("market data probe failed: %s", e)
-
-
 @app.get("/health")
 async def health():
-    global _last_data_probe
     connected = ib_connection.connected
     server_ok = connected and ib_connection.server_connected
     data_live = ib_connection.market_data_live
-    every = DATA_PROBE_LIVE_SECONDS if data_live else DATA_PROBE_SECONDS
-    if connected and time.monotonic() - _last_data_probe > every:
-        _last_data_probe = time.monotonic()
-        asyncio.get_running_loop().create_task(_probe_market_data())
+    data_feed.schedule_probe()
     lost_at = ib_connection.data_lost_since
     return {
         "status": "healthy" if server_ok else "degraded",
@@ -173,6 +132,7 @@ async def health():
         # TWS itself can be up while its link to IB's servers is down (1100).
         "ib_server_connected": server_ok,
         "mode": ib_connection.mode,
+        "client_id": ib_connection.client_id,
         "accounts": ib_connection.ib.managedAccounts() if connected else [],
         # US equity session (RTH | EXT | OVERNIGHT | CLOSED) and the NY clock.
         "session": session(now := now_ny()),

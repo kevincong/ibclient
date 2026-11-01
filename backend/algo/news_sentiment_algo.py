@@ -203,7 +203,7 @@ class ActivePosition:
 
 class NewsSentimentAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="news_sentiment")
         self.active: dict[str, ActivePosition] = {}
         self.seen: dict[str, set[str]] = {s: set() for s in SYMBOLS}
         self.cooldown_until: dict[str, datetime] = {}
@@ -453,7 +453,7 @@ class NewsSentimentAlgo:
 
     async def _reconcile(self) -> None:
         """Adopt existing longs in our universe so a restart doesn't double-buy."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         for symbol, item in positions.items():
             if symbol not in SYMBOLS or (item.get("position") or 0) <= 0:
                 continue

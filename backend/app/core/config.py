@@ -46,5 +46,9 @@ def get_connection_settings() -> dict:
     settings["client_id"] = int(os.environ.get("IB_CLIENT_ID", settings["client_id"])) + int(
         os.environ.get("IB_CLIENT_ID_OFFSET", 0)
     )
+    # Consecutive client ids this process may use: when one is taken (TWS
+    # error 326 — e.g. several MCP servers, one per Claude window/session)
+    # the next is tried. The backend keeps its single fixed id.
+    settings["client_id_pool"] = max(1, int(os.environ.get("IB_CLIENT_ID_POOL", 1)))
     settings["mode"] = mode
     return settings

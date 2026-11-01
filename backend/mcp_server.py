@@ -13,8 +13,13 @@ sys.path.insert(0, os.path.dirname(__file__))
 # client id keeps TWS from rejecting one of them (error 326, "client id
 # already in use"). Override with IB_CLIENT_ID_OFFSET.
 os.environ.setdefault("IB_CLIENT_ID_OFFSET", "100")
+# Several MCP servers can run at once (each Claude app window / Claude Code
+# session starts its own); each takes the first free id of 101-110.
+os.environ.setdefault("IB_CLIENT_ID_POOL", "10")
 
 from app.core.ib_connection import ib_connection
+from app.core.market_calendar import now_ny, session
+from app.core.order_tags import ORDER_REF
 from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
@@ -24,13 +29,16 @@ from app.models.order_models import (
     Symbol,
     TrailingStopOrderRequest,
 )
+from app.services import data_feed
 from app.services.account_service import account_service
+from app.services.algo_service import algo_service
 from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
 from app.services.watchlist_service import watchlist_service
 
 _symbol = TypeAdapter(Symbol)
+MCP_ORDER_REF = "manual:mcp"
 
 
 @asynccontextmanager
@@ -51,7 +59,12 @@ mcp = MCPServer(
         "You are a trading assistant connected to Interactive Brokers. "
         "You can view account info, manage positions, place orders, and check watchlists. "
         "Always confirm with the user before placing, cancelling or closing orders. "
-        "Use get_positions and get_account_profile to understand current state before trading."
+        "Use get_positions and get_account_profile to understand current state before trading. "
+        "Algos may be trading the same account: call get_status before placing or closing an "
+        "order, and if an algo owns that symbol tell the user, since closing or adding to it "
+        "changes what the algo manages. Orders placed here are tagged manual:mcp and the algos "
+        "never adopt manual positions. If get_status shows market data is not live (e.g. the "
+        "IBKR mobile app is logged in on the same username), warn that quotes may be delayed."
     ),
     lifespan=server_lifespan,
 )
@@ -62,6 +75,7 @@ async def _call(fn) -> str:
     Inputs are validated with the same models the REST API uses, so symbols
     and actions are normalized ("aapl"/"buy") and bad values are rejected
     before anything reaches IBKR."""
+    token = ORDER_REF.set(MCP_ORDER_REF)  # orders from here are manual, not an algo's
     try:
         return json.dumps(await fn(), indent=2, default=str)
     except ValidationError as e:
@@ -71,6 +85,8 @@ async def _call(fn) -> str:
         return f"Error: invalid input: {problems}"
     except Exception as e:
         return f"Error: {e}"
+    finally:
+        ORDER_REF.reset(token)
 
 
 # --- Connection Tools ---
@@ -87,6 +103,51 @@ async def connect() -> str:
         return {
             "status": "failed",
             "message": "Could not connect to TWS/Gateway. Make sure it is running.",
+        }
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def get_status() -> str:
+    """Platform status: IBKR connection (and this server's client id), whether
+    market data is live, the US market session, and which algos are running
+    and which symbols each one owns. Check before placing or closing orders."""
+
+    async def run():
+        await data_feed.probe_if_due()  # this process's own feed check
+        now = now_ny()
+        algos = algo_service.list_algos()
+        owners: dict[str, list[str]] = {}
+        for a in algos:
+            for sym in a["owned"]:
+                owners.setdefault(sym, []).append(a["title"])
+        live = ib_connection.market_data_live
+        return {
+            "connection": {
+                "connected": ib_connection.connected,
+                "ib_server_connected": ib_connection.connected and ib_connection.server_connected,
+                "mode": ib_connection.mode,
+                "client_id": ib_connection.client_id,
+            },
+            "market_data": {
+                "live": live,
+                "blocked": [] if live else sorted(ib_connection.data_lost_reasons),
+            },
+            "session": session(now),
+            "ny_time": now.isoformat(timespec="seconds"),
+            "algos": [
+                {
+                    "key": a["key"],
+                    "title": a["title"],
+                    "running": a["running"],
+                    "sessions": a["active_sessions"],
+                    "owned": a["owned"],
+                }
+                for a in algos
+                if a["running"] or a["owned"]
+            ],
+            "algo_owned_symbols": owners,
         }
 
     return await _call(run)

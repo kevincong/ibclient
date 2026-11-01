@@ -103,7 +103,7 @@ class OpenPair:
 
 class PairsStatArbAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="pairs_stat_arb")
         self.open_pairs: dict[tuple[str, str], OpenPair] = {}
         self.cooldowns: dict[tuple[str, str], datetime] = {}
         self._running = False
@@ -305,7 +305,7 @@ class PairsStatArbAlgo:
     async def _reconcile(self) -> None:
         """Adopt pairs whose two legs are still on the book with opposite
         signs, so a restart manages them instead of re-entering on top."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         for sym_a, sym_b in PAIRS:
             pos_a = float(positions.get(sym_a, {}).get("position") or 0)
             pos_b = float(positions.get(sym_b, {}).get("position") or 0)
