@@ -191,6 +191,7 @@ class ActivePosition:
     high_water: float = 0.0
     profit_locked: bool = False
     broker_trail_id: int | None = None
+    pending_exit: str | None = None  # reason of an exit that hasn't fully filled yet
 
     @property
     def floor(self) -> float:
@@ -316,15 +317,12 @@ class NewsSentimentAlgo:
             return
 
         log(f"[{symbol}] NEWS BUY {shares} @ {limit_price:.2f} (score {score:+d}, {session})")
-        result = await self.backend.place_limit(
+        result = await self.backend.fill_limit(
             symbol, "BUY", shares, limit_price, **order_flags(session)
         )
         if result is None:
             return
         filled = int(result.get("filled") or 0)
-        order_id = result.get("orderId")
-        if filled < shares:
-            await self.backend.cancel(order_id)  # never leave a resting orphan
         if filled <= 0:
             log(f"[{symbol}] entry did not fill ({result.get('status')})")
             return
@@ -360,6 +358,12 @@ class NewsSentimentAlgo:
                 continue
             pos.last_market_price = price
             pos.high_water = max(pos.high_water, price)
+
+            if pos.pending_exit:
+                # An earlier exit left shares behind (unfilled or partial); keep
+                # selling — one-shot triggers like bearish news won't re-fire.
+                await self._exit(pos, session, pos.pending_exit)
+                continue
 
             if not pos.profit_locked and price - pos.entry_price >= PROFIT_LOCK_DOLLARS:
                 pos.profit_locked = True
@@ -408,16 +412,22 @@ class NewsSentimentAlgo:
             pos.broker_trail_id = None
         limit_price = await self._marketable_limit(pos.symbol, "SELL", session)
         if limit_price is None:
+            pos.pending_exit = reason
             log(f"[{pos.symbol}] exit deferred: no price ({reason})")
             return
-        result = await self.backend.place_limit(
+        result = await self.backend.fill_limit(
             pos.symbol, "SELL", pos.shares, limit_price, **order_flags(session)
         )
         filled = int(result.get("filled") or 0) if result else 0
         if filled < pos.shares:
-            await self.backend.cancel(result.get("orderId") if result else None)
-        if filled <= 0:
-            log(f"[{pos.symbol}] exit unfilled ({reason}); will retry next tick")
+            # Not flat: keep tracking what's left and retry the exit every tick
+            # until it's gone (finalizing here would abandon the remainder).
+            pos.shares -= filled
+            pos.pending_exit = reason
+            log(
+                f"[{pos.symbol}] exit {'partial' if filled else 'unfilled'} "
+                f"{filled}/{filled + pos.shares} ({reason}); {pos.shares} left, retrying next tick"
+            )
             return
         exit_price = float(result.get("avgFillPrice") or limit_price)
         await self._finalize_exit(pos.symbol, pos, reason, exit_price)

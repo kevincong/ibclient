@@ -211,10 +211,8 @@ class OrderFlowImbalanceAlgo:
             bid = quote.get("bid") if quote else None
         ref = bid or scalp.entry_price
         limit_price = round(ref * (1 - QUOTE_BUFFER_PCT), 2)
-        result = await self.backend.place_limit(scalp.symbol, "SELL", scalp.shares, limit_price)
+        result = await self.backend.fill_limit(scalp.symbol, "SELL", scalp.shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
-        if result and filled < scalp.shares:
-            await self.backend.cancel(result.get("orderId"))
         if filled < scalp.shares:
             if filled > 0:
                 scalp.shares -= filled

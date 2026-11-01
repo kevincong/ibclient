@@ -156,10 +156,8 @@ class EtfDualMomentumAlgo:
         limit_price = await self._limit_price(symbol, "SELL")
         if limit_price is None:
             return False
-        result = await self.backend.place_limit(symbol, "SELL", shares, limit_price)
+        result = await self.backend.fill_limit(symbol, "SELL", shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
-        if result and filled < shares:
-            await self.backend.cancel(result.get("orderId"))  # never leave a resting orphan
         if filled < shares:
             log(f"[{symbol}] rotation sell partial/unfilled {filled}/{shares}; retrying next cycle")
             return False
@@ -175,10 +173,8 @@ class EtfDualMomentumAlgo:
         if shares < 1:
             log(f"[{target}] notional ${TARGET_NOTIONAL:.0f} buys < 1 share @ {limit_price:.2f}")
             return
-        result = await self.backend.place_limit(target, "BUY", shares, limit_price)
+        result = await self.backend.fill_limit(target, "BUY", shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
-        if result and filled < shares:
-            await self.backend.cancel(result.get("orderId"))
         if filled <= 0:
             log(f"[{target}] rotation buy did not fill; retrying next cycle")
             return
