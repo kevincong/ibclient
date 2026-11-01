@@ -332,3 +332,20 @@ def test_probe_stays_lost_while_history_is_blocked(monkeypatch):
     quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "live", "live": False}
     conn = _probe_with(monkeypatch, quiet, history_blocked=True)
     assert not conn.market_data_live and "historical" in conn.data_lost_reasons
+
+
+def test_empty_delayed_quote_between_sessions_is_not_competition(monkeypatch):
+    """Sunday evening, nobody else logged in: IB labels SPY "delayed" but
+    sends no prices (bid/ask -1). That must neither flag nor block recovery;
+    only delayed prices do."""
+    conn = IBConnection()
+    conn.note_quote("SPY", "delayed", False)
+    assert conn.market_data_live
+    empty_delayed = {
+        "symbol": "SPY",
+        "bid": None,
+        "ask": None,
+        "data_type": "delayed",
+        "live": False,
+    }
+    assert _probe_with(monkeypatch, empty_delayed).market_data_live

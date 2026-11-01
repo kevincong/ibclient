@@ -181,7 +181,14 @@ class IBConnection:
         a delayed reference quote means another session holds it."""
         if has_book and data_type in ("live", "frozen"):
             self.note_live_data()
-        elif symbol == DATA_REFERENCE_SYMBOL and data_type in ("delayed", "delayed-frozen"):
+        elif (
+            symbol == DATA_REFERENCE_SYMBOL
+            and has_book
+            and data_type in ("delayed", "delayed-frozen")
+        ):
+            # Only delayed *prices* prove the live feed is held elsewhere:
+            # between sessions IB may label an empty quote "delayed" (bid/ask
+            # -1) even when nobody else is logged in.
             self._lose_data(f"{symbol} quote is {data_type}", "quotes")
 
     def _lose_data(self, why: str, kind: str) -> None:

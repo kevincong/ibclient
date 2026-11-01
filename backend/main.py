@@ -141,7 +141,11 @@ async def _probe_market_data() -> None:
             if (
                 not ib_connection.market_data_live
                 and ib_connection.data_competing_at == signal_before
-                and quote.get("data_type") not in ("delayed", "delayed-frozen")
+                and not (
+                    quote.get("data_type") in ("delayed", "delayed-frozen")
+                    and quote.get("bid") is not None
+                    and quote.get("ask") is not None
+                )
             ):
                 # Fresh quote + history requests drew no 10197/162/165 and no
                 # delayed data:
