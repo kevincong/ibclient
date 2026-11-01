@@ -110,6 +110,35 @@ python backend/algo/vwap_reversion_algo.py
 Strategy details, risk conventions, and when to turn each algo on/off:
 [backend/algo/README.md](backend/algo/README.md).
 
+### 8. Trade from your phone (optional)
+
+The IBKR tools are a local MCP server, so the Claude phone app can't reach
+them directly. Instead, run a Claude Code session on this Mac and drive it
+from the phone with **Remote Control** — nothing is exposed to the internet.
+
+```bash
+./start.sh remote            # or: ./start.sh remote my-session-name
+```
+
+This starts `claude --remote-control` in the project (so it loads the `ibkr`
+MCP server from `.mcp.json`) under `caffeinate`, which keeps the Mac from
+sleeping while the session is open. Then open the Claude app on your phone,
+find the session (named `ibkr-desk` by default) and trade as you would at the
+desk: Claude checks `get_status` first, warns if an algo owns the symbol or
+market data isn't live, and confirms before every order. Orders are tagged
+`manual:mcp`, so the algos never adopt them. End the session with Ctrl+C.
+
+Keep in mind:
+
+- **The Mac, TWS/Gateway and the session must stay up.** On battery,
+  `caffeinate -s` doesn't prevent sleep — keep it plugged in. TWS logs off /
+  restarts daily; enable *Auto restart* in TWS (Configure → Lock and Exit) so
+  it comes back without a manual login (the MCP server reconnects on its own).
+- **Don't open the IBKR mobile app on the same username** while trading this
+  way: IBKR gives market data to one session at a time, so TWS would fall
+  back to delayed prices and the algos pause (the dashboard shows a red
+  banner). Use a second IBKR username for the phone app if you need both.
+
 ## API Endpoints
 
 | Method | Path | Description |

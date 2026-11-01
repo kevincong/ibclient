@@ -51,7 +51,29 @@ stop() {
     echo "All services stopped."
 }
 
+remote() {
+    # Trade from the Claude phone app: an interactive Claude Code session on
+    # this Mac, reachable through Remote Control, with the project's IBKR MCP
+    # tools (.mcp.json). Nothing is exposed to the internet; the session runs
+    # here and the phone drives it.
+    cd "$PROJECT_DIR"
+    if ! command -v claude >/dev/null 2>&1; then
+        echo "Claude Code (claude) is not installed or not on PATH."
+        exit 1
+    fi
+    if ! nc -z 127.0.0.1 7497 2>/dev/null && ! nc -z 127.0.0.1 7496 2>/dev/null; then
+        echo "Warning: TWS/IB Gateway doesn't look like it's running (ports 7497/7496)."
+        echo "Start it and log in first, or the IBKR tools won't connect."
+    fi
+    echo "Keeping this Mac awake for the session (caffeinate; Ctrl+C to end)..."
+    # -i idle, -m disk, -s system sleep (on AC power); the display may sleep.
+    exec caffeinate -ims claude --remote-control "${1:-ibkr-desk}"
+}
+
 case "$1" in
+    remote)
+        remote "$2"
+        ;;
     start)
         start
         ;;
@@ -64,7 +86,7 @@ case "$1" in
         start
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart}"
+        echo "Usage: $0 {start|stop|restart|remote [session-name]}"
         exit 1
         ;;
 esac

@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "ibkr": {
-      "command": "python",
+      "command": ".venv/bin/python",
       "args": ["backend/mcp_server.py"]
     }
   }
