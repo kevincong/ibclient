@@ -60,6 +60,25 @@ python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 ```
 
+Or from the dashboard: each algo card has **Start**, and while running
+**Stop** and **Stop & flatten** (each behind a confirmation). These call the
+backend's `POST /algos/{key}/start` and `POST /algos/{key}/stop[?flatten=true]`;
+a started algo is a detached process (its own session, so backend reloads
+don't kill it) whose console output goes to `logs/<key>.console.log`.
+
+### Stopping
+
+Every algo's `main()` is `algo_common.run_algo`, which understands three
+signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
+
+| Signal | Effect |
+|---|---|
+| `SIGINT` (Ctrl+C) / `SIGTERM` | Stop. Positions **stay open with their broker stops**; the next run adopts them. |
+| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, then exits. |
+
+Outside regular hours a flatten's closes are marketable limits that may queue
+until the next session.
+
 ## The algos
 
 ### `top_trade_rate_algo.py` — scanner momentum (RTH only)

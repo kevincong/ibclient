@@ -39,7 +39,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from algo_common import BACKEND_URL, NY, BackendClient, make_logger, now_ny, order_flags
+from algo_common import BACKEND_URL, NY, BackendClient, make_logger, now_ny, order_flags, run_algo
 from algo_common import session as market_session
 
 # Watchlist: liquid, heavily-covered names that generate tradable news.
@@ -511,6 +511,12 @@ class NewsSentimentAlgo:
                 continue
             await self._enter(symbol, session, score)
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        session = market_session(now_ny())
+        for pos in list(self.active.values()):
+            await self._exit(pos, session, "flatten")
+
     async def run(self) -> None:
         await self._reconcile()
         await self._baseline_seen()
@@ -529,18 +535,7 @@ class NewsSentimentAlgo:
 
 
 def main() -> None:
-    algo = NewsSentimentAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(NewsSentimentAlgo(), log)
 
 
 if __name__ == "__main__":

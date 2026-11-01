@@ -35,7 +35,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
 
 # Pairs as A:B, comma-separated. Same-industry / same-index ETFs whose spread
 # has a reason to mean-revert: XLK vs QQQ (tech sector vs Nasdaq-100), EWA vs
@@ -340,6 +340,11 @@ class PairsStatArbAlgo:
             except Exception as e:
                 log(f"[{sym_a}/{sym_b}] entry check error: {e}")
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        for pair in list(self.open_pairs.values()):
+            await self._close_pair(pair, "flatten")
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
@@ -358,18 +363,7 @@ class PairsStatArbAlgo:
 
 
 def main() -> None:
-    algo = PairsStatArbAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(PairsStatArbAlgo(), log)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,20 @@ export const useAlgoLog = (key, live) =>
 export const useQuote = (symbol) =>
   usePoll(['quote', symbol], `/market/quote/${symbol}`, 3000, { enabled: !!symbol, retry: false })
 
+/** Start / stop / stop-and-flatten an algo process. */
+export function useAlgoAction() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ key, action }) =>
+      api(action === 'start' ? `/algos/${key}/start` : `/algos/${key}/stop${action === 'flatten' ? '?flatten=true' : ''}`, {
+        method: 'POST',
+      }),
+    onSettled: () => {
+      for (const key of [['algos'], ['positions'], ['orders']]) qc.invalidateQueries({ queryKey: key })
+    },
+  })
+}
+
 /** POST mutation that refreshes trading state (positions/orders/P&L) afterwards. */
 export function useTradeAction(pathFn) {
   const qc = useQueryClient()
