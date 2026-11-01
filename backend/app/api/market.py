@@ -18,6 +18,12 @@ async def get_quote(symbol: Symbol):
     return ok(await market_service.get_quote(symbol))
 
 
+@router.get("/contract/{symbol}")
+async def get_contract_info(symbol: Symbol):
+    """Stock type (COMMON/ETF/...), industry/category and listing for a symbol."""
+    return ok(await market_service.get_contract_info(symbol))
+
+
 @router.get("/depth/{symbol}")
 async def get_depth(
     symbol: Symbol, num_rows: int = Query(5, ge=1, le=20), smart_depth: bool = True

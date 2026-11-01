@@ -139,6 +139,9 @@ ruff format backend
   skip/error, logged realized P&L, symbols filled); `GET /algos/{key}/log`
   tails that log. Read-only: algos are started from the shell, not the API.
   `/health` also reports the market `session` and `ny_time`
+- Contract facts: `GET /market/contract/{symbol}` returns `stockType`
+  (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
+  `primaryExchange` and `longName` (cached per symbol)
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Mode/connectivity/session top bar with cancel-all and flatten-all kill switches
@@ -180,6 +183,11 @@ replaced if IB rejected it.
   ≤$1.5k). Mini-profit ladder: at +0.5×stop sell half at the bid + breakeven
   the rest; at +1×stop trail the runner (stop-width tiers). Stall time-stop
   45 min; cooldown 30 min after losers, 10 min after winners. RTH only.
+  Guards: price ≥ $5, exchange-listed stock/ADR only (no ETFs, no OTC/pink),
+  SPY+QQQ above VWAP and rising, ≤4 open / ≤2 new per scan / 1 per industry
+  category, 15-min back-off after an unfilled entry. Each closed trade is
+  journaled (`logs/top_trade_rate_journal.csv`) with entry features, real
+  fills + commissions, R multiple and MFE/MAE.
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
   Hysteresis (strong ROC to enter, weaker to stay) plus a 10-min minimum hold

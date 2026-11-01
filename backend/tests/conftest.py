@@ -42,6 +42,8 @@ class MockBroker:
         self.fill_on_cancel = 0  # shares of a limit that fill while its cancel is in flight
         self.dead_stops = False  # attached stops come back rejected
         self.status = {}  # orderId -> broker status
+        self.contracts = {}  # symbol -> /market/contract data (default: COMMON stock)
+        self.executions = []  # /orders/executions rows
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -59,6 +61,11 @@ class MockBroker:
             sym = path.rsplit("/", 1)[1]
             book = self.depth.get(sym)
             return ok({"symbol": sym, **book}) if book else httpx.Response(500)
+        if path.startswith("/market/contract/"):
+            sym = path.rsplit("/", 1)[1]
+            return ok(self.contracts.get(sym, {"symbol": sym, "stockType": "COMMON"}))
+        if path == "/orders/executions":
+            return ok(self.executions)
         if path.startswith("/market/history/"):
             return ok(self.history.get(path.rsplit("/", 1)[1], []))
         if path.startswith("/news/headlines/"):
@@ -204,6 +211,7 @@ def no_run_log_files(monkeypatch):
     import run_logger
 
     monkeypatch.setattr(run_logger, "write_line", lambda prefix, line: None)
+    monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: None)
 
 
 @pytest.fixture

@@ -162,6 +162,17 @@ class BackendClient:
             return data.get("data")
         return None
 
+    async def contract_info(self, symbol: str) -> dict | None:
+        """Static contract facts (stockType, industry, category); None on failure."""
+        data = await self.get(f"/market/contract/{symbol}")
+        return data.get("data") if data and data.get("success") else None
+
+    async def executions(self) -> list[dict] | None:
+        """Today's fills with commissions; None (not []) when unreachable so
+        callers can tell "no fills" from "couldn't ask"."""
+        data = await self.get("/orders/executions")
+        return data.get("data", []) if data and data.get("success") else None
+
     async def history(self, symbol: str, bar_size: str, duration: str, use_rth: bool) -> list[dict]:
         data = await self.get(
             f"/market/history/{symbol}",

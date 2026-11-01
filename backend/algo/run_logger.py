@@ -10,6 +10,7 @@ backend's ``/algos`` endpoint can tell which algos are currently running.
 """
 
 import atexit
+import csv
 import os
 from datetime import datetime
 
@@ -37,6 +38,20 @@ def _write_pid(prefix: str) -> None:
             pass
 
     atexit.register(remove)
+
+
+def append_journal(prefix: str, row: dict) -> None:
+    """Append one trade to ``logs/<prefix>_journal.csv`` (header written once).
+    Unlike the per-run logs this file spans runs, so trades accumulate into a
+    dataset for tuning the algo."""
+    os.makedirs(LOG_DIR, exist_ok=True)
+    path = os.path.join(LOG_DIR, f"{prefix}_journal.csv")
+    new = not os.path.exists(path)
+    with open(path, "a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(row))
+        if new:
+            writer.writeheader()
+        writer.writerow(row)
 
 
 def write_line(prefix: str, line: str) -> None:
