@@ -16,6 +16,7 @@ Strategy logic, session gating, and position management stay in each algo —
 only mechanics live here.
 """
 
+import asyncio
 import os
 import sys
 from collections.abc import Callable
@@ -320,17 +321,19 @@ class BackendClient:
         bracket), so the stop is live at the broker the instant the entry
         fills instead of an HTTP round-trip later.
 
-        ``exits`` adds broker-managed exit fields to the bracket
-        (``take_profit_price``/``take_profit_quantity`` and the
-        ``stop_adjust_*`` adjustable-stop fields of ``POST /orders/bracket``).
-        They are only kept on a clean, full fill with a working stop; on a
-        partial fill or a dead stop the take-profit is cancelled and a plain
-        stop protects the shares, and ``native`` comes back False so the
-        caller manages exits itself.
+        ``exits`` adds broker-managed exit fields to the bracket (``oca_type``
+        and the ``stop_adjust_*`` adjustable-stop fields of
+        ``POST /orders/bracket``). They are only kept on a clean, full fill
+        with a working stop; on a partial fill or a dead stop a plain stop
+        protects the shares and ``native`` comes back False so the caller
+        manages exits itself. On a native fill ``stopOcaGroup`` is the stop's
+        OCA group as TWS named it (it renames bracket groups), for joining
+        more exit orders to it; None if TWS hasn't reported one.
 
         Returns ``{"orderId", "filled", "avgFillPrice", "status",
-        "stopOrderId", "takeProfitOrderId", "native"}`` (``filled == 0`` means
-        no position and nothing left working), or None if the request failed.
+        "stopOrderId", "takeProfitOrderId", "native", "stopOcaGroup"}``
+        (``filled == 0`` means no position and nothing left working), or None
+        if the request failed.
         Keeps the cancel-then-place convention: there is never more than one
         live SELL stop.
         """
@@ -382,6 +385,7 @@ class BackendClient:
                 tp_id, native = None, False
                 stop_id = await self.place_stop(symbol, filled, stop_price)
 
+        native = native and filled > 0
         return {
             "orderId": order_id,
             "filled": filled,
@@ -389,8 +393,20 @@ class BackendClient:
             "status": parent.get("status"),
             "stopOrderId": stop_id,
             "takeProfitOrderId": tp_id,
-            "native": native and filled > 0,
+            "native": native,
+            "stopOcaGroup": await self._oca_group(stop_id) if native else None,
         }
+
+    async def _oca_group(self, order_id: int | None, attempts: int = 6) -> str | None:
+        """An order's OCA group as TWS reports it. TWS echoes (and may rename)
+        the group asynchronously after placement, so poll briefly."""
+        for i in range(attempts):
+            group = (await self.order(order_id) or {}).get("ocaGroup") if order_id else None
+            if group and not str(group).startswith("bracket-"):
+                return group  # TWS's own name
+            if i < attempts - 1:
+                await asyncio.sleep(0.5)
+        return group or None  # TWS kept our name (or reported none)
 
     async def cancel(self, order_id: int | None) -> None:
         if order_id is None:

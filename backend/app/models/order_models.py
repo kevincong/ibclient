@@ -14,6 +14,9 @@ Symbol = Annotated[str, BeforeValidator(_normalize), Field(min_length=1, max_len
 Action = Annotated[Literal["BUY", "SELL"], BeforeValidator(_normalize)]
 # Time in force. GTC keeps a protective stop alive across sessions/days.
 Tif = Annotated[Literal["DAY", "GTC", "IOC", "FOK", "OPG"], BeforeValidator(_normalize)]
+# IB OCA types: 1 = cancel the others, 2 = reduce the others by the filled
+# amount (with block), 3 = reduce (no block).
+OcaType = Literal[1, 2, 3]
 # Routing destination, e.g. SMART or OVERNIGHT.
 Exchange = Annotated[str, BeforeValidator(_normalize), Field(min_length=1, max_length=16)]
 
@@ -37,6 +40,15 @@ class LimitOrderRequest(SizedOrderRequest):
     tif: Tif = Field("DAY", description="Time in force")
     exchange: Exchange = Field("SMART", description="Routing exchange (e.g. SMART, OVERNIGHT)")
     wait_fill: bool = Field(False, description="Block until the order reaches a terminal state")
+    oca_group: str | None = Field(
+        None,
+        min_length=1,
+        max_length=64,
+        description="Join this OCA group (e.g. a bracket stop's ocaGroup from GET /orders/{id})",
+    )
+    oca_type: OcaType | None = Field(
+        None, description="1 cancel others, 2 reduce others with block, 3 reduce without block"
+    )
 
 
 class StopOrderRequest(SizedOrderRequest):
@@ -64,9 +76,11 @@ class BracketOrderRequest(SizedOrderRequest):
     an attached protective stop.
 
     Optional extras for broker-side exit management:
-    - ``take_profit_quantity``: take profit on only part of the position (e.g.
-      half). The exits then share an explicit OCA group that *reduces* the
-      other leg by the filled amount, so the stop shrinks to what's left.
+    - ``oca_type``: explicit OCA type for the exit legs (2 = reduce the
+      others by the filled amount), so more exit orders — e.g. a partial
+      take-profit placed after the fill — can join the stop's group. TWS
+      resizes attached children to the parent's quantity, so a partial
+      take-profit can't be a bracket child.
     - ``stop_adjust_*``: an IB adjustable stop. When price touches
       ``stop_adjust_trigger_price`` IB itself moves the stop to
       ``stop_adjust_stop_price`` — as a plain stop, or, with
@@ -76,9 +90,7 @@ class BracketOrderRequest(SizedOrderRequest):
     limit_price: float = Field(..., gt=0, description="Entry limit price")
     stop_loss_price: float = Field(..., gt=0, description="Stop-loss trigger price")
     take_profit_price: float | None = Field(None, gt=0, description="Optional take-profit limit")
-    take_profit_quantity: int | None = Field(
-        None, gt=0, description="Shares for the take-profit leg (default: all)"
-    )
+    oca_type: OcaType | None = Field(None, description="Explicit OCA type for the exit legs")
     stop_adjust_trigger_price: float | None = Field(
         None, gt=0, description="Price that triggers the stop adjustment"
     )
@@ -105,11 +117,6 @@ class BracketOrderRequest(SizedOrderRequest):
         if not (stop_ok and tp_ok):
             side = "stop_loss < limit < take_profit" if buy else "take_profit < limit < stop_loss"
             raise ValueError(f"{self.action} bracket needs {side}")
-        if self.take_profit_quantity is not None:
-            if tp is None:
-                raise ValueError("take_profit_quantity needs take_profit_price")
-            if self.take_profit_quantity > self.quantity:
-                raise ValueError("take_profit_quantity can't exceed quantity")
         trigger, adj = self.stop_adjust_trigger_price, self.stop_adjust_stop_price
         if (trigger is None) != (adj is None):
             raise ValueError("stop_adjust_trigger_price and stop_adjust_stop_price go together")

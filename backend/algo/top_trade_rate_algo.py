@@ -25,11 +25,13 @@ paper, SSRN 4824172):
     (Kaminski & Lo, "When Do Stop-Loss Rules Stop Losses?", JFM 2014).
 
 Exits are broker-managed by default (TTR_NATIVE_EXITS=0 falls back to the
-software ladder): the entry bracket carries a take-profit limit for half the
-shares at +0.5x stop and an IB *adjustable stop* that IB itself converts, at
-that same +0.5x, into a trailing stop starting at the entry price and
-trailing 0.66x stop width behind the high. The half take-profit and the stop
-share a reduce-on-fill OCA group, so the stop shrinks to the runner. No
+software ladder): the entry bracket's stop is an IB *adjustable stop* that
+IB itself converts, at +0.5x stop, into a trailing stop starting at the entry
+price and trailing 0.66x stop width behind the high. After the fill a
+take-profit limit for half the shares at that same +0.5x joins the stop's
+OCA group (reduce-on-fill, type 2), so its fill shrinks the stop to the
+runner. (It can't be a bracket child: TWS resizes attached orders to the
+parent's quantity.) If TWS reports no OCA group, no take-profit is placed. No
 polling delay, no cancel/replace window, and the take-profit rests at the
 target instead of selling into the bid. The software still widens the trail
 in tiers as a runner goes further and runs the time/end-of-day exits.
@@ -681,16 +683,37 @@ class TopTradeRateAlgo:
         if trigger <= limit_price:  # sub-tick R: nothing sensible to adjust
             return None, 0.0, 0, 0.0
         exits = {
+            "oca_type": 2,  # a take-profit fill shrinks the stop instead of cancelling it
             "stop_adjust_trigger_price": trigger,
             "stop_adjust_stop_price": limit_price,
             "stop_adjust_trailing_amount": trail,
         }
         tp_qty = int(shares * SCALE_OUT_FRACTION)
-        if 1 <= tp_qty < shares:
-            exits |= {"take_profit_price": trigger, "take_profit_quantity": tp_qty}
-        else:
+        if not 1 <= tp_qty < shares:
             tp_qty = 0  # a 1-share position just rides the adjustable stop
         return exits, trigger, tp_qty, trigger
+
+    async def _place_take_profit(
+        self, symbol: str, qty: int, price: float, oca_group: str | None
+    ) -> int | None:
+        """Resting half-size take-profit in the stop's OCA group (type 2), so
+        its fill shrinks the stop to the runner. It can't be a bracket child:
+        TWS resizes attached orders to the parent's quantity. Without the
+        group the stop wouldn't shrink and could over-sell, so skip it."""
+        if not qty:
+            return None
+        if not oca_group:
+            log(
+                f"[{symbol}] no OCA group reported for the stop; riding the stop without a take-profit"
+            )
+            return None
+        result = await self.backend.place_limit(
+            symbol, "SELL", qty, price, wait_fill=False, oca_group=oca_group, oca_type=2
+        )
+        order_id = (result or {}).get("orderId")
+        if order_id is None:
+            log(f"[{symbol}] take-profit placement failed; riding the stop")
+        return order_id
 
     def _back_off(self, symbol: str, minutes: int) -> None:
         self.cooldowns[symbol] = max(
@@ -752,6 +775,12 @@ class TopTradeRateAlgo:
         fill_price = float(result.get("avgFillPrice") or ref_price)
         hard_stop_id = result["stopOrderId"]
         native = bool(result.get("native"))
+        tp_id = (
+            await self._place_take_profit(symbol, tp_qty, tp_price, result.get("stopOcaGroup"))
+            if native
+            else None
+        )
+        tp_qty = tp_qty if tp_id is not None else 0
         log(
             f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
             f"vol-scaled stop @ {stop_price:.2f} ({stop_pct * 100:.2f}%)"
@@ -774,9 +803,9 @@ class TopTradeRateAlgo:
             entry_order_id=result.get("orderId"),
             category=category,
             native=native,
-            tp_id=result.get("takeProfitOrderId") if native else None,
+            tp_id=tp_id,
             tp_price=tp_price if native else 0.0,
-            tp_remaining=tp_qty if native and result.get("takeProfitOrderId") else 0,
+            tp_remaining=tp_qty,
             adjust_trigger=trigger if native else 0.0,
             features={**(features or {}), "spread_pct": round(spread * 100, 3) if spread else None},
         )

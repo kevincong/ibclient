@@ -104,8 +104,10 @@ distance, capped at $1,500 notional:
 
 - **+0.5× stop — bank the mini profit**: half the position is sold and the
   rest is protected from breakeven. By default IB does this itself: the entry
-  bracket carries a resting take-profit limit for half at +0.5× stop, and the
-  stop is an IB *adjustable stop* that, at that same price, IB converts into
+  bracket's stop is an IB *adjustable stop* and, once the entry fills, a
+  resting take-profit limit for half at +0.5× stop joins the stop's OCA group
+  (it can't be a bracket child: TWS resizes those to the full quantity). At
+  that same +0.5× price IB converts the stop into
   a trailing stop starting at the entry and trailing 0.66× stop width behind
   the high (equivalent to the old "breakeven, then trail at +1×" ladder). The
   two exits share a reduce-on-fill OCA group, so the take-profit fill shrinks

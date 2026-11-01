@@ -1018,8 +1018,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
 # --- top trade rate: broker-managed exits ---
 
 NATIVE = {
-    "take_profit_price": 20.25,
-    "take_profit_quantity": 5,
+    "oca_type": 2,
     "stop_adjust_trigger_price": 20.25,
     "stop_adjust_stop_price": 20.0,
     "stop_adjust_trailing_amount": 0.33,
@@ -1028,32 +1027,30 @@ NATIVE = {
 
 def test_buy_with_stop_keeps_broker_exits_only_on_clean_fill(broker):
     full = _bws(broker, exits=NATIVE)
-    assert full["native"] is True and full["takeProfitOrderId"] is not None
-    tp = broker.orders_of("limit", "SELL")[-1]
-    assert (tp["quantity"], tp["limit_price"]) == (5, 20.25)
-    assert broker.orders_of("stop")[-1]["stop_adjust_trailing_amount"] == 0.33
+    stop = broker.orders_of("stop")[-1]
+    assert full["native"] is True
+    assert full["stopOcaGroup"] == stop["_oca_group"], "must use TWS's name for the group"
+    assert stop["stop_adjust_trailing_amount"] == 0.33 and stop["quantity"] == 10
+    assert not broker.orders_of("limit", "SELL"), "no attached take-profit child"
 
 
 def test_buy_with_stop_drops_broker_exits_on_partial_fill(broker):
     partial = _bws(broker, exits=NATIVE, fill_qty=4)
-    tp_id = broker.orders_of("limit", "SELL")[-1]["orderId"]
-    assert partial["native"] is False and partial["takeProfitOrderId"] is None
-    assert tp_id in broker.cancelled, "half-size take-profit left working on a 4-share fill"
-    assert broker.orders_of("stop")[-1]["quantity"] == 4
+    assert partial["native"] is False and partial["stopOcaGroup"] is None
+    assert broker.orders_of("stop")[-1]["quantity"] == 4  # plain replacement stop
 
 
 def test_buy_with_stop_drops_broker_exits_when_stop_is_dead(broker):
     dead = _bws(broker, exits=NATIVE, dead_stops=True)
-    tp_id = broker.orders_of("limit", "SELL")[-1]["orderId"]
-    assert dead["native"] is False and tp_id in broker.cancelled
+    assert dead["native"] is False and dead["stopOcaGroup"] is None
     assert broker.orders_of("stop")[-1]["quantity"] == 10  # standalone replacement
 
 
 def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
-    """Entry carries a half take-profit at +0.5R and an adjustable stop that
-    becomes a trail from entry at the same price; the monitor books the
-    broker take-profit, records the conversion to a trail, and widens it in
-    tiers with a replacement sized to the runner."""
+    """Entry: bracket with a full-size adjustable stop (trail from entry at
+    +0.5R), then a half take-profit at +0.5R placed into the stop's
+    TWS-named OCA group. The monitor books the take-profit fill, records the
+    conversion to a trail, and widens it in tiers sized to the runner."""
     import top_trade_rate_algo as tt
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
@@ -1073,11 +1070,14 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
         limit = round(50.0 * (1 + tt.QUOTE_BUFFER_PCT), 2)  # 50.05
         r = limit - round(limit * 0.98, 2)
         stop = broker.orders_of("stop")[-1]
-        tp = broker.orders_of("limit", "SELL")[-1]
-        assert (tp["quantity"], tp["limit_price"]) == (5, round(limit + 0.5 * r, 2))
-        assert stop["stop_adjust_trigger_price"] == tp["limit_price"]
+        assert stop["quantity"] == 10
+        assert stop["stop_adjust_trigger_price"] == round(limit + 0.5 * r, 2)
         assert stop["stop_adjust_stop_price"] == limit  # breakeven (worst-case fill)
         assert stop["stop_adjust_trailing_amount"] == round(0.66 * r, 2)
+        tp = broker.orders_of("limit", "SELL")[-1]
+        assert (tp["quantity"], tp["limit_price"]) == (5, stop["stop_adjust_trigger_price"])
+        assert (tp["oca_group"], tp["oca_type"]) == (stop["_oca_group"], 2)
+        assert tp["wait_fill"] is False  # rests at the target
         pos = algo.active_positions["ABC"]
         assert pos.native and pos.tp_id == tp["orderId"] and pos.tp_remaining == 5
 
@@ -1088,7 +1088,7 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
         assert algo.daily_pnl > 0
         # Same pass: trigger reached -> the stop is now a trail from entry.
         assert pos.trailing_placed and pos.breakeven_moved and pos.trailing_id == stop["orderId"]
-        assert not broker.orders_of("limit", "SELL")[1:], "software sold on top of the broker"
+        assert len(broker.orders_of("limit", "SELL")) == 1, "software sold on top of the broker"
 
         # Runner reaches +2.3R: trail widened by cancel/replace, sized to 5.
         broker.positions["ABC"]["marketPrice"] = round(limit * (1 + 2.3 * 0.02), 2)
@@ -1099,6 +1099,39 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_top_trade_rate_skips_take_profit_without_oca_group(broker, monkeypatch):
+    """If TWS reports no OCA group for the stop, a take-profit couldn't shrink
+    it (a fill would leave a full-size stop: over-sell), so none is placed."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "NATIVE_EXITS", True)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _noop())
+    broker.report_oca = False
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        pos = algo.active_positions["ABC"]
+        assert pos.native and pos.tp_id is None and pos.tp_remaining == 0
+        assert not broker.orders_of("limit", "SELL")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+async def _noop():
+    return None
 
 
 def test_top_trade_rate_native_cleanup_cancels_take_profit(broker, monkeypatch):

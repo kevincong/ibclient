@@ -112,10 +112,19 @@ ruff format backend
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. Optional broker-side
-    exit management: `take_profit_quantity` (partial take-profit; exits then
-    share a reduce-on-fill OCA group, type 2) and `stop_adjust_trigger_price`
-    / `stop_adjust_stop_price` / `stop_adjust_trailing_amount` (IB adjustable
-    stop: at the trigger IB moves the stop, or converts it to a $-trail)
+    exit management: `oca_type` (explicit OCA type for the exit legs, e.g. 2 =
+    reduce the others on fill) and `stop_adjust_trigger_price` /
+    `stop_adjust_stop_price` / `stop_adjust_trailing_amount` (IB adjustable
+    stop: at the trigger IB moves the stop, or converts it to a $-trail).
+    TWS resizes attached children to the parent's quantity and renames
+    bracket OCA groups, so a *partial* take-profit is a separate limit order
+    (`POST /orders/limit` with `oca_group` / `oca_type`) joining the stop's
+    group as reported by `GET /orders/{id}` (`ocaGroup`). ib_connection syncs
+    TWS-owned order fields (OCA group, trail/adjustment state) back into
+    ib_async's trades, which it doesn't do itself
+  - Closing a fractional position closes the whole shares and reports
+    `fractionalRemainder` (IB rejects fractional API orders, error 10243); a
+    fraction-only position is a 400, left untouched
 - Order tracking: list open orders (`GET /orders/open`), one order's status /
   fills / rejection messages (`GET /orders/{order_id}`), today's executions with
   commissions (`GET /orders/executions`), cancel by id

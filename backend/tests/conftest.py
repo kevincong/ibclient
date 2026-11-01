@@ -45,6 +45,7 @@ class MockBroker:
         self.contracts = {}  # symbol -> /market/contract data (default: COMMON stock)
         self.executions = []  # /orders/executions rows
         self.open_orders = []  # /orders/open rows
+        self.report_oca = True  # TWS echoes (and renames) bracket OCA groups
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -102,6 +103,7 @@ class MockBroker:
                 {
                     "orderId": oid,
                     "status": status,
+                    "ocaGroup": order.get("_oca_group") or order.get("oca_group"),
                     "filled": order.get("_filled", 0),
                     "avgFillPrice": order.get("limit_price", 0.0),
                 }
@@ -130,6 +132,8 @@ class MockBroker:
                 "parentId": parent["orderId"],
                 **{k: v for k, v in payload.items() if k.startswith("stop_adjust_")},
             }
+            if payload.get("oca_type") and self.report_oca:
+                stop["_oca_group"] = f"TWS{parent['orderId']}"  # TWS renames the group
             self.orders += [parent, stop]
             take_profit = None
             if payload.get("take_profit_price"):
@@ -137,7 +141,7 @@ class MockBroker:
                 take_profit = {
                     "symbol": payload["symbol"],
                     "action": "SELL",
-                    "quantity": payload.get("take_profit_quantity") or payload["quantity"],
+                    "quantity": payload["quantity"],  # TWS sizes children to the parent
                     "limit_price": payload["take_profit_price"],
                     "_kind": "limit",
                     "orderId": self.next_id,
@@ -166,6 +170,9 @@ class MockBroker:
             payload["_kind"] = path.rsplit("/", 1)[1]
             payload["orderId"] = self.next_id
             self.orders.append(payload)
+            if path == "/orders/limit" and payload.get("wait_fill") is False:
+                # Resting order (e.g. a take-profit): fills later, if ever.
+                return ok({"orderId": self.next_id, "filled": 0, "status": "Submitted"})
             if path == "/orders/limit":
                 filled = (
                     min(self.fill_qty, payload["quantity"])

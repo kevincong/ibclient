@@ -49,6 +49,8 @@ def trade_info(trade) -> dict:
         "tif": o.tif,
         "outsideRth": o.outsideRth,
         "parentId": o.parentId or None,
+        "ocaGroup": o.ocaGroup or None,
+        "ocaType": o.ocaType or None,
         "status": s.status,
         "filled": float(s.filled or 0),
         "remaining": float(s.remaining or 0),
@@ -88,6 +90,8 @@ class OrderService:
         tif: str = "DAY",
         exchange: str = "SMART",
         wait_fill: bool = False,
+        oca_group: str | None = None,
+        oca_type: int | None = None,
     ):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol, exchange)
@@ -96,6 +100,9 @@ class OrderService:
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = outside_rth
         order.tif = tif
+        if oca_group:
+            order.ocaGroup = oca_group
+            order.ocaType = oca_type or 1
         trade = ib.placeOrder(contract, order)
 
         if wait_fill:
@@ -178,7 +185,7 @@ class OrderService:
         tif: str = "DAY",
         outside_rth: bool = False,
         wait_fill: bool = False,
-        take_profit_quantity: int | None = None,
+        oca_type: int | None = None,
         stop_adjust_trigger_price: float | None = None,
         stop_adjust_stop_price: float | None = None,
         stop_adjust_trailing_amount: float | None = None,
@@ -189,11 +196,14 @@ class OrderService:
         fills; IB OCA-links the children so one exit cancels the other.
         Without a take-profit this is an "entry with attached stop".
 
-        A partial take-profit (``take_profit_quantity`` < quantity) puts both
-        exits in an explicit OCA group of type 2 ("reduce remaining, with
-        block"): a take-profit fill shrinks the stop by the filled shares
-        instead of cancelling it. ``stop_adjust_*`` makes the stop an IB
-        adjustable stop that IB moves (or converts to a trail) at the trigger."""
+        ``oca_type`` puts the exit legs in an explicit OCA group of that type
+        (2 = "reduce the others by the filled amount"), so further exit
+        orders can join it later. TWS may rename the group: read the stop's
+        actual ``ocaGroup`` back from ``GET /orders/{id}``. (A partial
+        take-profit can't be a bracket child — TWS resizes attached orders to
+        the parent's quantity — so it joins the group as a separate order.)
+        ``stop_adjust_*`` makes the stop an IB adjustable stop that IB moves
+        (or converts to a trail) at the trigger."""
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
         exit_action = "SELL" if action == "BUY" else "BUY"
@@ -204,17 +214,16 @@ class OrderService:
         parent = LimitOrder(
             action, quantity, limit_price, orderId=ib.client.getReqId(), transmit=False, **common
         )
-        partial_tp = take_profit_quantity is not None and take_profit_quantity < quantity
         exits_common = dict(common)
-        if partial_tp:
-            exits_common |= {"ocaGroup": f"bracket-{parent.orderId}", "ocaType": 2}
+        if oca_type:
+            exits_common |= {"ocaGroup": f"bracket-{parent.orderId}", "ocaType": oca_type}
         legs = [parent]
         if take_profit_price is not None:
             take_profit_price = round_to_tick(take_profit_price)
             legs.append(
                 LimitOrder(
                     exit_action,
-                    take_profit_quantity or quantity,
+                    quantity,
                     take_profit_price,
                     orderId=ib.client.getReqId(),
                     parentId=parent.orderId,
