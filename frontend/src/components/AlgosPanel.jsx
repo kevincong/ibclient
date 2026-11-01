@@ -38,7 +38,8 @@ function CopyCommand({ script }) {
 
 function AlgoCard({ algo, session, onOpen, onAction, pending, busy }) {
   const run = algo.last_run
-  const inWindow = session && algo.sessions.includes(session)
+  const sessions = algo.active_sessions ?? algo.sessions
+  const inWindow = session && sessions.includes(session)
   const c = run?.counts ?? {}
   return (
     <div className={clsx('flex flex-col gap-2.5 rounded-xl border bg-surface p-3.5', algo.running ? 'border-accent/40' : 'border-line')}>
@@ -67,11 +68,21 @@ function AlgoCard({ algo, session, onOpen, onAction, pending, busy }) {
       </p>
 
       <div className="flex flex-wrap items-center gap-1">
-        {algo.sessions.map((s) => (
-          <span key={s} className={clsx('rounded px-1.5 py-0.5 text-[10px] font-semibold', s === session ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-ink-3')}>
-            {s}
-          </span>
-        ))}
+        {(algo.configurable_sessions ?? sessions).map((s) => {
+          const on = sessions.includes(s)
+          return (
+            <span
+              key={s}
+              title={on ? `Trades ${s}` : `${s} off for this run`}
+              className={clsx(
+                'rounded px-1.5 py-0.5 text-[10px] font-semibold',
+                !on ? 'bg-surface-2 text-ink-3 line-through opacity-60' : s === session ? 'bg-accent/15 text-accent' : 'bg-surface-3 text-ink-2',
+              )}
+            >
+              {s}
+            </span>
+          )
+        })}
         <span className="ml-auto text-[11px] text-ink-3">{inWindow ? 'in trading window' : 'outside its sessions'}</span>
       </div>
 
@@ -217,6 +228,34 @@ function LogDrawer({ algo, onClose, onSelectSymbol }) {
   )
 }
 
+const SESSION_LABEL = {
+  RTH: 'Regular hours (9:30–16:00)',
+  EXT: 'Pre-market & after-hours (4:00–9:30, 16:00–20:00)',
+  OVERNIGHT: 'Overnight (20:00–4:00, OVERNIGHT venue)',
+}
+
+function SessionPicker({ algo, value, onChange }) {
+  const toggle = (s) => onChange(value.includes(s) ? value.filter((x) => x !== s) : algo.configurable_sessions.filter((x) => x === s || value.includes(x)))
+  return (
+    <fieldset className="mt-3 rounded-lg border border-line p-3">
+      <legend className="px-1 text-[11px] font-medium text-ink-3 uppercase">Sessions to trade</legend>
+      {algo.configurable_sessions.map((s) => (
+        <label key={s} className="flex items-center gap-2 py-0.5 text-sm text-ink">
+          <input type="checkbox" checked={value.includes(s)} onChange={() => toggle(s)} className="accent-[var(--accent)]" />
+          {SESSION_LABEL[s] ?? s}
+        </label>
+      ))}
+      {value.some((s) => s !== 'RTH') && (
+        <p className="mt-1.5 text-xs text-warn">
+          Outside RTH: half-size positions, software-managed stops (checked every 5 s, can slip on gaps), tighter spread gate.
+          {value.includes('OVERNIGHT') && ' Overnight needs IB overnight trading permission.'}
+        </p>
+      )}
+      {value.length === 0 && <p className="mt-1.5 text-xs text-loss">Pick at least one session.</p>}
+    </fieldset>
+  )
+}
+
 const CONFIRM = {
   start: (a, live) => ({
     title: `Start ${a.title}?`,
@@ -225,8 +264,9 @@ const CONFIRM = {
     body: (
       <>
         Launches <code className="num">{a.script}</code> as a background process on this machine. It trades the{' '}
-        <b className={live ? 'text-loss' : undefined}>{live ? 'LIVE' : 'paper'}</b> account during {a.sessions.join(' / ')} and keeps
-        running until you stop it, even if the backend restarts.
+        <b className={live ? 'text-loss' : undefined}>{live ? 'LIVE' : 'paper'}</b> account
+        {a.configurable_sessions ? ' in the sessions picked below' : ` during ${a.sessions.join(' / ')}`} and keeps running until you
+        stop it, even if the backend restarts. Positions are flattened before it would be outside its sessions.
       </>
     ),
   }),
@@ -254,7 +294,7 @@ const CONFIRM = {
 }
 
 const DONE = {
-  started: (a, d) => `${a.title} started (pid ${d.pid})`,
+  started: (a, d) => `${a.title} started (pid ${d.pid})${d.sessions ? ` for ${d.sessions.join(' + ')}` : ''}`,
   stopped: (a) => `${a.title} stopped`,
   stopping: (a) => `${a.title} is stopping…`,
   flattening: (a) => `${a.title} is closing its positions, then stopping`,
@@ -264,6 +304,7 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
   const toast = useToast()
   const action = useAlgoAction()
   const [confirm, setConfirm] = useState(null) // { algo, action }
+  const [startSessions, setStartSessions] = useState([])
   // key -> { pid, label }: shown while that same process is still running.
   const [signalled, setSignalled] = useState({})
   const [open, setOpen] = useState(null)
@@ -293,7 +334,10 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
               algo={a}
               session={session}
               onOpen={setOpen}
-              onAction={(algo, kind) => setConfirm({ algo, action: kind })}
+              onAction={(algo, kind) => {
+                setStartSessions(algo.active_sessions ?? algo.sessions)
+                setConfirm({ algo, action: kind })
+              }}
               busy={action.isPending && action.variables?.key === a.key}
               pending={a.running && signalled[a.key]?.pid === a.pid ? signalled[a.key].label : null}
             />
@@ -307,11 +351,12 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
           confirmLabel={CONFIRM[confirm.action](confirm.algo, live).label}
           tone={CONFIRM[confirm.action](confirm.algo, live).tone}
           loading={action.isPending}
+          disabled={confirm.action === 'start' && !!confirm.algo.configurable_sessions && startSessions.length === 0}
           onClose={() => setConfirm(null)}
           onConfirm={() => {
             const { algo, action: kind } = confirm
             action.mutate(
-              { key: algo.key, action: kind },
+              { key: algo.key, action: kind, sessions: kind === 'start' && algo.configurable_sessions ? startSessions : undefined },
               {
                 onSuccess: (d) => {
                   toast('success', DONE[d.status]?.(algo, d) ?? `${algo.title}: ${d.status}`)
@@ -326,6 +371,9 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
           }}
         >
           {CONFIRM[confirm.action](confirm.algo, live).body}
+          {confirm.action === 'start' && confirm.algo.configurable_sessions && (
+            <SessionPicker algo={confirm.algo} value={startSessions} onChange={setStartSessions} />
+          )}
         </ConfirmDialog>
       )}
       {openAlgo && (

@@ -38,10 +38,10 @@ async def get_order_flow(
 
 
 @router.get("/rvol/{symbol}")
-async def get_relative_volume(symbol: Symbol):
+async def get_relative_volume(symbol: Symbol, use_rth: bool = True):
     """Today's volume so far vs the average up to the same time of day over
-    the prior sessions of the last week."""
-    return ok(await market_service.get_relative_volume(symbol))
+    the prior sessions of the last week (``use_rth=false``: extended hours too)."""
+    return ok(await market_service.get_relative_volume(symbol, use_rth))
 
 
 @router.get("/depth/{symbol}")

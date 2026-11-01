@@ -28,7 +28,15 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    close_shifted,
+    is_rth,
+    make_logger,
+    now_ny,
+    run_algo,
+)
 
 # Liquid, high-beta names where the opening range is well-defined and the
 # spread is a rounding error relative to the range.
@@ -135,8 +143,9 @@ class OpeningRangeBreakoutAlgo:
         return OR_END <= t < ENTRY_CUTOFF
 
     def _time_to_flatten(self) -> bool:
-        t = now_ny().time()
-        return FLATTEN_AT <= t < RTH_CLOSE
+        # Anchored to today's real close: 12:55 on a 13:00 early-close day.
+        now = now_ny()
+        return close_shifted(FLATTEN_AT, now) <= now.time() < close_shifted(RTH_CLOSE, now)
 
     def _reset_day_if_needed(self) -> None:
         today = now_ny().date()

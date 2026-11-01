@@ -120,7 +120,7 @@ export function Spinner({ label }) {
 }
 
 /** Modal confirmation for anything that sends or cancels orders. */
-export function ConfirmDialog({ open, title, children, confirmLabel = 'Confirm', tone = 'danger', loading, onConfirm, onClose }) {
+export function ConfirmDialog({ open, title, children, confirmLabel = 'Confirm', tone = 'danger', loading, disabled, onConfirm, onClose }) {
   const ref = useRef(null)
   useEffect(() => {
     const d = ref.current
@@ -142,7 +142,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel = 'Confirm',
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant={tone === 'danger' ? 'sell' : 'primary'} loading={loading} onClick={onConfirm}>
+        <Button variant={tone === 'danger' ? 'sell' : 'primary'} loading={loading} disabled={disabled} onClick={onConfirm}>
           {confirmLabel}
         </Button>
       </div>

@@ -65,6 +65,20 @@ entry features, real fills and commissions (from /orders/executions), the
 result in R, and its max favorable/adverse excursion, so thresholds can be
 tuned from data instead of guessed.
 
+Sessions (TTR_SESSIONS, default RTH): any of RTH, EXT (pre-market and
+after-hours) and OVERNIGHT. Positions may carry across adjacent enabled
+sessions and are flattened FLATTEN_BEFORE_CLOSE_MINUTES before the enabled
+block ends (e.g. RTH only: before the real close, 12:55 on a 13:00
+early-close day). Outside RTH IB stops are unreliable and overnight is
+limit-only, so there:
+  * entries are session-routed marketable limits (overnight -> OVERNIGHT
+    venue, which needs IB overnight permission), sized at EXT_RISK_FACTOR of
+    the normal risk, behind a tighter spread gate;
+  * protection is software-managed off the live bid every MONITOR_INTERVAL:
+    stop, half take-profit at +0.5x stop, then a trail from the entry 0.66x
+    stop behind the high — the same shape as the broker-managed RTH exits;
+  * crossing into/out of RTH swaps broker-held and software-held protection.
+
 This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP, so it never
 competes with the backend/UI for the market-data session.
@@ -77,10 +91,21 @@ import asyncio
 import os
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 
 import run_logger
-from algo_common import BACKEND_URL, BackendClient, ema, is_rth, make_logger, now_ny, rsi, run_algo
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    ema,
+    make_logger,
+    now_ny,
+    order_flags,
+    rsi,
+    run_algo,
+    session_end,
+)
+from algo_common import session as market_session
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60  # scanner refresh
@@ -203,11 +228,28 @@ WINNER_COOLDOWN_MINUTES = 10  # after a profitable exit — trends that paid onc
 # width and not yet graduated to a trailing stop.
 STALL_EXIT_MINUTES = 45
 STALL_FRACTION = 0.4
+# Minutes before the enabled block of sessions ends (the real close for RTH
+# only; see the module docstring): no new entries, then flatten.
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
-FLATTEN_BEFORE_CLOSE_MINUTES = 5  # liquidate all open positions ~3:55 PM ET, before the close
+FLATTEN_BEFORE_CLOSE_MINUTES = 5
 
-# Trading hours (regular US session)
-RTH_CLOSE = time(16, 0)
+# Sessions this run trades: TTR_SESSIONS=RTH,EXT,OVERNIGHT (any subset).
+ALL_SESSIONS = ("RTH", "EXT", "OVERNIGHT")
+
+
+def _parse_sessions(raw: str) -> frozenset[str]:
+    chosen = {p.strip().upper() for p in raw.split(",") if p.strip()}
+    unknown = chosen - set(ALL_SESSIONS)
+    if unknown or not chosen:
+        raise SystemExit(f"TTR_SESSIONS must be a subset of {','.join(ALL_SESSIONS)}, got {raw!r}")
+    return frozenset(chosen)
+
+
+SESSIONS = _parse_sessions(os.environ.get("TTR_SESSIONS", "RTH"))
+# Outside RTH: software stops can slip on thin books, so risk less and demand
+# a tighter market.
+EXT_RISK_FACTOR = 0.5
+MAX_SPREAD_PCT_EXT = 0.003
 
 # Entry-signal columns in the trade journal (fixed so the CSV header is stable).
 JOURNAL_FEATURES = [
@@ -224,6 +266,7 @@ JOURNAL_FEATURES = [
     "rvol",
     "buy_ratio",
     "flow_trades",
+    "session",
 ]
 
 log = make_logger("top_trade_rate")
@@ -256,6 +299,9 @@ class ActivePosition:
     tp_price: float = 0.0
     tp_remaining: int = 0  # take-profit shares not yet filled
     adjust_trigger: float = 0.0  # price at which IB converts the stop to a trail
+    # Software-managed protection (outside RTH): no broker stop is working.
+    soft: bool = False
+    soft_stop: float = 0.0
     features: dict | None = None  # entry signal snapshot for the journal
 
     def __post_init__(self) -> None:
@@ -314,22 +360,40 @@ class TopTradeRateAlgo:
 
     # --- gating ---
 
-    def _too_close_to_close(self) -> bool:
+    @staticmethod
+    def _block_end(now: datetime) -> datetime | None:
+        """End of the run of enabled sessions ``now`` is in: its session's end,
+        extended across each following session that is also enabled (RTH+EXT
+        on a normal day: 20:00). None when the current session isn't enabled
+        (or the market is closed)."""
+        if market_session(now) not in SESSIONS:
+            return None
+        end = session_end(now)
+        for _ in range(20):  # at most a week of back-to-back sessions
+            if end is None or market_session(end) not in SESSIONS:
+                break
+            end = session_end(end)
+        return end
+
+    def _entries_allowed(self) -> tuple[bool, str]:
         now = now_ny()
-        close_dt = now.replace(
-            hour=RTH_CLOSE.hour, minute=RTH_CLOSE.minute, second=0, microsecond=0
-        )
-        return now >= close_dt - timedelta(minutes=NO_ENTRY_BEFORE_CLOSE_MINUTES)
+        name = market_session(now)
+        end = self._block_end(now)
+        if end is None:
+            return False, f"{name} session not enabled (sessions={','.join(sorted(SESSIONS))})"
+        if now >= end - timedelta(minutes=NO_ENTRY_BEFORE_CLOSE_MINUTES):
+            return False, f"within {NO_ENTRY_BEFORE_CLOSE_MINUTES}m of the {end:%H:%M} session end"
+        return True, name
 
     def _time_to_flatten(self) -> bool:
-        """True during the end-of-day liquidation window (~3:55–4:00 PM ET)."""
+        """Close everything when the enabled block is about to end (or we hold
+        positions in a session that isn't enabled), never while the market is
+        closed — nothing could execute then."""
         now = now_ny()
-        if now.weekday() >= 5:
+        if market_session(now) == "CLOSED":
             return False
-        close_dt = now.replace(
-            hour=RTH_CLOSE.hour, minute=RTH_CLOSE.minute, second=0, microsecond=0
-        )
-        return close_dt - timedelta(minutes=FLATTEN_BEFORE_CLOSE_MINUTES) <= now < close_dt
+        end = self._block_end(now)
+        return end is None or now >= end - timedelta(minutes=FLATTEN_BEFORE_CLOSE_MINUTES)
 
     def _in_cooldown(self, symbol: str) -> bool:
         expiry = self.cooldowns.get(symbol)
@@ -345,7 +409,8 @@ class TopTradeRateAlgo:
     # --- signal helpers ---
 
     async def _trend_metrics(self, symbol: str) -> TrendMetrics | None:
-        bars = await self.backend.history(symbol, TREND_BAR_SIZE, TREND_DURATION, use_rth=True)
+        rth = market_session(now_ny()) == "RTH"
+        bars = await self.backend.history(symbol, TREND_BAR_SIZE, TREND_DURATION, use_rth=rth)
         bars = bars[-TREND_WINDOW_BARS:]  # most-recent window for the signal
         closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + 1:
@@ -418,9 +483,17 @@ class TopTradeRateAlgo:
         session VWAP and up over the last REGIME_SLOPE_BARS minutes. Missing
         data fails open (returns True) so a data hiccup doesn't halt trading."""
         notes = []
+        now = now_ny()
+        rth = market_session(now) == "RTH"
+        today = now.date().isoformat()
         for sym in REGIME_SYMBOLS:
-            bars = await self.backend.history(sym, "1 min", "1 D", use_rth=True)
-            bars = [b for b in bars if b.get("close") and b.get("volume")]
+            bars = await self.backend.history(sym, "1 min", "1 D", use_rth=rth)
+            # Session VWAP: today's bars (outside RTH that includes pre/post).
+            bars = [
+                b
+                for b in bars
+                if b.get("close") and b.get("volume") and str(b.get("date", "")).startswith(today)
+            ]
             if len(bars) <= REGIME_SLOPE_BARS:
                 notes.append(f"{sym} n/a")
                 continue
@@ -529,11 +602,9 @@ class TopTradeRateAlgo:
             f"held={', '.join(sorted(held)) or '(none)'} active={len(self.active_positions)}"
         )
 
-        if not is_rth(now_ny()):
-            log("entries paused: outside RTH")
-            return
-        if self._too_close_to_close():
-            log("entries paused: within no-entry window before close")
+        allowed, why = self._entries_allowed()
+        if not allowed:
+            log(f"entries paused: {why}")
             return
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
             log(
@@ -689,7 +760,8 @@ class TopTradeRateAlgo:
         # Vol-scaled stop width, then risk-based sizing: equal dollar risk per
         # trade (RISK_PER_TRADE / stop distance), capped by MAX_NOTIONAL.
         stop_pct = min(max(STOP_VOL_MULT * trend.vol30, MIN_STOP_PCT), MAX_STOP_PCT)
-        shares = int(RISK_PER_TRADE / (price * stop_pct))
+        risk = RISK_PER_TRADE * (1.0 if market_session(now_ny()) == "RTH" else EXT_RISK_FACTOR)
+        shares = int(risk / (price * stop_pct))
         shares = min(shares, int(MAX_NOTIONAL // price))
         if shares < MIN_SHARES:
             log(f"[{symbol}] drop: {shares} shares < MIN_SHARES {MIN_SHARES} @ {price:.2f}")
@@ -703,7 +775,7 @@ class TopTradeRateAlgo:
             )
             return None  # leave on list — trend may form on a later poll
 
-        rvol = await self.backend.rvol(symbol)
+        rvol = await self.backend.rvol(symbol, use_rth=market_session(now_ny()) == "RTH")
         if rvol is not None and rvol < MIN_RVOL:
             log(f"[{symbol}] skip: relative volume {rvol:.2f}x < {MIN_RVOL}x (not in play)")
             return None  # leave on list — volume may pick up
@@ -802,6 +874,11 @@ class TopTradeRateAlgo:
         category: str | None = None,
     ) -> bool:
         """Bracket entry; True when a position was opened."""
+        session = market_session(now_ny())
+        if session != "RTH":
+            return await self._open_soft(
+                symbol, shares, ref_price, stop_pct, session, features, category
+            )
         # Price the entry off the live ask (crossing the touch fills
         # deterministically); fall back to last-price + slippage buffer. A book
         # wider than MAX_SPREAD_PCT is a hard skip — the round-trip cost there
@@ -883,6 +960,69 @@ class TopTradeRateAlgo:
         )
         return True
 
+    async def _open_soft(
+        self,
+        symbol: str,
+        shares: int,
+        ref_price: float,
+        stop_pct: float,
+        session: str,
+        features: dict | None,
+        category: str | None,
+    ) -> bool:
+        """Entry outside RTH: a session-routed marketable limit with no broker
+        stop (IB stops don't reliably work there); protection is software-
+        managed by the monitor."""
+        quote = await self.backend.quote(symbol)
+        spread = quote.get("spread_pct") if quote else None
+        ask = quote.get("ask") if quote else None
+        if not ask or spread is None or spread > MAX_SPREAD_PCT_EXT:
+            shown = f"{spread * 100:.2f}%" if spread is not None else "n/a"
+            log(
+                f"[{symbol}] {session} entry skipped: spread {shown} (max {MAX_SPREAD_PCT_EXT * 100:.2f}%)"
+            )
+            self._back_off(symbol, SPREAD_COOLDOWN_MINUTES)
+            return False
+        limit_price = round(ask * (1 + QUOTE_BUFFER_PCT), 2)
+        log(
+            f"[{symbol}] {session} BUY {shares} marketable-limit @ {limit_price:.2f} (ref {ref_price:.2f})"
+        )
+        result = await self.backend.fill_limit(
+            symbol, "BUY", shares, limit_price, **order_flags(session)
+        )
+        filled = int((result or {}).get("filled") or 0)
+        if filled <= 0:
+            log(
+                f"[{symbol}] {session} entry did not fill; backing off {UNFILLED_COOLDOWN_MINUTES}m"
+            )
+            self._back_off(symbol, UNFILLED_COOLDOWN_MINUTES)
+            return False
+        fill_price = float(result.get("avgFillPrice") or limit_price)
+        soft_stop = round(fill_price * (1 - stop_pct), 2)
+        log(
+            f"[{symbol}] {session} filled {filled} @ {fill_price:.2f} | software stop @ "
+            f"{soft_stop:.2f} ({stop_pct * 100:.2f}%), take half / trail from entry at "
+            f"{fill_price * (1 + BREAKEVEN_FRACTION * stop_pct):.2f}"
+        )
+        self.active_positions[symbol] = ActivePosition(
+            symbol=symbol,
+            shares=filled,
+            entry_price=fill_price,
+            entry_time=now_ny(),
+            stop_pct=stop_pct,
+            last_market_price=fill_price,
+            entry_order_id=result.get("orderId"),
+            category=category,
+            soft=True,
+            soft_stop=soft_stop,
+            features={
+                **(features or {}),
+                "spread_pct": round(spread * 100, 3),
+                "session": session,
+            },
+        )
+        return True
+
     # --- position monitoring ---
 
     async def _flatten_all(self) -> None:
@@ -906,7 +1046,15 @@ class TopTradeRateAlgo:
             pos.trailing_id = None
             pos.tp_id = None
 
-            log(f"[{symbol}] end-of-day flatten: closing {pos.shares} share(s)")
+            session = market_session(now_ny())
+            log(f"[{symbol}] session-end flatten ({session}): closing {pos.shares} share(s)")
+            if session != "RTH":
+                # Market orders aren't accepted outside RTH: sell at the bid and
+                # keep what doesn't fill (retried next tick) — never abandon it.
+                pos.soft = True
+                if await self._soft_sell(pos, pos.shares, "session-end", session):
+                    await self._handle_exit(symbol, pos, "session-end")
+                continue
             if not await self.backend.close_symbol(symbol):
                 log(f"[{symbol}] end-of-day close failed; will retry next tick")
                 continue
@@ -937,6 +1085,15 @@ class TopTradeRateAlgo:
             pos.last_market_price = market_price
             pos.high_price = max(pos.high_price, market_price)
             pos.low_price = min(pos.low_price, market_price)
+
+            session = market_session(now_ny())
+            if session != "RTH":
+                if not pos.soft:
+                    await self._soften(pos, session)
+                await self._manage_soft(pos, session, int(port.get("position") or 0))
+                continue
+            if pos.soft:
+                await self._harden(pos)
 
             # P&L from our recorded entry, not IBKR's blended avg cost.
             unrealized = (market_price - pos.entry_price) * pos.shares
@@ -1001,6 +1158,118 @@ class TopTradeRateAlgo:
             await self._maybe_widen_trail(pos, pnl_pct)
         elif await self._is_stalled(pos, pnl_pct):
             await self._exit_stalled(pos.symbol, pos, pnl_pct)
+
+    # --- software-managed protection (outside RTH) ---
+
+    def _current_protection(self, pos: ActivePosition) -> float:
+        """The stop level a position is protected at right now (for handing
+        it between broker-held and software-held protection)."""
+        if pos.soft:
+            return pos.soft_stop
+        if pos.trailing_placed:
+            trail = pos.trail_pct / 100 if pos.trail_pct else TRAIL_TIERS[0][1] * pos.stop_pct
+            return round(max(pos.entry_price, pos.high_price * (1 - trail)), 2)
+        return self._protective_stop_price(pos)
+
+    async def _soften(self, pos: ActivePosition, session: str) -> None:
+        """RTH -> extended/overnight: broker stops won't work, so cancel every
+        broker exit order and protect the position in software at the same
+        level."""
+        level = self._current_protection(pos)
+        for order_id in (pos.tp_id, pos.hard_stop_id, pos.trailing_id):
+            await self.backend.cancel(order_id)
+        pos.tp_id = pos.hard_stop_id = pos.trailing_id = None
+        pos.tp_remaining = 0
+        pos.native = pos.trailing_placed = False
+        pos.soft, pos.soft_stop = True, level
+        log(f"[{pos.symbol}] {session}: broker exits cancelled; software stop @ {level:.2f}")
+
+    async def _harden(self, pos: ActivePosition) -> None:
+        """Extended/overnight -> RTH: put a real broker stop back at the
+        software level; the software ladder (broker orders) takes over."""
+        level = pos.soft_stop
+        stop_id = await self.backend.place_stop(pos.symbol, pos.shares, level)
+        if stop_id is None:
+            log(f"[{pos.symbol}] RTH: broker stop @ {level:.2f} failed; staying software-managed")
+            return
+        pos.hard_stop_id = stop_id
+        pos.soft = False
+        pos.breakeven_moved = level >= pos.entry_price
+        log(f"[{pos.symbol}] RTH: broker stop @ {level:.2f} replaces the software stop")
+
+    async def _soft_sell(self, pos: ActivePosition, qty: int, reason: str, session: str) -> bool:
+        """Sell ``qty`` at a bid-crossing limit routed for ``session``. Returns
+        True when the whole position is gone; partial fills shrink it."""
+        quote = await self.backend.quote(pos.symbol)
+        bid = (quote or {}).get("bid") or (quote or {}).get("last") or pos.last_market_price
+        if not bid:
+            log(f"[{pos.symbol}] {reason}: no price to sell at; retrying next tick")
+            return False
+        limit = round(bid * (1 - QUOTE_BUFFER_PCT), 2)
+        result = await self.backend.fill_limit(
+            pos.symbol, "SELL", qty, limit, **order_flags(session)
+        )
+        filled = int((result or {}).get("filled") or 0)
+        if filled <= 0:
+            log(f"[{pos.symbol}] {reason}: sell {qty} @ {limit:.2f} unfilled; retrying next tick")
+            return False
+        price = float(result.get("avgFillPrice") or limit)
+        if filled < pos.shares:
+            banked = (price - pos.entry_price) * filled
+            self.daily_pnl += banked
+            pos.booked_pnl += banked
+            pos.shares -= filled
+            log(
+                f"[{pos.symbol}] {reason}: sold {filled} @ {price:.2f} ({banked:+.2f}); {pos.shares} left"
+            )
+            return False
+        pos.last_market_price = price
+        return True
+
+    async def _manage_soft(self, pos: ActivePosition, session: str, broker_qty: int) -> None:
+        """Software protection off the live bid, mirroring the RTH broker
+        exits: stop; at +0.5x stop sell half and trail from the entry 0.66x
+        stop (widening in tiers) behind the high; stall time-stop."""
+        if 0 < broker_qty < pos.shares:
+            pos.shares = broker_qty  # sold elsewhere (e.g. a fill that raced us)
+        quote = await self.backend.quote(pos.symbol)
+        bid = (quote or {}).get("bid") or pos.last_market_price
+        if not bid:
+            return
+        r = pos.entry_price * pos.stop_pct  # one R per share
+        pos.high_price = max(pos.high_price, bid)
+        pos.low_price = min(pos.low_price, bid)
+        armed = pos.high_price >= pos.entry_price + BREAKEVEN_FRACTION * r
+        if armed:
+            width_mult = TRAIL_TIERS[0][1]
+            for threshold, mult in TRAIL_TIERS:
+                if (pos.high_price - pos.entry_price) / r >= threshold:
+                    width_mult = mult
+            trail_stop = max(pos.entry_price, pos.high_price - width_mult * r)
+            if trail_stop > pos.soft_stop:
+                pos.soft_stop = round(trail_stop, 2)
+                pos.breakeven_moved = True
+        if bid <= pos.soft_stop:
+            reason = "soft-trail" if pos.soft_stop >= pos.entry_price else "soft-stop"
+            log(f"[{pos.symbol}] {reason}: bid {bid:.2f} <= {pos.soft_stop:.2f}")
+            if await self._soft_sell(pos, pos.shares, reason, session):
+                await self._handle_exit(pos.symbol, pos, reason)
+            return
+        if armed and not pos.scaled_out:
+            half = int(pos.shares * SCALE_OUT_FRACTION)
+            if half >= 1 and half < pos.shares:
+                await self._soft_sell(pos, half, "soft-take-profit", session)
+                pos.scaled_out = pos.shares < pos.initial_shares
+            else:
+                pos.scaled_out = True  # a 1-share position just rides the trail
+            return
+        pnl_pct = (bid - pos.entry_price) / pos.entry_price
+        if not armed and await self._is_stalled(pos, pnl_pct):
+            log(
+                f"[{pos.symbol}] stall exit ({session}): {STALL_EXIT_MINUTES}m at {pnl_pct * 100:+.2f}%"
+            )
+            if await self._soft_sell(pos, pos.shares, "stall", session):
+                await self._handle_exit(pos.symbol, pos, "stall")
 
     @staticmethod
     def _stop_reason(pos: ActivePosition) -> str:
@@ -1269,7 +1538,7 @@ class TopTradeRateAlgo:
     async def _scan_loop(self) -> None:
         while self._running:
             try:
-                if is_rth(now_ny()):
+                if market_session(now_ny()) in SESSIONS:
                     symbols = await self.fetch_top_trade_rate()
                     await self.evaluate_candidates(symbols)
             except Exception as e:
@@ -1292,7 +1561,8 @@ class TopTradeRateAlgo:
         await self._reconcile_existing_positions()
         self._running = True
         log(
-            f"algo running via {BACKEND_URL} | max_open={MAX_OPEN_POSITIONS} "
+            f"algo running via {BACKEND_URL} | sessions={','.join(s for s in ALL_SESSIONS if s in SESSIONS)} "
+            f"max_open={MAX_OPEN_POSITIONS} "
             f"new/scan={MAX_NEW_PER_SCAN} regime_gate={REGIME_GATE} native_exits={NATIVE_EXITS} "
             f"min_rvol={MIN_RVOL} flow_confirm={FLOW_CONFIRM} | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "

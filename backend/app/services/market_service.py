@@ -41,7 +41,7 @@ class MarketService:
         # Contract details don't change intraday: one IB round-trip per symbol.
         self._info_cache: dict[str, dict] = {}
         self._flow_cache: dict[tuple, tuple[float, dict]] = {}
-        self._rvol_cache: dict[str, tuple[float, dict]] = {}
+        self._rvol_cache: dict[tuple, tuple[float, dict]] = {}
 
     async def get_order_flow(self, symbol: str, seconds: float = 60.0, anchor: str = "now") -> dict:
         """Who is initiating trades: buy- vs sell-initiated volume over the
@@ -81,10 +81,13 @@ class MarketService:
         self._flow_cache[key] = (time.monotonic(), result)
         return result
 
-    async def get_relative_volume(self, symbol: str) -> dict:
+    async def get_relative_volume(self, symbol: str, use_rth: bool = True) -> dict:
         """Time-of-day relative volume: today's volume so far vs the average
-        volume up to the same time over the prior sessions of the last week."""
-        cached = self._rvol_cache.get(symbol)
+        volume up to the same time over the prior sessions of the last week.
+        ``use_rth=False`` includes pre-market/after-hours bars (e.g. a
+        pre-market RVOL at 8:00 vs prior days' volume by 8:00)."""
+        key = (symbol, use_rth)
+        cached = self._rvol_cache.get(key)
         if cached and time.monotonic() - cached[0] < RVOL_CACHE_SECONDS:
             return cached[1]
         contract = await contracts.stock(symbol)
@@ -96,7 +99,7 @@ class MarketService:
                 durationStr="1 W",
                 barSizeSetting="1 min",
                 whatToShow="TRADES",
-                useRTH=True,
+                useRTH=use_rth,
                 formatDate=1,
                 timeout=HISTORY_TIMEOUT,
             ),
@@ -106,8 +109,8 @@ class MarketService:
         result = relative_volume(bars or [])
         if result is None:
             raise MarketDataError(f"Not enough intraday history for {symbol} relative volume")
-        result = {"symbol": symbol, **result}
-        self._rvol_cache[symbol] = (time.monotonic(), result)
+        result = {"symbol": symbol, "use_rth": use_rth, **result}
+        self._rvol_cache[key] = (time.monotonic(), result)
         return result
 
     async def get_contract_info(self, symbol: str) -> dict:

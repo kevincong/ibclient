@@ -81,7 +81,7 @@ until the next session.
 
 ## The algos
 
-### `top_trade_rate_algo.py` — scanner momentum (RTH only)
+### `top_trade_rate_algo.py` — scanner momentum (sessions switchable)
 
 Objective: protect mini profits across frequent trades. The risk design
 follows the published "stocks in play" day-trading research (Zarattini,
@@ -94,6 +94,26 @@ Polls IBKR's TOP_TRADE_RATE scanner every minute (its "stocks in play"
 filter), quality-gates candidates (EMA stack aligned, above VWAP, bullish
 RSI, positive ROC), scores them (activity + trend + momentum) and enters the
 best first.
+
+**Sessions.** Any of RTH, EXT (pre-market 4:00–9:30 and after-hours
+16:00–20:00) and OVERNIGHT (20:00–4:00, routed to IB's `OVERNIGHT` venue,
+needs overnight permission), chosen per run: `TTR_SESSIONS=RTH,EXT` or the
+checkboxes in the dashboard's Start dialog. Default RTH only. New entries stop
+15 min, and positions are flattened 5 min, before the *enabled block* ends —
+the real close for RTH only (12:55 on a 13:00 early-close day), 20:00 for
+RTH+EXT, and positions held in a session that isn't enabled are closed.
+Outside RTH, IB stops are unreliable and overnight is limit-only, so:
+
+- entries are session-routed marketable limits at **half the dollar risk**
+  behind a **0.3% spread gate**, trend/RVOL/regime data include extended
+  hours;
+- protection is software-managed off the live bid every 5 s: the stop, half
+  sold at +0.5× stop, then a trail from the entry 0.66× stop behind the high
+  (widening in tiers) — the same shape as the RTH broker exits, but it can
+  slip on gaps;
+- at a session change into or out of RTH the protection hands over: broker
+  exits are cancelled and held in software at the same level, or a broker
+  stop goes back in at the software level.
 
 Loss-avoidance guards (from reviewing live runs, where losers clustered in
 sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
@@ -275,6 +295,7 @@ If you start/stop them manually:
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_MIN_RVOL`        | `1.5`                       | top trade rate|
 | `TTR_FLOW_CONFIRM`    | `1` (`0` disables)          | top trade rate|
+| `TTR_SESSIONS`        | `RTH` (any of `RTH,EXT,OVERNIGHT`) | top trade rate|
 
 Strategy parameters (thresholds, sizes, windows) are constants at the top of
 each algo file, documented inline.
