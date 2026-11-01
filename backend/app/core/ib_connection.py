@@ -22,6 +22,40 @@ ERR_SERVER_LOST = 1100
 ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
 
+# Order fields TWS sets or rewrites on our own orders that ib_async's
+# openOrder handler doesn't copy back into Trade.order (it syncs only permId,
+# quantity, prices, type and orderRef). Notably TWS renames a bracket's OCA
+# group, and later orders can only join that group under TWS's name.
+SYNCED_ORDER_FIELDS = (
+    "ocaGroup",
+    "ocaType",
+    "trailStopPrice",
+    "triggerPrice",
+    "adjustedOrderType",
+    "adjustedStopPrice",
+    "adjustedTrailingAmount",
+)
+
+
+def sync_tws_order_fields(ib: IB) -> None:
+    """Wrap ``ib.wrapper.openOrder`` so SYNCED_ORDER_FIELDS on our trades
+    always reflect what TWS echoes back."""
+    wrapper = getattr(ib, "wrapper", None)
+    if wrapper is None:  # test doubles
+        return
+    original = wrapper.openOrder
+
+    def open_order(order_id, contract, order, order_state):
+        original(order_id, contract, order, order_state)
+        if order.whatIf:
+            return
+        trade = wrapper.trades.get(wrapper.orderKey(order.clientId, order.orderId, order.permId))
+        if trade is not None and trade.order is not order:
+            for name in SYNCED_ORDER_FIELDS:
+                setattr(trade.order, name, getattr(order, name))
+
+    wrapper.openOrder = open_order
+
 
 async def ib_request[T](awaitable: Awaitable[T], what: str, timeout: float = REQUEST_TIMEOUT) -> T:
     """Await an IB request with a ceiling; a timeout becomes a 504."""
@@ -62,6 +96,7 @@ class IBConnection:
         settings = get_connection_settings()
         self.mode = settings["mode"]
         ib = IB()
+        sync_tws_order_fields(ib)  # before connecting: open orders arrive at login
         try:
             await ib.connectAsync(
                 host=settings["host"],

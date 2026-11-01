@@ -24,6 +24,18 @@ paper, SSRN 4824172):
     add value precisely when returns exhibit short-horizon momentum
     (Kaminski & Lo, "When Do Stop-Loss Rules Stop Losses?", JFM 2014).
 
+Exits are broker-managed by default (TTR_NATIVE_EXITS=0 falls back to the
+software ladder): the entry bracket's stop is an IB *adjustable stop* that
+IB itself converts, at +0.5x stop, into a trailing stop starting at the entry
+price and trailing 0.66x stop width behind the high. After the fill a
+take-profit limit for half the shares at that same +0.5x joins the stop's
+OCA group (reduce-on-fill, type 2), so its fill shrinks the stop to the
+runner. (It can't be a bracket child: TWS resizes attached orders to the
+parent's quantity.) If TWS reports no OCA group, no take-profit is placed. No
+polling delay, no cancel/replace window, and the take-profit rests at the
+target instead of selling into the bid. The software still widens the trail
+in tiers as a runner goes further and runs the time/end-of-day exits.
+
 Mini-profit protection ladder (per position, all widths = f(stop width)):
   +0.5x stop  ->  SELL half at the bid (bank the mini profit) and ratchet the
                   remainder's stop to breakeven — the trade can no longer lose
@@ -150,6 +162,9 @@ TRAIL_TIERS = [
     (5.3, 2.00),  # +5.3x stop: trail 2.00x
     (8.0, 2.66),  # +8.0x stop: trail 2.66x
 ]
+# Broker-managed exits (bracket take-profit + IB adjustable stop); "0" uses
+# the software ladder (_bank_mini_profit / _graduate_to_trailing) instead.
+NATIVE_EXITS = os.environ.get("TTR_NATIVE_EXITS", "1") != "0"
 TRAIL_MIN_PCT = 0.5  # absolute clamp on placed trail width (percent)
 TRAIL_MAX_PCT = 4.0
 
@@ -213,6 +228,12 @@ class ActivePosition:
     high_price: float = 0.0  # best/worst price seen while held (MFE/MAE)
     low_price: float = 0.0
     booked_pnl: float = 0.0  # P&L already added to daily_pnl (scale-outs)
+    # Broker-managed exits (see NATIVE_EXITS)
+    native: bool = False
+    tp_id: int | None = None  # resting half-size take-profit limit
+    tp_price: float = 0.0
+    tp_remaining: int = 0  # take-profit shares not yet filled
+    adjust_trigger: float = 0.0  # price at which IB converts the stop to a trail
     features: dict | None = None  # entry signal snapshot for the journal
 
     def __post_init__(self) -> None:
@@ -417,6 +438,17 @@ class TopTradeRateAlgo:
                 None,
             )
             is_trail = bool(stop and stop["orderType"] == "TRAIL")
+            # A resting SELL limit is a broker take-profit from a previous run:
+            # keep the position broker-managed so the software ladder doesn't
+            # bank the same half again.
+            tp = next(
+                (
+                    o
+                    for o in open_orders
+                    if o["symbol"] == symbol and o["action"] == "SELL" and o["orderType"] == "LMT"
+                ),
+                None,
+            )
             pos = ActivePosition(
                 symbol=symbol,
                 shares=shares,
@@ -429,6 +461,11 @@ class TopTradeRateAlgo:
                 # Treat an adopted trail as already at the widest width so we
                 # leave its (unknown) trail alone rather than re-placing it.
                 trail_pct=TRAIL_MAX_PCT if is_trail else 0.0,
+                native=tp is not None,
+                tp_id=tp["orderId"] if tp else None,
+                tp_price=float(tp.get("limitPrice") or 0.0) if tp else 0.0,
+                tp_remaining=int(tp.get("remaining") or tp.get("quantity") or 0) if tp else 0,
+                adjust_trigger=float(tp.get("limitPrice") or 0.0) if tp else 0.0,
             )
 
             if stop is None and entry > 0:
@@ -629,6 +666,55 @@ class TopTradeRateAlgo:
             category=(info or {}).get("category"),
         )
 
+    @staticmethod
+    def _native_exits(
+        shares: int, limit_price: float, stop_price: float
+    ) -> tuple[dict | None, float, int, float]:
+        """Bracket fields for broker-managed exits, priced off the entry limit
+        (the worst-case fill): take profit on half at +BREAKEVEN_FRACTION R,
+        and at that same price IB turns the stop into a trail that starts at
+        the entry and trails TRAIL_TIERS[0] R behind the high. Returns
+        (exits | None, take-profit price, take-profit shares, trigger)."""
+        if not NATIVE_EXITS:
+            return None, 0.0, 0, 0.0
+        r = limit_price - stop_price
+        trigger = round(limit_price + BREAKEVEN_FRACTION * r, 2)
+        trail = max(0.01, round(TRAIL_TIERS[0][1] * r, 2))
+        if trigger <= limit_price:  # sub-tick R: nothing sensible to adjust
+            return None, 0.0, 0, 0.0
+        exits = {
+            "oca_type": 2,  # a take-profit fill shrinks the stop instead of cancelling it
+            "stop_adjust_trigger_price": trigger,
+            "stop_adjust_stop_price": limit_price,
+            "stop_adjust_trailing_amount": trail,
+        }
+        tp_qty = int(shares * SCALE_OUT_FRACTION)
+        if not 1 <= tp_qty < shares:
+            tp_qty = 0  # a 1-share position just rides the adjustable stop
+        return exits, trigger, tp_qty, trigger
+
+    async def _place_take_profit(
+        self, symbol: str, qty: int, price: float, oca_group: str | None
+    ) -> int | None:
+        """Resting half-size take-profit in the stop's OCA group (type 2), so
+        its fill shrinks the stop to the runner. It can't be a bracket child:
+        TWS resizes attached orders to the parent's quantity. Without the
+        group the stop wouldn't shrink and could over-sell, so skip it."""
+        if not qty:
+            return None
+        if not oca_group:
+            log(
+                f"[{symbol}] no OCA group reported for the stop; riding the stop without a take-profit"
+            )
+            return None
+        result = await self.backend.place_limit(
+            symbol, "SELL", qty, price, wait_fill=False, oca_group=oca_group, oca_type=2
+        )
+        order_id = (result or {}).get("orderId")
+        if order_id is None:
+            log(f"[{symbol}] take-profit placement failed; riding the stop")
+        return order_id
+
     def _back_off(self, symbol: str, minutes: int) -> None:
         self.cooldowns[symbol] = max(
             self.cooldowns.get(symbol, now_ny()), now_ny() + timedelta(minutes=minutes)
@@ -666,8 +752,11 @@ class TopTradeRateAlgo:
         # marketable buy fills at or below it, so the stop is never looser
         # than the vol-scaled width (at most QUOTE_BUFFER_PCT tighter).
         stop_price = round(limit_price * (1 - stop_pct), 2)
+        exits, tp_price, tp_qty, trigger = self._native_exits(shares, limit_price, stop_price)
         log(f"[{symbol}] BUY {shares} marketable-limit @ {limit_price:.2f} (ref {ref_price:.2f})")
-        result = await self.backend.buy_with_stop(symbol, shares, limit_price, stop_price)
+        result = await self.backend.buy_with_stop(
+            symbol, shares, limit_price, stop_price, exits=exits
+        )
         if result is None:
             log(f"[{symbol}] entry request failed")
             return False
@@ -685,9 +774,22 @@ class TopTradeRateAlgo:
 
         fill_price = float(result.get("avgFillPrice") or ref_price)
         hard_stop_id = result["stopOrderId"]
+        native = bool(result.get("native"))
+        tp_id = (
+            await self._place_take_profit(symbol, tp_qty, tp_price, result.get("stopOcaGroup"))
+            if native
+            else None
+        )
+        tp_qty = tp_qty if tp_id is not None else 0
         log(
             f"[{symbol}] filled {filled} @ {fill_price:.2f} | "
             f"vol-scaled stop @ {stop_price:.2f} ({stop_pct * 100:.2f}%)"
+            + (
+                f" | broker exits: take {tp_qty} @ {tp_price:.2f}, stop -> trail from "
+                f"{limit_price:.2f} at {trigger:.2f}"
+                if native
+                else ""
+            )
         )
 
         self.active_positions[symbol] = ActivePosition(
@@ -700,6 +802,11 @@ class TopTradeRateAlgo:
             hard_stop_id=hard_stop_id,
             entry_order_id=result.get("orderId"),
             category=category,
+            native=native,
+            tp_id=tp_id,
+            tp_price=tp_price if native else 0.0,
+            tp_remaining=tp_qty,
+            adjust_trigger=trigger if native else 0.0,
             features={**(features or {}), "spread_pct": round(spread * 100, 3) if spread else None},
         )
         return True
@@ -720,10 +827,12 @@ class TopTradeRateAlgo:
 
             # Cancel our protective stops first so the closing order doesn't
             # collide with a live SELL stop (which would oversell).
+            await self.backend.cancel(pos.tp_id)
             await self.backend.cancel(pos.hard_stop_id)
             await self.backend.cancel(pos.trailing_id)
             pos.hard_stop_id = None
             pos.trailing_id = None
+            pos.tp_id = None
 
             log(f"[{symbol}] end-of-day flatten: closing {pos.shares} share(s)")
             if not await self.backend.close_symbol(symbol):
@@ -764,6 +873,10 @@ class TopTradeRateAlgo:
                 continue
             pnl_pct = unrealized / entry_notional
 
+            if pos.native:
+                await self._manage_native(pos, int(port.get("position") or 0), pnl_pct)
+                continue
+
             # All brackets are multiples of this position's vol-scaled stop width.
             if not pos.trailing_placed:
                 if pnl_pct >= TRAIL_TRIGGER_FRACTION * pos.stop_pct:
@@ -775,6 +888,47 @@ class TopTradeRateAlgo:
             else:
                 # Already trailing: widen the trail as the winner runs further.
                 await self._maybe_widen_trail(pos, pnl_pct)
+
+    async def _manage_native(self, pos: ActivePosition, broker_qty: int, pnl_pct: float) -> None:
+        """Bookkeeping around broker-managed exits; IB does the selling.
+
+        - Take-profit fills show up as the broker position shrinking.
+        - Once price has reached the trigger, IB has converted the stop into
+          a trail: from then on the software only widens it in tiers.
+        - Before that, the stall time-stop still applies.
+        """
+        if 0 < broker_qty < pos.shares:
+            sold = pos.shares - broker_qty
+            banked = (pos.tp_price - pos.entry_price) * sold
+            self.daily_pnl += banked
+            pos.booked_pnl += banked
+            pos.shares = broker_qty
+            pos.scaled_out = True
+            pos.tp_remaining = max(0, pos.tp_remaining - sold)
+            if pos.tp_remaining == 0:
+                pos.tp_id = None  # filled: nothing left to cancel
+            log(
+                f"[{pos.symbol}] broker take-profit: banked {sold} @ ~{pos.tp_price:.2f} "
+                f"({banked:+.2f}) | {pos.shares} riding | dailyPnL={self.daily_pnl:+.2f}"
+            )
+
+        if not pos.trailing_placed and pos.high_price >= pos.adjust_trigger:
+            # IB adjusts the stop on touch; our 5s snapshots can only tell that
+            # the trigger was reached. Record what the broker now holds.
+            order = await self.backend.order(pos.hard_stop_id) if pos.hard_stop_id else None
+            pos.trailing_placed = pos.breakeven_moved = True
+            pos.trailing_id, pos.hard_stop_id = pos.hard_stop_id, None
+            pos.trail_pct = round(TRAIL_TIERS[0][1] * pos.stop_pct * 100, 2)
+            log(
+                f"[{pos.symbol}] reached {pos.adjust_trigger:.2f}: broker stop now trails from "
+                f"entry (order type {(order or {}).get('orderType', 'unknown')})"
+            )
+            return
+
+        if pos.trailing_placed:
+            await self._maybe_widen_trail(pos, pnl_pct)
+        elif await self._is_stalled(pos, pnl_pct):
+            await self._exit_stalled(pos.symbol, pos, pnl_pct)
 
     @staticmethod
     def _stop_reason(pos: ActivePosition) -> str:
@@ -831,7 +985,8 @@ class TopTradeRateAlgo:
         )
         self._journal(pos, reason, exit_price, net, commission)
 
-        # Best-effort cleanup of any still-live protective orders.
+        # Best-effort cleanup of any still-live exit orders.
+        await self.backend.cancel(pos.tp_id)
         await self.backend.cancel(pos.hard_stop_id)
         await self.backend.cancel(pos.trailing_id)
         self.potential_trading_list.pop(symbol, None)
@@ -938,8 +1093,10 @@ class TopTradeRateAlgo:
         protective stop first (so the closing order can't collide with a live
         SELL stop and oversell), then flatten via the backend."""
         log(f"[{symbol}] stall exit: {STALL_EXIT_MINUTES}m old at {pnl_pct * 100:+.2f}%")
+        await self.backend.cancel(pos.tp_id)
         await self.backend.cancel(pos.hard_stop_id)
-        pos.hard_stop_id = None
+        pos.hard_stop_id, pos.tp_id, pos.tp_remaining = None, None, 0
+        pos.native = False  # broker exits are gone; software manages what's left
         if not await self.backend.close_symbol(symbol):
             log(f"[{symbol}] stall close failed; re-placing protective stop")
             pos.hard_stop_id = await self.backend.place_stop(
@@ -1008,6 +1165,11 @@ class TopTradeRateAlgo:
         target = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
         if target <= pos.trail_pct:
             return
+        if pos.tp_id is not None:
+            # The standalone replacement trail leaves the OCA group; a
+            # still-resting take-profit next to it could over-sell.
+            await self.backend.cancel(pos.tp_id)
+            pos.tp_id, pos.tp_remaining = None, 0
         # Cancel-then-replace (brief unprotected window, same as graduation).
         await self.backend.cancel(pos.trailing_id)
         new_id = await self.backend.place_trailing(pos.symbol, pos.shares, target)

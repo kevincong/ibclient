@@ -102,11 +102,22 @@ Per position, all brackets are multiples of a vol-scaled stop width
 (1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop
 distance, capped at $1,500 notional:
 
-- **+0.5× stop — bank the mini profit**: sell half at the bid (realized) and
-  ratchet the remainder's stop to breakeven. The trade as a whole can no
-  longer lose.
-- **+1.0× stop**: graduate the runner to a trailing stop, widened in
-  stop-width tiers as it runs (clamped 0.5%–4%).
+- **+0.5× stop — bank the mini profit**: half the position is sold and the
+  rest is protected from breakeven. By default IB does this itself: the entry
+  bracket's stop is an IB *adjustable stop* and, once the entry fills, a
+  resting take-profit limit for half at +0.5× stop joins the stop's OCA group
+  (it can't be a bracket child: TWS resizes those to the full quantity). At
+  that same +0.5× price IB converts the stop into
+  a trailing stop starting at the entry and trailing 0.66× stop width behind
+  the high (equivalent to the old "breakeven, then trail at +1×" ladder). The
+  two exits share a reduce-on-fill OCA group, so the take-profit fill shrinks
+  the stop to the runner. No 5-second polling delay, no cancel/replace window
+  without a stop, and the half fills at the target instead of the bid.
+  `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
+  back to the software ladder: sell half at the bid, ratchet to breakeven,
+  graduate to a trail at +1× stop.
+- **Further out**: the software widens the trail in stop-width tiers as it
+  runs (clamped 0.5%–4%), cancelling any still-resting take-profit first.
 - Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are
   time-stopped.
 - Cooldowns are asymmetric: 30 min after a losing exit (regime likely

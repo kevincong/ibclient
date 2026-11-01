@@ -255,3 +255,35 @@ def test_quick_short_rejected_when_not_shortable(fake_ib, stub_contracts, monkey
     with pytest.raises(BadRequestError, match="not shortable"):
         asyncio.run(order_service.place_quick_order("AAPL", "SELL"))
     assert ib.placed == []
+
+
+def test_close_fractional_position_closes_whole_shares(fake_ib):
+    """IB rejects fractional API orders (error 10243): close the whole shares
+    and report the fraction left open."""
+    tza = Stock("TZA", "", "USD", conId=7)
+    ib = fake_ib([_pos(tza, -18.8)])
+
+    result = asyncio.run(position_service.close_position("TZA"))
+
+    _, order = ib.placed[0]
+    assert order.action == "BUY" and order.totalQuantity == 18
+    assert result["quantity"] == 18 and result["fractionalRemainder"] == 0.8
+
+
+def test_close_fraction_only_position_is_rejected_untouched(fake_ib):
+    """A < 1 share position can't be closed via the API; its protective
+    orders must be left in place rather than cancelled for nothing."""
+    tza = Stock("TZA", "", "USD", conId=7)
+    ib = fake_ib([_pos(tza, -0.8)])
+    stop = FakeTrade(tza, SimpleNamespace(orderId=50, action="BUY", account=""))
+    ib.resting.append(stop)
+
+    with pytest.raises(BadRequestError, match="fractional"):
+        asyncio.run(position_service.close_position("TZA"))
+    assert ib.placed == [] and ib.cancelled == []
+
+
+def test_whole_share_close_reports_no_remainder(fake_ib):
+    ib = fake_ib([_pos(Stock("AAPL", "", "USD", conId=8), 10)])
+    assert asyncio.run(position_service.close_position("AAPL"))["fractionalRemainder"] is None
+    assert ib.placed[0][1].totalQuantity == 10
