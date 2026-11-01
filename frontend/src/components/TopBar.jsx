@@ -1,0 +1,144 @@
+import { useEffect, useState } from 'react'
+import clsx from 'clsx'
+import { Activity, Ban, Moon, OctagonX, Sun } from 'lucide-react'
+import { useHealth, useTradeAction } from '../lib/hooks'
+import { Badge, Button, ConfirmDialog } from './ui'
+import { useToast } from '../lib/toast'
+
+const SESSIONS = {
+  RTH: { label: 'Regular hours', tone: 'gain' },
+  EXT: { label: 'Extended hours', tone: 'warn' },
+  OVERNIGHT: { label: 'Overnight', tone: 'accent' },
+  CLOSED: { label: 'Market closed', tone: 'neutral' },
+}
+
+function useNyClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return now.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false })
+}
+
+function ThemeToggle() {
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'dark')
+  const toggle = () => {
+    const next = theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    try {
+      localStorage.setItem('theme', next)
+    } catch {
+      // storage unavailable: theme just won't persist
+    }
+    setTheme(next)
+    window.dispatchEvent(new CustomEvent('themechange', { detail: next }))
+  }
+  return (
+    <Button variant="ghost" size="sm" onClick={toggle} aria-label="Toggle theme" className="w-8 px-0">
+      {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+    </Button>
+  )
+}
+
+function Dot({ ok, label }) {
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-ink-2">
+      <span className={clsx('size-2 rounded-full', ok ? 'bg-gain' : 'bg-loss animate-pulse')} />
+      {label}
+    </span>
+  )
+}
+
+export default function TopBar() {
+  const { data: health, isError } = useHealth()
+  const clock = useNyClock()
+  const toast = useToast()
+  const [confirm, setConfirm] = useState(null) // 'cancel' | 'flatten'
+  const cancelAll = useTradeAction(() => ({ path: '/orders/cancel-all' }))
+  const flattenAll = useTradeAction(() => ({ path: '/positions/close-all' }))
+
+  const live = health?.mode === 'live_trading'
+  const session = SESSIONS[health?.session] ?? null
+
+  const run = (mutation, okText) =>
+    mutation.mutate(undefined, {
+      onSuccess: () => toast('success', okText),
+      onError: (e) => toast('error', e.message),
+      onSettled: () => setConfirm(null),
+    })
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-line bg-page/85 backdrop-blur">
+      <div className="mx-auto flex max-w-[1800px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <div className="grid size-7 place-items-center rounded-lg bg-accent text-accent-ink">
+            <Activity size={16} strokeWidth={2.5} />
+          </div>
+          <span className="font-semibold tracking-tight">IBKR Desk</span>
+          {health && (
+            <Badge tone={live ? 'loss' : 'accent'} className={clsx(live && 'animate-pulse')}>
+              {live ? 'LIVE' : 'PAPER'}
+            </Badge>
+          )}
+        </div>
+
+        <div className="flex items-center gap-4">
+          {isError ? (
+            <Dot ok={false} label="Backend offline" />
+          ) : (
+            <>
+              <Dot ok={!!health?.ib_connected} label="TWS" />
+              <Dot ok={!!health?.ib_server_connected} label="IB servers" />
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {session && <Badge tone={session.tone}>{session.label}</Badge>}
+          <span className="num text-xs text-ink-2">{clock} ET</span>
+        </div>
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button variant="ghost" size="sm" onClick={() => setConfirm('cancel')}>
+            <Ban size={14} /> Cancel all orders
+          </Button>
+          <Button variant="danger" size="sm" onClick={() => setConfirm('flatten')}>
+            <OctagonX size={14} /> Flatten all
+          </Button>
+          <ThemeToggle />
+        </div>
+      </div>
+
+      {isError && (
+        <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss">
+          Can't reach the backend. Start it with <code className="num">./start.sh start</code>. Data shown may be stale.
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirm === 'cancel'}
+        title="Cancel every open order?"
+        confirmLabel="Cancel all orders"
+        loading={cancelAll.isPending}
+        onConfirm={() => run(cancelAll, 'Cancel-all sent')}
+        onClose={() => setConfirm(null)}
+      >
+        This is the global kill switch: it cancels <b>all</b> working orders in the account, including
+        the algos' protective stops. Positions stay open and unprotected.
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirm === 'flatten'}
+        title="Flatten every position?"
+        confirmLabel="Flatten all"
+        loading={flattenAll.isPending}
+        onConfirm={() => run(flattenAll, 'Flatten-all sent')}
+        onClose={() => setConfirm(null)}
+      >
+        Closes <b>every</b> position in the account, including ones running algos are managing. Each
+        position's resting exit orders are cancelled first.
+        {live && <p className="mt-2 font-semibold text-loss">This is the LIVE account.</p>}
+      </ConfirmDialog>
+    </header>
+  )
+}

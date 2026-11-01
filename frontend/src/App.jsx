@@ -1,137 +1,109 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
-import './App.css'
-import SymbolCard from './components/SymbolCard'
-import PositionsPanel from './components/PositionsPanel'
-import AccountInfo from './components/AccountInfo'
-import { API_ENDPOINTS, POSITIONS_REFRESH_INTERVAL, TOP_TRADE_RATE_REFRESH_INTERVAL, WIDGET_LOAD_DELAY } from './config/api'
+import { useMemo, useState } from 'react'
+import { CandlestickChart } from 'lucide-react'
+import TopBar from './components/TopBar'
+import KpiStrip from './components/KpiStrip'
+import Watchlist from './components/Watchlist'
+import TradingViewWidget from './components/TradingViewWidget'
+import OrderTicket from './components/OrderTicket'
+import PositionsTable from './components/PositionsTable'
+import ExposureChart from './components/ExposureChart'
+import OrdersPanel from './components/OrdersPanel'
+import AlgosPanel from './components/AlgosPanel'
+import { Badge, Card } from './components/ui'
+import { useAccount, useAlgos, useExecutions, useHealth, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
+import { accountTotals, algoAttribution, holdings, pnlTotals, protectionFor } from './lib/insights'
+import { money, price, tone } from './lib/format'
 
-function App() {
-  const [watchlistSymbols, setWatchlistSymbols] = useState([])
-  const [positions, setPositions] = useState({})
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+export default function App() {
+  const health = useHealth()
+  const account = useAccount()
+  const pnl = usePnl()
+  const positions = usePositions()
+  const openOrders = useOpenOrders()
+  const executions = useExecutions()
+  const scanner = useScanner()
+  const algos = useAlgos()
+  const [picked, setPicked] = useState(null)
 
-  // Order: position symbols first, then watchlist (no duplicates)
-  const orderedSymbols = useMemo(() => {
-    const positionSymbols = Object.keys(positions).filter(s => positions[s]?.position !== 0)
-    const positionSet = new Set(positionSymbols)
-    const watchlistOnly = watchlistSymbols.filter(s => !positionSet.has(s))
-    return [...positionSymbols, ...watchlistOnly]
-  }, [positions, watchlistSymbols])
+  const rows = useMemo(
+    () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
+    [positions.data, openOrders.data],
+  )
+  const attribution = useMemo(() => algoAttribution(algos.data), [algos.data])
 
-  // Stagger only newly-seen symbols within each render; previously-loaded
-  // cards keep their original delay so appended cards don't wait behind them.
-  const delayMapRef = useRef(new Map())
-  const symbolDelays = useMemo(() => {
-    const map = delayMapRef.current
-    let unassigned = 0
-    const result = {}
-    for (const sym of orderedSymbols) {
-      if (!map.has(sym)) {
-        map.set(sym, unassigned * WIDGET_LOAD_DELAY)
-        unassigned++
-      }
-      result[sym] = map.get(sym)
+  const stats = useMemo(() => {
+    const { base, usdRate, totals: acct } = accountTotals(account.data)
+    const netLiq = acct.NetLiquidation ?? null
+    // Position values are USD; account values are in the base currency.
+    // Ratios between them use net liq converted to USD.
+    const netLiqUsd = netLiq != null && usdRate ? netLiq / usdRate : null
+    const gross = acct.GrossPositionValue ?? null
+    const fills = executions.data ?? []
+    return {
+      base,
+      netLiq,
+      netLiqUsd,
+      pnl: pnlTotals(pnl.data),
+      gross,
+      leverage: netLiq && gross != null ? gross / netLiq : null,
+      openRisk: rows.reduce((a, r) => a + (r.protection.riskToStop || 0), 0),
+      unprotected: rows.filter((r) => r.protection.status === 'none').length,
+      buyingPower: acct.BuyingPower ?? null,
+      cushion: netLiq && acct.ExcessLiquidity != null ? acct.ExcessLiquidity / netLiq : null,
+      commissions: fills.reduce((a, f) => a + (f.commission || 0), 0),
+      fills: fills.length,
+      positions: rows.length,
     }
-    return result
-  }, [orderedSymbols])
+  }, [account.data, pnl.data, rows, executions.data])
 
-  const fetchPositions = async () => {
-    try {
-      const response = await fetch(API_ENDPOINTS.positions)
-      const data = await response.json()
-      if (response.ok && data.success) {
-        const posMap = {}
-        for (const pos of data.data || []) {
-          posMap[pos.symbol] = {
-            position: pos.position,
-            unrealizedPNL: pos.unrealizedPNL
-          }
-        }
-        setPositions(posMap)
-      }
-    } catch {
-      // Silently fail - positions will show as 0
-    }
-  }
-
-  // `loading` is only true until the first scan arrives: periodic refreshes
-  // must not unmount the cards (that reloads every chart and wipes forms).
-  const fetchTopTradeRate = async () => {
-    try {
-      const res = await fetch(API_ENDPOINTS.topTradeRate)
-      if (!res.ok) throw new Error('Failed to fetch Top Trade Rate')
-      const { data } = await res.json()
-      const symbols = data?.symbols ?? []
-      setWatchlistSymbols(prev => {
-        const seen = new Set(prev)
-        const additions = symbols.filter(s => !seen.has(s))
-        return additions.length ? [...prev, ...additions] : prev
-      })
-      setError(null)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    fetchTopTradeRate()
-    fetchPositions()
-    const posInterval = setInterval(fetchPositions, POSITIONS_REFRESH_INTERVAL)
-    const activeInterval = setInterval(fetchTopTradeRate, TOP_TRADE_RATE_REFRESH_INTERVAL)
-    return () => {
-      clearInterval(posInterval)
-      clearInterval(activeInterval)
-    }
-  }, [])
+  const selected = picked ?? rows[0]?.symbol ?? scanner.data?.symbols?.[0] ?? 'SPY'
+  const selectedPos = rows.find((r) => r.symbol === selected) ?? null
+  const live = health.data?.mode === 'live_trading'
 
   return (
-    <div className="app">
-      <header className="app-header">
-        <h1>IBKR Trading Platform</h1>
-        <p className="watchlist-name">Top Trade Rate</p>
-      </header>
+    <div className="min-h-screen">
+      <TopBar />
+      <main className="mx-auto flex max-w-[1800px] flex-col gap-4 p-4">
+        <KpiStrip stats={stats} />
 
-      <div className="top-bar">
-        <AccountInfo />
-      </div>
-
-      {loading && (
-        <div className="loading-message">Loading watchlist...</div>
-      )}
-
-      {error && (
-        <div className="error-message">
-          Error: {error}
-          <button onClick={fetchTopTradeRate} className="retry-btn">Retry</button>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:h-[640px] lg:grid-cols-[230px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)]">
+          <div className="h-[320px] lg:h-full">
+            <Watchlist scanner={scanner} held={rows} selected={selected} onSelect={setPicked} attribution={attribution} />
+          </div>
+          <Card
+            title={selected}
+            icon={CandlestickChart}
+            className="h-[420px] overflow-hidden lg:h-full"
+            bodyClassName="relative"
+            actions={
+              selectedPos ? (
+                <span className="flex items-center gap-2 text-xs">
+                  <Badge tone={selectedPos.position > 0 ? 'accent' : 'loss'}>
+                    {selectedPos.position > 0 ? 'LONG' : 'SHORT'} {Math.abs(selectedPos.position)}
+                  </Badge>
+                  <span className="num text-ink-3">@ {price(selectedPos.avgCost)}</span>
+                  <span className={`num font-semibold ${tone(selectedPos.unrealizedPNL)}`}>{money(selectedPos.unrealizedPNL, { sign: true })}</span>
+                </span>
+              ) : null
+            }
+          >
+            <TradingViewWidget symbol={selected} />
+          </Card>
+          <div className="lg:h-full lg:min-h-0 [&>section]:h-full">
+            <OrderTicket key={selected} symbol={selected} position={selectedPos} netLiq={stats.netLiqUsd} live={live} />
+          </div>
         </div>
-      )}
 
-      {orderedSymbols.length > 0 && (
-        <div className="symbols-grid">
-          {orderedSymbols.map(symbol => (
-            <SymbolCard
-              key={symbol}
-              symbol={symbol}
-              position={positions[symbol]?.position || 0}
-              unrealizedPNL={positions[symbol]?.unrealizedPNL || 0}
-              loadDelay={symbolDelays[symbol]}
-            />
-          ))}
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <PositionsTable rows={rows} netLiq={stats.netLiqUsd} attribution={attribution} selected={selected} onSelect={setPicked} />
+            <OrdersPanel openOrders={openOrders} executions={executions} />
+          </div>
+          <ExposureChart rows={rows} netLiq={stats.netLiqUsd} />
         </div>
-      )}
 
-      {!loading && !error && orderedSymbols.length === 0 && (
-        <div className="empty-message">No symbols in watchlist</div>
-      )}
-
-      <div className="bottom-panel">
-        <PositionsPanel />
-      </div>
+        <AlgosPanel query={algos} session={health.data?.session} onSelectSymbol={setPicked} />
+      </main>
     </div>
   )
 }
-
-export default App

@@ -1,0 +1,50 @@
+const formatters = {}
+function currencyFormat(currency, compact) {
+  const key = `${currency}:${compact}`
+  formatters[key] ??= new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: compact ? 0 : 2,
+    maximumFractionDigits: compact ? 0 : 2,
+  })
+  return formatters[key]
+}
+
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
+
+/** Currency amount; USD unless `currency` is given (account values use the base currency). */
+export function money(v, { compact = false, sign = false, currency = 'USD' } = {}) {
+  if (!isNum(v)) return '—'
+  const s = currencyFormat(currency, compact && Math.abs(v) >= 10000).format(Math.abs(v))
+  if (v < 0) return `−${s}`
+  return sign && v > 0 ? `+${s}` : s
+}
+
+export function pct(v, { digits = 2, sign = false } = {}) {
+  if (!isNum(v)) return '—'
+  const s = `${Math.abs(v * 100).toFixed(digits)}%`
+  if (v < 0) return `−${s}`
+  return sign && v > 0 ? `+${s}` : s
+}
+
+export function price(v) {
+  if (!isNum(v) || v === 0) return '—'
+  return v < 1 ? v.toFixed(4) : v.toFixed(2)
+}
+
+export function qty(v) {
+  if (!isNum(v)) return '—'
+  return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)
+}
+
+/** Tailwind text class for a signed P&L value. */
+export const tone = (v) => (!isNum(v) || v === 0 ? 'text-ink-2' : v > 0 ? 'text-gain' : 'text-loss')
+
+export function ago(iso) {
+  if (!iso) return '—'
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000)
+  if (s < 60) return `${Math.floor(s)}s ago`
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86400)}d ago`
+}

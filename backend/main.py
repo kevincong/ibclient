@@ -8,9 +8,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import account, market, news, orders, positions, watchlist
+from app.api import account, algos, market, news, orders, positions, watchlist
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
+from app.core.market_calendar import now_ny, session
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ibclient")
@@ -97,6 +98,7 @@ app.include_router(positions.router)
 app.include_router(watchlist.router)
 app.include_router(market.router)
 app.include_router(news.router)
+app.include_router(algos.router)
 
 
 @app.get("/")
@@ -115,4 +117,7 @@ async def health():
         "ib_server_connected": server_ok,
         "mode": ib_connection.mode,
         "accounts": ib_connection.ib.managedAccounts() if connected else [],
+        # US equity session (RTH | EXT | OVERNIGHT | CLOSED) and the NY clock.
+        "session": session(now := now_ny()),
+        "ny_time": now.isoformat(timespec="seconds"),
     }

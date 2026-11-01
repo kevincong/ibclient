@@ -1,119 +1,75 @@
-import { useEffect, useRef, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react'
 
-// Global script loading state
-let scriptLoaded = false;
-let scriptLoading = false;
-const pendingCallbacks = [];
+let scriptPromise = null
 
-function loadTradingViewScript(callback) {
-  if (scriptLoaded && window.TradingView) {
-    callback();
-    return;
-  }
-
-  pendingCallbacks.push(callback);
-
-  if (scriptLoading) return;
-
-  scriptLoading = true;
-  const script = document.createElement('script');
-  script.src = 'https://s3.tradingview.com/tv.js';
-  script.async = true;
-  script.onload = () => {
-    scriptLoaded = true;
-    scriptLoading = false;
-    pendingCallbacks.forEach(cb => cb());
-    pendingCallbacks.length = 0;
-  };
-  document.head.appendChild(script);
+function loadTradingView() {
+  if (window.TradingView) return Promise.resolve()
+  scriptPromise ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = 'https://s3.tradingview.com/tv.js'
+    script.async = true
+    script.onload = resolve
+    script.onerror = () => {
+      scriptPromise = null
+      reject(new Error('TradingView failed to load'))
+    }
+    document.head.appendChild(script)
+  })
+  return scriptPromise
 }
 
-function TradingViewWidget({ symbol = 'AAPL', height = '400', loadDelay = 0 }) {
-  const containerRef = useRef(null);
-  const widgetRef = useRef(null);
-  const [isVisible, setIsVisible] = useState(false);
-  const [isReady, setIsReady] = useState(false);
-  const uniqueId = useId().replace(/:/g, '_');
-  const containerId = `tradingview_${symbol}_${uniqueId}`;
-
-  // Lazy-load: only mark visible once when entering viewport
+function useTheme() {
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'dark')
   useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '100px' }
-    );
+    const on = (e) => setTheme(e.detail)
+    window.addEventListener('themechange', on)
+    return () => window.removeEventListener('themechange', on)
+  }, [])
+  return theme
+}
 
-    if (containerRef.current) {
-      observer.observe(containerRef.current);
-    }
+/** One TradingView advanced chart; rebuilt when the symbol or theme changes. */
+export default function TradingViewWidget({ symbol }) {
+  const id = `tv_${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+  const ref = useRef(null)
+  const theme = useTheme()
+  const [error, setError] = useState(null)
 
-    return () => observer.disconnect();
-  }, []);
-
-  // Staggered loading: wait for delay after becoming visible
   useEffect(() => {
-    if (!isVisible) return;
-
-    const timer = setTimeout(() => {
-      setIsReady(true);
-    }, loadDelay);
-
-    return () => clearTimeout(timer);
-  }, [isVisible, loadDelay]);
-
-  // Load widget only after ready (visible + delay passed)
-  useEffect(() => {
-    if (!isReady) return;
-
-    loadTradingViewScript(() => {
-      if (containerRef.current && window.TradingView && !widgetRef.current) {
-        widgetRef.current = new window.TradingView.widget({
+    let cancelled = false
+    loadTradingView()
+      .then(() => {
+        if (cancelled || !ref.current) return
+        setError(null)
+        ref.current.innerHTML = ''
+        const dark = theme === 'dark'
+        new window.TradingView.widget({
+          container_id: id,
           autosize: true,
-          symbol: symbol,
+          symbol,
           interval: '1',
-          timezone: 'Etc/UTC',
-          theme: 'light',
+          timezone: 'America/New_York',
+          theme: dark ? 'dark' : 'light',
           style: '1',
           locale: 'en',
-          toolbar_bg: '#f1f3f6',
-          enable_publishing: false,
+          backgroundColor: dark ? '#1a1a19' : '#fcfcfb',
+          gridColor: dark ? 'rgba(240,239,236,0.06)' : 'rgba(11,11,11,0.06)',
+          hide_side_toolbar: false,
           allow_symbol_change: false,
-          container_id: containerId,
-        });
-      }
-    });
-
+          enable_publishing: false,
+          studies: ['VWAP@tv-basicstudies', 'Volume@tv-basicstudies'],
+        })
+      })
+      .catch((e) => !cancelled && setError(e.message))
     return () => {
-      if (widgetRef.current) {
-        widgetRef.current = null;
-      }
-    };
-  }, [isReady, symbol, containerId]);
+      cancelled = true
+    }
+  }, [symbol, theme, id])
 
   return (
-    <div
-      ref={containerRef}
-      id={containerId}
-      style={{ height: `${height}px`, width: '100%' }}
-    >
-      {!isReady && (
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100%',
-          color: '#999'
-        }}>
-          Loading {symbol}...
-        </div>
-      )}
+    <div className="absolute inset-0">
+      <div id={id} ref={ref} className="absolute inset-0" />
+      {error && <div className="absolute inset-0 grid place-items-center text-sm text-ink-3">{error}</div>}
     </div>
-  );
+  )
 }
-
-export default TradingViewWidget;

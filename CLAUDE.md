@@ -14,9 +14,9 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Python 3.x
 
 **Frontend:**
-- React 19 + Vite
-- TradingView real-time widget integration
-- Support for multiple widgets on one page
+- React 19 + Vite, Tailwind CSS v4 (semantic theme tokens, dark default +
+  light), TanStack Query (polling/mutations), lucide-react icons
+- TradingView chart widget for the selected symbol
 
 **MCP Server:**
 - MCP server (mcp SDK 2.x `MCPServer`, stdio) for Claude Code integration,
@@ -133,10 +133,20 @@ ruff format backend
   (`GET /news/article/{provider_code}/{article_id}`). Headlines require IBKR
   news-feed subscriptions; sentiment scoring lives in the algos, not the backend
 
-**Frontend:**
-- TradingView widgets for all stocks in IBKR watchlist
-- Order entry for long/short positions
-- One-click exit all positions
+- Algo monitor: `GET /algos/` lists every algo with whether it's running
+  (pid marker `backend/algo/logs/<key>.pid`, written by `run_logger`) and a
+  summary of its latest run log (events classified as order/fill/exit/risk/
+  skip/error, logged realized P&L, symbols filled); `GET /algos/{key}/log`
+  tails that log. Read-only: algos are started from the shell, not the API.
+  `/health` also reports the market `session` and `ny_time`
+
+**Frontend (single-page trading desk, see `frontend/README.md`):**
+- Mode/connectivity/session top bar with cancel-all and flatten-all kill switches
+- KPI strip: net liq, P&L, leverage, open risk to stops, margin cushion
+- Scanner watchlist + chart + order ticket (live quote, spread gate, bracket
+  orders with risk-based sizing, one-click protective stop)
+- Positions with stop-protection status and algo attribution, exposure chart,
+  working orders and fills, algo status cards with a live log tail
 
 ## Trading Algos (`backend/algo/`)
 
