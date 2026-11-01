@@ -76,6 +76,28 @@ filter), quality-gates candidates (EMA stack aligned, above VWAP, bullish
 RSI, positive ROC), scores them (activity + trend + momentum) and enters the
 best first.
 
+Loss-avoidance guards (from reviewing live runs, where losers clustered in
+sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
+
+- **Universe**: price ≥ $5; exchange-listed common stock / ADR / REIT only
+  (`GET /market/contract/{symbol}`). ETFs are dropped (the scanner is full
+  of 3× leveraged/inverse products, which are index bets), as are OTC/pink
+  listings (thin books that gap through stops).
+- **Market regime**: no new longs unless SPY and QQQ are both above their
+  session VWAP and higher than 15 minutes ago. `TTR_REGIME_GATE=0` disables.
+- **Concentration**: at most 4 open positions, 2 new per scan, and one per
+  IB industry category (e.g. one semiconductor at a time).
+- **No chasing**: an entry that doesn't fill backs the symbol off for 15 min;
+  a too-wide spread for 5 min.
+
+Every closed trade appends a row to `logs/top_trade_rate_journal.csv` (kept
+across runs): entry features (score, EMA separation, ROC, RSI, VWAP distance,
+vol, spread, category), real exit price and commissions from
+`/orders/executions`, net P&L, the result in R, max favorable / adverse
+excursion in R, hold time and exit reason (stop / breakeven-stop / trail /
+stall / eod). Daily P&L and the loss limit use these real, after-fee numbers.
+Use the journal to tune thresholds from data.
+
 Per position, all brackets are multiples of a vol-scaled stop width
 (1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop
 distance, capped at $1,500 notional:

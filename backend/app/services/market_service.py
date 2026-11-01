@@ -26,6 +26,38 @@ def _ticker_price(ticker):
 
 
 class MarketService:
+    def __init__(self) -> None:
+        # Contract details don't change intraday: one IB round-trip per symbol.
+        self._info_cache: dict[str, dict] = {}
+
+    async def get_contract_info(self, symbol: str) -> dict:
+        """Static facts about a stock: its type (``COMMON``, ``ETF``, ``ADR``,
+        ...), industry classification, and listing. Lets algos skip ETFs and
+        avoid stacking positions in one industry."""
+        cached = self._info_cache.get(symbol)
+        if cached is not None:
+            return cached
+        contract = await contracts.stock(symbol)
+        ib = ib_connection.get_ib()
+        details = await ib_request(
+            ib.reqContractDetailsAsync(contract), f"contract details for {symbol}"
+        )
+        if not details:
+            raise MarketDataError(f"No contract details for {symbol}")
+        d = details[0]
+        info = {
+            "symbol": symbol,
+            "conId": contract.conId,
+            "longName": d.longName,
+            "stockType": d.stockType or None,
+            "industry": d.industry or None,
+            "category": d.category or None,
+            "subcategory": d.subcategory or None,
+            "primaryExchange": d.contract.primaryExchange if d.contract else None,
+        }
+        self._info_cache[symbol] = info
+        return info
+
     async def get_contract_price(self, contract) -> float:
         """Live/delayed price for a qualified contract."""
         async with market_data.ticker(contract) as ticker:

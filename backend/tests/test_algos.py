@@ -830,3 +830,186 @@ def test_buy_with_stop_replaces_rejected_child(broker):
     stops = broker.orders_of("stop")
     assert len(stops) == 2 and "parentId" not in stops[1]
     assert result["stopOrderId"] == stops[1]["orderId"] and stops[1]["quantity"] == 10
+
+
+# --- top trade rate: loss-avoidance guards and trade journal ---
+
+
+def _zigzag(start: float, n: int = 40, up: float = 0.005, down: float = 0.002) -> list[dict]:
+    """1-min bars trending at +`up`/-`down` (fractions of price) alternately:
+    a clean uptrend (RSI ~66, ROC well above threshold) or, with up < down, a
+    downtrend."""
+    bars, px = [], start
+    for i in range(n):
+        nxt = px * (1 + (up if i % 2 == 0 else -down))
+        bars.append(
+            {
+                "date": f"{DAY} 09:{30 + i // 60:02d}:{i % 60:02d}",
+                "open": px,
+                "high": max(px, nxt) * 1.0005,
+                "low": min(px, nxt) * 0.9995,
+                "close": nxt,
+                "volume": 10000,
+            }
+        )
+        px = nxt
+    return bars
+
+
+def _ttr_market(broker, symbols, regime_up=True):
+    for s in symbols:
+        broker.history[s] = _zigzag(50.0)
+        last = broker.history[s][-1]["close"]
+        broker.quotes[s] = {
+            "symbol": s,
+            "bid": round(last - 0.01, 2),
+            "ask": round(last + 0.01, 2),
+            "last": last,
+            "spread_pct": 0.0004,
+        }
+    for idx in ("SPY", "QQQ"):
+        broker.history[idx] = _zigzag(500.0) if regime_up else _zigzag(500.0, up=0.002, down=0.004)
+
+
+def test_top_trade_rate_entry_guards(broker, monkeypatch):
+    """Universe, regime, concentration, and no-chasing guards: ETFs and sub-$5
+    names and OTC listings are dropped; a falling index blocks all entries; one name per
+    industry category; at most MAX_NEW_PER_SCAN per scan and
+    MAX_OPEN_POSITIONS open; an unfilled entry backs the symbol off."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "REGIME_GATE", True)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    scan = ["AAA", "BBB", "SOXS", "CCC", "PENY", "OTCY"]
+    _ttr_market(broker, scan, regime_up=False)
+    broker.contracts.update(
+        {
+            "AAA": {"symbol": "AAA", "stockType": "COMMON", "category": "Semiconductors"},
+            "BBB": {"symbol": "BBB", "stockType": "COMMON", "category": "Semiconductors"},
+            "CCC": {"symbol": "CCC", "stockType": "COMMON", "category": "Software"},
+            "SOXS": {"symbol": "SOXS", "stockType": "ETF", "longName": "SEMI BEAR 3X"},
+            "OTCY": {"symbol": "OTCY", "stockType": "ADR", "primaryExchange": "PINK"},
+        }
+    )
+    broker.quotes["PENY"]["last"] = 3.10
+
+    async def run():
+        # Falling index: nothing is scored or bought.
+        await algo.evaluate_candidates(scan)
+        assert not broker.orders_of("limit", "BUY"), "bought into a falling market"
+
+        # Bullish regime: AAA (best rank) and CCC enter; BBB shares AAA's
+        # category; SOXS (ETF) and PENY (< $5) are dropped for good.
+        _ttr_market(broker, scan, regime_up=True)
+        broker.quotes["PENY"]["last"] = 3.10
+        await algo.evaluate_candidates(scan)
+        bought = [o["symbol"] for o in broker.orders_of("limit", "BUY")]
+        assert bought == ["AAA", "CCC"]
+        assert "SOXS" not in algo.potential_trading_list
+        assert "PENY" not in algo.potential_trading_list
+        assert "OTCY" not in algo.potential_trading_list
+        assert "BBB" in algo.potential_trading_list  # waits for the category slot
+        assert algo.active_positions["AAA"].category == "Semiconductors"
+        assert algo.active_positions["AAA"].features["score"] > 0
+
+        # At MAX_OPEN_POSITIONS nothing new is tried.
+        for s in ("X1", "X2"):
+            algo.active_positions[s] = tt.ActivePosition(s, 1, 10.0, FAKE_NOW)
+        n_orders = len(broker.orders)
+        await algo.evaluate_candidates(scan)
+        assert len(broker.orders) == n_orders
+
+        # An unfilled entry backs the symbol off instead of re-chasing it.
+        broker.fill_all = False
+        assert not await algo._open_position("DDD", 10, 50.0, 0.01)
+        assert algo._in_cooldown("DDD")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
+    """Exits are booked from /orders/executions (real exit price and
+    commissions), and each closed trade writes a journal row with R, MFE/MAE,
+    reason and the entry features."""
+    import top_trade_rate_algo as tt
+
+    import run_logger
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    rows = []
+    monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: rows.append(row))
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    entered = FAKE_NOW - timedelta(minutes=12)
+    utc = lambda dt: dt.astimezone(ZoneInfo("UTC")).isoformat()  # noqa: E731
+    broker.executions = [
+        {
+            "symbol": "ABC",
+            "side": "BOT",
+            "shares": 10,
+            "price": 100.0,
+            "commission": 1.0,
+            "time": utc(entered),
+        },
+        {
+            "symbol": "ABC",
+            "side": "SLD",
+            "shares": 5,
+            "price": 100.8,
+            "commission": 1.0,
+            "time": utc(entered + timedelta(minutes=4)),
+        },
+        {
+            "symbol": "ABC",
+            "side": "SLD",
+            "shares": 5,
+            "price": 100.0,
+            "commission": 1.0,
+            "time": utc(FAKE_NOW),
+        },
+        # An earlier, unrelated round trip in the same symbol is ignored.
+        {
+            "symbol": "ABC",
+            "side": "SLD",
+            "shares": 7,
+            "price": 90.0,
+            "commission": 1.0,
+            "time": utc(entered - timedelta(hours=1)),
+        },
+    ]
+
+    async def run():
+        pos = tt.ActivePosition(
+            symbol="ABC",
+            shares=5,
+            entry_price=100.0,
+            entry_time=entered,
+            stop_pct=0.01,
+            initial_shares=10,
+            high_price=101.2,
+            low_price=99.6,
+            breakeven_moved=True,
+            scaled_out=True,
+            booked_pnl=4.0,  # the scale-out, already in daily_pnl
+            features={"score": 0.71, "rsi": 64.0, "category": "Software"},
+        )
+        algo.active_positions["ABC"] = pos
+        algo.daily_pnl = 4.0
+        algo._pnl_date = FAKE_NOW.date()  # same session: no daily reset
+        await algo.monitor_positions()  # broker shows ABC flat -> breakeven stop fired
+        assert "ABC" not in algo.active_positions
+        # gross = 5*0.8 + 5*0.0 = 4.0; fees 3.0 -> net 1.0; daily P&L now 1.0
+        assert abs(algo.daily_pnl - 1.0) < 1e-9
+        (row,) = rows
+        assert row["reason"] == "breakeven-stop" and row["pnl_source"] == "fills"
+        assert row["net_pnl"] == 1.0 and row["commission"] == 3.0
+        assert row["exit_price"] == 100.4 and row["shares"] == 10
+        assert row["risk_usd"] == 10.0 and row["r_multiple"] == 0.1
+        assert row["mfe_r"] == 1.2 and row["mae_r"] == -0.4
+        assert row["score"] == 0.71 and row["category"] == "Software" and row["roc_pct"] is None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
