@@ -536,6 +536,81 @@ def test_top_trade_rate_trail_widths_scale_with_stop():
     assert deep == tt.TRAIL_MAX_PCT
 
 
+def test_top_trade_rate_failed_trail_never_leaves_position_naked(broker, monkeypatch):
+    """A rejected trailing stop (on graduation or on widening) must fall back to
+    a live protective order — the old stop is already cancelled by then — and
+    the graduation must be retried on the next monitor pass."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    real_place_trailing = algo.backend.place_trailing
+    trail_ok = {"value": False}
+
+    async def flaky_place_trailing(*args, **kwargs):
+        return await real_place_trailing(*args, **kwargs) if trail_ok["value"] else None
+
+    monkeypatch.setattr(algo.backend, "place_trailing", flaky_place_trailing)
+
+    async def run():
+        # +1.6% with a 1.5% stop width clears the 1.0x graduation trigger.
+        pos = tt.ActivePosition(
+            symbol="ABC",
+            shares=7,
+            entry_price=100.0,
+            entry_time=FAKE_NOW - timedelta(minutes=10),
+            last_market_price=100.0,
+            hard_stop_id=50,
+        )
+        algo.active_positions["ABC"] = pos
+        broker.positions["ABC"] = {"symbol": "ABC", "position": 7, "marketPrice": 101.6}
+
+        # Graduation: trail rejected -> hard stop re-armed, still un-graduated.
+        await algo.monitor_positions()
+        assert 50 in broker.cancelled
+        assert not pos.trailing_placed and pos.trailing_id is None
+        rearmed = broker.orders_of("stop")[-1]
+        assert pos.hard_stop_id == rearmed["orderId"]
+        assert rearmed["stop_price"] == round(100.0 * (1 - pos.stop_pct), 2)
+        assert rearmed["quantity"] == 7
+
+        # Next pass: the trail goes through and the re-armed stop is cancelled.
+        trail_ok["value"] = True
+        await algo.monitor_positions()
+        assert pos.trailing_placed and pos.trailing_id is not None
+        assert rearmed["orderId"] in broker.cancelled
+        assert pos.hard_stop_id is None
+        first_trail = pos.trail_pct
+
+        # Widen: the wider trail is rejected but the old width is restored.
+        broker.positions["ABC"]["marketPrice"] = 103.5  # +2.3x stop width
+        calls = {"n": 0}
+
+        async def reject_first(*args, **kwargs):
+            calls["n"] += 1
+            return None if calls["n"] == 1 else await real_place_trailing(*args, **kwargs)
+
+        monkeypatch.setattr(algo.backend, "place_trailing", reject_first)
+        old_trail_id = pos.trailing_id
+        await algo.monitor_positions()
+        assert old_trail_id in broker.cancelled
+        assert pos.trailing_placed and pos.trailing_id not in (None, old_trail_id)
+        assert pos.trail_pct == first_trail
+        assert broker.orders_of("trailing-stop")[-1]["trailing_percent"] == first_trail
+
+        # Widen where even the restore fails -> fall back to a hard stop.
+        trail_ok["value"] = False
+        monkeypatch.setattr(algo.backend, "place_trailing", flaky_place_trailing)
+        await algo.monitor_positions()
+        assert not pos.trailing_placed and pos.trailing_id is None
+        assert pos.hard_stop_id == broker.orders_of("stop")[-1]["orderId"]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch):
     """End-of-day flatten must close only this algo's symbols — never
     close-all, which would liquidate other algos' holdings in the account."""
@@ -635,6 +710,70 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_news_sentiment_partial_exit_keeps_and_retries_remainder(broker, monkeypatch):
+    """A partially filled exit must keep tracking the unsold shares and keep
+    selling them on later ticks — even for a one-shot trigger like bearish news
+    — instead of finalizing and abandoning the remainder at the broker."""
+    import news_sentiment_algo as nsa
+
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
+    broker.quotes["AAPL"] = {"symbol": "AAPL", "bid": 199.98, "ask": 200.02, "last": 200.0}
+    broker.positions["AAPL"] = {"symbol": "AAPL", "position": 10, "marketPrice": 200.0}
+
+    algo = nsa.NewsSentimentAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        pos = nsa.ActivePosition(
+            symbol="AAPL", shares=10, entry_price=199.0, entry_time=FAKE_NOW, high_water=200.0
+        )
+        algo.active["AAPL"] = pos
+
+        broker.fill_qty = 3
+        await algo._exit(pos, "RTH", "bearish news")
+        assert algo.active.get("AAPL") is pos, "partial exit abandoned the remainder"
+        assert pos.shares == 7 and pos.pending_exit == "bearish news"
+        assert broker.positions["AAPL"]["position"] == 7
+        assert broker.orders_of("limit", "SELL")[-1]["orderId"] in broker.cancelled
+
+        # Next tick retries the pending exit for exactly the remainder.
+        broker.fill_qty = None
+        await algo._monitor()
+        assert "AAPL" not in algo.active and "AAPL" not in broker.positions
+        assert broker.orders_of("limit", "SELL")[-1]["quantity"] == 7
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_fill_limit_counts_shares_filled_while_cancelling(broker):
+    """fill_limit cancels an unfilled remainder and re-reads the order, so
+    shares that fill while the cancel is in flight are counted."""
+    import algo_common
+
+    async def run(**setup):
+        for k, v in setup.items():
+            setattr(broker, k, v)
+        client = algo_common.BackendClient(log=lambda m: None)
+        client.http = broker.client()
+        result = await client.fill_limit("ABC", "BUY", 10, 50.0)
+        await client.aclose()
+        return result
+
+    full = asyncio.run(run())
+    assert full["filled"] == 10 and not broker.cancelled  # nothing to cancel
+
+    raced = asyncio.run(run(fill_qty=4, fill_on_cancel=3))
+    assert raced["orderId"] in broker.cancelled
+    assert raced["filled"] == 7, "shares filled during the cancel were lost"
+    assert broker.positions["ABC"]["position"] == 17
+
+    broker.fill_on_cancel = 0
+    broker.fill_qty = 0
+    none = asyncio.run(run())
+    assert none["filled"] == 0 and none["orderId"] in broker.cancelled
 
 
 # --- buy_with_stop: entry with attached protective stop ---

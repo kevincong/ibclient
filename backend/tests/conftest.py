@@ -38,7 +38,8 @@ class MockBroker:
         self.depth = {}  # symbol -> {"bids": [...], "asks": [...]}
         self.news = {}  # symbol -> list of headline dicts, newest first
         self.fill_all = True
-        self.fill_qty = None  # set to simulate a partial fill of every entry
+        self.fill_qty = None  # set to simulate a partial fill of every limit/entry
+        self.fill_on_cancel = 0  # shares of a limit that fill while its cancel is in flight
         self.dead_stops = False  # attached stops come back rejected
         self.status = {}  # orderId -> broker status
 
@@ -72,7 +73,14 @@ class MockBroker:
             self.positions.clear()
             return ok({"closed": "all"})
         if path.startswith("/orders/cancel/"):
-            self.cancelled.append(int(path.rsplit("/", 1)[1]))
+            oid = int(path.rsplit("/", 1)[1])
+            self.cancelled.append(oid)
+            order = next((o for o in self.orders if o["orderId"] == oid), None)
+            if order and order["_kind"] == "limit" and self.fill_on_cancel:
+                late = min(self.fill_on_cancel, order["quantity"] - order.get("_filled", 0))
+                if late > 0:
+                    order["_filled"] = order.get("_filled", 0) + late
+                    self._apply_fill(order, late)
             return ok({"cancelled": True})
         if path == "/orders/open":
             return ok([])
@@ -137,7 +145,14 @@ class MockBroker:
             payload["orderId"] = self.next_id
             self.orders.append(payload)
             if path == "/orders/limit":
-                filled = payload["quantity"] if self.fill_all else 0
+                filled = (
+                    min(self.fill_qty, payload["quantity"])
+                    if self.fill_qty is not None
+                    else payload["quantity"]
+                    if self.fill_all
+                    else 0
+                )
+                payload["_filled"] = filled
                 if filled:
                     self._apply_fill(payload, filled)
                 return ok(

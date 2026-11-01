@@ -640,10 +640,8 @@ class TopTradeRateAlgo:
             bid = quote.get("bid") if quote else None
             ref = bid or pos.last_market_price or pos.entry_price
             limit_price = round(ref * (1 - (QUOTE_BUFFER_PCT if bid else LIMIT_SLIPPAGE_PCT)), 2)
-            result = await self.backend.place_limit(pos.symbol, "SELL", sell_shares, limit_price)
+            result = await self.backend.fill_limit(pos.symbol, "SELL", sell_shares, limit_price)
             filled = int(result.get("filled") or 0) if result else 0
-            if result and filled < sell_shares:
-                await self.backend.cancel(result.get("orderId"))  # never leave a resting orphan
             if filled > 0:
                 fill_price = float(result.get("avgFillPrice") or limit_price)
                 banked = (fill_price - pos.entry_price) * filled
@@ -686,12 +684,31 @@ class TopTradeRateAlgo:
         pos.hard_stop_id = None
         if not await self.backend.close_symbol(symbol):
             log(f"[{symbol}] stall close failed; re-placing protective stop")
-            stop_price = round(
-                pos.entry_price if pos.breakeven_moved else pos.entry_price * (1 - pos.stop_pct), 2
+            pos.hard_stop_id = await self.backend.place_stop(
+                symbol, pos.shares, self._protective_stop_price(pos)
             )
-            pos.hard_stop_id = await self.backend.place_stop(symbol, pos.shares, stop_price)
             return
         await self._handle_exit(symbol, pos)
+
+    @staticmethod
+    def _protective_stop_price(pos: ActivePosition) -> float:
+        """Hard-stop level for a position: breakeven once ratcheted, else the
+        original vol-scaled stop off entry."""
+        if pos.breakeven_moved:
+            return round(pos.entry_price, 2)
+        return round(pos.entry_price * (1 - pos.stop_pct), 2)
+
+    async def _rearm_hard_stop(self, pos: ActivePosition, reason: str) -> None:
+        """Fallback when a trailing stop can't be placed: drop back to a hard
+        stop and the un-graduated state, so the position is never left without
+        protection and the monitor retries graduation on its next pass."""
+        stop_price = self._protective_stop_price(pos)
+        pos.hard_stop_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
+        pos.trailing_id = None
+        pos.trailing_placed = False
+        pos.trail_pct = 0.0
+        status = "re-armed" if pos.hard_stop_id is not None else "FAILED to re-arm"
+        log(f"[{pos.symbol}] {reason}; {status} hard stop @ {stop_price:.2f}")
 
     @staticmethod
     def _trail_pct_for_profit(pnl_pct: float, stop_pct: float) -> float:
@@ -715,7 +732,13 @@ class TopTradeRateAlgo:
         pos.hard_stop_id = None
 
         trail = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
-        pos.trailing_id = await self.backend.place_trailing(pos.symbol, pos.shares, trail)
+        new_id = await self.backend.place_trailing(pos.symbol, pos.shares, trail)
+        if new_id is None:
+            # Never leave the position naked: put the hard stop back and stay
+            # un-graduated so the next monitor pass retries the graduation.
+            await self._rearm_hard_stop(pos, f"trailing {trail}% placement failed")
+            return
+        pos.trailing_id = new_id
         pos.trailing_placed = True
         pos.trail_pct = trail
         log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct * 100:.2f}%) -> trailing {trail}% placed")
@@ -731,8 +754,17 @@ class TopTradeRateAlgo:
         await self.backend.cancel(pos.trailing_id)
         new_id = await self.backend.place_trailing(pos.symbol, pos.shares, target)
         if new_id is None:
-            log(f"[{pos.symbol}] widen trail to {target}% failed; will retry next tick")
-            pos.trailing_id = None
+            # The old trail is already cancelled: restore it at its previous
+            # width, else fall back to a hard stop (re-graduates next pass).
+            restored = await self.backend.place_trailing(pos.symbol, pos.shares, pos.trail_pct)
+            if restored is None:
+                await self._rearm_hard_stop(pos, f"widen trail to {target}% failed")
+                return
+            pos.trailing_id = restored
+            log(
+                f"[{pos.symbol}] widen trail to {target}% failed; restored {pos.trail_pct}% "
+                "trail, will retry next tick"
+            )
             return
         log(
             f"[{pos.symbol}] +{pnl_pct * 100:.2f}% -> widen trail {pos.trail_pct:.1f}%->{target:.1f}%"

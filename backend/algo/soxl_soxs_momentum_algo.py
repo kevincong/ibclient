@@ -242,18 +242,12 @@ class SoxlSoxsMomentumAlgo:
             slip = LIMIT_SLIPPAGE_PCT if action == "BUY" else -LIMIT_SLIPPAGE_PCT
             limit_price = round(price * (1 + slip), 2)
         log(f"[{symbol}] {action} {shares} limit @ {limit_price:.2f} ({session})")
-        data = await self.backend.place_limit(
+        # fill_limit never leaves a resting orphan: an unfilled remainder is
+        # cancelled so it can't fill later and silently accumulate/flip the
+        # position.
+        return await self.backend.fill_limit(
             symbol, action, shares, limit_price, **order_flags(session)
         )
-        if data is None:
-            return None
-        # Cancel-replace: never leave a resting orphan. If the marketable limit
-        # didn't fully fill in the wait window, kill the remainder now so it
-        # can't fill later and silently accumulate/flip the position.
-        filled = int(data.get("filled", 0))
-        if filled < shares:
-            await self.backend.cancel(data.get("orderId"))
-        return data
 
     # --- position transitions ---
 

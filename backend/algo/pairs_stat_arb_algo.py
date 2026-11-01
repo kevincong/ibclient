@@ -163,11 +163,8 @@ class PairsStatArbAlgo:
             return 0
         sign = 1 if action == "BUY" else -1
         limit_price = round(ref * (1 + sign * buffer), 2)
-        result = await self.backend.place_limit(symbol, action, shares, limit_price)
-        filled = int(result.get("filled") or 0) if result else 0
-        if result and filled < shares:
-            await self.backend.cancel(result.get("orderId"))  # never leave a resting orphan
-        return filled
+        result = await self.backend.fill_limit(symbol, action, shares, limit_price)
+        return int(result.get("filled") or 0) if result else 0
 
     async def _try_enter(self, sym_a: str, sym_b: str) -> None:
         stats = await self._spread_stats(sym_a, sym_b)

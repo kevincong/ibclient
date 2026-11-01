@@ -224,6 +224,42 @@ class BackendClient:
         )
         return resp.get("data") if resp and resp.get("success") else None
 
+    async def fill_limit(
+        self, symbol: str, action: str, shares: int, limit_price: float, **flags
+    ) -> dict | None:
+        """Marketable limit that never leaves a resting orphan: whatever didn't
+        fill in the wait window is cancelled, and ``filled``/``avgFillPrice``
+        are the *final* numbers, re-read after the cancel so shares that filled
+        while it was in flight are counted. Same dict shape as ``place_limit``;
+        None if the request failed."""
+        result = await self.place_limit(symbol, action, shares, limit_price, **flags)
+        if result is None:
+            return None
+        filled = int(result.get("filled") or 0)
+        if filled < shares:
+            filled, avg = await self._cancel_remainder(
+                result.get("orderId"), filled, result.get("avgFillPrice")
+            )
+            result = {**result, "filled": filled, "avgFillPrice": avg}
+        return result
+
+    async def _cancel_remainder(
+        self, order_id: int | None, filled: int, avg_fill_price: float | None
+    ) -> tuple[int, float | None]:
+        """Cancel an order's unfilled remainder, then re-read it: more shares
+        can fill between the fill report and the cancel landing. Returns the
+        final ``(filled, avgFillPrice)``."""
+        if order_id is None:
+            return filled, avg_fill_price
+        await self.cancel(order_id)
+        final = await self.order(order_id)
+        if final:
+            final_filled = int(final.get("filled") or 0)
+            if final_filled > filled:
+                filled = final_filled
+                avg_fill_price = final.get("avgFillPrice") or avg_fill_price
+        return filled, avg_fill_price
+
     async def place_stop(self, symbol: str, shares: int, stop_price: float) -> int | None:
         """Protective SELL stop; returns the orderId or None."""
         resp = await self.post(
@@ -294,14 +330,8 @@ class BackendClient:
             # Never leave a resting orphan: cancel the unfilled remainder (with
             # nothing filled IB cancels the attached stop along with it), then
             # re-read in case more shares filled before the cancel landed.
-            await self.cancel(order_id)
-            final = await self.order(order_id)
-            if final:
-                filled = max(filled, int(final.get("filled") or 0))
-                parent = {
-                    **parent,
-                    "avgFillPrice": final.get("avgFillPrice") or parent.get("avgFillPrice"),
-                }
+            filled, avg = await self._cancel_remainder(order_id, filled, parent.get("avgFillPrice"))
+            parent = {**parent, "avgFillPrice": avg}
             # The attached stop is sized for the full order; selling that many
             # off a partial fill would open a short. Replace it with one for
             # exactly the filled shares (or drop it when nothing filled).

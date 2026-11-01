@@ -244,10 +244,8 @@ class VwapReversionAlgo:
         bid = quote.get("bid") if quote else None
         ref = bid or pos.last_market_price or pos.entry_price
         limit_price = round(ref * (1 - (QUOTE_BUFFER_PCT if bid else LIMIT_SLIPPAGE_PCT)), 2)
-        result = await self.backend.place_limit(pos.symbol, "SELL", pos.shares, limit_price)
+        result = await self.backend.fill_limit(pos.symbol, "SELL", pos.shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
-        if result and filled < pos.shares:
-            await self.backend.cancel(result.get("orderId"))
         if filled < pos.shares:
             # Not flat: re-arm protection and let the next cycle retry the exit.
             log(
