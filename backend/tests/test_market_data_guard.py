@@ -88,6 +88,11 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
         probes.append(symbol)
 
     monkeypatch.setattr(main.market_service, "get_quote", probe)
+
+    async def no_history(*args):
+        return []
+
+    monkeypatch.setattr(main.market_service, "get_history", no_history)
     monkeypatch.setattr(main, "_last_data_probe", 0.0)
     body = api_request("GET", "/health").json()
     assert body["market_data"]["live"] is False and body["market_data"]["competing_since"]
@@ -183,3 +188,147 @@ def test_delayed_reference_quote_flags_and_frozen_clears():
     assert not conn.market_data_live
     conn.note_quote("AAPL", "frozen", True)
     assert conn.market_data_live
+
+
+# --- recovery: subscriptions IB rejected must be re-requested ---
+
+
+def test_warning_165_counts_as_competing():
+    conn = IBConnection()
+    conn._on_error(
+        1,
+        165,
+        "Historical Market Data Service query message:Trading TWS session is connected from a different IP address",
+        None,
+    )
+    assert not conn.market_data_live
+
+
+def _fresh_pool(monkeypatch):
+    from test_robustness import FakeMktIB
+
+    from app.core import market_data as md
+
+    ib = FakeMktIB()
+    monkeypatch.setattr(md.ib_connection, "get_ib", lambda: ib)
+    monkeypatch.setattr(md.market_data, "linger", 60.0)  # longer than any probe interval
+    monkeypatch.setattr(md.market_data, "_subs", {})
+    return md, ib
+
+
+def test_restored_feed_resubscribes_everything(monkeypatch):
+    """When the live feed comes back, every pooled subscription (possibly
+    one IB rejected with 10197) is cancelled so the next use re-requests it."""
+    md, ib = _fresh_pool(monkeypatch)
+    from test_robustness import SPY
+
+    conn = md.ib_connection
+    monkeypatch.setattr(conn, "data_competing_at", 1.0)
+    monkeypatch.setattr(conn, "data_lost_since", 1.0)
+    monkeypatch.setattr(conn, "live_data_at", None)
+
+    async def run():
+        async with md.market_data.ticker(SPY):
+            pass  # idle now, lingering
+        assert ib.subscribed == [(SPY.conId, "236")] and ib.cancelled == []
+        conn.note_live_data()  # feed restored -> drop_all hook
+        assert ib.cancelled == [SPY.conId]
+        async with md.market_data.ticker(SPY):
+            pass
+        assert len(ib.subscribed) == 2, "next use must be a fresh request"
+        md.market_data.drop_all()
+
+    asyncio.run(run())
+
+
+def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
+    """While the feed is lost each probe re-requests SPY instead of re-reading
+    a lingering subscription IB already rejected."""
+    import main
+
+    md, ib = _fresh_pool(monkeypatch)
+    from test_robustness import SPY
+
+    conn = md.ib_connection
+    monkeypatch.setattr(conn, "data_competing_at", 1.0)
+    monkeypatch.setattr(conn, "live_data_at", None)
+
+    async def stock(symbol, exchange="SMART"):
+        return SPY
+
+    async def quote(symbol):
+        async with md.market_data.ticker(SPY):
+            pass
+
+    monkeypatch.setattr(main.contracts, "stock", stock)
+    monkeypatch.setattr(main.market_service, "get_quote", quote)
+
+    async def run():
+        await main._probe_market_data()
+        await main._probe_market_data()
+        md.market_data.drop_all()
+
+    asyncio.run(run())
+    assert len(ib.subscribed) == 2 and ib.cancelled[:1] == [SPY.conId]
+
+
+def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocked=False):
+    import main
+
+    conn = IBConnection()
+    conn._on_error(1, 10197, "No market data during competing live session", None)
+    monkeypatch.setattr(main, "ib_connection", conn)
+    monkeypatch.setattr(main, "DATA_PROBE_SETTLE_SECONDS", 0.01)
+
+    async def stock(symbol, exchange="SMART"):
+        return SimpleNamespace(conId=1, symbol=symbol)
+
+    async def get_quote(symbol):
+        if competing_during_probe:
+            conn._on_error(2, 10197, "No market data during competing live session", None)
+        return quote
+
+    async def get_history(*args):
+        if history_blocked:
+            conn._on_error(
+                3,
+                165,
+                "query message:Trading TWS session is connected from a different IP address",
+                None,
+            )
+        return []
+
+    monkeypatch.setattr(main.contracts, "stock", stock)
+    monkeypatch.setattr(main.market_service, "get_quote", get_quote)
+    monkeypatch.setattr(main.market_service, "get_history", get_history)
+    asyncio.run(main._probe_market_data())
+    return conn
+
+
+def test_probe_recovers_between_sessions_without_a_live_tick(monkeypatch):
+    """Sunday evening: the other session has let go, but there's no live
+    tick to prove it. A fresh request with no competing signal and no delayed
+    data counts as recovered."""
+    quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "live", "live": False}
+    assert _probe_with(monkeypatch, quiet).market_data_live
+
+
+def test_probe_stays_lost_under_real_competition(monkeypatch):
+    delayed = {
+        "symbol": "SPY",
+        "bid": 757.0,
+        "ask": 757.2,
+        "data_type": "delayed-frozen",
+        "live": False,
+    }
+    assert not _probe_with(monkeypatch, delayed).market_data_live
+    quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "live", "live": False}
+    assert not _probe_with(monkeypatch, quiet, competing_during_probe=True).market_data_live
+
+
+def test_probe_stays_lost_while_history_is_blocked(monkeypatch):
+    """The other session may stop pulling quotes but stay logged in: IB then
+    still refuses historical data / the scanner, so it isn't recovered."""
+    quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "live", "live": False}
+    conn = _probe_with(monkeypatch, quiet, history_blocked=True)
+    assert not conn.market_data_live and "historical" in conn.data_lost_reasons

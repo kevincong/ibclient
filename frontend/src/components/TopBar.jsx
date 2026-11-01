@@ -118,11 +118,18 @@ export default function TopBar() {
       )}
       {!isError && health?.market_data?.live === false && (
         <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss" role="alert">
-          <b>Live market data lost</b>
+          <b>Another session is logged in on your IBKR username</b>
           {health.market_data.competing_since &&
-            ` since ${new Date(health.market_data.competing_since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false })} ET`}{' '}
-          — another session on your IBKR username (e.g. the mobile app) holds it. Prices may be delayed or frozen; algos have paused
-          new entries and software stops until it's back.
+            ` (since ${new Date(health.market_data.competing_since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false })} ET)`}
+          {' — '}
+          {[
+            health.market_data.blocked?.includes('quotes') && 'live prices are delayed/frozen',
+            health.market_data.blocked?.includes('historical') && 'historical data and the scanner are blocked',
+          ]
+            .filter(Boolean)
+            .join('; ') || 'market data is degraded'}
+          . Algos have paused new entries and software stops. Log out of the IBKR mobile app (closing it isn't enough) or use a
+          second username for it.
         </div>
       )}
 

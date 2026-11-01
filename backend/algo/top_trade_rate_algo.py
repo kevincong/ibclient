@@ -16,7 +16,7 @@ paper, SSRN 4824172):
   * Volatility-scaled brackets, not fixed percentages. Stops, mini-profit
     triggers, and trail widths are multiples of each symbol's own short-term
     volatility (their stops are fractions of ATR; their SPY bands are N-sigma
-    noise areas). A fixed 1.5% stop is noise on a wild mover and a cavern on a
+    noise areas). A fixed 1.5% stop is noise on a wild mover and a cavern on a./
     quiet one.
   * Risk-based sizing, not fixed notional: shares = dollar risk / stop
     distance (their 1%-of-capital rule), capped by a notional ceiling.

@@ -12,9 +12,11 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import account, algos, market, news, orders, positions, watchlist
+from app.core.contracts import contracts
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny, session
+from app.core.market_data import market_data
 from app.services.market_service import market_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -113,13 +115,39 @@ async def root():
 _last_data_probe = float("-inf")  # probe right away after a (re)start
 DATA_PROBE_SECONDS = 15.0  # while the feed isn't ours
 DATA_PROBE_LIVE_SECONDS = 60.0  # while it is
+DATA_PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
 
 
 async def _probe_market_data() -> None:
     """One reference quote: sets or clears the competing-session flag (e.g.
     the phone app taking or releasing the live feed)."""
+    if not ib_connection.market_data_live:
+        # A fresh request each time: a subscription IB rejected with 10197
+        # isn't reliably resumed when the other session lets go.
+        try:
+            market_data.drop_idle(await contracts.stock("SPY"))
+        except Exception as e:  # best effort; still probe below
+            log.debug("market data probe: couldn't drop SPY subscription: %s", e)
+    lost_before = not ib_connection.market_data_live
+    signal_before = ib_connection.data_competing_at
     try:
-        await market_service.get_quote("SPY")
+        quote = await market_service.get_quote("SPY")
+        # Historical data is the other channel a competing session blocks
+        # (error 162/165 "different IP address"); 1-min bars aren't paced.
+        await market_service.get_history("SPY", "1 min", "1800 S", False)
+        if lost_before:
+            # Let a competing-session error for this fresh request arrive.
+            await asyncio.sleep(DATA_PROBE_SETTLE_SECONDS)
+            if (
+                not ib_connection.market_data_live
+                and ib_connection.data_competing_at == signal_before
+                and quote.get("data_type") not in ("delayed", "delayed-frozen")
+            ):
+                # Fresh quote + history requests drew no 10197/162/165 and no
+                # delayed data:
+                # nobody else holds the feed. (Between sessions there's no
+                # live tick to prove it positively.)
+                ib_connection.note_live_data()
     except Exception as e:  # probe only; health must not fail
         log.debug("market data probe failed: %s", e)
 
@@ -154,5 +182,8 @@ async def health():
                 if lost_at and not data_live
                 else None
             ),
+            # What the other session is blocking: "quotes" (live prices are
+            # delayed/frozen) and/or "historical" (bars and scanner refused).
+            "blocked": sorted(ib_connection.data_lost_reasons) if not data_live else [],
         },
     }

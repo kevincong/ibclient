@@ -30,6 +30,7 @@ ERR_COMPETING_SESSION = 10197
 # Historical-data requests report the same situation as error 162 with this
 # text instead of 10197.
 ERR_HISTORICAL_DATA = 162
+ERR_HISTORICAL_QUERY_WARNING = 165  # same text, sent as a warning
 COMPETING_SESSION_TEXT = "connected from a different ip address"
 # Reference symbol for the live-feed check: a delayed quote for it means the
 # live feed isn't ours (a competing session doesn't always raise 10197).
@@ -100,6 +101,9 @@ class IBConnection:
         self._closing = False
         self.data_competing_at: float | None = None  # latest competing signal (epoch s)
         self.data_lost_since: float | None = None  # start of the current outage
+        self.data_lost_reasons: set[str] = set()  # "quotes" / "historical"
+        # Called when the live feed comes back (e.g. drop stale subscriptions).
+        self.data_restored_callbacks: list = []
         self.live_data_at: float | None = None  # last quote with live data
 
     @property
@@ -166,6 +170,11 @@ class IBConnection:
         self.live_data_at = time.time()
         if not was_live:
             log.info("Live market data restored")
+            for callback in self.data_restored_callbacks:
+                try:
+                    callback()
+                except Exception as e:  # never let a hook break a quote
+                    log.warning("data-restored hook failed: %s", e)
 
     def note_quote(self, symbol: str, data_type: str, has_book: bool) -> None:
         """Feed-state evidence from a quote: a live/frozen book is our feed;
@@ -173,23 +182,31 @@ class IBConnection:
         if has_book and data_type in ("live", "frozen"):
             self.note_live_data()
         elif symbol == DATA_REFERENCE_SYMBOL and data_type in ("delayed", "delayed-frozen"):
-            self._lose_data(f"{symbol} quote is {data_type}")
+            self._lose_data(f"{symbol} quote is {data_type}", "quotes")
 
-    def _lose_data(self, why: str) -> None:
+    def _lose_data(self, why: str, kind: str) -> None:
+        """``kind``: "quotes" (live quotes held elsewhere) or "historical"
+        (historical data / scanner refused: another session is logged in)."""
         now = time.time()
+        self.data_lost_reasons.add(kind)
         if self.market_data_live:
             log.warning(
                 "Live market data lost: competing session (IBKR mobile/web logged in?): %s", why
             )
             self.data_lost_since = now  # first signal of this outage
+            self.data_lost_reasons = {kind}
         self.data_competing_at = now  # latest signal
 
     def _on_error(self, _req_id, errorCode, errorString, contract):
         competing = errorCode == ERR_COMPETING_SESSION or (
-            errorCode == ERR_HISTORICAL_DATA and COMPETING_SESSION_TEXT in str(errorString).lower()
+            errorCode in (ERR_HISTORICAL_DATA, ERR_HISTORICAL_QUERY_WARNING)
+            and COMPETING_SESSION_TEXT in str(errorString).lower()
         )
         if competing:
-            self._lose_data(errorString)
+            self._lose_data(
+                errorString,
+                "quotes" if errorCode == ERR_COMPETING_SESSION else "historical",
+            )
         elif errorCode == ERR_SERVER_LOST:
             self.server_connected = False
             log.warning("TWS lost connectivity to IB servers: %s", errorString)
