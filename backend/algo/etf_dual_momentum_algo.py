@@ -34,7 +34,7 @@ import asyncio
 import os
 from datetime import date, time
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
 
 # Universe: deep-liquidity asset-class ETFs. RISK are ranked against each
 # other; the winner must beat CASH_PROXY's return or the money sits in
@@ -233,6 +233,11 @@ class EtfDualMomentumAlgo:
         self._decided_day = today
         await self._rebalance(target)
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        if self.holding:
+            await self._sell_holding(await self.backend.positions())
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
@@ -251,18 +256,7 @@ class EtfDualMomentumAlgo:
 
 
 def main() -> None:
-    algo = EtfDualMomentumAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(EtfDualMomentumAlgo(), log)
 
 
 if __name__ == "__main__":

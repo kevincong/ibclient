@@ -102,7 +102,7 @@ export default function App() {
           <ExposureChart rows={rows} netLiq={stats.netLiqUsd} />
         </div>
 
-        <AlgosPanel query={algos} session={health.data?.session} onSelectSymbol={setPicked} />
+        <AlgosPanel query={algos} session={health.data?.session} live={live} onSelectSymbol={setPicked} />
       </main>
     </div>
   )

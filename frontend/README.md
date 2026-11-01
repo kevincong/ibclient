@@ -34,7 +34,11 @@ standalone algos.
 - **Algos**: every algo in `backend/algo/`, whether it's running, whether the
   current session is one it trades, and its latest run's orders / fills /
   exits / errors and logged P&L. **Log** opens a live tail filtered to trades &
-  risk, all lines, or errors. Stopped algos show their run command to copy.
+  risk, all lines, or errors. **Start** launches a stopped algo; a running one
+  has **Stop** (positions keep their broker stops) and **Stop & flatten** (the
+  algo closes only its own positions first), each behind a confirmation that
+  names the PAPER/LIVE account. The card shows "Stopping…" / "Flattening…"
+  until that process exits.
 
 ## Tech Stack
 

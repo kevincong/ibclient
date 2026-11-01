@@ -39,7 +39,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
 
 # One or two deep-book names at most: each cycle polls depth per symbol, and
 # the signal only means anything on thick, penny-wide books.
@@ -328,6 +328,11 @@ class OrderFlowImbalanceAlgo:
             except Exception as e:
                 log(f"[{symbol}] entry error: {e}")
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        for scalp in list(self.active.values()):
+            await self._exit(scalp, None, "flatten")
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
@@ -346,18 +351,7 @@ class OrderFlowImbalanceAlgo:
 
 
 def main() -> None:
-    algo = OrderFlowImbalanceAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(OrderFlowImbalanceAlgo(), log)
 
 
 if __name__ == "__main__":

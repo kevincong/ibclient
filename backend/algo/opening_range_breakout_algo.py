@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, run_algo
 
 # Liquid, high-beta names where the opening range is well-defined and the
 # spread is a rounding error relative to the range.
@@ -412,6 +412,10 @@ class OpeningRangeBreakoutAlgo:
             except Exception as e:
                 log(f"[{symbol}] breakout check error: {e}")
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        await self._flatten_all()
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
@@ -429,18 +433,7 @@ class OpeningRangeBreakoutAlgo:
 
 
 def main() -> None:
-    algo = OpeningRangeBreakoutAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(OpeningRangeBreakoutAlgo(), log)
 
 
 if __name__ == "__main__":

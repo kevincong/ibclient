@@ -150,7 +150,12 @@ ruff format backend
   (pid marker `backend/algo/logs/<key>.pid`, written by `run_logger`) and a
   summary of its latest run log (events classified as order/fill/exit/risk/
   skip/error, logged realized P&L, symbols filled); `GET /algos/{key}/log`
-  tails that log. Read-only: algos are started from the shell, not the API.
+  tails that log. `POST /algos/{key}/start` launches the algo as a detached
+  process (console output in `logs/<key>.console.log`; 400 if already running
+  or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT (stop,
+  positions keep their broker stops) or, with `?flatten=true`, SIGUSR1 (the
+  algo closes only its own positions, then exits). Every algo's `main()` is
+  `algo_common.run_algo`, which handles those signals via `flatten_owned()`.
   `/health` also reports the market `session` and `ny_time`
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,

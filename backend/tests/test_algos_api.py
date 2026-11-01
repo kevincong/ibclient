@@ -38,6 +38,10 @@ def test_classify_event_kinds():
     assert classify("[XYZ] skip: no price") == "skip"
     assert classify("monitor loop error: timeout") == "error"
     assert classify("stopping (keyboard interrupt)") == "info"
+    assert classify("flatten requested: stopping and closing this algo's positions") == "info"
+    assert classify("flatten finished; stopping") == "info"
+    assert classify("algo running via http://x | stop=1.5x30mVol") == "info"
+    assert classify("end-of-day flatten: closing 2 position(s)") == "exit"
 
 
 def test_list_reports_latest_run_and_running_state(logs):
@@ -94,3 +98,103 @@ def test_run_logger_writes_pid_marker(tmp_path, monkeypatch):
     run_logger._write_pid("orb")
     assert (tmp_path / "orb.pid").read_text() == str(os.getpid())
     assert AlgoService(log_dir=str(tmp_path))._running_pid("orb") == os.getpid()
+
+
+# --- start / stop / flatten (real processes and signals) ---
+
+FAKE_ALGO = """
+import asyncio, sys
+sys.path.insert(0, {algo_dir!r})
+from algo_common import run_algo
+
+MARK = {mark!r}
+
+def note(text):
+    with open(MARK, "a") as f:
+        f.write(text + "\\n")
+
+class FakeAlgo:
+    async def run(self):
+        note("running")
+        while True:
+            await asyncio.sleep(0.05)
+
+    async def flatten_owned(self):
+        note("flattened")
+
+    async def close(self):
+        note("closed")
+
+run_algo(FakeAlgo(), lambda msg: print(msg, flush=True))
+"""
+
+
+def _wait_for(predicate, timeout=10.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.fixture
+def controls(tmp_path, monkeypatch):
+    """The real AlgoService launching a fake 'orb' script that goes through
+    algo_common.run_algo, so signals are handled exactly like a real algo."""
+    algo_dir = tmp_path / "algo"
+    algo_dir.mkdir()
+    mark = tmp_path / "marks.txt"
+    real_algo_dir = os.path.dirname(algo_module.ALGO_DIR + "/")
+    (algo_dir / "opening_range_breakout_algo.py").write_text(
+        FAKE_ALGO.format(algo_dir=real_algo_dir, mark=str(mark))
+    )
+    service = AlgoService(log_dir=str(tmp_path / "logs"))
+    monkeypatch.setattr(algo_module, "ALGO_DIR", str(algo_dir))
+    monkeypatch.setattr(algo_module, "algo_service", service)
+    monkeypatch.setattr("app.api.algos.algo_service", service)
+    marks = lambda: mark.read_text().split() if mark.exists() else []  # noqa: E731
+    yield service, marks, algo_dir
+    for proc in service._procs.values():  # never leak a child process
+        proc.kill()
+
+
+def test_start_stop_and_flatten_an_algo(controls):
+    service, marks, _ = controls
+
+    started = api_request("POST", "/algos/orb/start").json()
+    assert started["success"] and started["data"]["status"] == "started"
+    assert _wait_for(lambda: "running" in marks())
+    orb = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}["orb"]
+    assert orb["running"] and orb["pid"] == started["data"]["pid"]
+
+    again = api_request("POST", "/algos/orb/start")
+    assert again.status_code == 400 and "already running" in again.json()["detail"]
+
+    # Stop and flatten: the algo closes its own positions, then exits.
+    flat = api_request("POST", "/algos/orb/stop", params={"flatten": "true"}).json()
+    assert flat["data"]["status"] == "flattening"
+    assert _wait_for(lambda: service._running_pid("orb") is None)
+    assert marks() == ["running", "flattened", "closed"]
+
+    # Plain stop: exits cleanly without touching positions.
+    api_request("POST", "/algos/orb/start")
+    assert _wait_for(lambda: marks().count("running") == 2)
+    stopped = api_request("POST", "/algos/orb/stop").json()
+    assert stopped["data"]["status"] == "stopped"
+    assert marks()[3:] == ["running", "closed"], "plain stop must not flatten"
+
+    not_running = api_request("POST", "/algos/orb/stop")
+    assert not_running.status_code == 400 and "not running" in not_running.json()["detail"]
+    assert api_request("POST", "/algos/nope/start").status_code == 404
+
+
+def test_start_reports_an_immediate_crash(controls):
+    _, _, algo_dir = controls
+    (algo_dir / "opening_range_breakout_algo.py").write_text("raise SystemExit('bad config')\n")
+    response = api_request("POST", "/algos/orb/start")
+    assert response.status_code == 400
+    assert "exited immediately" in response.json()["detail"]
+    assert "bad config" in response.json()["detail"]

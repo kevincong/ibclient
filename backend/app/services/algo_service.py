@@ -6,16 +6,32 @@ each run writes ``backend/algo/logs/<key>_<YYYYmmdd_HHMMSS>.log`` and a
 ``<key>.pid`` marker (see ``algo/run_logger.py``). From those this service
 reports whether each algo is running, and summarizes its latest run by
 classifying log lines into events (orders, fills, exits, risk, errors).
+
+It can also start and stop them. A started algo is a detached child process
+(its own session, so backend reloads don't take it down) whose console
+output goes to ``logs/<key>.console.log``. Stopping sends a signal the
+algo's shared runner understands (see ``algo_common.run_algo``): SIGINT to
+stop — positions keep their broker stops — or SIGUSR1 to close the algo's
+own positions first.
 """
 
 import os
 import re
+import signal
+import subprocess
+import sys
+import time
 from collections import deque
 from datetime import datetime
 
-from app.core.errors import NotFoundError
+from app.core.errors import BadRequestError, NotFoundError
 
-LOG_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "algo", "logs")
+ALGO_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "algo"))
+LOG_DIR = os.path.join(ALGO_DIR, "logs")
+REPO_ROOT = os.path.dirname(os.path.dirname(ALGO_DIR))
+
+START_CHECK_SECONDS = 1.5  # an import/config error kills the process this fast
+STOP_WAIT_SECONDS = 8.0  # plain stop: wait this long for a clean exit
 
 ALGOS = [
     {
@@ -113,6 +129,9 @@ _KINDS = [
     ("risk", re.compile(r"stop(?!ping)|trail|breakeven|paused|cooldown|loss limit|suppressed")),
     ("skip", re.compile(r"skip|drop:|did not fill|unfilled|no trade|deferred")),
 ]
+# Process lifecycle lines (start banner, stop/flatten requests) are info,
+# whatever words they contain ("stop=1.5x", "closing ... positions").
+_LIFECYCLE = re.compile(r"^(algo running via|flatten requested|flatten finished|stopping \()")
 _LINE = re.compile(r"^\[(?P<time>[\d\-: ]+)\]\s*(?P<text>.*)$")
 _SYMBOL = re.compile(r"^\[(?P<sym>[A-Z0-9./]+)\]")
 _REALIZED = re.compile(r"(?:realized|pnl)=(?P<v>[+-]?\d+(?:\.\d+)?)")
@@ -120,6 +139,8 @@ _RUN_FILE = re.compile(r"^(?P<key>.+)_(?P<ts>\d{8}_\d{6})\.log$")
 
 
 def classify(text: str) -> str:
+    if _LIFECYCLE.match(text):
+        return "info"
     for kind, pattern in _KINDS:
         if pattern.search(text):
             return kind
@@ -154,6 +175,9 @@ def _pid_alive(pid: int) -> bool:
 class AlgoService:
     def __init__(self, log_dir: str = LOG_DIR) -> None:
         self.log_dir = log_dir
+        # Algos this backend launched. Covers the gap before an algo writes
+        # its pid marker, and lets us reap our own children.
+        self._procs: dict[str, subprocess.Popen] = {}
         # path -> ((mtime, size), summary): logs only grow, so re-read on change.
         self._summary_cache: dict[str, tuple[tuple[float, int], dict]] = {}
 
@@ -168,12 +192,84 @@ class AlgoService:
         return os.path.join(self.log_dir, max(runs)) if runs else None
 
     def _running_pid(self, key: str) -> int | None:
+        proc = self._procs.get(key)
+        if proc is not None:
+            if proc.poll() is None:  # also reaps it once it has exited
+                return proc.pid
+            del self._procs[key]
         try:
             with open(os.path.join(self.log_dir, f"{key}.pid")) as f:
                 pid = int(f.read().strip())
         except OSError, ValueError:
             return None
         return pid if _pid_alive(pid) else None
+
+    @staticmethod
+    def _algo(key: str) -> dict:
+        algo = _BY_KEY.get(key)
+        if algo is None:
+            raise NotFoundError(f"Unknown algo '{key}'")
+        return algo
+
+    def start(self, key: str) -> dict:
+        """Launch an algo as a detached process. Refuses if it's already running."""
+        algo = self._algo(key)
+        if (pid := self._running_pid(key)) is not None:
+            raise BadRequestError(f"{algo['title']} is already running (pid {pid})")
+        os.makedirs(self.log_dir, exist_ok=True)
+        console = os.path.join(self.log_dir, f"{key}.console.log")
+        with open(console, "ab") as out:
+            out.write(f"\n--- started {datetime.now():%Y-%m-%d %H:%M:%S} ---\n".encode())
+            out.flush()
+            proc = subprocess.Popen(
+                [sys.executable, os.path.join(ALGO_DIR, algo["script"])],
+                cwd=REPO_ROOT,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # survives backend reloads / Ctrl+C
+            )
+        self._procs[key] = proc
+        deadline = time.monotonic() + START_CHECK_SECONDS
+        while time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(0.1)
+        if proc.poll() is not None:
+            del self._procs[key]
+            raise BadRequestError(
+                f"{algo['title']} exited immediately (code {proc.returncode}): "
+                f"{self._console_tail(console)}"
+            )
+        return {"key": key, "pid": proc.pid, "status": "started"}
+
+    def stop(self, key: str, flatten: bool = False) -> dict:
+        """Signal a running algo to stop. With ``flatten`` it first closes its
+        own positions (that can take a while, so this returns at once with
+        status "flattening"); otherwise wait briefly for a clean exit."""
+        algo = self._algo(key)
+        pid = self._running_pid(key)
+        if pid is None:
+            raise BadRequestError(f"{algo['title']} is not running")
+        try:
+            os.kill(pid, signal.SIGUSR1 if flatten else signal.SIGINT)
+        except ProcessLookupError:
+            return {"key": key, "pid": pid, "status": "stopped"}
+        if flatten:
+            return {"key": key, "pid": pid, "status": "flattening"}
+        deadline = time.monotonic() + STOP_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            if self._running_pid(key) is None:
+                return {"key": key, "pid": pid, "status": "stopped"}
+            time.sleep(0.2)
+        return {"key": key, "pid": pid, "status": "stopping"}
+
+    @staticmethod
+    def _console_tail(path: str, lines: int = 6) -> str:
+        try:
+            with open(path, errors="replace") as f:
+                tail = deque((ln.strip() for ln in f if ln.strip()), maxlen=lines)
+        except OSError:
+            return "(no output)"
+        return " | ".join(tail) or "(no output)"
 
     def _summarize(self, path: str) -> dict:
         stat = os.stat(path)
@@ -227,8 +323,7 @@ class AlgoService:
         return result
 
     def tail(self, key: str, lines: int = 200) -> dict:
-        if key not in _BY_KEY:
-            raise NotFoundError(f"Unknown algo '{key}'")
+        self._algo(key)
         path = self._latest_log(key)
         if path is None:
             return {"key": key, "file": None, "lines": []}

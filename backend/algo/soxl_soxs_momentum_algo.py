@@ -47,7 +47,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags
+from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags, run_algo
 from algo_common import session as market_session
 
 LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
@@ -384,6 +384,12 @@ class SoxlSoxsMomentumAlgo:
                 return
             await self._enter(target, session)
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        holding = await self._current_holding()
+        if holding:
+            await self._exit(holding, "flatten", market_session(now_ny()))
+
     async def run(self) -> None:
         self._running = True
         log(
@@ -401,18 +407,7 @@ class SoxlSoxsMomentumAlgo:
 
 
 def main() -> None:
-    algo = SoxlSoxsMomentumAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(SoxlSoxsMomentumAlgo(), log)
 
 
 if __name__ == "__main__":

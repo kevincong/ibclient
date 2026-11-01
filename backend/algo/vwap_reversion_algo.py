@@ -32,7 +32,7 @@ import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, rsi
+from algo_common import BACKEND_URL, BackendClient, is_rth, make_logger, now_ny, rsi, run_algo
 
 # Deep-liquidity index ETFs only: penny-wide books make the reversion edge
 # collectable, and diversified underlyings avoid single-name news gaps.
@@ -364,6 +364,10 @@ class VwapReversionAlgo:
             except Exception as e:
                 log(f"[{symbol}] entry check error: {e}")
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        await self._flatten_all()
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
@@ -382,18 +386,7 @@ class VwapReversionAlgo:
 
 
 def main() -> None:
-    algo = VwapReversionAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(VwapReversionAlgo(), log)
 
 
 if __name__ == "__main__":

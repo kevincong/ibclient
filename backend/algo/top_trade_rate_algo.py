@@ -74,7 +74,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
 import run_logger
-from algo_common import BACKEND_URL, BackendClient, ema, is_rth, make_logger, now_ny, rsi
+from algo_common import BACKEND_URL, BackendClient, ema, is_rth, make_logger, now_ny, rsi, run_algo
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60  # scanner refresh
@@ -1212,11 +1212,16 @@ class TopTradeRateAlgo:
                 log(f"monitor loop error: {e}")
             await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
 
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        await self._flatten_all()
+
     async def run(self) -> None:
         await self._reconcile_existing_positions()
         self._running = True
         log(
-            f"algo running via {BACKEND_URL} | no position cap | "
+            f"algo running via {BACKEND_URL} | max_open={MAX_OPEN_POSITIONS} "
+            f"new/scan={MAX_NEW_PER_SCAN} regime_gate={REGIME_GATE} native_exits={NATIVE_EXITS} | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
             f"bank-half@{BREAKEVEN_FRACTION}xStop trail@{TRAIL_TRIGGER_FRACTION}xStop"
@@ -1227,18 +1232,7 @@ class TopTradeRateAlgo:
 
 
 def main() -> None:
-    algo = TopTradeRateAlgo()
-
-    async def runner():
-        try:
-            await algo.run()
-        finally:
-            await algo.close()
-
-    try:
-        asyncio.run(runner())
-    except KeyboardInterrupt:
-        log("stopping (keyboard interrupt)")
+    run_algo(TopTradeRateAlgo(), log)
 
 
 if __name__ == "__main__":

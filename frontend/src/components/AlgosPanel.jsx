@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { Bot, Check, Copy, ScrollText, X } from 'lucide-react'
-import { useAlgoLog } from '../lib/hooks'
+import { Bot, Check, OctagonX, Play, ScrollText, Square, Terminal, X } from 'lucide-react'
+import { useAlgoAction, useAlgoLog } from '../lib/hooks'
 import { ago, money, tone } from '../lib/format'
-import { Badge, Button, Card, Empty, Segmented, Spinner } from './ui'
+import { useToast } from '../lib/toast'
+import { Badge, Button, Card, ConfirmDialog, Empty, Segmented, Spinner } from './ui'
 
 const KIND = {
   order: { label: 'ORDER', tone: 'neutral' },
@@ -29,14 +30,13 @@ function CopyCommand({ script }) {
     }
   }
   return (
-    <button onClick={copy} className="flex w-full items-center gap-1.5 truncate rounded-md bg-surface-2 px-2 py-1 text-left text-[11px] text-ink-3 hover:text-ink" title="Copy run command">
-      {done ? <Check size={12} className="shrink-0 text-gain" /> : <Copy size={12} className="shrink-0" />}
-      <code className="num truncate">{cmd}</code>
-    </button>
+    <Button size="sm" variant="ghost" className="w-7 px-0" onClick={copy} title={`Copy: ${cmd}`} aria-label="Copy run command">
+      {done ? <Check size={13} className="text-gain" /> : <Terminal size={13} />}
+    </Button>
   )
 }
 
-function AlgoCard({ algo, session, onOpen }) {
+function AlgoCard({ algo, session, onOpen, onAction, pending, busy }) {
   const run = algo.last_run
   const inWindow = session && algo.sessions.includes(session)
   const c = run?.counts ?? {}
@@ -49,7 +49,11 @@ function AlgoCard({ algo, session, onOpen }) {
             {algo.style} · {algo.horizon}
           </p>
         </div>
-        {algo.running ? (
+        {pending ? (
+          <Badge tone="warn">
+            <span className="size-1.5 animate-pulse rounded-full bg-warn" /> {pending}
+          </Badge>
+        ) : algo.running ? (
           <Badge tone="gain" title={`pid ${algo.pid}`}>
             <span className="size-1.5 animate-pulse rounded-full bg-gain" /> Running
           </Badge>
@@ -98,9 +102,25 @@ function AlgoCard({ algo, session, onOpen }) {
         <p className="text-xs text-ink-3">Never run on this machine.</p>
       )}
 
-      <div className="mt-auto flex items-center gap-2 pt-1">
-        {!algo.running && <CopyCommand script={algo.script} />}
-        <Button size="sm" variant="outline" className={clsx(algo.running && 'w-full')} disabled={!run} onClick={() => onOpen(algo)}>
+      <div className="mt-auto flex items-center gap-1.5 pt-1">
+        {algo.running ? (
+          <>
+            <Button size="sm" variant="outline" className="flex-1" disabled={busy || !!pending} onClick={() => onAction(algo, 'stop')}>
+              <Square size={12} /> Stop
+            </Button>
+            <Button size="sm" variant="danger" className="flex-1" disabled={busy || !!pending} onClick={() => onAction(algo, 'flatten')}>
+              <OctagonX size={13} /> Stop &amp; flatten
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" variant="primary" className="flex-1" disabled={busy} onClick={() => onAction(algo, 'start')}>
+              <Play size={12} /> Start
+            </Button>
+            <CopyCommand script={algo.script} />
+          </>
+        )}
+        <Button size="sm" variant="outline" disabled={!run} onClick={() => onOpen(algo)} aria-label={`${algo.title} log`}>
           <ScrollText size={13} /> Log
         </Button>
       </div>
@@ -197,7 +217,55 @@ function LogDrawer({ algo, onClose, onSelectSymbol }) {
   )
 }
 
-export default function AlgosPanel({ query, session, onSelectSymbol }) {
+const CONFIRM = {
+  start: (a, live) => ({
+    title: `Start ${a.title}?`,
+    label: 'Start',
+    tone: live ? 'danger' : 'primary',
+    body: (
+      <>
+        Launches <code className="num">{a.script}</code> as a background process on this machine. It trades the{' '}
+        <b className={live ? 'text-loss' : undefined}>{live ? 'LIVE' : 'paper'}</b> account during {a.sessions.join(' / ')} and keeps
+        running until you stop it, even if the backend restarts.
+      </>
+    ),
+  }),
+  stop: (a) => ({
+    title: `Stop ${a.title}?`,
+    label: 'Stop',
+    tone: 'primary',
+    body: (
+      <>
+        The algo exits cleanly. Any positions it holds <b>stay open with their broker stops</b>; starting it again adopts them.
+      </>
+    ),
+  }),
+  flatten: (a) => ({
+    title: `Stop ${a.title} and close its positions?`,
+    label: 'Stop & flatten',
+    tone: 'danger',
+    body: (
+      <>
+        The algo closes <b>only the positions it opened</b> (other algos' and manual positions are untouched), cancels their exit
+        orders, then exits. Outside regular hours closes are limit orders that may queue until the next session.
+      </>
+    ),
+  }),
+}
+
+const DONE = {
+  started: (a, d) => `${a.title} started (pid ${d.pid})`,
+  stopped: (a) => `${a.title} stopped`,
+  stopping: (a) => `${a.title} is stopping…`,
+  flattening: (a) => `${a.title} is closing its positions, then stopping`,
+}
+
+export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
+  const toast = useToast()
+  const action = useAlgoAction()
+  const [confirm, setConfirm] = useState(null) // { algo, action }
+  // key -> { pid, label }: shown while that same process is still running.
+  const [signalled, setSignalled] = useState({})
   const [open, setOpen] = useState(null)
   const algos = query.data ?? []
   const running = algos.filter((a) => a.running).length
@@ -220,9 +288,45 @@ export default function AlgosPanel({ query, session, onSelectSymbol }) {
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 2xl:grid-cols-4">
           {algos.map((a) => (
-            <AlgoCard key={a.key} algo={a} session={session} onOpen={setOpen} />
+            <AlgoCard
+              key={a.key}
+              algo={a}
+              session={session}
+              onOpen={setOpen}
+              onAction={(algo, kind) => setConfirm({ algo, action: kind })}
+              busy={action.isPending && action.variables?.key === a.key}
+              pending={a.running && signalled[a.key]?.pid === a.pid ? signalled[a.key].label : null}
+            />
           ))}
         </div>
+      )}
+      {confirm && (
+        <ConfirmDialog
+          open
+          title={CONFIRM[confirm.action](confirm.algo, live).title}
+          confirmLabel={CONFIRM[confirm.action](confirm.algo, live).label}
+          tone={CONFIRM[confirm.action](confirm.algo, live).tone}
+          loading={action.isPending}
+          onClose={() => setConfirm(null)}
+          onConfirm={() => {
+            const { algo, action: kind } = confirm
+            action.mutate(
+              { key: algo.key, action: kind },
+              {
+                onSuccess: (d) => {
+                  toast('success', DONE[d.status]?.(algo, d) ?? `${algo.title}: ${d.status}`)
+                  if (kind !== 'start' && d.status !== 'stopped') {
+                    setSignalled((s) => ({ ...s, [algo.key]: { pid: d.pid, label: kind === 'flatten' ? 'Flattening…' : 'Stopping…' } }))
+                  }
+                },
+                onError: (e) => toast('error', e.message),
+                onSettled: () => setConfirm(null),
+              },
+            )
+          }}
+        >
+          {CONFIRM[confirm.action](confirm.algo, live).body}
+        </ConfirmDialog>
       )}
       {openAlgo && (
         <LogDrawer
