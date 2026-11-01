@@ -14,6 +14,9 @@ Symbol = Annotated[str, BeforeValidator(_normalize), Field(min_length=1, max_len
 Action = Annotated[Literal["BUY", "SELL"], BeforeValidator(_normalize)]
 # Time in force. GTC keeps a protective stop alive across sessions/days.
 Tif = Annotated[Literal["DAY", "GTC", "IOC", "FOK", "OPG"], BeforeValidator(_normalize)]
+# IB OCA types: 1 = cancel the others, 2 = reduce the others by the filled
+# amount (with block), 3 = reduce (no block).
+OcaType = Literal[1, 2, 3]
 # Routing destination, e.g. SMART or OVERNIGHT.
 Exchange = Annotated[str, BeforeValidator(_normalize), Field(min_length=1, max_length=16)]
 
@@ -37,6 +40,15 @@ class LimitOrderRequest(SizedOrderRequest):
     tif: Tif = Field("DAY", description="Time in force")
     exchange: Exchange = Field("SMART", description="Routing exchange (e.g. SMART, OVERNIGHT)")
     wait_fill: bool = Field(False, description="Block until the order reaches a terminal state")
+    oca_group: str | None = Field(
+        None,
+        min_length=1,
+        max_length=64,
+        description="Join this OCA group (e.g. a bracket stop's ocaGroup from GET /orders/{id})",
+    )
+    oca_type: OcaType | None = Field(
+        None, description="1 cancel others, 2 reduce others with block, 3 reduce without block"
+    )
 
 
 class StopOrderRequest(SizedOrderRequest):
@@ -61,11 +73,33 @@ class BracketOrderRequest(SizedOrderRequest):
     """Limit entry with an attached take-profit limit and stop-loss, submitted
     atomically: the exits only go live once the entry fills, and filling one
     exit cancels the other (OCA). Omit the take-profit for an entry with just
-    an attached protective stop."""
+    an attached protective stop.
+
+    Optional extras for broker-side exit management:
+    - ``oca_type``: explicit OCA type for the exit legs (2 = reduce the
+      others by the filled amount), so more exit orders — e.g. a partial
+      take-profit placed after the fill — can join the stop's group. TWS
+      resizes attached children to the parent's quantity, so a partial
+      take-profit can't be a bracket child.
+    - ``stop_adjust_*``: an IB adjustable stop. When price touches
+      ``stop_adjust_trigger_price`` IB itself moves the stop to
+      ``stop_adjust_stop_price`` — as a plain stop, or, with
+      ``stop_adjust_trailing_amount``, as a trailing stop starting there and
+      trailing that many dollars behind the best price."""
 
     limit_price: float = Field(..., gt=0, description="Entry limit price")
     stop_loss_price: float = Field(..., gt=0, description="Stop-loss trigger price")
     take_profit_price: float | None = Field(None, gt=0, description="Optional take-profit limit")
+    oca_type: OcaType | None = Field(None, description="Explicit OCA type for the exit legs")
+    stop_adjust_trigger_price: float | None = Field(
+        None, gt=0, description="Price that triggers the stop adjustment"
+    )
+    stop_adjust_stop_price: float | None = Field(
+        None, gt=0, description="Stop price after the adjustment (e.g. breakeven)"
+    )
+    stop_adjust_trailing_amount: float | None = Field(
+        None, gt=0, description="If set, the adjusted stop trails by this many dollars"
+    )
     tif: Tif = Field("DAY", description="Time in force for all legs")
     outside_rth: bool = Field(False, description="Allow the legs to work outside RTH")
     wait_fill: bool = Field(False, description="Block until the entry reaches a terminal state")
@@ -83,6 +117,26 @@ class BracketOrderRequest(SizedOrderRequest):
         if not (stop_ok and tp_ok):
             side = "stop_loss < limit < take_profit" if buy else "take_profit < limit < stop_loss"
             raise ValueError(f"{self.action} bracket needs {side}")
+        trigger, adj = self.stop_adjust_trigger_price, self.stop_adjust_stop_price
+        if (trigger is None) != (adj is None):
+            raise ValueError("stop_adjust_trigger_price and stop_adjust_stop_price go together")
+        if self.stop_adjust_trailing_amount is not None and trigger is None:
+            raise ValueError("stop_adjust_trailing_amount needs a stop adjustment")
+        if trigger is not None:
+            # The trigger is on the profit side; the adjusted stop tightens the
+            # original one but stays on the loss side of the trigger.
+            ok = (
+                trigger > self.limit_price and self.stop_loss_price < adj < trigger
+                if buy
+                else trigger < self.limit_price and trigger < adj < self.stop_loss_price
+            )
+            if not ok:
+                side = (
+                    "stop_loss < adjusted_stop < trigger"
+                    if buy
+                    else "trigger < adjusted_stop < stop_loss"
+                )
+                raise ValueError(f"{self.action} stop adjustment needs limit < trigger and {side}")
         return self
 
 

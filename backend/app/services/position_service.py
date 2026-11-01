@@ -1,9 +1,10 @@
+import math
 from copy import copy
 
 from ib_async import LimitOrder, MarketOrder
 
 from app.core import market_calendar
-from app.core.errors import MarketDataError, NotFoundError
+from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
@@ -109,6 +110,14 @@ class PositionService:
         account that holds it. Expects open orders to be freshly synced."""
         ib = ib_connection.get_ib()
         symbol = position.contract.symbol
+        # IB rejects fractional-share orders placed through the API (error
+        # 10243), so only whole shares can be closed here. Check before
+        # cancelling anything: a fraction-only position keeps its exits.
+        if abs(position.position) < 1:
+            raise BadRequestError(
+                f"{symbol}: {abs(position.position):g}-share position is fractional; IB "
+                "doesn't accept fractional orders via the API. Close it in TWS."
+            )
         cancelled = await self._cancel_resting_exits(position)
         signed_qty = self._live_quantity(position) if cancelled else position.position
         if not signed_qty or (signed_qty > 0) != (position.position > 0):
@@ -119,7 +128,8 @@ class PositionService:
                 "status": "AlreadyFlat",
                 "cancelledOrders": cancelled,
             }
-        quantity = abs(signed_qty)
+        quantity = math.floor(abs(signed_qty) + 1e-9)
+        remainder = round(abs(signed_qty) - quantity, 6) or None
         action = "SELL" if signed_qty > 0 else "BUY"
 
         # Position contracts arrive without a routable exchange; copy so the
@@ -143,6 +153,8 @@ class PositionService:
             "exchange": contract.exchange,
             "status": trade.orderStatus.status,
             "cancelledOrders": cancelled,
+            # Shares left open because IB won't take fractional API orders.
+            "fractionalRemainder": remainder,
         }
 
     async def _build_close_order(self, contract, action: str, quantity: float, session: str):

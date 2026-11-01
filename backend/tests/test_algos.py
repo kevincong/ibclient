@@ -779,7 +779,7 @@ def test_fill_limit_counts_shares_filled_while_cancelling(broker):
 # --- buy_with_stop: entry with attached protective stop ---
 
 
-def _bws(broker, shares=10, **setup):
+def _bws(broker, shares=10, exits=None, **setup):
     import algo_common
 
     for k, v in setup.items():
@@ -789,7 +789,7 @@ def _bws(broker, shares=10, **setup):
 
     async def run():
         try:
-            return await client.buy_with_stop("ABC", shares, 20.0, 19.5)
+            return await client.buy_with_stop("ABC", shares, 20.0, 19.5, exits=exits)
         finally:
             await client.aclose()
 
@@ -1010,6 +1010,221 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
         assert row["risk_usd"] == 10.0 and row["r_multiple"] == 0.1
         assert row["mfe_r"] == 1.2 and row["mae_r"] == -0.4
         assert row["score"] == 0.71 and row["category"] == "Software" and row["roc_pct"] is None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+# --- top trade rate: broker-managed exits ---
+
+NATIVE = {
+    "oca_type": 2,
+    "stop_adjust_trigger_price": 20.25,
+    "stop_adjust_stop_price": 20.0,
+    "stop_adjust_trailing_amount": 0.33,
+}
+
+
+def test_buy_with_stop_keeps_broker_exits_only_on_clean_fill(broker):
+    full = _bws(broker, exits=NATIVE)
+    stop = broker.orders_of("stop")[-1]
+    assert full["native"] is True
+    assert full["stopOcaGroup"] == stop["_oca_group"], "must use TWS's name for the group"
+    assert stop["stop_adjust_trailing_amount"] == 0.33 and stop["quantity"] == 10
+    assert not broker.orders_of("limit", "SELL"), "no attached take-profit child"
+
+
+def test_buy_with_stop_drops_broker_exits_on_partial_fill(broker):
+    partial = _bws(broker, exits=NATIVE, fill_qty=4)
+    assert partial["native"] is False and partial["stopOcaGroup"] is None
+    assert broker.orders_of("stop")[-1]["quantity"] == 4  # plain replacement stop
+
+
+def test_buy_with_stop_drops_broker_exits_when_stop_is_dead(broker):
+    dead = _bws(broker, exits=NATIVE, dead_stops=True)
+    assert dead["native"] is False and dead["stopOcaGroup"] is None
+    assert broker.orders_of("stop")[-1]["quantity"] == 10  # standalone replacement
+
+
+def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
+    """Entry: bracket with a full-size adjustable stop (trail from entry at
+    +0.5R), then a half take-profit at +0.5R placed into the stop's
+    TWS-named OCA group. The monitor books the take-profit fill, records the
+    conversion to a trail, and widens it in tiers sized to the runner."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "NATIVE_EXITS", True)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        limit = round(50.0 * (1 + tt.QUOTE_BUFFER_PCT), 2)  # 50.05
+        r = limit - round(limit * 0.98, 2)
+        stop = broker.orders_of("stop")[-1]
+        assert stop["quantity"] == 10
+        assert stop["stop_adjust_trigger_price"] == round(limit + 0.5 * r, 2)
+        assert stop["stop_adjust_stop_price"] == limit  # breakeven (worst-case fill)
+        assert stop["stop_adjust_trailing_amount"] == round(0.66 * r, 2)
+        tp = broker.orders_of("limit", "SELL")[-1]
+        assert (tp["quantity"], tp["limit_price"]) == (5, stop["stop_adjust_trigger_price"])
+        assert (tp["oca_group"], tp["oca_type"]) == (stop["_oca_group"], 2)
+        assert tp["wait_fill"] is False  # rests at the target
+        pos = algo.active_positions["ABC"]
+        assert pos.native and pos.tp_id == tp["orderId"] and pos.tp_remaining == 5
+
+        # Broker take-profit fills: position shrinks to the runner.
+        broker.positions["ABC"].update(position=5, marketPrice=tp["limit_price"] + 0.05)
+        await algo.monitor_positions()
+        assert pos.shares == 5 and pos.scaled_out and pos.tp_id is None
+        assert algo.daily_pnl > 0
+        # Same pass: trigger reached -> the stop is now a trail from entry.
+        assert pos.trailing_placed and pos.breakeven_moved and pos.trailing_id == stop["orderId"]
+        assert len(broker.orders_of("limit", "SELL")) == 1, "software sold on top of the broker"
+
+        # Runner reaches +2.3R: trail widened by cancel/replace, sized to 5.
+        broker.positions["ABC"]["marketPrice"] = round(limit * (1 + 2.3 * 0.02), 2)
+        await algo.monitor_positions()
+        assert stop["orderId"] in broker.cancelled
+        widened = broker.orders_of("trailing-stop")[-1]
+        assert widened["quantity"] == 5 and widened["trailing_percent"] > pos.stop_pct * 66
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_skips_take_profit_without_oca_group(broker, monkeypatch):
+    """If TWS reports no OCA group for the stop, a take-profit couldn't shrink
+    it (a fill would leave a full-size stop: over-sell), so none is placed."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "NATIVE_EXITS", True)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _noop())
+    broker.report_oca = False
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        pos = algo.active_positions["ABC"]
+        assert pos.native and pos.tp_id is None and pos.tp_remaining == 0
+        assert not broker.orders_of("limit", "SELL")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+async def _noop():
+    return None
+
+
+def test_top_trade_rate_native_cleanup_cancels_take_profit(broker, monkeypatch):
+    """Anything the software does itself (widening early, the stall exit)
+    first cancels a still-resting take-profit, so it can never over-sell."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        # Stall: 50 min old, below the trigger, take-profit still resting.
+        stale = tt.ActivePosition(
+            "OLD",
+            10,
+            50.0,
+            FAKE_NOW - timedelta(minutes=50),
+            stop_pct=0.02,
+            hard_stop_id=70,
+            native=True,
+            tp_id=71,
+            tp_price=50.5,
+            tp_remaining=5,
+            adjust_trigger=50.5,
+        )
+        algo.active_positions["OLD"] = stale
+        broker.positions["OLD"] = {"symbol": "OLD", "position": 10, "marketPrice": 50.05}
+        await algo.monitor_positions()
+        assert {70, 71} <= set(broker.cancelled)
+        assert "OLD" not in algo.active_positions and "OLD" not in broker.positions
+
+        # Gapped past the take-profit to a wider trail tier: cancel it first.
+        gap = tt.ActivePosition(
+            "GAP",
+            10,
+            50.0,
+            FAKE_NOW,
+            stop_pct=0.02,
+            trailing_id=80,
+            trailing_placed=True,
+            breakeven_moved=True,
+            trail_pct=1.32,
+            native=True,
+            tp_id=81,
+            tp_price=50.5,
+            tp_remaining=5,
+            adjust_trigger=50.5,
+        )
+        algo.active_positions["GAP"] = gap
+        broker.positions["GAP"] = {"symbol": "GAP", "position": 10, "marketPrice": 52.5}
+        await algo.monitor_positions()
+        assert broker.cancelled.index(81) < broker.cancelled.index(80)
+        assert broker.orders_of("trailing-stop")[-1]["quantity"] == 10
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_restart_adopts_broker_take_profit(broker, monkeypatch):
+    """After a restart, a position with a resting broker take-profit stays
+    broker-managed: the software ladder must not sell the same half again."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.positions["ABC"] = {
+        "symbol": "ABC",
+        "position": 10,
+        "avgCost": 50.0,
+        "marketPrice": 50.6,
+    }
+    broker.open_orders = [
+        {"orderId": 90, "symbol": "ABC", "action": "SELL", "orderType": "STP", "quantity": 10},
+        {
+            "orderId": 91,
+            "symbol": "ABC",
+            "action": "SELL",
+            "orderType": "LMT",
+            "quantity": 5,
+            "remaining": 5,
+            "limitPrice": 50.75,
+        },
+    ]
+
+    async def run():
+        await algo._reconcile_existing_positions()
+        pos = algo.active_positions["ABC"]
+        assert pos.native and pos.tp_id == 91 and pos.hard_stop_id == 90
+        assert pos.adjust_trigger == 50.75 and pos.tp_remaining == 5
+        await algo.monitor_positions()  # +1.2% > 0.5x the 1.5% default stop
+        assert not broker.orders_of("limit", "SELL"), "software banked a half the broker owns"
         await algo.backend.aclose()
 
     asyncio.run(run())

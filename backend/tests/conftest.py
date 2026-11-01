@@ -44,6 +44,8 @@ class MockBroker:
         self.status = {}  # orderId -> broker status
         self.contracts = {}  # symbol -> /market/contract data (default: COMMON stock)
         self.executions = []  # /orders/executions rows
+        self.open_orders = []  # /orders/open rows
+        self.report_oca = True  # TWS echoes (and renames) bracket OCA groups
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -90,7 +92,7 @@ class MockBroker:
                     self._apply_fill(order, late)
             return ok({"cancelled": True})
         if path == "/orders/open":
-            return ok([])
+            return ok(self.open_orders)
         if request.method == "GET" and re.fullmatch(r"/orders/\d+", path):
             oid = int(path.rsplit("/", 1)[1])
             order = next((o for o in self.orders if o["orderId"] == oid), None)
@@ -101,6 +103,7 @@ class MockBroker:
                 {
                     "orderId": oid,
                     "status": status,
+                    "ocaGroup": order.get("_oca_group") or order.get("oca_group"),
                     "filled": order.get("_filled", 0),
                     "avgFillPrice": order.get("limit_price", 0.0),
                 }
@@ -127,8 +130,24 @@ class MockBroker:
                 "_kind": "stop",
                 "orderId": self.next_id,
                 "parentId": parent["orderId"],
+                **{k: v for k, v in payload.items() if k.startswith("stop_adjust_")},
             }
+            if payload.get("oca_type") and self.report_oca:
+                stop["_oca_group"] = f"TWS{parent['orderId']}"  # TWS renames the group
             self.orders += [parent, stop]
+            take_profit = None
+            if payload.get("take_profit_price"):
+                self.next_id += 1
+                take_profit = {
+                    "symbol": payload["symbol"],
+                    "action": "SELL",
+                    "quantity": payload["quantity"],  # TWS sizes children to the parent
+                    "limit_price": payload["take_profit_price"],
+                    "_kind": "limit",
+                    "orderId": self.next_id,
+                    "parentId": parent["orderId"],
+                }
+                self.orders.append(take_profit)
             if self.dead_stops:
                 self.status[stop["orderId"]] = "Inactive"
             if filled:
@@ -141,7 +160,7 @@ class MockBroker:
                         "avgFillPrice": payload["limit_price"],
                         "status": "Filled" if filled == payload["quantity"] else "Submitted",
                     },
-                    "takeProfit": None,
+                    "takeProfit": {"orderId": take_profit["orderId"]} if take_profit else None,
                     "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
                 }
             )
@@ -151,6 +170,9 @@ class MockBroker:
             payload["_kind"] = path.rsplit("/", 1)[1]
             payload["orderId"] = self.next_id
             self.orders.append(payload)
+            if path == "/orders/limit" and payload.get("wait_fill") is False:
+                # Resting order (e.g. a take-profit): fills later, if ever.
+                return ok({"orderId": self.next_id, "filled": 0, "status": "Submitted"})
             if path == "/orders/limit":
                 filled = (
                     min(self.fill_qty, payload["quantity"])

@@ -349,6 +349,118 @@ def test_entry_with_attached_stop_only(bracket_ib):
     assert body["data"]["takeProfit"] is None
 
 
+def test_bracket_exit_oca_and_adjustable_trailing_stop(bracket_ib):
+    """Broker-managed exits: with oca_type the exit legs share an explicit OCA
+    group (2 = reduce the others on fill) that later orders can join, and the
+    stop is an IB adjustable stop that becomes a $-trailing stop at the
+    trigger. Attached legs keep the parent's quantity (TWS enforces it)."""
+    response = api_request(
+        "POST",
+        "/orders/bracket",
+        json={
+            "symbol": "AAPL",
+            "action": "BUY",
+            "quantity": 10,
+            "limit_price": 100,
+            "stop_loss_price": 98,
+            "oca_type": 2,
+            "stop_adjust_trigger_price": 101,
+            "stop_adjust_stop_price": 100,
+            "stop_adjust_trailing_amount": 1.32,
+        },
+    )
+    assert response.status_code == 200, response.json()
+    parent, stop = bracket_ib.placed
+    assert stop.totalQuantity == 10
+    assert (stop.ocaGroup, stop.ocaType) == (f"bracket-{parent.orderId}", 2)
+    assert (stop.triggerPrice, stop.adjustedStopPrice) == (101, 100)
+    assert (stop.adjustedOrderType, stop.adjustedTrailingAmount) == ("TRAIL", 1.32)
+    assert stop.adjustableTrailingUnit == 0
+
+
+def test_bracket_without_oca_type_keeps_default_oca(bracket_ib):
+    api_request(
+        "POST",
+        "/orders/bracket",
+        json={
+            "symbol": "AAPL",
+            "action": "BUY",
+            "quantity": 4,
+            "limit_price": 100,
+            "stop_loss_price": 98,
+            "take_profit_price": 103,
+        },
+    )
+    _, tp, stop = bracket_ib.placed
+    assert tp.ocaGroup == stop.ocaGroup == "" and stop.adjustedOrderType == ""
+    assert tp.totalQuantity == stop.totalQuantity == 4
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ({"stop_adjust_trigger_price": 101}, "go together"),
+        ({"stop_adjust_trailing_amount": 1}, "needs a stop adjustment"),
+        # trigger on the loss side / adjusted stop looser than the original
+        ({"stop_adjust_trigger_price": 99, "stop_adjust_stop_price": 98.5}, "stop adjustment"),
+        ({"stop_adjust_trigger_price": 101, "stop_adjust_stop_price": 97}, "stop adjustment"),
+        ({"oca_type": 4}, "oca_type"),
+    ],
+)
+def test_bracket_rejects_bad_exit_management(extra, message):
+    response = api_request(
+        "POST",
+        "/orders/bracket",
+        json={
+            "symbol": "AAPL",
+            "action": "BUY",
+            "quantity": 10,
+            "limit_price": 100,
+            "stop_loss_price": 98,
+            **extra,
+        },
+    )
+    assert response.status_code == 422 and message in response.json()["detail"]
+
+
+def test_limit_order_can_join_an_oca_group(bracket_ib):
+    """A partial take-profit placed after the fill joins the stop's group."""
+    response = api_request(
+        "POST",
+        "/orders/limit",
+        json={
+            "symbol": "AAPL",
+            "action": "SELL",
+            "quantity": 5,
+            "limit_price": 101,
+            "oca_group": "25660689",
+            "oca_type": 2,
+        },
+    )
+    assert response.status_code == 200, response.json()
+    (order,) = bracket_ib.placed
+    assert (order.ocaGroup, order.ocaType, order.totalQuantity) == ("25660689", 2, 5)
+
+
+def test_tws_order_fields_sync_into_our_trades():
+    """TWS renames a bracket's OCA group (and owns trail/adjustment state);
+    ib_async doesn't copy those back, so the connection's hook must."""
+    from ib_async import IB, LimitOrder, OrderState, Trade
+    from ib_async.order import OrderStatus as Status
+
+    from app.core.ib_connection import sync_tws_order_fields
+
+    ib = IB()
+    sync_tws_order_fields(ib)
+    ours = LimitOrder("SELL", 2, 195, orderId=7, clientId=1, ocaGroup="bracket-6", ocaType=2)
+    ib.wrapper.trades[ib.wrapper.orderKey(1, 7, 0)] = Trade(Stock("AAPL"), ours, Status(7), [], [])
+    echo = LimitOrder("SELL", 2, 195, orderId=7, clientId=1, ocaGroup="25660689", ocaType=2)
+    echo.adjustedOrderType, echo.triggerPrice = "TRAIL", 202
+    ib.wrapper.openOrder(7, Stock("AAPL"), echo, OrderState(status="PreSubmitted"))
+    assert ours.ocaGroup == "25660689" and ours.ocaType == 2
+    assert (ours.adjustedOrderType, ours.triggerPrice) == ("TRAIL", 202)
+
+
 @pytest.mark.parametrize(
     "price, mode, expected",
     [
