@@ -24,8 +24,15 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Exposes trading operations as MCP tools (orders incl. bracket, cancel /
   cancel-all, open orders, order status, executions, P&L, quotes, positions).
   It calls the services in-process with its own IB session on client id +
-  `IB_CLIENT_ID_OFFSET` (default 100), and validates tool inputs with the
-  same pydantic request models as the REST API
+  `IB_CLIENT_ID_OFFSET` (default 100); several can run at once (one per
+  Claude app window / Claude Code session), each taking the first free id of
+  101-110 (`IB_CLIENT_ID_POOL`; error 326 fails over immediately). Tool inputs
+  are validated with the same pydantic request models as the REST API.
+  `get_status` reports connection/client id, live market data (it probes its
+  own feed), session, and which algos run and which symbols they own; orders
+  placed through MCP are tagged `manual:mcp` and never adopted by an algo.
+  After changing backend code, restart the Claude app (⌘Q) — its MCP servers
+  keep running the code they started with
 
 ## Project Structure
 
@@ -197,7 +204,17 @@ connection. They drive the always-running FastAPI backend over HTTP (default
 the single IB session. This avoids the "TWS session connected from a different
 IP address" error that occurs when multiple processes open IBKR connections.
 
-Backend positions are each algo's source of truth for what is held.
+Backend positions are each algo's source of truth for what is held, but an
+algo only *manages* what it opened: every algo order is tagged
+`algo:<key>` (IB `orderRef`, via the `X-Order-Ref` header that
+`BackendClient(owner=...)` sends; the dashboard sends `manual:dashboard`,
+MCP `manual:mcp`), and each algo keeps an ownership ledger
+(`backend/algo/logs/<key>.owned.json`, `algo_common.OwnershipLedger`) of its
+own fills, shrunk to the broker's holdings on every positions read. Restart
+adoption (and SOXL/SOXS's holding check) uses `owned_positions()`, so a
+position placed by hand — e.g. from the Claude app — never gets an algo's
+stops, profit-taking or end-of-day flatten. `/algos` reports each algo's
+`owned` symbols; open orders and executions carry `orderRef`.
 
 Shared mechanics live in `algo_common.py`: `BackendClient` (the async HTTP
 wrapper for the backend REST API — market data, positions, orders, cancels,

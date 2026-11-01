@@ -63,21 +63,17 @@ export function protectionFor(position, openOrders = []) {
   }
 }
 
-const RECENT_MS = 24 * 3600 * 1000
-
 /**
- * symbol -> algo (title/key/running) whose latest run filled that symbol.
- * Only running or recently active algos count: an old run's fills say nothing
- * about who holds a position today.
+ * symbol -> algo (title/key/running/shares) that owns it: each algo's
+ * ownership ledger of the positions it opened and still holds. Anything not
+ * listed was placed by hand (dashboard / Claude app) or predates the ledgers.
  */
 export function algoAttribution(algos = []) {
   const map = {}
-  const now = Date.now()
-  const recent = (a) => a.running || now - new Date(a.last_run?.last_activity ?? 0).getTime() < RECENT_MS
-  // Running algos win over stopped ones; earlier entries otherwise.
-  const ordered = algos.filter(recent).sort((a, b) => Number(b.running) - Number(a.running))
-  for (const a of ordered) {
-    for (const s of a.last_run?.symbols ?? []) map[s] ??= { key: a.key, title: a.title, running: a.running }
+  for (const a of algos) {
+    for (const [s, shares] of Object.entries(a.owned ?? {})) {
+      map[s] ??= { key: a.key, title: a.title, running: a.running, shares }
+    }
   }
   return map
 }

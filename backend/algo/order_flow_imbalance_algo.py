@@ -108,7 +108,7 @@ class Scalp:
 
 class OrderFlowImbalanceAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="order_flow_imbalance")
         self.windows: dict[str, deque] = {s: deque(maxlen=WINDOW_SAMPLES) for s in SYMBOLS}
         self.active: dict[str, Scalp] = {}
         self.cooldowns: dict[str, datetime] = {}
@@ -290,7 +290,7 @@ class OrderFlowImbalanceAlgo:
     async def _reconcile(self) -> None:
         """A scalper should never inherit inventory: any leftover long in our
         universe is exited at a marketable limit right away."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         for symbol in SYMBOLS:
             held = int(positions.get(symbol, {}).get("position") or 0)
             if held > 0:

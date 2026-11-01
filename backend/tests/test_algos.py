@@ -1218,6 +1218,8 @@ def test_top_trade_rate_restart_adopts_broker_take_profit(broker, monkeypatch):
         },
     ]
 
+    algo.backend.ledger.add("ABC", 10)  # opened by a previous run of this algo
+
     async def run():
         await algo._reconcile_existing_positions()
         pos = algo.active_positions["ABC"]

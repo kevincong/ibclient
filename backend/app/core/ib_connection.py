@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Awaitable
@@ -22,6 +23,8 @@ REQUEST_TIMEOUT = 15.0
 ERR_SERVER_LOST = 1100
 ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
+ERR_CLIENT_ID_IN_USE = 326
+CONNECT_TIMEOUT = 10
 # "No market data during competing live session": the same IBKR username is
 # logged in elsewhere (e.g. the IBKR mobile app) and holds the live market
 # data. A paper login borrows the live login's data, so this hits it too.
@@ -95,6 +98,7 @@ class IBConnection:
     def __init__(self):
         self.ib: IB | None = None
         self.mode: str | None = None
+        self.client_id: int | None = None
         self.server_connected = False
         self.epoch = 0
         self._reconnect_task: asyncio.Task | None = None
@@ -116,19 +120,19 @@ class IBConnection:
 
         settings = get_connection_settings()
         self.mode = settings["mode"]
-        ib = IB()
-        sync_tws_order_fields(ib)  # before connecting: open orders arrive at login
-        try:
-            await ib.connectAsync(
-                host=settings["host"],
-                port=settings["port"],
-                clientId=settings["client_id"],
-                timeout=10,
-            )
-        except Exception as e:
-            log.warning("Failed to connect to TWS/Gateway (%s): %s", settings["mode"], e)
-            ib.disconnect()
+        base, pool = settings["client_id"], settings["client_id_pool"]
+        ib = None
+        for client_id in range(base, base + pool):
+            ib, in_use = await self._try_connect(settings, client_id)
+            if ib is not None:
+                break
+            if not in_use:
+                return None  # TWS down / unreachable: the reconnect loop retries
+            log.info("clientId %s already in use; trying %s", client_id, client_id + 1)
+        if ib is None:
+            log.warning("All clientIds %s-%s are in use", base, base + pool - 1)
             return None
+        self.client_id = client_id
 
         # Use delayed-frozen data so price requests still return a value
         # without a live market-data subscription and outside RTH.
@@ -138,8 +142,50 @@ class IBConnection:
         self.ib = ib
         self.server_connected = True
         self.epoch += 1
-        log.info("Connected to IBKR (%s, clientId %s)", self.mode, settings["client_id"])
+        log.info("Connected to IBKR (%s, clientId %s)", self.mode, client_id)
         return ib
+
+    @staticmethod
+    async def _try_connect(settings: dict, client_id: int) -> tuple[IB | None, bool]:
+        """(connected IB, False) on success; (None, True) when TWS says the
+        client id is taken (error 326 — returned at once instead of waiting
+        out the timeout); (None, False) on any other failure."""
+        ib = IB()
+        sync_tws_order_fields(ib)  # before connecting: open orders arrive at login
+        in_use = asyncio.Event()
+
+        def on_error(_req_id, code, _msg, _contract):
+            if code == ERR_CLIENT_ID_IN_USE:
+                in_use.set()
+
+        ib.errorEvent += on_error
+        connecting = asyncio.ensure_future(
+            ib.connectAsync(
+                host=settings["host"],
+                port=settings["port"],
+                clientId=client_id,
+                timeout=CONNECT_TIMEOUT,
+            )
+        )
+        refused = asyncio.ensure_future(in_use.wait())
+        try:
+            await asyncio.wait({connecting, refused}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ib.errorEvent -= on_error
+            refused.cancel()
+        if in_use.is_set():
+            connecting.cancel()
+            with contextlib.suppress(BaseException):
+                await connecting
+            ib.disconnect()
+            return None, True
+        try:
+            connecting.result()
+        except Exception as e:
+            log.warning("Failed to connect to TWS/Gateway (%s): %s", settings["mode"], e)
+            ib.disconnect()
+            return None, False
+        return ib, False
 
     async def start(self):
         """Connect at startup; if that fails, keep retrying in the background."""

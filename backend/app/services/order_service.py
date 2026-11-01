@@ -6,6 +6,7 @@ from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
+from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
@@ -49,6 +50,7 @@ def trade_info(trade) -> dict:
         "tif": o.tif,
         "outsideRth": o.outsideRth,
         "parentId": o.parentId or None,
+        "orderRef": o.orderRef or None,  # who placed it: algo:<key> / manual:<where>
         "ocaGroup": o.ocaGroup or None,
         "ocaType": o.ocaType or None,
         "status": s.status,
@@ -77,7 +79,7 @@ class OrderService:
     async def place_market_order(self, symbol: str, action: str, quantity: int):
         ib = ib_connection.get_ib()
         contract = await contracts.stock(symbol)
-        trade = ib.placeOrder(contract, MarketOrder(action, quantity))
+        trade = ib.placeOrder(contract, tagged(MarketOrder(action, quantity)))
         return self._order_result(trade, orderType="MARKET")
 
     async def place_limit_order(
@@ -103,7 +105,7 @@ class OrderService:
         if oca_group:
             order.ocaGroup = oca_group
             order.ocaType = oca_type or 1
-        trade = ib.placeOrder(contract, order)
+        trade = ib.placeOrder(contract, tagged(order))
 
         if wait_fill:
             # Marketable limits usually fill in well under a second; a tight
@@ -136,7 +138,7 @@ class OrderService:
         contract = await contracts.stock(symbol)
         stop_price = round_to_tick(stop_price)
         order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
-        trade = ib.placeOrder(contract, order)
+        trade = ib.placeOrder(contract, tagged(order))
         return self._order_result(trade, orderType="STOP", stopPrice=stop_price, tif=tif)
 
     async def place_trailing_stop_order(
@@ -165,7 +167,7 @@ class OrderService:
             stop_price = round_to_tick(stop_price)
             order.trailStopPrice = stop_price
 
-        trade = ib.placeOrder(contract, order)
+        trade = ib.placeOrder(contract, tagged(order))
         return self._order_result(
             trade,
             orderType="TRAIL",
@@ -250,7 +252,7 @@ class OrderService:
             else:
                 stop.adjustedOrderType = "STP"
         legs.append(stop)
-        trades = [ib.placeOrder(contract, o) for o in legs]
+        trades = [ib.placeOrder(contract, tagged(o)) for o in legs]
         parent_trade, stop_trade = trades[0], trades[-1]
 
         if wait_fill:
@@ -339,6 +341,7 @@ class OrderService:
                     "shares": float(e.shares),
                     "price": float(e.price),
                     "orderId": e.orderId,
+                    "orderRef": e.orderRef or None,
                     "permId": e.permId,
                     "exchange": e.exchange,
                     "commission": _num(c.commission) if c and c.execId else None,
@@ -393,7 +396,7 @@ class OrderService:
             order_qty = quantity
             order_kind = "new_short" if (action == "SELL" and current_position <= 0) else "new"
 
-        trade = ib.placeOrder(contract, MarketOrder(action, order_qty))
+        trade = ib.placeOrder(contract, tagged(MarketOrder(action, order_qty)))
         return {
             "symbol": symbol,
             "price": price,

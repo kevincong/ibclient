@@ -21,6 +21,17 @@ function orderPrice(o) {
 
 const th = 'px-3 py-2 font-medium'
 
+/** Who placed an order (IB orderRef): algo:<key> or manual:<where>. */
+function Source({ ref_ }) {
+  if (!ref_) return <div className="text-[10px] font-normal text-ink-3">untagged</div>
+  const [kind, who] = ref_.split(':')
+  return (
+    <div className={clsx('text-[10px] font-medium', kind === 'algo' ? 'text-accent' : 'text-ink-3')} title={ref_}>
+      {kind === 'algo' ? `algo · ${who}` : `manual · ${who ?? ''}`}
+    </div>
+  )
+}
+
 function WorkingOrders({ query }) {
   const toast = useToast()
   const cancel = useTradeAction((id) => ({ path: `/orders/cancel/${id}` }))
@@ -47,6 +58,7 @@ function WorkingOrders({ query }) {
             <td className="px-3 py-2 font-semibold">
               {o.symbol}
               {o.parentId && <span className="ml-1.5 text-[11px] font-normal text-ink-3">↳ #{o.parentId}</span>}
+              <Source ref_={o.orderRef} />
             </td>
             <td className={clsx('px-3 py-2 text-xs font-semibold', o.action === 'BUY' ? 'text-long' : 'text-short')}>{o.action}</td>
             <td className="px-3 py-2 text-xs text-ink-2">{o.orderType}</td>
@@ -108,7 +120,10 @@ function Fills({ query }) {
         {fills.map((f) => (
           <tr key={f.execId} className="border-t border-line">
             <td className="num px-3 py-2 text-xs text-ink-2">{time(f.time)}</td>
-            <td className="px-3 py-2 font-semibold">{f.symbol}</td>
+            <td className="px-3 py-2 font-semibold">
+              {f.symbol}
+              <Source ref_={f.orderRef} />
+            </td>
             <td className={clsx('px-3 py-2 text-xs font-semibold', f.side === 'BOT' ? 'text-long' : 'text-short')}>
               {f.side === 'BOT' ? 'BUY' : f.side === 'SLD' ? 'SELL' : f.side}
             </td>

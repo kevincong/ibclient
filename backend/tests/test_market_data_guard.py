@@ -76,24 +76,21 @@ def test_quote_reports_whether_data_is_live(monkeypatch):
 
 def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     import main
+    from app.services import data_feed
 
     conn = IBConnection()
     conn._on_error(1, 10197, "No market data during competing live session", None)
     monkeypatch.setattr(main, "ib_connection", conn)
+    monkeypatch.setattr(data_feed, "ib_connection", conn)
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
     monkeypatch.setattr(conn, "ib", SimpleNamespace(managedAccounts=lambda: ["DU1"]), raising=False)
     probes = []
 
-    async def probe(symbol):
-        probes.append(symbol)
+    async def probe():
+        probes.append("SPY")
 
-    monkeypatch.setattr(main.market_service, "get_quote", probe)
-
-    async def no_history(*args):
-        return []
-
-    monkeypatch.setattr(main.market_service, "get_history", no_history)
-    monkeypatch.setattr(main, "_last_data_probe", 0.0)
+    monkeypatch.setattr(data_feed, "probe", probe)
+    monkeypatch.setattr(data_feed, "_last_probe", 0.0)
     body = api_request("GET", "/health").json()
     assert body["market_data"]["live"] is False and body["market_data"]["competing_since"]
     assert probes == ["SPY"]
@@ -244,7 +241,7 @@ def test_restored_feed_resubscribes_everything(monkeypatch):
 def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
     """While the feed is lost each probe re-requests SPY instead of re-reading
     a lingering subscription IB already rejected."""
-    import main
+    from app.services import data_feed as main
 
     md, ib = _fresh_pool(monkeypatch)
     from test_robustness import SPY
@@ -263,9 +260,16 @@ def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
     monkeypatch.setattr(main.contracts, "stock", stock)
     monkeypatch.setattr(main.market_service, "get_quote", quote)
 
+    monkeypatch.setattr(main, "PROBE_SETTLE_SECONDS", 0.0)
+
+    async def no_history(*args):
+        return []
+
+    monkeypatch.setattr(main.market_service, "get_history", no_history)
+
     async def run():
-        await main._probe_market_data()
-        await main._probe_market_data()
+        await main.probe()
+        await main.probe()
         md.market_data.drop_all()
 
     asyncio.run(run())
@@ -273,12 +277,12 @@ def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
 
 
 def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocked=False):
-    import main
+    from app.services import data_feed as main  # the probe lives here now
 
     conn = IBConnection()
     conn._on_error(1, 10197, "No market data during competing live session", None)
     monkeypatch.setattr(main, "ib_connection", conn)
-    monkeypatch.setattr(main, "DATA_PROBE_SETTLE_SECONDS", 0.01)
+    monkeypatch.setattr(main, "PROBE_SETTLE_SECONDS", 0.01)
 
     async def stock(symbol, exchange="SMART"):
         return SimpleNamespace(conId=1, symbol=symbol)
@@ -301,7 +305,7 @@ def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocke
     monkeypatch.setattr(main.contracts, "stock", stock)
     monkeypatch.setattr(main.market_service, "get_quote", get_quote)
     monkeypatch.setattr(main.market_service, "get_history", get_history)
-    asyncio.run(main._probe_market_data())
+    asyncio.run(main.probe())
     return conn
 
 

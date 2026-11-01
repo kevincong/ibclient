@@ -336,7 +336,7 @@ class Candidate:
 
 class TopTradeRateAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="top_trade_rate")
         # Insertion-ordered FIFO set of symbols awaiting an entry; oldest evicted
         # once it grows past MAX_PENDING.
         self.potential_trading_list: OrderedDict[str, None] = OrderedDict()
@@ -514,7 +514,7 @@ class TopTradeRateAlgo:
     async def _reconcile_existing_positions(self) -> None:
         """Adopt any long positions that already exist at the broker so we don't
         double-buy on restart, and ensure each has a protective stop."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         open_orders = await self.backend.open_orders()
 
         for symbol, item in positions.items():

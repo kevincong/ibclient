@@ -49,8 +49,10 @@ class MockBroker:
         self.flow = {}  # symbol -> /market/flow data (absent: endpoint fails)
         self.rvol = {}  # symbol -> rvol value (absent: endpoint fails)
         self.data_live = True  # /health market_data.live
+        self.requests = []  # every request received (headers, paths)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
         path = request.url.path
 
         def ok(data):
@@ -251,6 +253,15 @@ def no_run_log_files(monkeypatch):
 
     monkeypatch.setattr(run_logger, "write_line", lambda prefix, line: None)
     monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: None)
+
+
+@pytest.fixture(autouse=True)
+def isolated_ownership_ledgers(tmp_path, monkeypatch):
+    """Algos' ownership ledgers (logs/<key>.owned.json) live in a per-test
+    temp dir: a test's fake fills must never be adopted by a real algo."""
+    import run_logger
+
+    monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path / "algo-logs"))
 
 
 @pytest.fixture

@@ -74,7 +74,7 @@ log = make_logger("etf_dual_momentum")
 
 class EtfDualMomentumAlgo:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        self.backend = BackendClient(log=log, owner="etf_dual_momentum")
         self.holding: str | None = None
         self._decided_day: date | None = None
         self._running = False
@@ -214,7 +214,7 @@ class EtfDualMomentumAlgo:
     async def _reconcile(self) -> None:
         """Adopt an existing long in the universe so a restart doesn't
         double-buy; largest position wins if several exist."""
-        positions = await self.backend.positions()
+        positions = await self.backend.owned_positions()
         universe = [*RISK_SYMBOLS, DEFENSIVE_SYMBOL]
         held = [
             (s, p) for s, p in positions.items() if s in universe and (p.get("position") or 0) > 0

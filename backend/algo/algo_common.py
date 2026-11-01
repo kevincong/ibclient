@@ -18,6 +18,7 @@ only mechanics live here.
 
 import asyncio
 import contextlib
+import json
 import os
 import signal
 import sys
@@ -53,6 +54,89 @@ __all__ = [
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
+# A fresh fill may not show in /positions/ yet: don't shrink or drop its
+# ownership record for this long.
+OWNED_SETTLE_SECONDS = 60.0
+
+
+class OwnershipLedger:
+    """Shares an algo opened, per symbol (signed: + long, - short), persisted
+    in ``logs/<owner>.owned.json`` across runs.
+
+    Several algos and manual orders (dashboard, Claude app via MCP) share one
+    account, so on restart an algo must adopt only what it opened itself — a
+    position placed by hand must never get an algo's stops, profit-taking or
+    end-of-day flatten. Updated from the algo's own fills; shrunk to what the
+    broker actually holds on every positions read (stops/take-profits that
+    filled at the broker, closes), so it never claims manual shares.
+    """
+
+    def __init__(self, owner: str, log_dir: str | None = None) -> None:
+        self.path = os.path.join(log_dir or run_logger.LOG_DIR, f"{owner}.owned.json")
+        self._data: dict[str, dict] = self._load()
+
+    def _load(self) -> dict[str, dict]:
+        try:
+            with open(self.path) as f:
+                data = json.load(f)
+            return {s: e for s, e in data.items() if isinstance(e, dict) and e.get("shares")}
+        except OSError, ValueError:
+            return {}
+
+    def _save(self) -> None:
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = f"{self.path}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(self._data, f, indent=1, sort_keys=True)
+        os.replace(tmp, self.path)  # atomic: never a half-written ledger
+
+    def shares(self, symbol: str) -> float:
+        return float(self._data.get(symbol, {}).get("shares") or 0.0)
+
+    def snapshot(self) -> dict[str, float]:
+        return {s: self.shares(s) for s in self._data}
+
+    def add(self, symbol: str, delta: float) -> None:
+        """Record this algo's fill: + bought, - sold."""
+        new = self.shares(symbol) + delta
+        if abs(new) < 1e-9:
+            self._data.pop(symbol, None)
+        else:
+            self._data[symbol] = {"shares": new, "updated": time.time()}
+        self._save()
+
+    def sync(self, positions: dict[str, dict]) -> None:
+        """Shrink to the broker's actual holdings: drop symbols that are flat
+        (or flipped), cap the rest. Never grows — manual shares added to the
+        same symbol stay unowned."""
+        changed = False
+        now = time.time()
+        for symbol, entry in list(self._data.items()):
+            if now - float(entry.get("updated") or 0) < OWNED_SETTLE_SECONDS:
+                continue
+            held = float((positions.get(symbol) or {}).get("position") or 0)
+            owned = float(entry["shares"])
+            if held == 0 or (held > 0) != (owned > 0):
+                del self._data[symbol]
+                changed = True
+            elif abs(held) < abs(owned):
+                entry["shares"] = held
+                changed = True
+        if changed:
+            self._save()
+
+    def owned(self, positions: dict[str, dict]) -> dict[str, dict]:
+        """The broker positions this algo owns, capped at its own shares."""
+        result = {}
+        for symbol in self._data:
+            pos = positions.get(symbol)
+            held = float((pos or {}).get("position") or 0)
+            owned = self.shares(symbol)
+            if pos and held and (held > 0) == (owned > 0):
+                capped = min(abs(held), abs(owned)) * (1 if held > 0 else -1)
+                result[symbol] = {**pos, "position": capped}
+        return result
+
 
 # IBKR's overnight session venue (20:00-04:00 ET); requires overnight permission.
 OVERNIGHT_VENUE = "OVERNIGHT"
@@ -164,9 +248,17 @@ class BackendClient:
     loop — each algo's cycle decides how to degrade.
     """
 
-    def __init__(self, log: Callable[[str], None], base_url: str = BACKEND_URL) -> None:
+    def __init__(
+        self, log: Callable[[str], None], base_url: str = BACKEND_URL, owner: str | None = None
+    ) -> None:
+        """``owner``: the algo's key. Its orders are tagged ``algo:<owner>``
+        (IB orderRef) and its fills recorded in an OwnershipLedger."""
         self.log = log
         self._data_live, self._data_checked_at = True, float("-inf")
+        self.ledger = OwnershipLedger(owner) if owner else None
+        # Sent with every request (not baked into the client), so the tag
+        # survives anything that swaps self.http.
+        self.headers = {"X-Order-Ref": f"algo:{owner}"} if owner else {}
         self.http = httpx.AsyncClient(base_url=base_url, timeout=30.0)
 
     async def aclose(self) -> None:
@@ -176,7 +268,7 @@ class BackendClient:
 
     async def get(self, path: str, params: dict | None = None) -> dict | None:
         try:
-            r = await self.http.get(path, params=params)
+            r = await self.http.get(path, params=params, headers=self.headers)
             r.raise_for_status()
             return r.json()
         except Exception as e:
@@ -185,7 +277,7 @@ class BackendClient:
 
     async def post(self, path: str, payload: dict | None = None) -> dict | None:
         try:
-            r = await self.http.post(path, json=payload)
+            r = await self.http.post(path, json=payload, headers=self.headers)
             r.raise_for_status()
             return r.json()
         except Exception as e:
@@ -278,11 +370,25 @@ class BackendClient:
     # --- account state ---
 
     async def positions(self) -> dict[str, dict]:
-        """All broker positions keyed by symbol (source of truth for holdings)."""
+        """All broker positions keyed by symbol (source of truth for holdings),
+        including other algos' and manual ones."""
         data = await self.get("/positions/")
         if not data or not data.get("success"):
-            return {}
-        return {p["symbol"]: p for p in data.get("data", [])}
+            return {}  # unknown — never sync the ledger against this
+        positions = {p["symbol"]: p for p in data.get("data", [])}
+        if self.ledger is not None:
+            self.ledger.sync(positions)
+        return positions
+
+    async def owned_positions(self) -> dict[str, dict]:
+        """Only the positions this algo opened (capped at its own shares) —
+        what it may adopt on restart. Without an owner: all positions."""
+        positions = await self.positions()
+        return self.ledger.owned(positions) if self.ledger is not None else positions
+
+    def _record_fill(self, symbol: str, action: str, filled: float) -> None:
+        if self.ledger is not None and filled:
+            self.ledger.add(symbol, filled if action == "BUY" else -filled)
 
     async def open_orders(self) -> list[dict]:
         data = await self.get("/orders/open")
@@ -341,6 +447,7 @@ class BackendClient:
                 result.get("orderId"), filled, result.get("avgFillPrice")
             )
             result = {**result, "filled": filled, "avgFillPrice": avg}
+        self._record_fill(symbol, action, filled)
         return result
 
     async def _cancel_remainder(
@@ -474,6 +581,7 @@ class BackendClient:
                 stop_id = await self.place_stop(symbol, filled, stop_price)
 
         native = native and filled > 0
+        self._record_fill(symbol, "BUY", filled)
         return {
             "orderId": order_id,
             "filled": filled,
