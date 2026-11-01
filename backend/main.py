@@ -1,5 +1,8 @@
+import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -11,7 +14,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api import account, algos, market, news, orders, positions, watchlist
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
-from app.core.market_calendar import now_ny, session
+from app.core.market_calendar import NY, now_ny, session
+from app.services.market_service import market_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ibclient")
@@ -106,10 +110,31 @@ async def root():
     return {"message": "IBKR Trading API", "status": "running"}
 
 
+_last_data_probe = float("-inf")  # probe right away after a (re)start
+DATA_PROBE_SECONDS = 15.0  # while the feed isn't ours
+DATA_PROBE_LIVE_SECONDS = 60.0  # while it is
+
+
+async def _probe_market_data() -> None:
+    """One reference quote: sets or clears the competing-session flag (e.g.
+    the phone app taking or releasing the live feed)."""
+    try:
+        await market_service.get_quote("SPY")
+    except Exception as e:  # probe only; health must not fail
+        log.debug("market data probe failed: %s", e)
+
+
 @app.get("/health")
 async def health():
+    global _last_data_probe
     connected = ib_connection.connected
     server_ok = connected and ib_connection.server_connected
+    data_live = ib_connection.market_data_live
+    every = DATA_PROBE_LIVE_SECONDS if data_live else DATA_PROBE_SECONDS
+    if connected and time.monotonic() - _last_data_probe > every:
+        _last_data_probe = time.monotonic()
+        asyncio.get_running_loop().create_task(_probe_market_data())
+    lost_at = ib_connection.data_lost_since
     return {
         "status": "healthy" if server_ok else "degraded",
         "ib_connected": connected,
@@ -120,4 +145,14 @@ async def health():
         # US equity session (RTH | EXT | OVERNIGHT | CLOSED) and the NY clock.
         "session": session(now := now_ny()),
         "ny_time": now.isoformat(timespec="seconds"),
+        # False while another session (e.g. the IBKR mobile app on the same
+        # username) holds the live market data; prices are delayed/frozen.
+        "market_data": {
+            "live": data_live,
+            "competing_since": (
+                datetime.fromtimestamp(lost_at, NY).isoformat(timespec="seconds")
+                if lost_at and not data_live
+                else None
+            ),
+        },
     }

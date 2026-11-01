@@ -21,6 +21,7 @@ import contextlib
 import os
 import signal
 import sys
+import time
 from collections.abc import Callable
 
 import httpx
@@ -50,6 +51,8 @@ __all__ = [
 
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+
+DATA_LIVE_CACHE_SECONDS = 5.0
 
 # IBKR's overnight session venue (20:00-04:00 ET); requires overnight permission.
 OVERNIGHT_VENUE = "OVERNIGHT"
@@ -163,6 +166,7 @@ class BackendClient:
 
     def __init__(self, log: Callable[[str], None], base_url: str = BACKEND_URL) -> None:
         self.log = log
+        self._data_live, self._data_checked_at = True, float("-inf")
         self.http = httpx.AsyncClient(base_url=base_url, timeout=30.0)
 
     async def aclose(self) -> None:
@@ -218,6 +222,25 @@ class BackendClient:
         """Static contract facts (stockType, industry, category); None on failure."""
         data = await self.get(f"/market/contract/{symbol}")
         return data.get("data") if data and data.get("success") else None
+
+    async def market_data_live(self) -> bool:
+        """Is the backend getting live market data? False while another
+        session on the same IBKR username (e.g. the mobile app) holds it, or
+        when the backend can't be reached. Cached a few seconds; logs only
+        when the state changes."""
+        now = time.monotonic()
+        if now - self._data_checked_at > DATA_LIVE_CACHE_SECONDS:
+            health = await self.get("/health")
+            live = bool(((health or {}).get("market_data") or {}).get("live", health is not None))
+            if live != self._data_live:
+                self.log(
+                    "market data live again: entries and software stops resume"
+                    if live
+                    else "market data NOT live (competing session, e.g. IBKR mobile app?): "
+                    "pausing new entries and software stops"
+                )
+            self._data_live, self._data_checked_at = live, now
+        return self._data_live
 
     async def flow(self, symbol: str, seconds: float = 60.0) -> dict | None:
         """Buy- vs sell-initiated volume over the last ``seconds``; None on failure."""

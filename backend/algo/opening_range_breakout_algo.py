@@ -192,6 +192,8 @@ class OpeningRangeBreakoutAlgo:
     # --- entries ---
 
     async def _check_breakout(self, symbol: str) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         rng = self.ranges.get(symbol)
         if rng is None:
             rng = await self._build_range(symbol)

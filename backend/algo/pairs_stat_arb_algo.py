@@ -175,6 +175,8 @@ class PairsStatArbAlgo:
         return int(result.get("filled") or 0) if result else 0
 
     async def _try_enter(self, sym_a: str, sym_b: str) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         stats = await self._spread_stats(sym_a, sym_b)
         if stats is None or abs(stats.z) < ENTRY_Z or abs(stats.z) >= STOP_Z:
             return  # no divergence, or already past the break level — stale trade

@@ -186,6 +186,8 @@ class VwapReversionAlgo:
     # --- entries ---
 
     async def _try_enter(self, symbol: str) -> None:
+        if not await self.backend.market_data_live():
+            return  # no new positions on delayed/frozen prices
         stats = await self._stats(symbol)
         if stats is None:
             return

@@ -48,6 +48,7 @@ class MockBroker:
         self.report_oca = True  # TWS echoes (and renames) bracket OCA groups
         self.flow = {}  # symbol -> /market/flow data (absent: endpoint fails)
         self.rvol = {}  # symbol -> rvol value (absent: endpoint fails)
+        self.data_live = True  # /health market_data.live
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -65,6 +66,10 @@ class MockBroker:
             sym = path.rsplit("/", 1)[1]
             book = self.depth.get(sym)
             return ok({"symbol": sym, **book}) if book else httpx.Response(500)
+        if path == "/health":
+            return httpx.Response(
+                200, json={"status": "healthy", "market_data": {"live": self.data_live}}
+            )
         if path.startswith("/market/flow/"):
             data = self.flow.get(path.rsplit("/", 1)[1])
             return ok(data) if data else httpx.Response(500)

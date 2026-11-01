@@ -15,6 +15,8 @@ from app.core.polling import poll_until
 SNAPSHOT_TIMEOUT = 1.5
 SHORTABLE_TIMEOUT = 0.5
 HISTORY_TIMEOUT = 30.0
+# IB market data types (ticker.marketDataType).
+DATA_TYPES = {1: "live", 2: "frozen", 3: "delayed", 4: "delayed-frozen"}
 # Order flow comes from IB historical ticks: one request returns at most 1000
 # ticks (about 15 s of trades on a name like NVDA mid-session). Results are
 # cached briefly so polling algos don't trip IB's historical-data pacing.
@@ -189,6 +191,12 @@ class MarketService:
             bid = _first_valid(ticker.bid)
             ask = _first_valid(ticker.ask)
             last = _ticker_price(ticker)
+            data_type = DATA_TYPES.get(getattr(ticker, "marketDataType", 1), "unknown")
+        # Live only with a real two-sided book from a type-1 stream: ib_async
+        # defaults marketDataType to 1 before TWS reports otherwise.
+        has_book = bid is not None and ask is not None
+        live = data_type == "live" and has_book
+        ib_connection.note_quote(contract.symbol, data_type, has_book)
         if last is None:
             if bid and ask:
                 last = round((bid + ask) / 2, 4)
@@ -205,6 +213,10 @@ class MarketService:
             "ask": ask,
             "last": last,
             "spread_pct": spread_pct,
+            # Algos must not price orders or run stops off non-live data
+            # (e.g. delayed while the IBKR mobile app holds the live feed).
+            "data_type": data_type,
+            "live": live,
         }
 
     async def get_depth(self, symbol: str, num_rows: int = 5, smart_depth: bool = True) -> dict:

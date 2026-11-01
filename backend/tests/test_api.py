@@ -55,7 +55,7 @@ def test_quote_endpoint_contract(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["success"] is True
-    assert set(body["data"]) == {"symbol", "bid", "ask", "last", "spread_pct"}
+    assert {"symbol", "bid", "ask", "last", "spread_pct"} <= set(body["data"])
     assert body["data"]["bid"] == 500.01
 
 

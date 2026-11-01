@@ -43,6 +43,11 @@ All algos follow the same execution rules (mechanics in `algo_common.py`):
 - **Valid ticks**: the backend snaps every price to a legal increment ($0.01 at
   or above $1, $0.0001 below), so algos may send raw computed prices.
 - **Daily loss limits** halt new entries for the day; exits always run.
+- **Live data only**: no algo opens a position, and no software stop acts,
+  while the backend reports market data isn't live (another session on the
+  same IBKR username — typically the mobile app — holds the live feed, so
+  prices are delayed/frozen). Broker-held stops keep working; software stops
+  hold their last trusted level until live data returns.
 - **Per-run logs** are written to `backend/algo/logs/<name>_<timestamp>.log`.
 
 ## Running
