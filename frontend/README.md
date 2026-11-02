@@ -8,15 +8,17 @@ standalone algos.
 ## Features
 
 - **Top bar**: paper/LIVE mode, TWS / IB-server / live-data status (a red
-  banner when another session such as the IBKR mobile app holds the live
-  market data; the order ticket then tags quotes DELAYED / FROZEN), current US
+  banner when another login on the same IBKR username, such as the mobile
+  app, blocks live quotes and/or historical data; the order ticket then tags
+  quotes DELAYED / FROZEN), current US
   market session with the New York clock, theme toggle, and the two kill
   switches (cancel all orders, flatten all), both behind a confirmation.
 - **KPI strip**: net liquidation, day / unrealized / realized P&L, gross
   exposure and leverage, open risk to stops (with an unprotected-position
   count), buying power, margin cushion, fills and fees today.
 - **Watchlist**: holdings first, then the Top Trade Rate scanner in rank
-  order, plus a lookup for any symbol. A bot icon marks symbols an algo traded.
+  order, plus a lookup for any symbol. A bot icon marks symbols an algo owns
+  (from the algos' ownership ledgers).
 - **Chart**: one TradingView chart (1-min, VWAP + volume) for the selected
   symbol, following the app theme.
 - **Order ticket**: live bid/ask/spread (flags spreads wider than the algos'
@@ -25,14 +27,17 @@ standalone algos.
   risk-based sizing (risk $ / stop distance, like the algos), risk as % of
   net liq, and reward:risk. **Protect** pre-fills a GTC stop for the held
   position. Quick buy/sell uses the backend's preset dollar amount. On a LIVE
-  account every order asks for confirmation.
-- **Positions**: per position the algo that opened it (from algo logs) or
-  "Manual", P&L $ and %, weight of net liq, and protection: the working exit
+  account every order asks for confirmation. Every dashboard order is tagged
+  `manual:dashboard` (IB orderRef), so the algos never adopt it.
+- **Positions**: per position the algo that owns it (from its ownership
+  ledger) or "Manual", P&L $ and %, weight of net liq, and protection: the working exit
   stop/trail, its level and distance, or a red **None**. A banner lists
   unprotected positions.
 - **Exposure**: long / short / net exposure and a diverging bar per symbol.
 - **Orders**: working orders (bracket children marked, cancel per order) and
-  today's fills with commission and realized P&L.
+  today's fills with commission and realized P&L; each shows its source
+  (`algo · <key>`, `manual · dashboard/mcp`, or `untagged` for orders placed
+  before tagging or outside this platform).
 - **Algos**: every algo in `backend/algo/`, whether it's running, whether the
   current session is one it trades, and its latest run's orders / fills /
   exits / errors and logged P&L. **Log** opens a live tail filtered to trades &
@@ -74,7 +79,7 @@ src/
 ├── lib/
 │   ├── api.js               # fetch wrapper that unwraps {success, data | detail}
 │   ├── hooks.js             # polled queries + trade mutations
-│   ├── insights.js          # account totals, stop protection, algo attribution
+│   ├── insights.js          # account totals (base currency), stop protection, algo ownership
 │   ├── format.js            # money / pct / price formatting
 │   └── toast.js             # toast context hook
 └── components/
@@ -91,4 +96,8 @@ src/
 `/positions/close/{symbol}`, `/positions/close-all`, `/orders/open`,
 `/orders/executions`, `/orders/{market,limit,stop,trailing-stop,bracket,quick}`,
 `/orders/cancel/{id}`, `/orders/cancel-all`, `/market/quote/{symbol}`,
-`/watchlist/top-trade-rate`, `/algos/`, `/algos/{key}/log`.
+`/watchlist/top-trade-rate`, `/algos/`, `/algos/{key}/log`,
+`/algos/{key}/start`, `/algos/{key}/stop`. Non-GET requests send
+`X-Order-Ref: manual:dashboard`.
+
+Requires Node 20.19+ or 22.12+ (Vite 8).
