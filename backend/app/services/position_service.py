@@ -169,7 +169,13 @@ class PositionService:
         if session == "RTH":
             return MarketOrder(action, quantity), "MARKET", None
 
-        quote = await market_service.get_contract_quote(contract)
+        # Price off the SMART (consolidated) quote even when routing to the
+        # OVERNIGHT venue: market data on the OVERNIGHT exchange needs its own
+        # subscription (error 10168 without it), which left every overnight
+        # close without a price.
+        quote_contract = copy(contract)
+        quote_contract.exchange = "SMART"
+        quote = await market_service.get_contract_quote(quote_contract)
         if action == "SELL":
             ref = quote["bid"] or quote["last"]
             factor = 1 - EXT_HOURS_SLIPPAGE_PCT
