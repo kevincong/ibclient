@@ -23,12 +23,6 @@ OVERNIGHT_VENUE = "OVERNIGHT"
 # re-reading the position and flattening what's left.
 CANCEL_CONFIRM_TIMEOUT = 3.0
 
-# How long to wait for IB to accept or reject a closing order, so a rejection
-# (e.g. error 10329 when TWS blocks API orders routed directly to OVERNIGHT)
-# is reported instead of a close that silently never happened.
-ACCEPT_TIMEOUT = 2.0
-ACCEPTED_STATES = {"Submitted", "Filled"}
-
 
 def _current_session() -> str:
     return market_calendar.session(market_calendar.now_ny())
@@ -149,14 +143,6 @@ class PositionService:
         )
         order.account = position.account
         trade = ib.placeOrder(contract, tagged(order))
-        await poll_until(
-            lambda: trade.isDone() or trade.orderStatus.status in ACCEPTED_STATES,
-            ACCEPT_TIMEOUT,
-        )
-        if trade.isDone() and not trade.orderStatus.filled:
-            errors = [e.message for e in getattr(trade, "log", []) if e.errorCode]
-            reason = errors[-1] if errors else trade.orderStatus.status
-            raise BadRequestError(f"{symbol}: IB rejected the closing order: {reason}")
 
         return {
             "orderId": trade.order.orderId,
