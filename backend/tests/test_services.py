@@ -23,6 +23,7 @@ class FakeTrade:
         self.contract = contract
         self.order = order
         self.orderStatus = SimpleNamespace(status=status, filled=0, avgFillPrice=0.0)
+        self.log = []
 
     def isDone(self):
         return self.orderStatus.status in OrderStatus.DoneStates
@@ -154,6 +155,37 @@ def test_close_overnight_routes_to_overnight_venue(fake_ib, monkeypatch):
     contract, order = ib.placed[0]
     assert contract.exchange == "OVERNIGHT" and result["exchange"] == "OVERNIGHT"
     assert order.action == "SELL" and order.lmtPrice == 199.0 and order.outsideRth
+
+
+def test_close_reports_ib_rejection(fake_ib, monkeypatch):
+    """A closing order IB cancels on arrival (e.g. TWS blocking API orders
+    routed directly to OVERNIGHT, error 10329) is an error naming IB's
+    reason, not a close reported as sent."""
+    stock = Stock("TSLA", "", "USD", conId=7)
+    ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT")
+    msg = "This order will be directly routed to OVERNIGHT. Restriction is specified..."
+    real_place = ib.placeOrder
+
+    def place(contract, order):
+        trade = real_place(contract, order)
+        trade.orderStatus.status = "Cancelled"
+        trade.log = [
+            SimpleNamespace(errorCode=10349, message="Order TIF was set to DAY"),
+            SimpleNamespace(errorCode=10329, message=msg),
+        ]
+        return trade
+
+    ib.placeOrder = place
+
+    async def quote(contract):
+        return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
+
+    monkeypatch.setattr(market_service, "get_contract_quote", quote)
+
+    with pytest.raises(BadRequestError, match="directly routed to OVERNIGHT"):
+        asyncio.run(position_service.close_position("TSLA"))
+    results = asyncio.run(position_service.close_all_positions())
+    assert results[0]["status"] == "Error" and "rejected" in results[0]["error"]
 
 
 def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
