@@ -324,12 +324,19 @@ class OrderService:
 
     async def get_executions(self):
         """Today's fills (IB reports executions since midnight), with
-        commissions and realized P&L once the commission report arrives."""
+        commissions and realized P&L once the commission report arrives.
+
+        ib_async answers reqExecutions with fresh Fill objects whose
+        commission report is empty, and applies commission reports only to
+        the Fill it stored when it first saw the execution (live, or on the
+        first request) — so the commission is read from that stored fill."""
         ib = ib_connection.get_ib()
         fills = await ib_request(ib.reqExecutionsAsync(), "executions")
+        known = ib.wrapper.fills
         rows = []
         for f in fills:
-            e, c = f.execution, f.commissionReport
+            e = f.execution
+            c = (known.get(e.execId) or f).commissionReport
             rows.append(
                 {
                     "execId": e.execId,

@@ -293,3 +293,29 @@ def test_whole_share_close_reports_no_remainder(fake_ib):
     ib = fake_ib([_pos(Stock("AAPL", "", "USD", conId=8), 10)])
     assert asyncio.run(position_service.close_position("AAPL"))["fractionalRemainder"] is None
     assert ib.placed[0][1].totalQuantity == 10
+
+
+def test_executions_report_commission_from_stored_fill(monkeypatch):
+    """ib_async answers reqExecutions with fresh Fill objects whose commission
+    report is empty; the commission lands on the Fill it stored first. The
+    executions endpoint must read that one, not the empty copy."""
+    from ib_async import CommissionReport, Execution, Fill
+
+    def fill(commission=None):
+        ex = Execution(execId="E1", side="BOT", shares=1.0, price=12.5, orderId=7)
+        cr = CommissionReport()
+        if commission is not None:
+            cr = CommissionReport(execId="E1", commission=commission, realizedPNL=0.0)
+        return Fill(Stock("F", "SMART", "USD"), ex, cr, None)
+
+    stored = fill(commission=1.0)
+
+    async def req_executions():
+        return [fill()]  # the fresh, commission-less copy
+
+    ib = SimpleNamespace(
+        reqExecutionsAsync=req_executions, wrapper=SimpleNamespace(fills={"E1": stored})
+    )
+    monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
+    [row] = asyncio.run(order_service.get_executions())
+    assert row["commission"] == 1.0 and row["realizedPNL"] == 0.0
