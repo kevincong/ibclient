@@ -138,13 +138,19 @@ def test_close_overnight_routes_to_overnight_venue(fake_ib, monkeypatch):
     stock = Stock("TSLA", "", "USD", conId=7)
     ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT")
 
+    quoted = []
+
     async def quote(contract):
+        quoted.append(contract.exchange)
         return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
 
     monkeypatch.setattr(market_service, "get_contract_quote", quote)
 
     result = asyncio.run(position_service.close_position("TSLA"))
 
+    # Priced off the SMART quote (OVERNIGHT-exchange data needs its own
+    # subscription), routed to the OVERNIGHT venue.
+    assert quoted == ["SMART"]
     contract, order = ib.placed[0]
     assert contract.exchange == "OVERNIGHT" and result["exchange"] == "OVERNIGHT"
     assert order.action == "SELL" and order.lmtPrice == 199.0 and order.outsideRth
