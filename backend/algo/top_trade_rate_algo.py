@@ -45,10 +45,12 @@ Mini-profit protection ladder (per position, all widths = f(stop width)):
 Loss-avoidance guards (from reviewing live runs, where losers clustered in
 sub-$5 names, leveraged ETFs, simultaneous entries, and chased re-entries):
   * universe: price >= $5, exchange-listed common stock / ADR only (no ETFs —
-    an inverse 3x ETF is an index bet, not a stock in play — and no OTC/pink
+    an inverse 3x ETF is an index bet, not a stock in play, so inverse ETFs
+    are traded only as the market-direction bet below — and no OTC/pink
     sheets, whose thin books gap through stops)
-  * market regime: longs only while SPY and QQQ trade above session VWAP
-    and are rising — most momentum longs fail as the index rolls over
+  * market direction: with SPY and QQQ both below session VWAP and falling,
+    the only entries are inverse ETFs (RTH, half risk). TTR_REGIME_GATE=1 also
+    requires both above VWAP and rising for any entry.
   * concentration: at most MAX_NEW_PER_SCAN new per scan, one position per
     industry category, and optionally a cap on open positions (TTR_MAX_OPEN)
   * no chasing: an entry that doesn't fill (or a too-wide spread) puts the
@@ -157,11 +159,21 @@ MIN_FLOW_TRADES = 20
 MIN_BUY_RATIO = 0.55
 FLOW_COOLDOWN_MINUTES = 3  # sellers in control now; look again shortly
 
-# Market regime gate: longs only while every index here is above its session
-# VWAP and higher than REGIME_SLOPE_BARS minutes ago. TTR_REGIME_GATE=0 disables.
+# Market direction, from these indexes vs their session VWAP and their price
+# REGIME_SLOPE_BARS minutes ago. Bearish (all below VWAP and falling): the only
+# entries are inverse ETFs, RTH only, at reduced risk. They're plain longs, so
+# no borrow or short-sale restrictions, and the usual stops and exits apply.
+# TTR_INVERSE_ETFS= (empty) disables this. TTR_REGIME_GATE=1 additionally pauses
+# all entries unless every index is above VWAP and rising.
 REGIME_SYMBOLS = ["SPY", "QQQ"]
 REGIME_SLOPE_BARS = 15
-REGIME_GATE = os.environ.get("TTR_REGIME_GATE", "1") != "0"
+REGIME_GATE = os.environ.get("TTR_REGIME_GATE", "0") != "0"
+INVERSE_ETFS = [
+    s.strip().upper()
+    for s in os.environ.get("TTR_INVERSE_ETFS", "SQQQ,SPXU,SOXS").split(",")
+    if s.strip()
+]
+INVERSE_RISK_FACTOR = 0.5
 
 # Trend / momentum signal (computed on 1-min closes).
 # IBKR's reqHistoricalData returns nothing for a "600 S" duration, so request a
@@ -505,34 +517,58 @@ class TopTradeRateAlgo:
             self.contract_info[symbol] = info
         return self.contract_info[symbol]
 
+    async def _index_read(self, sym: str) -> tuple[bool, bool, bool, str] | None:
+        """(above session VWAP, rising, falling, note) for one index over the last
+        REGIME_SLOPE_BARS minutes; None without enough bars."""
+        now = now_ny()
+        rth = market_session(now) == "RTH"
+        today = now.date().isoformat()
+        bars = await self.backend.history(sym, "1 min", "1 D", use_rth=rth)
+        # Session VWAP: today's bars (outside RTH that includes pre/post).
+        bars = [
+            b
+            for b in bars
+            if b.get("close") and b.get("volume") and str(b.get("date", "")).startswith(today)
+        ]
+        if len(bars) <= REGIME_SLOPE_BARS:
+            return None
+        vol = sum(b["volume"] for b in bars)
+        vwap = sum((b["high"] + b["low"] + b["close"]) / 3.0 * b["volume"] for b in bars) / vol
+        last, ref = bars[-1]["close"], bars[-1 - REGIME_SLOPE_BARS]["close"]
+        above = last > vwap
+        note = (
+            f"{sym} {last:.2f} {'>' if above else '<='} vwap {vwap:.2f}, "
+            f"{(last / ref - 1) * 100:+.2f}%/{REGIME_SLOPE_BARS}m"
+        )
+        return above, last > ref, last < ref, note
+
     async def _regime_ok(self) -> tuple[bool, str]:
         """Index regime for new longs: each REGIME_SYMBOLS index above its
         session VWAP and up over the last REGIME_SLOPE_BARS minutes. Missing
         data fails open (returns True) so a data hiccup doesn't halt trading."""
         notes = []
-        now = now_ny()
-        rth = market_session(now) == "RTH"
-        today = now.date().isoformat()
         for sym in REGIME_SYMBOLS:
-            bars = await self.backend.history(sym, "1 min", "1 D", use_rth=rth)
-            # Session VWAP: today's bars (outside RTH that includes pre/post).
-            bars = [
-                b
-                for b in bars
-                if b.get("close") and b.get("volume") and str(b.get("date", "")).startswith(today)
-            ]
-            if len(bars) <= REGIME_SLOPE_BARS:
+            read = await self._index_read(sym)
+            if read is None:
                 notes.append(f"{sym} n/a")
                 continue
-            vol = sum(b["volume"] for b in bars)
-            vwap = sum((b["high"] + b["low"] + b["close"]) / 3.0 * b["volume"] for b in bars) / vol
-            last, ref = bars[-1]["close"], bars[-1 - REGIME_SLOPE_BARS]["close"]
-            above, rising = last > vwap, last > ref
-            notes.append(
-                f"{sym} {last:.2f} {'>' if above else '<='} vwap {vwap:.2f}, "
-                f"{(last / ref - 1) * 100:+.2f}%/{REGIME_SLOPE_BARS}m"
-            )
+            above, rising, _, note = read
+            notes.append(note)
             if not (above and rising):
+                return False, "; ".join(notes)
+        return True, "; ".join(notes)
+
+    async def _market_bearish(self) -> tuple[bool, str]:
+        """Is every REGIME_SYMBOLS index below its session VWAP and falling?
+        Missing data isn't bearish: inverse ETFs need a positive signal."""
+        notes = []
+        for sym in REGIME_SYMBOLS:
+            read = await self._index_read(sym)
+            if read is None:
+                return False, f"{sym} n/a"
+            above, _, falling, note = read
+            notes.append(note)
+            if above or not falling:
                 return False, "; ".join(notes)
         return True, "; ".join(notes)
 
@@ -668,12 +704,25 @@ class TopTradeRateAlgo:
         # sequentially a 20-symbol scan took the better part of a minute, long
         # enough for the move being scored to be over.
         eligible = []
-        for symbol in list(self.potential_trading_list):
-            if symbol in self.active_positions or symbol in held:
-                self.potential_trading_list.pop(symbol, None)
-                continue
-            if not self._in_cooldown(symbol):
-                eligible.append(symbol)
+        bearish, market = await self._market_bearish() if INVERSE_ETFS else (False, "")
+        if bearish:
+            if market_session(now_ny()) != "RTH":
+                log(f"entries paused: market bearish outside RTH ({market})")
+                return
+            log(f"market bearish: inverse ETFs only ({market})")
+            eligible = [
+                s
+                for s in INVERSE_ETFS
+                if s not in self.active_positions and s not in held and not self._in_cooldown(s)
+            ]
+        else:
+            for symbol in list(self.potential_trading_list):
+                # Inverse ETFs are only for a bearish market, and never queued.
+                if symbol in self.active_positions or symbol in held or symbol in INVERSE_ETFS:
+                    self.potential_trading_list.pop(symbol, None)
+                    continue
+                if not self._in_cooldown(symbol):
+                    eligible.append(symbol)
 
         semaphore = asyncio.Semaphore(SCORE_CONCURRENCY)
 
@@ -780,7 +829,10 @@ class TopTradeRateAlgo:
         info = await self._contract(symbol)
         stock_type = (info or {}).get("stockType")
         venue = (info or {}).get("primaryExchange")
-        if (stock_type and stock_type not in ALLOWED_STOCK_TYPES) or venue in EXCLUDED_EXCHANGES:
+        inverse = symbol in INVERSE_ETFS
+        if not inverse and (
+            (stock_type and stock_type not in ALLOWED_STOCK_TYPES) or venue in EXCLUDED_EXCHANGES
+        ):
             log(f"[{symbol}] drop: {stock_type} on {venue} ({(info or {}).get('longName')})")
             self.potential_trading_list.pop(symbol, None)
             return None
@@ -803,6 +855,7 @@ class TopTradeRateAlgo:
         # trade (RISK_PER_TRADE / stop distance), capped by MAX_NOTIONAL.
         stop_pct = min(max(STOP_VOL_MULT * trend.vol30, MIN_STOP_PCT), MAX_STOP_PCT)
         risk = RISK_PER_TRADE * (1.0 if market_session(now_ny()) == "RTH" else EXT_RISK_FACTOR)
+        risk *= INVERSE_RISK_FACTOR if inverse else 1.0
         shares = int(risk / (price * stop_pct))
         shares = min(shares, int(MAX_NOTIONAL // price))
         if shares < MIN_SHARES:
@@ -848,7 +901,8 @@ class TopTradeRateAlgo:
             trend=trend_score,
             stop_pct=stop_pct,
             metrics=trend,
-            category=(info or {}).get("category"),
+            # One inverse ETF at a time: they're all the same bet on the market.
+            category="Inverse ETF" if inverse else (info or {}).get("category"),
             rvol=rvol,
         )
 

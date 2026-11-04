@@ -1128,6 +1128,109 @@ def test_top_trade_rate_log_shows_regime_while_at_the_cap(broker, monkeypatch):
     assert len(paused) == 1 and "1 open (max 1) | regime not bullish (SPY" in paused[0]
 
 
+def _ttr_direction_algo(broker, monkeypatch, spy_up, qqq_up, now=FAKE_NOW):
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: now)
+    monkeypatch.setattr(tt, "REGIME_GATE", False)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    _ttr_market(broker, ["AAA", "SQQQ"])
+    broker.contracts["SQQQ"] = {"symbol": "SQQQ", "stockType": "ETF", "longName": "SHORT QQQ"}
+    falling = _zigzag(500.0, up=0.002, down=0.004)
+    broker.history["SPY"] = _zigzag(500.0) if spy_up else falling
+    broker.history["QQQ"] = _zigzag(500.0) if qqq_up else falling
+    return tt, algo
+
+
+def test_top_trade_rate_bearish_market_buys_inverse_etfs_only(broker, monkeypatch):
+    """Both indexes falling: inverse ETFs at half risk, even off the scanner, and
+    no stocks. Only inverse ETFs with a passing signal are bought."""
+    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+
+    async def run():
+        full = await algo._score_candidate("AAA", {"AAA": 0}, 1)
+        half = await algo._score_candidate("SQQQ", {"SQQQ": 0}, 1)
+        assert abs(half.shares * 2 - full.shares) <= 1, "inverse ETFs trade at half risk"
+        await algo.evaluate_candidates(["AAA"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["SQQQ"]
+    assert "SQQQ" in algo.active_positions and "AAA" not in algo.active_positions
+
+
+def test_top_trade_rate_holds_one_inverse_etf_at_a_time(broker, monkeypatch):
+    """They're one correlated bet on the market (and IB reports no category)."""
+    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+    _ttr_market(broker, ["SPXU"])
+    broker.history["SPY"] = broker.history["QQQ"] = _zigzag(500.0, up=0.002, down=0.004)
+
+    async def run():
+        await algo.evaluate_candidates([])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert len(broker.orders_of("limit", "BUY")) == 1
+
+
+def test_top_trade_rate_inverse_etf_needs_a_passing_signal(broker, monkeypatch):
+    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+    broker.history["SQQQ"] = _zigzag(50.0, up=0.002, down=0.004)
+
+    async def run():
+        await algo.evaluate_candidates(["AAA"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert not broker.orders_of("limit", "BUY")
+
+
+def test_top_trade_rate_mixed_market_trades_stocks_not_inverse_etfs(broker, monkeypatch):
+    """No market filter by default: one index falling doesn't pause stock entries,
+    and it isn't bearish enough for inverse ETFs, even if one is on the scanner."""
+    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=True, qqq_up=False)
+
+    async def run():
+        await algo.evaluate_candidates(["AAA", "SQQQ"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["AAA"]
+    assert "SQQQ" not in algo.potential_trading_list
+
+
+def test_top_trade_rate_missing_index_data_is_not_bearish(broker, monkeypatch):
+    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+    broker.history["QQQ"] = []
+
+    async def run():
+        await algo.evaluate_candidates(["AAA"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["AAA"]
+
+
+def test_top_trade_rate_bearish_outside_rth_stays_out(broker, monkeypatch):
+    pre_market = FAKE_NOW.replace(hour=8)
+    tt, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False, now=pre_market)
+    lines = []
+    monkeypatch.setattr(tt, "log", lines.append)
+    monkeypatch.setattr(tt, "SESSIONS", {"RTH", "EXT"})
+    lines = []
+    monkeypatch.setattr(tt, "log", lines.append)
+
+    async def run():
+        await algo.evaluate_candidates(["AAA"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert not broker.orders_of("limit", "BUY")
+    assert not algo.active_positions
+    assert any("market bearish outside RTH" in line for line in lines)
+
+
 def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
     """Exits are booked from /orders/executions (real exit price and
     commissions), and each closed trade writes a journal row with R, MFE/MAE,
