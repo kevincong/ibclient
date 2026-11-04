@@ -124,16 +124,17 @@ Loss-avoidance guards (from reviewing live runs, where losers clustered in
 sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
 
 - **Universe**: price ≥ $5; exchange-listed common stock / ADR / REIT only
-  (`GET /market/contract/{symbol}`). ETFs are dropped (the scanner is full
+  (`GET /market/contract/{symbol}`). ETFs are dropped, apart from the inverse ETFs below (the scanner is full
   of 3× leveraged/inverse products, which are index bets), as are OTC/pink
   listings (thin books that gap through stops).
 - **Market direction**: when SPY and QQQ are both below session VWAP and lower
   than 15 minutes ago, the only entries are inverse ETFs (`TTR_INVERSE_ETFS`,
   default SQQQ, SPXU, SOXS), during RTH and at half risk. They must pass the
   same trend, relative volume, score and order flow checks, and use the normal
-  long stops and exits. A held position keeps its stop when the market turns.
-  Otherwise stocks are traded and inverse ETFs aren't. `TTR_REGIME_GATE=1`
-  also pauses all entries unless both indexes are above VWAP and rising.
+  long stops and exits. It holds one at a time, and a held position keeps its
+  stop when the market turns. Otherwise stocks are traded and inverse ETFs aren't.
+  `TTR_REGIME_GATE=1` instead pauses all entries unless both indexes are above
+  VWAP and rising, so inverse ETFs are never traded with it on.
 - **Concentration**: 2 new per scan and one per IB industry category (e.g. one
   semiconductor at a time). No cap on open positions unless `TTR_MAX_OPEN` is
   set; the $30 daily loss limit counts realized P&L only, so it doesn't limit

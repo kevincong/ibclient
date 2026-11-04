@@ -295,7 +295,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   software protection hand over at session changes. Guards: price ≥ $5,
   exchange-listed stock/ADR only (no ETFs, no OTC/pink); with SPY+QQQ both
   below VWAP and falling, only inverse ETFs instead (`TTR_INVERSE_ETFS`, RTH,
-  half risk; `TTR_REGIME_GATE=1` also requires both bullish for any entry);
+  half risk, one at a time; `TTR_REGIME_GATE=1` instead requires both bullish for
+  any entry);
   ≤2 new per scan / 1 per industry category (no open-position cap unless
   `TTR_MAX_OPEN` is set), 15-min
   back-off after an unfilled entry, time-of-day relative volume ≥ 1.5×, and

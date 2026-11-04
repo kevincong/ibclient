@@ -84,11 +84,7 @@ class OwnershipLedger:
             return {}
 
     def _save(self) -> None:
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = f"{self.path}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(self._data, f, indent=1, sort_keys=True)
-        os.replace(tmp, self.path)  # atomic: never a half-written ledger
+        run_logger.write_atomic(self.path, json.dumps(self._data, indent=1, sort_keys=True))
 
     def shares(self, symbol: str) -> float:
         return float(self._data.get(symbol, {}).get("shares") or 0.0)
