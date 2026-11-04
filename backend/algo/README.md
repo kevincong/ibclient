@@ -149,9 +149,16 @@ Every closed trade appends a row to `logs/top_trade_rate_journal.csv` (kept
 across runs): entry features (score, EMA separation, ROC, RSI, VWAP distance,
 vol, spread, category, relative volume, buy ratio and trade count), real exit price and commissions from
 `/orders/executions`, net P&L, the result in R, max favorable / adverse
-excursion in R, hold time and exit reason (stop / breakeven-stop / trail /
-stall / eod). Daily P&L and the loss limit use these real, after-fee numbers.
-Use the journal to tune thresholds from data.
+excursion in R (from 1-min bars plus the exit price, skipping the entry and
+exit minutes), hold time and exit reason (stop / breakeven-stop / trail / stall
+/ eod). Daily P&L and the loss limit use these real, after-fee numbers. Use the
+journal to tune thresholds from data.
+
+Open trades are saved to `logs/top_trade_rate.open.json`. A trade that closes
+while the algo is stopped (a broker stop, or a manual close) is journaled on
+the next start with reason `closed_while_stopped`, and doesn't count toward
+that run's daily P&L. Without fills from today's executions its row is marked
+`pnl_source=approx`, with the exit time being when the close was noticed.
 
 Per position, all brackets are multiples of a vol-scaled stop width
 (1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop

@@ -63,7 +63,9 @@ sub-$5 names, leveraged ETFs, simultaneous entries, and chased re-entries):
 Every closed trade is journaled to logs/top_trade_rate_journal.csv with its
 entry features, real fills and commissions (from /orders/executions), the
 result in R, and its max favorable/adverse excursion, so thresholds can be
-tuned from data instead of guessed.
+tuned from data instead of guessed. Open trades are saved to
+logs/top_trade_rate.open.json, so a trade closed while the algo is stopped is
+still journaled (from its fills) on the next start.
 
 Sessions (TTR_SESSIONS, default RTH): any of RTH, EXT (pre-market and
 after-hours) and OVERNIGHT. Positions may carry across adjacent enabled
@@ -88,6 +90,7 @@ Run (backend must be up):
 """
 
 import asyncio
+import json
 import os
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -272,6 +275,25 @@ JOURNAL_FEATURES = [
 
 log = make_logger("top_trade_rate")
 
+# ActivePosition fields saved for trades still open (with entry_time): what the
+# journal needs if the trade closes while the algo isn't running.
+OPEN_TRADE_FIELDS = (
+    "symbol",
+    "shares",
+    "initial_shares",
+    "entry_price",
+    "stop_pct",
+    "last_market_price",
+    "high_price",
+    "low_price",
+    "booked_pnl",
+    "scaled_out",
+    "trailing_placed",
+    "category",
+    "features",
+)
+OFFLINE_CLOSE_REASON = "closed_while_stopped"
+
 
 @dataclass
 class ActivePosition:
@@ -304,6 +326,7 @@ class ActivePosition:
     soft: bool = False
     soft_stop: float = 0.0
     features: dict | None = None  # entry signal snapshot for the journal
+    exit_at: datetime | None = None  # last exit fill, set when the trade is settled
 
     def __post_init__(self) -> None:
         self.initial_shares = self.initial_shares or self.shares
@@ -347,6 +370,9 @@ class TopTradeRateAlgo:
         self.daily_pnl: float = 0.0
         self._pnl_date = None
         self._running = False
+        # Trades saved by an earlier run, not yet journaled or seen still held.
+        self._offline_trades: dict[str, ActivePosition] = {}
+        self._saved_open_trades: str | None = None
 
     async def close(self) -> None:
         await self.backend.aclose()
@@ -510,6 +536,13 @@ class TopTradeRateAlgo:
                 return False, "; ".join(notes)
         return True, "; ".join(notes)
 
+    async def _regime_note(self) -> str:
+        """The market filter's state, for logs where it isn't what blocks entries."""
+        if not REGIME_GATE:
+            return "regime gate off"
+        ok, why = await self._regime_ok()
+        return f"regime {'bullish' if ok else 'not bullish'} ({why})"
+
     # --- startup reconciliation ---
 
     async def _reconcile_existing_positions(self) -> None:
@@ -619,7 +652,10 @@ class TopTradeRateAlgo:
         if MAX_OPEN_POSITIONS > 0:
             slots = min(slots, MAX_OPEN_POSITIONS - len(self.active_positions))
         if slots <= 0:
-            log(f"entries paused: {len(self.active_positions)} open (max {MAX_OPEN_POSITIONS})")
+            log(
+                f"entries paused: {len(self.active_positions)} open (max {MAX_OPEN_POSITIONS}) "
+                f"| {await self._regime_note()}"
+            )
             return
         if REGIME_GATE:
             ok, why = await self._regime_ok()
@@ -1315,19 +1351,47 @@ class TopTradeRateAlgo:
             "exit_price": proceeds / sold,
             "gross": proceeds - pos.entry_price * sold,
             "commission": sum(e.get("commission") or 0.0 for e in mine),
+            "exit_at": max(at(e) for e in sells).astimezone(pos.entry_time.tzinfo),
         }
 
-    async def _handle_exit(self, symbol: str, pos: ActivePosition, reason: str = "stop") -> None:
+    async def _settle(self, symbol: str, pos: ActivePosition) -> tuple[float, float, float | None]:
+        """A closed trade's (exit price, net P&L, commission or None if approximate),
+        with its excursion and exit time filled in for the journal."""
         real = await self._real_fills(symbol, pos)
         if real:
             exit_price, commission = real["exit_price"], real["commission"]
             net = real["gross"] - commission
+            pos.exit_at = real["exit_at"]
         else:
             # No executions over HTTP (yet): approximate the rest of the
             # position at the last observed price; scale-outs are already booked.
             exit_price = pos.last_market_price or pos.entry_price
             commission = None
             net = pos.booked_pnl + (exit_price - pos.entry_price) * pos.shares
+            pos.exit_at = now_ny()
+        await self._refine_excursion(pos, exit_price)
+        return exit_price, net, commission
+
+    async def _refine_excursion(self, pos: ActivePosition, exit_price: float) -> None:
+        """Widen the tracked high/low using 1-min bars and the exit price. The
+        polled /positions/ price only moves on IB's slow portfolio updates, so
+        it misses most of a trade's range. Bars overlapping the entry or exit
+        minute are skipped: part of their range is from outside the trade."""
+        highs, lows = [pos.high_price, exit_price], [pos.low_price, exit_price]
+        for bar in await self.backend.history(pos.symbol, "1 min", "1 D", use_rth=False):
+            try:
+                start = datetime.fromisoformat(str(bar["date"]))
+                if start.tzinfo is None:
+                    start = start.replace(tzinfo=pos.exit_at.tzinfo)
+                if pos.entry_time < start and start + timedelta(minutes=1) <= pos.exit_at:
+                    highs.append(float(bar["high"]))
+                    lows.append(float(bar["low"]))
+            except KeyError, TypeError, ValueError:
+                continue
+        pos.high_price, pos.low_price = max(highs), min(lows)
+
+    async def _handle_exit(self, symbol: str, pos: ActivePosition, reason: str = "stop") -> None:
+        exit_price, net, commission = await self._settle(symbol, pos)
         self.daily_pnl += net - pos.booked_pnl
         # Asymmetric cooldown: a stop-out means the regime likely turned (full
         # pause); a winner that trailed out often keeps trending (short pause).
@@ -1346,6 +1410,80 @@ class TopTradeRateAlgo:
         await self.backend.cancel(pos.trailing_id)
         self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
+        self._save_open_trades()  # journaled: must not be journaled again after a restart
+
+    # --- trades that close while the algo isn't running ---
+
+    def _open_trades_path(self) -> str:
+        return os.path.join(run_logger.LOG_DIR, "top_trade_rate.open.json")
+
+    def _save_open_trades(self) -> None:
+        trades = {**self._offline_trades, **self.active_positions}
+        text = json.dumps(
+            {
+                symbol: {
+                    **{field: getattr(pos, field) for field in OPEN_TRADE_FIELDS},
+                    "entry_time": pos.entry_time.isoformat(),
+                }
+                for symbol, pos in trades.items()
+            },
+            default=str,
+            indent=1,
+            sort_keys=True,
+        )
+        if text == self._saved_open_trades:
+            return
+        path = self._open_trades_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(f"{path}.tmp", "w") as f:
+                f.write(text)
+            os.replace(f"{path}.tmp", path)
+            self._saved_open_trades = text
+        except OSError as e:
+            log(f"open trades save failed: {e}")
+
+    def _load_open_trades(self) -> dict[str, ActivePosition]:
+        try:
+            with open(self._open_trades_path()) as f:
+                saved = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            log(f"open trades load failed: {e}")
+            return {}
+        trades = {}
+        for symbol, trade in saved.items():
+            try:
+                trades[symbol] = ActivePosition(
+                    entry_time=datetime.fromisoformat(trade["entry_time"]),
+                    **{field: trade[field] for field in OPEN_TRADE_FIELDS},
+                )
+            except (KeyError, TypeError, ValueError) as e:
+                log(f"[{symbol}] saved trade unreadable, not journaled: {e!r}")
+        return trades
+
+    async def _journal_offline_closes(self) -> None:
+        """Journal saved trades the broker no longer holds. Daily P&L is left
+        alone. Retried each monitor tick if the broker can't be asked: a failed
+        read must not look like every position having closed."""
+        if not self._offline_trades:
+            return
+        data = await self.backend.get("/positions/")
+        if not data or not data.get("success") or await self.backend.executions() is None:
+            return
+        held = {p["symbol"] for p in data.get("data", []) if p.get("position")}
+        for symbol, pos in list(self._offline_trades.items()):
+            if symbol not in held:
+                exit_price, net, commission = await self._settle(symbol, pos)
+                fees = f" after ${commission:.2f} fees" if commission is not None else " (approx)"
+                log(
+                    f"[{symbol}] closed while stopped ~@ {exit_price:.2f} realized={net:+.2f}{fees}"
+                )
+                self._journal(pos, OFFLINE_CLOSE_REASON, exit_price, net, commission)
+            # Still held: reconciliation adopts it and it's saved from there.
+            del self._offline_trades[symbol]
+        self._save_open_trades()
 
     def _journal(
         self,
@@ -1359,7 +1497,8 @@ class TopTradeRateAlgo:
         far it went for/against us (MFE/MAE) — the data to tune thresholds on."""
         risk = pos.initial_shares * pos.entry_price * pos.stop_pct
         unit = pos.entry_price * pos.stop_pct  # one R per share
-        now = now_ny()
+        # With approximate P&L this is when the close was noticed.
+        now = pos.exit_at or now_ny()
         row = {
             "date": now.date().isoformat(),
             "symbol": pos.symbol,
@@ -1563,15 +1702,22 @@ class TopTradeRateAlgo:
         while self._running:
             try:
                 await self.monitor_positions()
+                await self._journal_offline_closes()
+                self._save_open_trades()
             except Exception as e:
                 log(f"monitor loop error: {e}")
             await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
 
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
-        await self._flatten_all()
+        try:
+            await self._flatten_all()
+        finally:
+            self._save_open_trades()
 
     async def run(self) -> None:
+        self._offline_trades = self._load_open_trades()
+        await self._journal_offline_closes()
         await self._reconcile_existing_positions()
         self._running = True
         log(
@@ -1585,7 +1731,10 @@ class TopTradeRateAlgo:
         )
         # Scanning and monitoring run independently so a slow scan never starves
         # position monitoring.
-        await asyncio.gather(self._scan_loop(), self._monitor_loop())
+        try:
+            await asyncio.gather(self._scan_loop(), self._monitor_loop())
+        finally:
+            self._save_open_trades()
 
 
 def main() -> None:
