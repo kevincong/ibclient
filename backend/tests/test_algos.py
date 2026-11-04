@@ -961,6 +961,173 @@ def test_top_trade_rate_open_position_cap_is_optional(broker, monkeypatch):
     asyncio.run(run())
 
 
+def _ttr_journal_algo(broker, monkeypatch):
+    import top_trade_rate_algo as tt
+
+    import run_logger
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    rows = []
+    monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: rows.append(row))
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    return tt, algo, rows
+
+
+def _ttr_saved_trade(tt, symbol="ABC"):
+    return tt.ActivePosition(
+        symbol=symbol,
+        shares=10,
+        entry_price=100.0,
+        entry_time=FAKE_NOW - timedelta(minutes=30),
+        stop_pct=0.01,
+        features={"score": 0.7},
+    )
+
+
+def _ttr_fills(symbol="ABC", sold_at=None):
+    utc = lambda dt: dt.astimezone(ZoneInfo("UTC")).isoformat()  # noqa: E731
+    return [
+        {
+            "symbol": symbol,
+            "side": "BOT",
+            "shares": 10,
+            "price": 100.0,
+            "commission": 1.0,
+            "time": utc(FAKE_NOW - timedelta(minutes=30)),
+        },
+        {
+            "symbol": symbol,
+            "side": "SLD",
+            "shares": 10,
+            "price": 99.0,
+            "commission": 1.0,
+            "orderRef": "manual:dashboard",
+            "time": utc(sold_at or FAKE_NOW - timedelta(minutes=10)),
+        },
+    ]
+
+
+def test_top_trade_rate_journals_trade_closed_while_stopped(broker, monkeypatch):
+    """A saved trade the broker no longer holds is journaled once from its real
+    fills on the next start, without touching this run's daily P&L."""
+    tt, first, rows = _ttr_journal_algo(broker, monkeypatch)
+    first.active_positions["ABC"] = _ttr_saved_trade(tt)
+    first._save_open_trades()
+
+    broker.executions = _ttr_fills()
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        algo._offline_trades = algo._load_open_trades()
+        await algo._journal_offline_closes()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (row,) = rows
+    assert row["reason"] == "closed_while_stopped" and row["pnl_source"] == "fills"
+    assert row["net_pnl"] == -12.0 and row["commission"] == 2.0 and row["exit_price"] == 99.0
+    assert row["exit_time"] == "09:50:00" and row["minutes_held"] == 20.0
+    assert row["score"] == 0.7
+    assert algo.daily_pnl == 0.0
+    assert algo._load_open_trades() == {}, "would be journaled again on the next start"
+
+
+def test_top_trade_rate_offline_close_needs_a_broker_answer(broker, monkeypatch):
+    """A failed read isn't a closed position: the trade is kept and retried. A
+    position still held is left for adoption, and no fills means approximate."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    algo._offline_trades = {"ABC": _ttr_saved_trade(tt), "HLD": _ttr_saved_trade(tt, "HLD")}
+    algo._offline_trades["ABC"].last_market_price = 98.0
+    broker.positions = {"HLD": {"symbol": "HLD", "position": 10, "marketPrice": 100.0}}
+
+    async def run():
+        real_get = algo.backend.get
+
+        async def down(path, **kwargs):
+            return None
+
+        monkeypatch.setattr(algo.backend, "get", down)
+        await algo._journal_offline_closes()
+        assert not rows and set(algo._offline_trades) == {"ABC", "HLD"}
+
+        monkeypatch.setattr(algo.backend, "get", real_get)
+        await algo._journal_offline_closes()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (row,) = rows
+    assert row["symbol"] == "ABC" and row["pnl_source"] == "approx" and row["net_pnl"] == -20.0
+    assert not algo._offline_trades
+
+
+def test_top_trade_rate_exit_in_run_is_not_journaled_again(broker, monkeypatch):
+    """An exit the running algo books clears the saved trade right away."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    algo.active_positions["ABC"] = _ttr_saved_trade(tt)
+    algo._save_open_trades()
+    broker.executions = _ttr_fills()
+
+    async def run():
+        await algo._handle_exit("ABC", algo.active_positions["ABC"], "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert len(rows) == 1 and algo._load_open_trades() == {}
+
+
+def test_top_trade_rate_excursion_comes_from_bars(broker, monkeypatch):
+    """MFE/MAE use the bars inside the trade plus the exit price: bars overlapping
+    the entry or exit minute, or outside the trade, don't count."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    algo.active_positions["ABC"] = _ttr_saved_trade(tt)
+    broker.executions = _ttr_fills(sold_at=FAKE_NOW - timedelta(minutes=9, seconds=30))
+    entry = FAKE_NOW - timedelta(minutes=30)
+    exit_minute = FAKE_NOW - timedelta(minutes=10)
+
+    def bar(start, high, low):
+        return {"date": str(start), "high": high, "low": low}
+
+    broker.history["ABC"] = [
+        bar(entry - timedelta(minutes=5), 200.0, 1.0),  # before the trade
+        bar(entry - timedelta(seconds=30), 150.0, 50.0),  # overlaps the entry
+        bar(entry + timedelta(minutes=1), 100.5, 99.8),
+        bar(entry + timedelta(minutes=2), 100.6, 99.5),
+        bar(exit_minute, 120.0, 80.0),  # overlaps the exit
+        bar(exit_minute + timedelta(minutes=1), 300.0, 5.0),  # after the trade
+        {"date": "not a date", "high": 999.0, "low": 0.1},
+    ]
+
+    async def run():
+        await algo._handle_exit("ABC", algo.active_positions["ABC"], "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (row,) = rows
+    assert row["mfe_r"] == 0.6, "best bar inside the trade"
+    assert row["mae_r"] == -1.0, "the exit price is worse than any bar inside the trade"
+
+
+def test_top_trade_rate_log_shows_regime_while_at_the_cap(broker, monkeypatch):
+    """The position cap is checked first, but must not hide the market filter."""
+    tt, algo, _ = _ttr_journal_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "REGIME_GATE", True)
+    monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 1)
+    algo.active_positions["ABC"] = _ttr_saved_trade(tt)
+    lines = []
+    monkeypatch.setattr(tt, "log", lines.append)
+    _ttr_market(broker, ["AAA"], regime_up=False)
+
+    async def run():
+        await algo.evaluate_candidates(["AAA"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    paused = [line for line in lines if "entries paused" in line]
+    assert len(paused) == 1 and "1 open (max 1) | regime not bullish (SPY" in paused[0]
+
+
 def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
     """Exits are booked from /orders/executions (real exit price and
     commissions), and each closed trade writes a journal row with R, MFE/MAE,

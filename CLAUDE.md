@@ -51,7 +51,8 @@ backend/
   │   ├── algo_common.py  # BackendClient, OwnershipLedger, run_algo, indicators, clock
   │   ├── run_logger.py   # per-run logs, pid markers, trade journal CSV
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
-  │   │                   #   <key>.console.log, top_trade_rate_journal.csv
+  │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
+  │   │                   #   top_trade_rate.open.json (open trades, for the journal)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
   ├── tests/           # pytest suite (no IBKR needed)
   ├── main.py          # FastAPI entry point (/health, middleware, routers)
@@ -299,7 +300,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   right before entry ≥ 55% buyer-initiated volume over ≥ 20 trades in the
   last minute (`TTR_MIN_RVOL`, `TTR_FLOW_CONFIRM`). Each closed trade is
   journaled (`logs/top_trade_rate_journal.csv`) with entry features, real
-  fills + commissions, R multiple and MFE/MAE.
+  fills + commissions, R multiple and MFE/MAE (from 1-min bars), including
+  trades that closed while the algo was stopped (`closed_while_stopped`).
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
   Hysteresis (strong ROC to enter, weaker to stay) plus a 10-min minimum hold
