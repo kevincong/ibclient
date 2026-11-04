@@ -1231,6 +1231,53 @@ def test_top_trade_rate_bearish_outside_rth_stays_out(broker, monkeypatch):
     assert any("market bearish outside RTH" in line for line in lines)
 
 
+def test_positions_keeps_the_last_snapshot_through_a_failed_read(broker, monkeypatch):
+    """A blip must not look like every position closing: algos treat a missing
+    symbol as closed and cancel its stops."""
+    _, algo, _ = _ttr_journal_algo(broker, monkeypatch)
+    backend = algo.backend
+    broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
+
+    async def down(path, **kwargs):
+        return None
+
+    async def run():
+        assert await backend.positions_or_none() == broker.positions
+        real_get = backend.get
+        monkeypatch.setattr(backend, "get", down)
+        assert await backend.positions_or_none() is None
+        assert set(await backend.positions()) == {"ABC"}
+        monkeypatch.setattr(backend, "get", real_get)
+        await backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_failed_positions_read_keeps_stops(broker, monkeypatch):
+    """A failed read leaves tracked positions and their stops alone, including
+    one opened since the last good read, on the monitor and flatten paths."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    pos = _ttr_saved_trade(tt)
+    pos.hard_stop_id = 555
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
+
+    async def run():
+        real_get = algo.backend.get
+
+        async def get(path, **kwargs):
+            return None if path == "/positions/" else await real_get(path, **kwargs)
+
+        monkeypatch.setattr(algo.backend, "get", get)
+        await algo.monitor_positions()
+        await algo._flatten_all()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert "ABC" in algo.active_positions
+    assert not broker.cancelled and not rows
+
+
 def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
     """Exits are booked from /orders/executions (real exit price and
     commissions), and each closed trade writes a journal row with R, MFE/MAE,

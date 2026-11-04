@@ -256,6 +256,7 @@ class BackendClient:
         self.log = log
         self._data_live, self._data_checked_at = True, float("-inf")
         self.ledger = OwnershipLedger(owner) if owner else None
+        self._last_positions: dict[str, dict] = {}
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
         self.headers = {"X-Order-Ref": f"algo:{owner}"} if owner else {}
@@ -369,15 +370,27 @@ class BackendClient:
 
     # --- account state ---
 
-    async def positions(self) -> dict[str, dict]:
+    async def positions_or_none(self) -> dict[str, dict] | None:
         """All broker positions keyed by symbol (source of truth for holdings),
-        including other algos' and manual ones."""
+        including other algos' and manual ones; None (not {}) when unreachable,
+        so callers can tell "nothing held" from "couldn't ask"."""
         data = await self.get("/positions/")
         if not data or not data.get("success"):
-            return {}  # unknown — never sync the ledger against this
+            return None  # unknown: never sync the ledger against this
         positions = {p["symbol"]: p for p in data.get("data", [])}
         if self.ledger is not None:
             self.ledger.sync(positions)
+        self._last_positions = positions
+        return positions
+
+    async def positions(self) -> dict[str, dict]:
+        """``positions_or_none`` that keeps the last good snapshot through a
+        failed read. Algos treat a missing symbol as closed and cancel its
+        stops, so a backend blip must not look like every position going flat."""
+        positions = await self.positions_or_none()
+        if positions is None:
+            self.log("positions read failed; using the last good snapshot")
+            return self._last_positions
         return positions
 
     async def owned_positions(self) -> dict[str, dict]:

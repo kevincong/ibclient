@@ -1132,7 +1132,9 @@ class TopTradeRateAlgo:
         protective stops then close each symbol we hold. Never uses close-all,
         which would also liquidate other algos' holdings (and orphan their
         stops). Idempotent — re-checks the broker each tick until flat."""
-        positions = await self.backend.positions()
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            return  # unknown isn't flat: try again next tick
         for symbol, pos in list(self.active_positions.items()):
             if (positions.get(symbol, {}).get("position") or 0) == 0:
                 # Already flat (stop fired / closed elsewhere); reconcile.
@@ -1167,7 +1169,9 @@ class TopTradeRateAlgo:
         if self._time_to_flatten():
             await self._flatten_all()
             return
-        portfolio_by_symbol = await self.backend.positions()
+        portfolio_by_symbol = await self.backend.positions_or_none()
+        if portfolio_by_symbol is None:
+            return  # unknown isn't flat: exiting here would cancel live stops
 
         for symbol, pos in list(self.active_positions.items()):
             port = portfolio_by_symbol.get(symbol)
