@@ -264,6 +264,14 @@ def isolated_ownership_ledgers(tmp_path, monkeypatch):
     monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path / "algo-logs"))
 
 
+@pytest.fixture(autouse=True)
+def no_fill_wait(monkeypatch):
+    """Tests without executions shouldn't sit through the wait for a close's fills."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "FILL_WAIT_SECONDS", 0.0)
+
+
 @pytest.fixture
 def broker():
     return MockBroker()

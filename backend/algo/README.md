@@ -127,6 +127,9 @@ sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
   (`GET /market/contract/{symbol}`). ETFs are dropped, apart from the inverse ETFs below (the scanner is full
   of 3× leveraged/inverse products, which are index bets), as are OTC/pink
   listings (thin books that gap through stops).
+- **Market data lines**: scoring reads prices from 1-min bars and holds no
+  market-data lines, so the queue (`MAX_PENDING`, 99) can't use up IB's ~100
+  lines. Each entry takes one live quote for its order price.
 - **Market direction**: when SPY and QQQ are both below session VWAP and lower
   than 15 minutes ago, the only entries are inverse ETFs (`TTR_INVERSE_ETFS`,
   default SQQQ, SPXU, SOXS), during RTH and at half risk. They must pass the
@@ -157,8 +160,10 @@ vol, spread, category, relative volume, buy ratio and trade count), real exit pr
 `/orders/executions`, net P&L, the result in R, max favorable / adverse
 excursion in R (from 1-min bars plus the exit price, skipping the entry and
 exit minutes), hold time and exit reason (stop / breakeven-stop / trail / stall
-/ eod). Daily P&L and the loss limit use these real, after-fee numbers. Use the
-journal to tune thresholds from data.
+/ eod / session-end / flatten for Stop & flatten / manual when the last exit fill
+wasn't this algo's order). Daily P&L and the loss limit use these real, after-fee numbers. Use the
+journal to tune thresholds from data. Exits the algo makes itself wait up to
+3 seconds for their fills, so these numbers are real rather than estimates.
 
 Open trades are saved to `logs/top_trade_rate.open.json`. A trade that closes
 while the algo is stopped (a broker stop, or a manual close) is journaled on
