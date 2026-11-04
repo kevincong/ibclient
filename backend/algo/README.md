@@ -127,8 +127,13 @@ sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
   (`GET /market/contract/{symbol}`). ETFs are dropped (the scanner is full
   of 3× leveraged/inverse products, which are index bets), as are OTC/pink
   listings (thin books that gap through stops).
-- **Market regime**: no new longs unless SPY and QQQ are both above their
-  session VWAP and higher than 15 minutes ago. `TTR_REGIME_GATE=0` disables.
+- **Market direction**: when SPY and QQQ are both below session VWAP and lower
+  than 15 minutes ago, the only entries are inverse ETFs (`TTR_INVERSE_ETFS`,
+  default SQQQ, SPXU, SOXS), during RTH and at half risk. They must pass the
+  same trend, relative volume, score and order flow checks, and use the normal
+  long stops and exits. A held position keeps its stop when the market turns.
+  Otherwise stocks are traded and inverse ETFs aren't. `TTR_REGIME_GATE=1`
+  also pauses all entries unless both indexes are above VWAP and rising.
 - **Concentration**: 2 new per scan and one per IB industry category (e.g. one
   semiconductor at a time). No cap on open positions unless `TTR_MAX_OPEN` is
   set; the $30 daily loss limit counts realized P&L only, so it doesn't limit
@@ -305,7 +310,8 @@ If you start/stop them manually:
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
-| `TTR_REGIME_GATE`     | `1` (`0` disables)          | top trade rate|
+| `TTR_REGIME_GATE`     | `0` (`1`: bullish only)     | top trade rate|
+| `TTR_INVERSE_ETFS`    | `SQQQ,SPXU,SOXS` (empty: off) | top trade rate|
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_MIN_RVOL`        | `1.5`                       | top trade rate|
 | `TTR_MAX_OPEN`        | `0` (no cap)                | top trade rate|

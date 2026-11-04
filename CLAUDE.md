@@ -293,8 +293,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ends. Outside RTH: half risk, 0.3% spread gate, session-routed limits,
   software stop / half take-profit / trail off the live bid; broker and
   software protection hand over at session changes. Guards: price ≥ $5,
-  exchange-listed stock/ADR only (no ETFs, no OTC/pink), SPY+QQQ above VWAP
-  and rising, ≤2 new per scan / 1 per industry category (no open-position cap unless
+  exchange-listed stock/ADR only (no ETFs, no OTC/pink); with SPY+QQQ both
+  below VWAP and falling, only inverse ETFs instead (`TTR_INVERSE_ETFS`, RTH,
+  half risk; `TTR_REGIME_GATE=1` also requires both bullish for any entry);
+  ≤2 new per scan / 1 per industry category (no open-position cap unless
   `TTR_MAX_OPEN` is set), 15-min
   back-off after an unfilled entry, time-of-day relative volume ≥ 1.5×, and
   right before entry ≥ 55% buyer-initiated volume over ≥ 20 trades in the
