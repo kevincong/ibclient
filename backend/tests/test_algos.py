@@ -6,6 +6,7 @@ stops, ratchets, graduations, gates, and exit accounting.
 """
 
 import asyncio
+import contextlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -856,6 +857,10 @@ def _zigzag(start: float, n: int = 40, up: float = 0.005, down: float = 0.002) -
     return bars
 
 
+def _falling_index():
+    return _zigzag(500.0, up=0.002, down=0.004)
+
+
 def _ttr_market(broker, symbols, regime_up=True):
     for s in symbols:
         broker.history[s] = _zigzag(50.0)
@@ -868,7 +873,7 @@ def _ttr_market(broker, symbols, regime_up=True):
             "spread_pct": 0.0004,
         }
     for idx in ("SPY", "QQQ"):
-        broker.history[idx] = _zigzag(500.0) if regime_up else _zigzag(500.0, up=0.002, down=0.004)
+        broker.history[idx] = _zigzag(500.0) if regime_up else _falling_index()
 
 
 def test_top_trade_rate_entry_guards(broker, monkeypatch):
@@ -934,13 +939,8 @@ def test_top_trade_rate_entry_guards(broker, monkeypatch):
 def test_top_trade_rate_open_position_cap_is_optional(broker, monkeypatch):
     """TTR_MAX_OPEN=0 means no cap on open positions; a set cap still blocks
     entries, and the per-scan limit applies either way."""
-    import top_trade_rate_algo as tt
-
-    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
-    monkeypatch.setattr(tt, "REGIME_GATE", True)
+    tt, algo = _ttr_algo(broker, monkeypatch)
     monkeypatch.setattr(tt, "MAX_PER_CATEGORY", 99)
-    algo = tt.TopTradeRateAlgo()
-    algo.backend.http = broker.client()
     scan = ["AAA", "BBB", "CCC"]
     _ttr_market(broker, scan, regime_up=True)
     for i in range(10):
@@ -961,16 +961,33 @@ def test_top_trade_rate_open_position_cap_is_optional(broker, monkeypatch):
     asyncio.run(run())
 
 
-def _ttr_journal_algo(broker, monkeypatch):
+def _ttr_algo(broker, monkeypatch, now=FAKE_NOW):
     import top_trade_rate_algo as tt
 
-    import run_logger
-
-    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
-    rows = []
-    monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: rows.append(row))
+    monkeypatch.setattr(tt, "now_ny", lambda: now)
     algo = tt.TopTradeRateAlgo()
     algo.backend.http = broker.client()
+    return tt, algo
+
+
+def _ttr_evaluate(algo, symbols):
+    async def run():
+        await algo.evaluate_candidates(symbols)
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def _utc(dt):
+    return dt.astimezone(ZoneInfo("UTC")).isoformat()
+
+
+def _ttr_journal_algo(broker, monkeypatch):
+    import run_logger
+
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    rows = []
+    monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: rows.append(row))
     return tt, algo, rows
 
 
@@ -985,8 +1002,8 @@ def _ttr_saved_trade(tt, symbol="ABC"):
     )
 
 
-def _ttr_fills(symbol="ABC", sold_at=None):
-    utc = lambda dt: dt.astimezone(ZoneInfo("UTC")).isoformat()  # noqa: E731
+def _ttr_fills(sold_at=None):
+    symbol = "ABC"
     return [
         {
             "symbol": symbol,
@@ -994,7 +1011,7 @@ def _ttr_fills(symbol="ABC", sold_at=None):
             "shares": 10,
             "price": 100.0,
             "commission": 1.0,
-            "time": utc(FAKE_NOW - timedelta(minutes=30)),
+            "time": _utc(FAKE_NOW - timedelta(minutes=30)),
         },
         {
             "symbol": symbol,
@@ -1003,7 +1020,7 @@ def _ttr_fills(symbol="ABC", sold_at=None):
             "price": 99.0,
             "commission": 1.0,
             "orderRef": "manual:dashboard",
-            "time": utc(sold_at or FAKE_NOW - timedelta(minutes=10)),
+            "time": _utc(sold_at or FAKE_NOW - timedelta(minutes=10)),
         },
     ]
 
@@ -1110,43 +1127,33 @@ def test_top_trade_rate_excursion_comes_from_bars(broker, monkeypatch):
 
 
 def test_top_trade_rate_log_shows_regime_while_at_the_cap(broker, monkeypatch):
-    """The position cap is checked first, but must not hide the market filter."""
-    tt, algo, _ = _ttr_journal_algo(broker, monkeypatch)
-    monkeypatch.setattr(tt, "REGIME_GATE", True)
+    """The position cap is checked first, but must not hide the market's state."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
     monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 1)
     algo.active_positions["ABC"] = _ttr_saved_trade(tt)
     lines = []
     monkeypatch.setattr(tt, "log", lines.append)
     _ttr_market(broker, ["AAA"], regime_up=False)
 
-    async def run():
-        await algo.evaluate_candidates(["AAA"])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+    _ttr_evaluate(algo, ["AAA"])
     paused = [line for line in lines if "entries paused" in line]
-    assert len(paused) == 1 and "1 open (max 1) | regime not bullish (SPY" in paused[0]
+    assert len(paused) == 1 and "1 open (max 1) | market down (SPY" in paused[0]
 
 
-def _ttr_direction_algo(broker, monkeypatch, spy_up, qqq_up, now=FAKE_NOW):
-    import top_trade_rate_algo as tt
-
-    monkeypatch.setattr(tt, "now_ny", lambda: now)
+def _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False, now=FAKE_NOW):
+    tt, algo = _ttr_algo(broker, monkeypatch, now)
     monkeypatch.setattr(tt, "REGIME_GATE", False)
-    algo = tt.TopTradeRateAlgo()
-    algo.backend.http = broker.client()
     _ttr_market(broker, ["AAA", "SQQQ"])
     broker.contracts["SQQQ"] = {"symbol": "SQQQ", "stockType": "ETF", "longName": "SHORT QQQ"}
-    falling = _zigzag(500.0, up=0.002, down=0.004)
-    broker.history["SPY"] = _zigzag(500.0) if spy_up else falling
-    broker.history["QQQ"] = _zigzag(500.0) if qqq_up else falling
+    broker.history["SPY"] = _zigzag(500.0) if spy_up else _falling_index()
+    broker.history["QQQ"] = _zigzag(500.0) if qqq_up else _falling_index()
     return tt, algo
 
 
 def test_top_trade_rate_bearish_market_buys_inverse_etfs_only(broker, monkeypatch):
     """Both indexes falling: inverse ETFs at half risk, even off the scanner, and
     no stocks. Only inverse ETFs with a passing signal are bought."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+    _, algo = _ttr_direction_algo(broker, monkeypatch)
 
     async def run():
         full = await algo._score_candidate("AAA", {"AAA": 0}, 1)
@@ -1162,79 +1169,74 @@ def test_top_trade_rate_bearish_market_buys_inverse_etfs_only(broker, monkeypatc
 
 def test_top_trade_rate_holds_one_inverse_etf_at_a_time(broker, monkeypatch):
     """They're one correlated bet on the market (and IB reports no category)."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
-    _ttr_market(broker, ["SPXU"])
-    broker.history["SPY"] = broker.history["QQQ"] = _zigzag(500.0, up=0.002, down=0.004)
+    _, algo = _ttr_direction_algo(broker, monkeypatch)
+    _ttr_market(broker, ["SPXU"], regime_up=False)
 
-    async def run():
-        await algo.evaluate_candidates([])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+    _ttr_evaluate(algo, [])
     assert len(broker.orders_of("limit", "BUY")) == 1
 
 
 def test_top_trade_rate_inverse_etf_needs_a_passing_signal(broker, monkeypatch):
-    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+    _, algo = _ttr_direction_algo(broker, monkeypatch)
     broker.history["SQQQ"] = _zigzag(50.0, up=0.002, down=0.004)
 
-    async def run():
-        await algo.evaluate_candidates(["AAA"])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+    _ttr_evaluate(algo, ["AAA"])
     assert not broker.orders_of("limit", "BUY")
 
 
 def test_top_trade_rate_mixed_market_trades_stocks_not_inverse_etfs(broker, monkeypatch):
     """No market filter by default: one index falling doesn't pause stock entries,
     and it isn't bearish enough for inverse ETFs, even if one is on the scanner."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=True, qqq_up=False)
+    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=True)
 
-    async def run():
-        await algo.evaluate_candidates(["AAA", "SQQQ"])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+    _ttr_evaluate(algo, ["AAA", "SQQQ"])
     assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["AAA"]
     assert "SQQQ" not in algo.potential_trading_list
 
 
 def test_top_trade_rate_missing_index_data_is_not_bearish(broker, monkeypatch):
-    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False)
+    _, algo = _ttr_direction_algo(broker, monkeypatch)
     broker.history["QQQ"] = []
 
-    async def run():
-        await algo.evaluate_candidates(["AAA"])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+    _ttr_evaluate(algo, ["AAA"])
     assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["AAA"]
 
 
 def test_top_trade_rate_bearish_outside_rth_stays_out(broker, monkeypatch):
     pre_market = FAKE_NOW.replace(hour=8)
-    tt, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False, now=pre_market)
-    lines = []
-    monkeypatch.setattr(tt, "log", lines.append)
+    tt, algo = _ttr_direction_algo(broker, monkeypatch, now=pre_market)
     monkeypatch.setattr(tt, "SESSIONS", {"RTH", "EXT"})
     lines = []
     monkeypatch.setattr(tt, "log", lines.append)
 
-    async def run():
-        await algo.evaluate_candidates(["AAA"])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+    _ttr_evaluate(algo, ["AAA"])
     assert not broker.orders_of("limit", "BUY")
     assert not algo.active_positions
     assert any("market bearish outside RTH" in line for line in lines)
 
 
+def test_top_trade_rate_holding_an_inverse_etf_blocks_another(broker, monkeypatch):
+    """Also for one the broker holds but this run didn't open (after a restart)."""
+    _, algo = _ttr_direction_algo(broker, monkeypatch)
+    _ttr_market(broker, ["SPXU"], regime_up=False)
+    broker.positions["SPXU"] = {"symbol": "SPXU", "position": 10, "marketPrice": 50.0}
+
+    _ttr_evaluate(algo, ["AAA"])
+    assert not broker.orders_of("limit", "BUY")
+
+
+def test_top_trade_rate_gate_on_never_trades_inverse_etfs(broker, monkeypatch):
+    tt, algo = _ttr_direction_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "REGIME_GATE", True)
+
+    _ttr_evaluate(algo, ["AAA"])
+    assert not broker.orders_of("limit", "BUY")
+
+
 def test_positions_keeps_the_last_snapshot_through_a_failed_read(broker, monkeypatch):
     """A blip must not look like every position closing: algos treat a missing
     symbol as closed and cancel its stops."""
-    _, algo, _ = _ttr_journal_algo(broker, monkeypatch)
+    _, algo = _ttr_algo(broker, monkeypatch)
     backend = algo.backend
     broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
 
@@ -1256,17 +1258,20 @@ def test_positions_keeps_the_last_snapshot_through_a_failed_read(broker, monkeyp
 def test_top_trade_rate_failed_positions_read_keeps_stops(broker, monkeypatch):
     """A failed read leaves tracked positions and their stops alone, including
     one opened since the last good read, on the monitor and flatten paths."""
-    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    tt, algo = _ttr_algo(broker, monkeypatch)
     pos = _ttr_saved_trade(tt)
     pos.hard_stop_id = 555
     algo.active_positions["ABC"] = pos
     broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
 
+    async def down(path, **kwargs):
+        return None
+
     async def run():
         real_get = algo.backend.get
 
         async def get(path, **kwargs):
-            return None if path == "/positions/" else await real_get(path, **kwargs)
+            return await down(path) if path == "/positions/" else await real_get(path, **kwargs)
 
         monkeypatch.setattr(algo.backend, "get", get)
         await algo.monitor_positions()
@@ -1275,7 +1280,37 @@ def test_top_trade_rate_failed_positions_read_keeps_stops(broker, monkeypatch):
 
     asyncio.run(run())
     assert "ABC" in algo.active_positions
-    assert not broker.cancelled and not rows
+    assert not broker.cancelled
+
+
+def test_top_trade_rate_stop_and_restart_journals_the_trade_once(broker, monkeypatch):
+    """The whole flow through run(): a stop saves the open trade, it's closed
+    while stopped, and the next two starts journal it exactly once."""
+    tt, first, rows = _ttr_journal_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "MONITOR_INTERVAL_SECONDS", 0.01)
+    first.active_positions["ABC"] = _ttr_saved_trade(tt)
+    broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
+
+    async def run_briefly(algo):
+        algo.backend.http = broker.client()
+        task = asyncio.create_task(algo.run())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await algo.backend.aclose()
+
+    asyncio.run(run_briefly(first))
+    assert "ABC" in first._load_open_trades(), "the stop must leave the trade saved"
+    assert not rows
+
+    broker.positions.clear()
+    broker.executions = _ttr_fills()
+    asyncio.run(run_briefly(tt.TopTradeRateAlgo()))
+    asyncio.run(run_briefly(tt.TopTradeRateAlgo()))
+    (row,) = rows
+    assert row["symbol"] == "ABC" and row["reason"] == "closed_while_stopped"
+    assert row["net_pnl"] == -12.0
 
 
 def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
@@ -1292,7 +1327,6 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
     algo = tt.TopTradeRateAlgo()
     algo.backend.http = broker.client()
     entered = FAKE_NOW - timedelta(minutes=12)
-    utc = lambda dt: dt.astimezone(ZoneInfo("UTC")).isoformat()  # noqa: E731
     broker.executions = [
         {
             "symbol": "ABC",
@@ -1300,7 +1334,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
             "shares": 10,
             "price": 100.0,
             "commission": 1.0,
-            "time": utc(entered),
+            "time": _utc(entered),
         },
         {
             "symbol": "ABC",
@@ -1308,7 +1342,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
             "shares": 5,
             "price": 100.8,
             "commission": 1.0,
-            "time": utc(entered + timedelta(minutes=4)),
+            "time": _utc(entered + timedelta(minutes=4)),
         },
         {
             "symbol": "ABC",
@@ -1316,7 +1350,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
             "shares": 5,
             "price": 100.0,
             "commission": 1.0,
-            "time": utc(FAKE_NOW),
+            "time": _utc(FAKE_NOW),
         },
         # An earlier, unrelated round trip in the same symbol is ignored.
         {
@@ -1325,7 +1359,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
             "shares": 7,
             "price": 90.0,
             "commission": 1.0,
-            "time": utc(entered - timedelta(hours=1)),
+            "time": _utc(entered - timedelta(hours=1)),
         },
     ]
 

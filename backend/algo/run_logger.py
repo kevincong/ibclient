@@ -40,6 +40,15 @@ def _write_pid(prefix: str) -> None:
     atexit.register(remove)
 
 
+def write_atomic(path: str, text: str) -> None:
+    """Replace ``path`` in one step, so a crash never leaves a half-written file."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def append_journal(prefix: str, row: dict) -> None:
     """Append one trade to ``logs/<prefix>_journal.csv`` (header written once).
     Unlike the per-run logs this file spans runs, so trades accumulate into a

@@ -47,6 +47,7 @@ function QuoteBar({ quote, isError, onPick }) {
   const q = quote ?? {}
   const wide = q.spread_pct != null && q.spread_pct > MAX_SPREAD
   const stale = q.live === false
+  const noData = q.data_type === 'none'
   const cell = (label, v, side) => (
     <button
       type="button"
@@ -70,9 +71,9 @@ function QuoteBar({ quote, isError, onPick }) {
           {stale ? (
             <span
               className="rounded bg-warn/15 px-1 text-warn"
-              title={q.data_type === 'none' ? 'IB sent no quote for this symbol' : 'Not a live quote: prices may be delayed or frozen'}
+              title={noData ? 'IB sent no quote for this symbol' : 'Not a live quote: prices may be delayed or frozen'}
             >
-              {q.data_type === 'none' ? 'no data' : q.data_type === 'live' ? 'stale' : q.data_type}
+              {noData ? 'no data' : q.data_type === 'live' ? 'stale' : q.data_type}
             </span>
           ) : (
             'Spread'

@@ -316,12 +316,14 @@ def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocke
     return conn
 
 
+_QUIET_QUOTE = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "none", "live": False}
+
+
 def test_probe_recovers_between_sessions_without_a_live_tick(monkeypatch):
     """Sunday evening: the other session has let go, but there's no live
     tick to prove it. A fresh request with no competing signal and no delayed
     data counts as recovered."""
-    quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "none", "live": False}
-    assert _probe_with(monkeypatch, quiet).market_data_live
+    assert _probe_with(monkeypatch, _QUIET_QUOTE).market_data_live
 
 
 def test_probe_stays_lost_under_real_competition(monkeypatch):
@@ -333,15 +335,13 @@ def test_probe_stays_lost_under_real_competition(monkeypatch):
         "live": False,
     }
     assert not _probe_with(monkeypatch, delayed).market_data_live
-    quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "none", "live": False}
-    assert not _probe_with(monkeypatch, quiet, competing_during_probe=True).market_data_live
+    assert not _probe_with(monkeypatch, _QUIET_QUOTE, competing_during_probe=True).market_data_live
 
 
 def test_probe_stays_lost_while_history_is_blocked(monkeypatch):
     """The other session may stop pulling quotes but stay logged in: IB then
     still refuses historical data / the scanner, so it isn't recovered."""
-    quiet = {"symbol": "SPY", "bid": None, "ask": None, "data_type": "none", "live": False}
-    conn = _probe_with(monkeypatch, quiet, history_blocked=True)
+    conn = _probe_with(monkeypatch, _QUIET_QUOTE, history_blocked=True)
     assert not conn.market_data_live and "historical" in conn.data_lost_reasons
 
 

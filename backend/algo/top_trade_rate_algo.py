@@ -121,9 +121,10 @@ ENTRY_SETTLE_SECONDS = 15  # grace after a fill before the monitor may treat a p
 
 # Entry filters
 MIN_PRICE = 5.0  # sub-$5 names: a 1-2% stop sits inside their tick noise
-# Contract types allowed (IB ContractDetails.stockType). ETFs/ETNs are out:
-# leveraged/inverse products dominate the trade-rate scanner and behave like
-# index bets. Unknown type (lookup failed) is allowed rather than blocking.
+# Contract types allowed (IB ContractDetails.stockType). ETFs/ETNs are out, except
+# INVERSE_ETFS in a bearish market: leveraged/inverse products dominate the
+# trade-rate scanner and behave like index bets. Unknown type (lookup failed) is
+# allowed rather than blocking.
 ALLOWED_STOCK_TYPES = {"COMMON", "ADR", "REIT"}
 # OTC venues (IB primaryExchange): unsponsored pink-sheet ADRs show up on the
 # scanner but trade thin, with wide spreads and gappy stop fills.
@@ -161,10 +162,10 @@ FLOW_COOLDOWN_MINUTES = 3  # sellers in control now; look again shortly
 
 # Market direction, from these indexes vs their session VWAP and their price
 # REGIME_SLOPE_BARS minutes ago. Bearish (all below VWAP and falling): the only
-# entries are inverse ETFs, RTH only, at reduced risk. They're plain longs, so
-# no borrow or short-sale restrictions, and the usual stops and exits apply.
-# TTR_INVERSE_ETFS= (empty) disables this. TTR_REGIME_GATE=1 additionally pauses
-# all entries unless every index is above VWAP and rising.
+# entries are inverse ETFs, RTH only, one at a time, at reduced risk. They're plain
+# longs, so no borrow or short-sale restrictions, and the usual stops and exits
+# apply. TTR_INVERSE_ETFS= (empty) disables this. TTR_REGIME_GATE=1 instead pauses
+# all entries unless every index is above VWAP and rising (so no inverse ETFs).
 REGIME_SYMBOLS = ["SPY", "QQQ"]
 REGIME_SLOPE_BARS = 15
 REGIME_GATE = os.environ.get("TTR_REGIME_GATE", "0") != "0"
@@ -304,7 +305,11 @@ OPEN_TRADE_FIELDS = (
     "category",
     "features",
 )
-OFFLINE_CLOSE_REASON = "closed_while_stopped"
+EXCURSION_TIMEOUT_SECONDS = 5.0  # journal detail: never hold up exits for it
+
+
+def _fees_note(commission: float | None) -> str:
+    return f" after ${commission:.2f} fees" if commission is not None else " (approx)"
 
 
 @dataclass
@@ -517,9 +522,10 @@ class TopTradeRateAlgo:
             self.contract_info[symbol] = info
         return self.contract_info[symbol]
 
-    async def _index_read(self, sym: str) -> tuple[bool, bool, bool, str] | None:
-        """(above session VWAP, rising, falling, note) for one index over the last
-        REGIME_SLOPE_BARS minutes; None without enough bars."""
+    async def _index_direction(self, sym: str) -> tuple[str, str] | None:
+        """(direction, note) for one index: "up" above its session VWAP and rising
+        over the last REGIME_SLOPE_BARS minutes, "down" below it and falling, else
+        "mixed". None without enough bars."""
         now = now_ny()
         rth = market_session(now) == "RTH"
         today = now.date().isoformat()
@@ -540,44 +546,28 @@ class TopTradeRateAlgo:
             f"{sym} {last:.2f} {'>' if above else '<='} vwap {vwap:.2f}, "
             f"{(last / ref - 1) * 100:+.2f}%/{REGIME_SLOPE_BARS}m"
         )
-        return above, last > ref, last < ref, note
+        direction = (
+            "up" if above and last > ref else "down" if not above and last < ref else "mixed"
+        )
+        return direction, note
 
-    async def _regime_ok(self) -> tuple[bool, str]:
-        """Index regime for new longs: each REGIME_SYMBOLS index above its
-        session VWAP and up over the last REGIME_SLOPE_BARS minutes. Missing
-        data fails open (returns True) so a data hiccup doesn't halt trading."""
-        notes = []
+    async def _market_direction(self) -> tuple[str, str]:
+        """(direction, note) across REGIME_SYMBOLS: "down" only with every index
+        down; "up" when no index with data disagrees, so missing data fails open
+        for TTR_REGIME_GATE but never counts as bearish; else "mixed". Stops
+        reading once the answer can only be "mixed"."""
+        seen, notes = set(), []
         for sym in REGIME_SYMBOLS:
-            read = await self._index_read(sym)
-            if read is None:
-                notes.append(f"{sym} n/a")
-                continue
-            above, rising, _, note = read
+            read = await self._index_direction(sym)
+            direction, note = read or ("n/a", f"{sym} n/a")
+            seen.add(direction)
             notes.append(note)
-            if not (above and rising):
-                return False, "; ".join(notes)
-        return True, "; ".join(notes)
-
-    async def _market_bearish(self) -> tuple[bool, str]:
-        """Is every REGIME_SYMBOLS index below its session VWAP and falling?
-        Missing data isn't bearish: inverse ETFs need a positive signal."""
-        notes = []
-        for sym in REGIME_SYMBOLS:
-            read = await self._index_read(sym)
-            if read is None:
-                return False, f"{sym} n/a"
-            above, _, falling, note = read
-            notes.append(note)
-            if above or not falling:
-                return False, "; ".join(notes)
-        return True, "; ".join(notes)
-
-    async def _regime_note(self) -> str:
-        """The market filter's state, for logs where it isn't what blocks entries."""
-        if not REGIME_GATE:
-            return "regime gate off"
-        ok, why = await self._regime_ok()
-        return f"regime {'bullish' if ok else 'not bullish'} ({why})"
+            if direction == "mixed" or len(seen - {"n/a"}) > 1:
+                break
+        note = "; ".join(notes)
+        if seen == {"down"}:
+            return "down", note
+        return ("up" if seen <= {"up", "n/a"} else "mixed"), note
 
     # --- startup reconciliation ---
 
@@ -664,7 +654,7 @@ class TopTradeRateAlgo:
         held = await self._held_symbols()
         log(f"scanner watchlist ({len(symbols)}): {', '.join(symbols) if symbols else '(empty)'}")
         for s in symbols:
-            if s not in self.active_positions and s not in held:
+            if s not in self.active_positions and s not in held and s not in INVERSE_ETFS:
                 self._queue_candidate(s)
         log(
             f"pending entry list ({len(self.potential_trading_list)}): "
@@ -684,46 +674,42 @@ class TopTradeRateAlgo:
                 f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})"
             )
             return
+        direction, market = await self._market_direction()
         slots = MAX_NEW_PER_SCAN
         if MAX_OPEN_POSITIONS > 0:
             slots = min(slots, MAX_OPEN_POSITIONS - len(self.active_positions))
         if slots <= 0:
             log(
                 f"entries paused: {len(self.active_positions)} open (max {MAX_OPEN_POSITIONS}) "
-                f"| {await self._regime_note()}"
+                f"| market {direction} ({market})"
             )
             return
-        if REGIME_GATE:
-            ok, why = await self._regime_ok()
-            if not ok:
-                log(f"entries paused: index regime not bullish ({why})")
-                return
+        if REGIME_GATE and direction != "up":
+            log(f"entries paused: index regime not bullish ({market})")
+            return
 
-        # Score eligible candidates concurrently (bounded), then enter the best
-        # first. Each score is a price snapshot + a history request; done
-        # sequentially a 20-symbol scan took the better part of a minute, long
-        # enough for the move being scored to be over.
-        eligible = []
-        bearish, market = await self._market_bearish() if INVERSE_ETFS else (False, "")
-        if bearish:
+        if direction == "down" and INVERSE_ETFS:
             if market_session(now_ny()) != "RTH":
                 log(f"entries paused: market bearish outside RTH ({market})")
                 return
             log(f"market bearish: inverse ETFs only ({market})")
-            eligible = [
-                s
-                for s in INVERSE_ETFS
-                if s not in self.active_positions and s not in held and not self._in_cooldown(s)
-            ]
+            # One at a time: they're all the same bet on the market.
+            holding = any(s in self.active_positions or s in held for s in INVERSE_ETFS)
+            eligible = [] if holding else [s for s in INVERSE_ETFS if not self._in_cooldown(s)]
+            slots = 1
         else:
+            eligible = []
             for symbol in list(self.potential_trading_list):
-                # Inverse ETFs are only for a bearish market, and never queued.
-                if symbol in self.active_positions or symbol in held or symbol in INVERSE_ETFS:
+                if symbol in self.active_positions or symbol in held:
                     self.potential_trading_list.pop(symbol, None)
                     continue
                 if not self._in_cooldown(symbol):
                     eligible.append(symbol)
 
+        # Score eligible candidates concurrently (bounded), then enter the best
+        # first. Each score is a price snapshot + a history request; done
+        # sequentially a 20-symbol scan took the better part of a minute, long
+        # enough for the move being scored to be over.
         semaphore = asyncio.Semaphore(SCORE_CONCURRENCY)
 
         async def bounded_score(symbol: str) -> Candidate | None:
@@ -901,8 +887,7 @@ class TopTradeRateAlgo:
             trend=trend_score,
             stop_pct=stop_pct,
             metrics=trend,
-            # One inverse ETF at a time: they're all the same bet on the market.
-            category="Inverse ETF" if inverse else (info or {}).get("category"),
+            category=(info or {}).get("category"),
             rvol=rvol,
         )
 
@@ -1248,8 +1233,9 @@ class TopTradeRateAlgo:
             )
 
         if not pos.trailing_placed and pos.high_price >= pos.adjust_trigger:
-            # IB adjusts the stop on touch; our 5s snapshots can only tell that
-            # the trigger was reached. Record what the broker now holds.
+            # IB adjusts the stop on touch; the polled price (slow IB portfolio
+            # updates) can only tell us later that the trigger was reached.
+            # Record what the broker now holds.
             order = await self.backend.order(pos.hard_stop_id) if pos.hard_stop_id else None
             pos.trailing_placed = pos.breakeven_moved = True
             pos.trailing_id, pos.hard_stop_id = pos.hard_stop_id, None
@@ -1413,8 +1399,8 @@ class TopTradeRateAlgo:
         }
 
     async def _settle(self, symbol: str, pos: ActivePosition) -> tuple[float, float, float | None]:
-        """A closed trade's (exit price, net P&L, commission or None if approximate),
-        with its excursion and exit time filled in for the journal."""
+        """A closed trade's (exit price, net P&L, commission or None if approximate);
+        also records its exit time for the journal."""
         real = await self._real_fills(symbol, pos)
         if real:
             exit_price, commission = real["exit_price"], real["commission"]
@@ -1427,16 +1413,26 @@ class TopTradeRateAlgo:
             commission = None
             net = pos.booked_pnl + (exit_price - pos.entry_price) * pos.shares
             pos.exit_at = now_ny()
-        await self._refine_excursion(pos, exit_price)
         return exit_price, net, commission
 
     async def _refine_excursion(self, pos: ActivePosition, exit_price: float) -> None:
         """Widen the tracked high/low using 1-min bars and the exit price. The
         polled /positions/ price only moves on IB's slow portfolio updates, so
         it misses most of a trade's range. Bars overlapping the entry or exit
-        minute are skipped: part of their range is from outside the trade."""
+        minute are skipped: part of their range is from outside the trade. A
+        slow or failed request leaves the tracked values plus the exit price."""
         highs, lows = [pos.high_price, exit_price], [pos.low_price, exit_price]
-        for bar in await self.backend.history(pos.symbol, "1 min", "1 D", use_rth=False):
+        held_seconds = (pos.exit_at - pos.entry_time).total_seconds()
+        # IB returns nothing for very short durations, and 86400 S is its "S" limit.
+        duration = f"{int(min(max(held_seconds + 120, 3600), 86400))} S"
+        try:
+            bars = await asyncio.wait_for(
+                self.backend.history(pos.symbol, "1 min", duration, use_rth=False),
+                EXCURSION_TIMEOUT_SECONDS,
+            )
+        except TimeoutError:
+            bars = []
+        for bar in bars:
             try:
                 start = datetime.fromisoformat(str(bar["date"]))
                 if start.tzinfo is None:
@@ -1455,12 +1451,10 @@ class TopTradeRateAlgo:
         # pause); a winner that trailed out often keeps trending (short pause).
         minutes = WINNER_COOLDOWN_MINUTES if net > 0 or pos.scaled_out else COOLDOWN_MINUTES
         self.cooldowns[symbol] = now_ny() + timedelta(minutes=minutes)
-        fees = f" after ${commission:.2f} fees" if commission is not None else " (approx)"
         log(
-            f"[{symbol}] exited ~@ {exit_price:.2f} realized={net:+.2f}{fees} ({reason}) "
-            f"| dailyPnL={self.daily_pnl:+.2f} | cooldown {minutes}m"
+            f"[{symbol}] exited ~@ {exit_price:.2f} realized={net:+.2f}{_fees_note(commission)} "
+            f"({reason}) | dailyPnL={self.daily_pnl:+.2f} | cooldown {minutes}m"
         )
-        self._journal(pos, reason, exit_price, net, commission)
 
         # Best-effort cleanup of any still-live exit orders.
         await self.backend.cancel(pos.tp_id)
@@ -1468,6 +1462,7 @@ class TopTradeRateAlgo:
         await self.backend.cancel(pos.trailing_id)
         self.potential_trading_list.pop(symbol, None)
         self.active_positions.pop(symbol, None)
+        await self._journal(pos, reason, exit_price, net, commission)
         self._save_open_trades()  # journaled: must not be journaled again after a restart
 
     # --- trades that close while the algo isn't running ---
@@ -1491,12 +1486,8 @@ class TopTradeRateAlgo:
         )
         if text == self._saved_open_trades:
             return
-        path = self._open_trades_path()
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(f"{path}.tmp", "w") as f:
-                f.write(text)
-            os.replace(f"{path}.tmp", path)
+            run_logger.write_atomic(self._open_trades_path(), text)
             self._saved_open_trades = text
         except OSError as e:
             log(f"open trades save failed: {e}")
@@ -1527,23 +1518,23 @@ class TopTradeRateAlgo:
         read must not look like every position having closed."""
         if not self._offline_trades:
             return
-        data = await self.backend.get("/positions/")
-        if not data or not data.get("success") or await self.backend.executions() is None:
+        positions = await self.backend.positions_or_none()
+        if positions is None or await self.backend.executions() is None:
             return
-        held = {p["symbol"] for p in data.get("data", []) if p.get("position")}
+        held = {symbol for symbol, p in positions.items() if p.get("position")}
         for symbol, pos in list(self._offline_trades.items()):
             if symbol not in held:
                 exit_price, net, commission = await self._settle(symbol, pos)
-                fees = f" after ${commission:.2f} fees" if commission is not None else " (approx)"
                 log(
-                    f"[{symbol}] closed while stopped ~@ {exit_price:.2f} realized={net:+.2f}{fees}"
+                    f"[{symbol}] closed while stopped ~@ {exit_price:.2f} "
+                    f"realized={net:+.2f}{_fees_note(commission)}"
                 )
-                self._journal(pos, OFFLINE_CLOSE_REASON, exit_price, net, commission)
+                await self._journal(pos, "closed_while_stopped", exit_price, net, commission)
             # Still held: reconciliation adopts it and it's saved from there.
             del self._offline_trades[symbol]
         self._save_open_trades()
 
-    def _journal(
+    async def _journal(
         self,
         pos: ActivePosition,
         reason: str,
@@ -1553,10 +1544,10 @@ class TopTradeRateAlgo:
     ) -> None:
         """One CSV row per closed trade: features at entry, outcome in R, and how
         far it went for/against us (MFE/MAE) — the data to tune thresholds on."""
+        await self._refine_excursion(pos, exit_price)
         risk = pos.initial_shares * pos.entry_price * pos.stop_pct
         unit = pos.entry_price * pos.stop_pct  # one R per share
-        # With approximate P&L this is when the close was noticed.
-        now = pos.exit_at or now_ny()
+        now = pos.exit_at  # with approximate P&L, when the close was noticed
         row = {
             "date": now.date().isoformat(),
             "symbol": pos.symbol,
