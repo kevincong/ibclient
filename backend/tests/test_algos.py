@@ -880,6 +880,7 @@ def test_top_trade_rate_entry_guards(broker, monkeypatch):
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(tt, "REGIME_GATE", True)
+    monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 4)
     algo = tt.TopTradeRateAlgo()
     algo.backend.http = broker.client()
     scan = ["AAA", "BBB", "SOXS", "CCC", "PENY", "OTCY"]
@@ -925,6 +926,36 @@ def test_top_trade_rate_entry_guards(broker, monkeypatch):
         broker.fill_all = False
         assert not await algo._open_position("DDD", 10, 50.0, 0.01)
         assert algo._in_cooldown("DDD")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_open_position_cap_is_optional(broker, monkeypatch):
+    """TTR_MAX_OPEN=0 means no cap on open positions; a set cap still blocks
+    entries, and the per-scan limit applies either way."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "REGIME_GATE", True)
+    monkeypatch.setattr(tt, "MAX_PER_CATEGORY", 99)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    scan = ["AAA", "BBB", "CCC"]
+    _ttr_market(broker, scan, regime_up=True)
+    for i in range(10):
+        s = f"X{i}"
+        algo.active_positions[s] = tt.ActivePosition(s, 1, 10.0, FAKE_NOW)
+
+    async def run():
+        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 10)
+        await algo.evaluate_candidates(scan)
+        assert not broker.orders_of("limit", "BUY"), "bought past the cap"
+
+        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 0)
+        await algo.evaluate_candidates(scan)
+        bought = broker.orders_of("limit", "BUY")
+        assert len(bought) == tt.MAX_NEW_PER_SCAN
         await algo.backend.aclose()
 
     asyncio.run(run())

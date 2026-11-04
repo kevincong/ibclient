@@ -49,8 +49,8 @@ sub-$5 names, leveraged ETFs, simultaneous entries, and chased re-entries):
     sheets, whose thin books gap through stops)
   * market regime: longs only while SPY and QQQ trade above session VWAP
     and are rising — most momentum longs fail as the index rolls over
-  * concentration: at most MAX_OPEN_POSITIONS open, MAX_NEW_PER_SCAN new per
-    scan, one position per industry category
+  * concentration: at most MAX_NEW_PER_SCAN new per scan, one position per
+    industry category, and optionally a cap on open positions (TTR_MAX_OPEN)
   * no chasing: an entry that doesn't fill (or a too-wide spread) puts the
     symbol on a back-off; the move already left without us
   * in play, by volume: time-of-day relative volume (today so far vs the
@@ -131,7 +131,8 @@ MAX_SPREAD_PCT = 0.004  # skip entries when spread/mid > 0.4% — the round-trip
 # cost would eat most of the mini-profit trigger
 
 # Concentration: simultaneous momentum longs are one correlated bet.
-MAX_OPEN_POSITIONS = 4
+# TTR_MAX_OPEN caps open positions; 0 (the default) means no cap.
+MAX_OPEN_POSITIONS = int(os.environ.get("TTR_MAX_OPEN", "0"))
 MAX_NEW_PER_SCAN = 2
 MAX_PER_CATEGORY = 1  # positions per IB industry category (e.g. Semiconductors)
 
@@ -614,7 +615,9 @@ class TopTradeRateAlgo:
                 f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})"
             )
             return
-        slots = min(MAX_NEW_PER_SCAN, MAX_OPEN_POSITIONS - len(self.active_positions))
+        slots = MAX_NEW_PER_SCAN
+        if MAX_OPEN_POSITIONS > 0:
+            slots = min(slots, MAX_OPEN_POSITIONS - len(self.active_positions))
         if slots <= 0:
             log(f"entries paused: {len(self.active_positions)} open (max {MAX_OPEN_POSITIONS})")
             return
@@ -1573,7 +1576,7 @@ class TopTradeRateAlgo:
         self._running = True
         log(
             f"algo running via {BACKEND_URL} | sessions={','.join(s for s in ALL_SESSIONS if s in SESSIONS)} "
-            f"max_open={MAX_OPEN_POSITIONS} "
+            f"max_open={MAX_OPEN_POSITIONS or 'none'} "
             f"new/scan={MAX_NEW_PER_SCAN} regime_gate={REGIME_GATE} native_exits={NATIVE_EXITS} "
             f"min_rvol={MIN_RVOL} flow_confirm={FLOW_CONFIRM} | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
