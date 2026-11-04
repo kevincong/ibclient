@@ -192,7 +192,8 @@ positions on restart.
 - Positions with single and bulk exit
 - Market data: current price (`GET /market/price/{symbol}`, falls back to the
   latest bar close), live bid/ask quote (`GET /market/quote/{symbol}`:
-  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`), historical bars
+  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
+  when IB sent no prices, though `last` may still be a bar close), historical bars
   (`GET /market/history/{symbol}`), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated

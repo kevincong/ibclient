@@ -68,8 +68,11 @@ function QuoteBar({ quote, isError, onPick }) {
       <div className="flex flex-col items-end px-2">
         <span className="text-[10px] font-medium text-ink-3 uppercase">
           {stale ? (
-            <span className="rounded bg-warn/15 px-1 text-warn" title="Not a live quote: prices may be delayed or frozen">
-              {q.data_type === 'live' ? 'stale' : q.data_type}
+            <span
+              className="rounded bg-warn/15 px-1 text-warn"
+              title={q.data_type === 'none' ? 'IB sent no quote for this symbol' : 'Not a live quote: prices may be delayed or frozen'}
+            >
+              {q.data_type === 'none' ? 'no data' : q.data_type === 'live' ? 'stale' : q.data_type}
             </span>
           ) : (
             'Spread'
