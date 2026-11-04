@@ -130,7 +130,7 @@ ALLOWED_STOCK_TYPES = {"COMMON", "ADR", "REIT"}
 # scanner but trade thin, with wide spreads and gappy stop fills.
 EXCLUDED_EXCHANGES = {"PINK", "OTC", "OTCBB", "GREY"}
 MIN_SHARES = 1  # 1 share is fine; this only guards against 0 (price > notional)
-MAX_PENDING = 100  # FIFO cap on the pending entry queue (oldest evicted)
+MAX_PENDING = 99  # FIFO cap on the pending entry queue (oldest evicted)
 LIMIT_SLIPPAGE_PCT = 0.005  # fallback limit buffer when no live bid/ask
 QUOTE_BUFFER_PCT = 0.001  # buffer past the ask when pricing off the live quote
 MAX_SPREAD_PCT = 0.004  # skip entries when spread/mid > 0.4% — the round-trip
@@ -306,6 +306,10 @@ OPEN_TRADE_FIELDS = (
     "features",
 )
 EXCURSION_TIMEOUT_SECONDS = 5.0  # journal detail: never hold up exits for it
+ORDER_REF = "algo:top_trade_rate"  # BackendClient(owner=...) tags our orders with this
+# Our own close reports its fills and commissions a moment later.
+FILL_WAIT_SECONDS = 3.0
+FILL_POLL_SECONDS = 0.25
 
 
 def _fees_note(commission: float | None) -> str:
@@ -344,6 +348,7 @@ class ActivePosition:
     soft_stop: float = 0.0
     features: dict | None = None  # entry signal snapshot for the journal
     exit_at: datetime | None = None  # last exit fill, set when the trade is settled
+    manual_exit: bool = False  # its last exit fill wasn't our order (set when settled)
 
     def __post_init__(self) -> None:
         self.initial_shares = self.initial_shares or self.shares
@@ -359,6 +364,7 @@ class TrendMetrics:
     ema_sep: float  # (ema_fast - ema_slow) / ema_slow — trend strength
     rsi: float  # Wilder RSI of the close series
     vol30: float  # realized 30-min volatility (stdev of 1-min returns x sqrt(30))
+    last: float  # latest 1-min close
 
 
 @dataclass
@@ -387,6 +393,7 @@ class TopTradeRateAlgo:
         self.daily_pnl: float = 0.0
         self._pnl_date = None
         self._running = False
+        self._flatten_requested = False  # Stop & flatten, rather than the session ending
         # Trades saved by an earlier run, not yet journaled or seen still held.
         self._offline_trades: dict[str, ActivePosition] = {}
         self._saved_open_trades: str | None = None
@@ -503,6 +510,7 @@ class TopTradeRateAlgo:
             ema_sep=ema_sep,
             rsi=rsi_val,
             vol30=vol30,
+            last=last,
         )
 
     async def _held_symbols(self) -> set[str]:
@@ -823,18 +831,17 @@ class TopTradeRateAlgo:
             self.potential_trading_list.pop(symbol, None)
             return None
 
-        price = await self.backend.price(symbol)
-        if price is None:
-            log(f"[{symbol}] skip: no price")
-            return None
-        if price < MIN_PRICE:
-            log(f"[{symbol}] drop: price {price:.2f} < MIN_PRICE {MIN_PRICE}")
-            self.potential_trading_list.pop(symbol, None)
-            return None
-
+        # Price from the bars, not a quote: every queued symbol is scored each scan,
+        # and quotes would hold that many of IB's ~100 market-data lines. The entry
+        # still prices its order off a live quote.
         trend = await self._trend_metrics(symbol)
         if trend is None:
             log(f"[{symbol}] skip: not enough bars for signal")
+            return None
+        price = trend.last
+        if price < MIN_PRICE:
+            log(f"[{symbol}] drop: price {price:.2f} < MIN_PRICE {MIN_PRICE}")
+            self.potential_trading_list.pop(symbol, None)
             return None
 
         # Vol-scaled stop width, then risk-based sizing: equal dollar risk per
@@ -1136,18 +1143,24 @@ class TopTradeRateAlgo:
             pos.tp_id = None
 
             session = market_session(now_ny())
-            log(f"[{symbol}] session-end flatten ({session}): closing {pos.shares} share(s)")
+            reason = "flatten" if self._flatten_requested else None
+            log(
+                f"[{symbol}] {reason or 'session-end'} flatten ({session}): "
+                f"closing {pos.shares} share(s)"
+            )
             if session != "RTH":
                 # Market orders aren't accepted outside RTH: sell at the bid and
                 # keep what doesn't fill (retried next tick) — never abandon it.
                 pos.soft = True
                 if await self._soft_sell(pos, pos.shares, "session-end", session):
-                    await self._handle_exit(symbol, pos, "session-end")
+                    await self._handle_exit(
+                        symbol, pos, reason or "session-end", wait_for_fills=True
+                    )
                 continue
             if not await self.backend.close_symbol(symbol):
                 log(f"[{symbol}] end-of-day close failed; will retry next tick")
                 continue
-            await self._handle_exit(symbol, pos, "eod")
+            await self._handle_exit(symbol, pos, reason or "eod", wait_for_fills=True)
 
     async def monitor_positions(self) -> None:
         self._reset_daily_pnl_if_needed()
@@ -1347,7 +1360,7 @@ class TopTradeRateAlgo:
             reason = "soft-trail" if pos.soft_stop >= pos.entry_price else "soft-stop"
             log(f"[{pos.symbol}] {reason}: bid {bid:.2f} <= {pos.soft_stop:.2f}")
             if await self._soft_sell(pos, pos.shares, reason, session):
-                await self._handle_exit(pos.symbol, pos, reason)
+                await self._handle_exit(pos.symbol, pos, reason, wait_for_fills=True)
             return
         if armed and not pos.scaled_out:
             half = int(pos.shares * SCALE_OUT_FRACTION)
@@ -1363,7 +1376,7 @@ class TopTradeRateAlgo:
                 f"[{pos.symbol}] stall exit ({session}): {STALL_EXIT_MINUTES}m at {pnl_pct * 100:+.2f}%"
             )
             if await self._soft_sell(pos, pos.shares, "stall", session):
-                await self._handle_exit(pos.symbol, pos, "stall")
+                await self._handle_exit(pos.symbol, pos, "stall", wait_for_fills=True)
 
     @staticmethod
     def _stop_reason(pos: ActivePosition) -> str:
@@ -1391,21 +1404,36 @@ class TopTradeRateAlgo:
         if sold <= 0:
             return None
         proceeds = sum(e["shares"] * e["price"] for e in sells)
+        last_sell = max(sells, key=at)
         return {
+            # The backend sends None for an untagged fill: an order placed in TWS.
+            "manual": "orderRef" in last_sell and last_sell["orderRef"] != ORDER_REF,
             "exit_price": proceeds / sold,
             "gross": proceeds - pos.entry_price * sold,
             "commission": sum(e.get("commission") or 0.0 for e in mine),
             "exit_at": max(at(e) for e in sells).astimezone(pos.entry_time.tzinfo),
+            "complete": sold >= pos.initial_shares
+            and all(e.get("commission") is not None for e in mine),
         }
 
-    async def _settle(self, symbol: str, pos: ActivePosition) -> tuple[float, float, float | None]:
+    async def _settle(
+        self, symbol: str, pos: ActivePosition, wait_for_fills: bool = False
+    ) -> tuple[float, float, float | None]:
         """A closed trade's (exit price, net P&L, commission or None if approximate);
-        also records its exit time for the journal."""
+        also records its exit time for the journal. ``wait_for_fills``: we just
+        closed it, so give the fills a moment rather than booking an estimate."""
         real = await self._real_fills(symbol, pos)
+        if wait_for_fills:
+            for _ in range(int(FILL_WAIT_SECONDS / FILL_POLL_SECONDS)):
+                if real and real["complete"]:
+                    break
+                await asyncio.sleep(FILL_POLL_SECONDS)
+                real = await self._real_fills(symbol, pos)
         if real:
             exit_price, commission = real["exit_price"], real["commission"]
             net = real["gross"] - commission
             pos.exit_at = real["exit_at"]
+            pos.manual_exit = real["manual"]
         else:
             # No executions over HTTP (yet): approximate the rest of the
             # position at the last observed price; scale-outs are already booked.
@@ -1444,8 +1472,12 @@ class TopTradeRateAlgo:
                 continue
         pos.high_price, pos.low_price = max(highs), min(lows)
 
-    async def _handle_exit(self, symbol: str, pos: ActivePosition, reason: str = "stop") -> None:
-        exit_price, net, commission = await self._settle(symbol, pos)
+    async def _handle_exit(
+        self, symbol: str, pos: ActivePosition, reason: str = "stop", wait_for_fills: bool = False
+    ) -> None:
+        exit_price, net, commission = await self._settle(symbol, pos, wait_for_fills)
+        if pos.manual_exit:
+            reason = "manual"
         self.daily_pnl += net - pos.booked_pnl
         # Asymmetric cooldown: a stop-out means the regime likely turned (full
         # pause); a winner that trailed out often keeps trending (short pause).
@@ -1646,7 +1678,7 @@ class TopTradeRateAlgo:
                 symbol, pos.shares, self._protective_stop_price(pos)
             )
             return
-        await self._handle_exit(symbol, pos, "stall")
+        await self._handle_exit(symbol, pos, "stall", wait_for_fills=True)
 
     @staticmethod
     def _protective_stop_price(pos: ActivePosition) -> float:
@@ -1759,6 +1791,7 @@ class TopTradeRateAlgo:
 
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
+        self._flatten_requested = True
         try:
             await self._flatten_all()
         finally:

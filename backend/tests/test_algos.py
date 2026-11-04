@@ -899,7 +899,7 @@ def test_top_trade_rate_entry_guards(broker, monkeypatch):
             "OTCY": {"symbol": "OTCY", "stockType": "ADR", "primaryExchange": "PINK"},
         }
     )
-    broker.quotes["PENY"]["last"] = 3.10
+    broker.history["PENY"] = _zigzag(3.0)
 
     async def run():
         # Falling index: nothing is scored or bought.
@@ -909,7 +909,7 @@ def test_top_trade_rate_entry_guards(broker, monkeypatch):
         # Bullish regime: AAA (best rank) and CCC enter; BBB shares AAA's
         # category; SOXS (ETF) and PENY (< $5) are dropped for good.
         _ttr_market(broker, scan, regime_up=True)
-        broker.quotes["PENY"]["last"] = 3.10
+        broker.history["PENY"] = _zigzag(3.0)
         await algo.evaluate_candidates(scan)
         bought = [o["symbol"] for o in broker.orders_of("limit", "BUY")]
         assert bought == ["AAA", "CCC"]
@@ -1311,6 +1311,107 @@ def test_top_trade_rate_stop_and_restart_journals_the_trade_once(broker, monkeyp
     (row,) = rows
     assert row["symbol"] == "ABC" and row["reason"] == "closed_while_stopped"
     assert row["net_pnl"] == -12.0
+
+
+def test_top_trade_rate_scoring_uses_no_market_data_lines(broker, monkeypatch):
+    """Every queued symbol is scored each scan, against IB's ~100 line limit, so
+    scoring must not open subscriptions. Only the entry itself gets a quote."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    symbols = [f"S{i:03d}" for i in range(150)]
+    _ttr_market(broker, symbols, regime_up=False)
+    broker.history["SPY"] = _zigzag(500.0)
+    for s in symbols:
+        broker.history[s] = _zigzag(50.0, up=0.002, down=0.004)  # no entry signal
+
+    _ttr_evaluate(algo, symbols)
+    assert len(algo.potential_trading_list) == tt.MAX_PENDING == 99
+    paths = [r.url.path for r in broker.requests]
+    assert not [p for p in paths if p.startswith(("/market/price/", "/market/quote/"))]
+
+
+def test_top_trade_rate_flatten_books_the_real_fills(broker, monkeypatch):
+    """Executions lag our own close: wait for them instead of booking an estimate,
+    so daily P&L and the journal carry the real loss and fees."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "FILL_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(tt, "FILL_POLL_SECONDS", 0.01)
+    pos = _ttr_saved_trade(tt)
+    pos.last_market_price = 100.0  # the stale price an estimate would use
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
+    fills = _ttr_fills(sold_at=FAKE_NOW)
+    answers = [[], [fills[0]], [fills[0], {**fills[1], "commission": None}], fills]
+
+    async def executions():
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    monkeypatch.setattr(algo.backend, "executions", executions)
+
+    async def run():
+        await algo._flatten_all()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (row,) = rows
+    assert row["pnl_source"] == "fills" and row["net_pnl"] == -12.0 and row["commission"] == 2.0
+    assert algo.daily_pnl == -12.0
+
+
+def test_top_trade_rate_broker_stop_exit_does_not_wait(broker, monkeypatch):
+    """Only our own closes wait: a stop that fired mustn't delay the monitor."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "FILL_WAIT_SECONDS", 60.0)
+    algo.active_positions["ABC"] = _ttr_saved_trade(tt)
+    broker.executions = []
+
+    async def run():
+        await asyncio.wait_for(algo.monitor_positions(), 2)
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert rows[0]["pnl_source"] == "approx"
+
+
+def test_top_trade_rate_journal_labels_who_closed_the_trade(broker, monkeypatch):
+    """A close from the dashboard or TWS is "manual", even after a take-profit of
+    ours; an untagged order placed in TWS counts too. Our own fills keep the
+    reason, and a flatten the user asked for isn't labelled end of day."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    fills = _ttr_fills()  # the helper's exit is tagged manual:dashboard
+    take_profit = {
+        **fills[1],
+        "shares": 5,
+        "orderRef": tt.ORDER_REF,
+        "time": _utc(FAKE_NOW - timedelta(minutes=20)),
+    }
+
+    def exit_with(ref, *earlier):
+        return [fills[0], *earlier, {**fills[1], "orderRef": ref}]
+
+    async def run():
+        cases = [
+            (exit_with("manual:dashboard", take_profit), "manual"),
+            (exit_with("manual:mcp"), "manual"),
+            (exit_with(None), "manual"),
+            (exit_with(tt.ORDER_REF), "stop"),
+        ]
+        for executions, expected in cases:
+            broker.executions = executions
+            await algo._handle_exit("ABC", _ttr_saved_trade(tt), "stop")
+            assert rows.pop()["reason"] == expected
+
+        for requested, expected in ((False, "eod"), (True, "flatten")):
+            algo.active_positions["ABC"] = _ttr_saved_trade(tt)
+            broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 100.0}
+            broker.executions = exit_with(tt.ORDER_REF)
+            if requested:
+                await algo.flatten_owned()
+            else:
+                await algo._flatten_all()
+            assert rows.pop()["reason"] == expected
+        await algo.backend.aclose()
+
+    asyncio.run(run())
 
 
 def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
