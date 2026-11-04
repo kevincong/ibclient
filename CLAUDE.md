@@ -293,7 +293,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   software stop / half take-profit / trail off the live bid; broker and
   software protection hand over at session changes. Guards: price ≥ $5,
   exchange-listed stock/ADR only (no ETFs, no OTC/pink), SPY+QQQ above VWAP
-  and rising, ≤4 open / ≤2 new per scan / 1 per industry category, 15-min
+  and rising, ≤2 new per scan / 1 per industry category (no open-position cap unless
+  `TTR_MAX_OPEN` is set), 15-min
   back-off after an unfilled entry, time-of-day relative volume ≥ 1.5×, and
   right before entry ≥ 55% buyer-initiated volume over ≥ 20 trades in the
   last minute (`TTR_MIN_RVOL`, `TTR_FLOW_CONFIRM`). Each closed trade is

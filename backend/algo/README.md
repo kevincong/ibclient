@@ -129,8 +129,10 @@ sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
   listings (thin books that gap through stops).
 - **Market regime**: no new longs unless SPY and QQQ are both above their
   session VWAP and higher than 15 minutes ago. `TTR_REGIME_GATE=0` disables.
-- **Concentration**: at most 4 open positions, 2 new per scan, and one per
-  IB industry category (e.g. one semiconductor at a time).
+- **Concentration**: 2 new per scan and one per IB industry category (e.g. one
+  semiconductor at a time). No cap on open positions unless `TTR_MAX_OPEN` is
+  set; the $30 daily loss limit counts realized P&L only, so it doesn't limit
+  open risk.
 - **No chasing**: an entry that doesn't fill backs the symbol off for 15 min;
   a too-wide spread for 5 min.
 - **In play, by volume**: time-of-day relative volume (`GET /market/rvol`:
@@ -299,6 +301,7 @@ If you start/stop them manually:
 | `TTR_REGIME_GATE`     | `1` (`0` disables)          | top trade rate|
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_MIN_RVOL`        | `1.5`                       | top trade rate|
+| `TTR_MAX_OPEN`        | `0` (no cap)                | top trade rate|
 | `TTR_FLOW_CONFIRM`    | `1` (`0` disables)          | top trade rate|
 | `TTR_SESSIONS`        | `RTH` (any of `RTH,EXT,OVERNIGHT`) | top trade rate|
 
