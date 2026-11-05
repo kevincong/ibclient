@@ -1755,3 +1755,110 @@ def test_top_trade_rate_rvol_and_order_flow_gates(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def _ttr_exec(symbol, ref, pnl, when=FAKE_NOW):
+    return {"symbol": symbol, "orderRef": ref, "realizedPNL": pnl, "time": _utc(when)}
+
+
+def test_top_trade_rate_realized_today_counts_its_own_symbols(broker, monkeypatch):
+    """Its own fills and manual closes of its symbols count; unrelated manual
+    trades, other algos' fills and earlier days don't."""
+    tt, _ = _ttr_algo(broker, monkeypatch)
+    execs = [
+        _ttr_exec("ABC", tt.ORDER_REF, 0.0),  # entry, before its commission report:
+        {**_ttr_exec("ABC", tt.ORDER_REF, None)},  # realizedPNL can still be None
+        _ttr_exec("ABC", "manual:dashboard", -8.0),
+        _ttr_exec("DEF", tt.ORDER_REF, -5.0),
+        _ttr_exec("XYZ", "manual:dashboard", -100.0),
+        _ttr_exec("ABC", "algo:orb", -50.0),
+        _ttr_exec("ABC", tt.ORDER_REF, -70.0, when=FAKE_NOW - timedelta(days=1)),
+    ]
+    assert tt.realized_today(execs) == -13.0
+
+
+def test_top_trade_rate_loss_limit_survives_a_restart(broker, monkeypatch):
+    """A fresh run starts from today's fills: past the limit it buys nothing."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"], regime_up=True)
+    broker.executions = [_ttr_exec("ABC", tt.ORDER_REF, -32.66)]
+    _ttr_evaluate(algo, ["AAA"])
+    assert algo.daily_pnl == -32.66
+    assert not broker.orders_of("limit", "BUY"), "bought past the daily loss limit"
+
+
+def test_top_trade_rate_pauses_when_fills_are_unreadable(broker, monkeypatch):
+    """No entries until the loss limit has been read once; later a failed read
+    keeps the running total."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"], regime_up=True)
+    broker.executions = [_ttr_exec("ABC", tt.ORDER_REF, -1.0)]
+    good = algo.backend.executions
+
+    async def unreadable():
+        return None
+
+    async def run():
+        monkeypatch.setattr(algo.backend, "executions", unreadable)
+        await algo.evaluate_candidates(["AAA"])
+        assert not broker.orders_of("limit", "BUY"), "bought with an unknown daily P&L"
+
+        monkeypatch.setattr(algo.backend, "executions", good)
+        assert await algo._load_daily_pnl() and algo.daily_pnl == -1.0
+
+        monkeypatch.setattr(algo.backend, "executions", unreadable)
+        algo.daily_pnl = -2.0
+        assert await algo._load_daily_pnl() and algo.daily_pnl == -2.0
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_skips_entries_fees_would_eat(broker, monkeypatch):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"], regime_up=True)
+    monkeypatch.setattr(tt, "MAX_FEE_RISK", 0.01)
+    _ttr_evaluate(algo, ["AAA"])
+    assert not broker.orders_of("limit", "BUY"), "bought a trade the fees would eat"
+    assert "AAA" in algo.potential_trading_list
+
+
+def test_top_trade_rate_scales_out_only_when_it_pays(broker, monkeypatch):
+    import top_trade_rate_algo as tt
+
+    assert tt.scale_out_qty(1, 5.0) == 0  # can't be split
+    assert tt.scale_out_qty(10, 0.19) == 0  # 5 x 0.19 < the $1 fee
+    assert tt.scale_out_qty(10, 0.20) == 5
+    _, _, tp_qty, _ = tt.TopTradeRateAlgo._native_exits(10, 100.0, 99.6)  # +0.20/share
+    assert tp_qty == 5
+    _, _, tp_qty, _ = tt.TopTradeRateAlgo._native_exits(10, 100.0, 99.7)  # +0.15/share
+    assert tp_qty == 0
+
+
+def test_top_trade_rate_no_entries_just_before_a_session_change(broker, monkeypatch):
+    """Inside an RTH+EXT block the 16:00 change still blocks entries near it."""
+    tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=15, minute=54))
+    monkeypatch.setattr(tt, "SESSIONS", frozenset({"RTH", "EXT"}))
+    assert algo._entries_allowed()[0]
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW.replace(hour=15, minute=55))
+    allowed, why = algo._entries_allowed()
+    assert not allowed and "session change" in why
+
+
+def test_top_trade_rate_journal_flags_match_what_happened(broker, monkeypatch):
+    """A 1-share position that rode the software trail: trailed, not scaled out."""
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    pos = tt.ActivePosition("ABC", 1, 100.0, FAKE_NOW - timedelta(minutes=5), stop_pct=0.02)
+    pos.initial_shares = 1
+    broker.quotes["ABC"] = {"symbol": "ABC", "bid": 101.5, "ask": 101.6, "last": 101.5}
+
+    async def run():
+        await algo._manage_soft(pos, "EXT", 1)
+        assert pos.scale_skipped and not pos.scaled_out
+        pos.exit_at = FAKE_NOW
+        await algo._journal(pos, "soft-trail", 101.0, 1.0, 1.0)
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (row,) = rows
+    assert row["trailed"] is True and row["scaled_out"] is False

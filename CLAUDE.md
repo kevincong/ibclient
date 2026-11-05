@@ -298,7 +298,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   half risk, one at a time; `TTR_REGIME_GATE=1` instead requires both bullish for
   any entry);
   ≤2 new per scan / 1 per industry category (no open-position cap unless
-  `TTR_MAX_OPEN` is set), 15-min
+  `TTR_MAX_OPEN` is set), daily loss limit read from today's fills (survives
+  restarts), no entry when fees exceed 40% of its risk (`TTR_MAX_FEE_RISK`) or
+  within 5 min of a session change, 15-min
   back-off after an unfilled entry, time-of-day relative volume ≥ 1.5×, and
   right before entry ≥ 55% buyer-initiated volume over ≥ 20 trades in the
   last minute (`TTR_MIN_RVOL`, `TTR_FLOW_CONFIRM`). Each closed trade is

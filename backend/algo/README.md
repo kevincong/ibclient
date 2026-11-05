@@ -141,7 +141,13 @@ sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
 - **Concentration**: 2 new per scan and one per IB industry category (e.g. one
   semiconductor at a time). No cap on open positions unless `TTR_MAX_OPEN` is
   set; the $30 daily loss limit counts realized P&L only, so it doesn't limit
-  open risk.
+  open risk. It's read from today's fills before each scan, so a restart can't
+  reset it, and it includes manual closes of the symbols this algo traded.
+- **Costs**: an entry is skipped when its round-trip fees exceed 40% of its risk
+  (`TTR_MAX_FEE_RISK`, at `TTR_FEE_PER_ORDER`, default $1), and half isn't sold
+  at the mini profit unless that sale earns back its own fee.
+- **Session changes**: no new entries in the last 5 min before any session
+  change, as well as 15 min before the enabled sessions end.
 - **No chasing**: an entry that doesn't fill backs the symbol off for 15 min;
   a too-wide spread for 5 min.
 - **In play, by volume**: time-of-day relative volume (`GET /market/rvol`:
