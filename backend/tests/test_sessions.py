@@ -59,7 +59,8 @@ MATRIX = [
     (ny(11, 7, 12), {"RTH"}, False, False),  # Saturday: closed, nothing to do
     # RTH + EXT: one block 04:00-20:00; carries through the 16:00 close
     (ny(11, 2, 7), {"RTH", "EXT"}, True, False),
-    (ny(11, 2, 15, 56), {"RTH", "EXT"}, True, False),
+    (ny(11, 2, 15, 54), {"RTH", "EXT"}, True, False),
+    (ny(11, 2, 15, 56), {"RTH", "EXT"}, False, False),  # no entries right before 16:00
     (ny(11, 2, 19, 50), {"RTH", "EXT"}, False, False),
     (ny(11, 2, 19, 56), {"RTH", "EXT"}, False, True),
     (ny(11, 27, 16, 56), {"RTH", "EXT"}, False, True),  # early day: EXT ends 17:00

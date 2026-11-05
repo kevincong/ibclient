@@ -235,7 +235,11 @@ TRAIL_MAX_PCT = 4.0
 RISK_PER_TRADE = 12.0  # $ lost if the initial stop is hit
 MAX_NOTIONAL = 1500.0  # hard notional cap regardless of stop tightness
 
-DAILY_LOSS_LIMIT = -30.0  # halt new entries once realized P&L is below this
+DAILY_LOSS_LIMIT = -30.0  # halt new entries once today's realized P&L is below this
+# Costs: IB charges per order, so a small position can't earn its fees back.
+FEE_PER_ORDER = float(os.environ.get("TTR_FEE_PER_ORDER", "1.0"))
+# Skip an entry whose round-trip fees (2 orders) exceed this share of its risk.
+MAX_FEE_RISK = float(os.environ.get("TTR_MAX_FEE_RISK", "0.4"))
 COOLDOWN_MINUTES = 30  # after a losing exit (stop-out: regime likely turned)
 WINNER_COOLDOWN_MINUTES = 10  # after a profitable exit — trends that paid once
 # often continue; allow earlier re-entry
@@ -249,6 +253,9 @@ STALL_FRACTION = 0.4
 # only; see the module docstring): no new entries, then flatten.
 NO_ENTRY_BEFORE_CLOSE_MINUTES = 15
 FLATTEN_BEFORE_CLOSE_MINUTES = 5
+# No new entries this close to any session change: the fill would land as the
+# exits hand over between broker and software (RTH <-> EXT), or in a new book.
+NO_ENTRY_BEFORE_SESSION_CHANGE_MINUTES = 5
 
 # Sessions this run trades: TTR_SESSIONS=RTH,EXT,OVERNIGHT (any subset).
 ALL_SESSIONS = ("RTH", "EXT", "OVERNIGHT")
@@ -301,6 +308,7 @@ OPEN_TRADE_FIELDS = (
     "low_price",
     "booked_pnl",
     "scaled_out",
+    "scale_skipped",
     "trailing_placed",
     "category",
     "features",
@@ -314,6 +322,33 @@ FILL_POLL_SECONDS = 0.25
 
 def _fees_note(commission: float | None) -> str:
     return f" after ${commission:.2f} fees" if commission is not None else " (approx)"
+
+
+def scale_out_qty(shares: int, gain_per_share: float) -> int:
+    """Shares to sell at the mini profit, or 0 when the position can't be split
+    or the sale wouldn't earn back its own order fee."""
+    half = int(shares * SCALE_OUT_FRACTION)
+    if not 1 <= half < shares or half * gain_per_share < FEE_PER_ORDER:
+        return 0
+    return half
+
+
+def realized_today(execs: list[dict]) -> float:
+    """Today's realized P&L (after fees) on the symbols this algo traded,
+    including manual closes of them; other algos' fills don't count."""
+    now = now_ny()
+    mine = {e["symbol"] for e in execs if e.get("orderRef") == ORDER_REF}
+    total = 0.0
+    for e in execs:
+        ref = e.get("orderRef") or ""
+        if e["symbol"] not in mine or (ref.startswith("algo:") and ref != ORDER_REF):
+            continue
+        if (
+            e.get("time")
+            and datetime.fromisoformat(e["time"]).astimezone(now.tzinfo).date() == now.date()
+        ):
+            total += e.get("realizedPNL") or 0.0
+    return total
 
 
 @dataclass
@@ -330,6 +365,7 @@ class ActivePosition:
     trail_pct: float = 0.0  # currently-placed trail width; widened as profit grows
     breakeven_moved: bool = False  # hard stop already ratcheted to entry price
     scaled_out: bool = False  # mini profit already banked on half the position
+    scale_skipped: bool = False  # too small to scale out of: rides the trail whole
     # Journal bookkeeping
     initial_shares: int = 0
     entry_order_id: int | None = None
@@ -392,6 +428,7 @@ class TopTradeRateAlgo:
         self.contract_info: dict[str, dict] = {}  # symbol -> /market/contract data
         self.daily_pnl: float = 0.0
         self._pnl_date = None
+        self._pnl_loaded = False  # daily_pnl has been read from today's fills
         self._running = False
         self._flatten_requested = False  # Stop & flatten, rather than the session ending
         # Trades saved by an earlier run, not yet journaled or seen still held.
@@ -434,6 +471,11 @@ class TopTradeRateAlgo:
             return False, f"{name} session not enabled (sessions={','.join(sorted(SESSIONS))})"
         if now >= end - timedelta(minutes=NO_ENTRY_BEFORE_CLOSE_MINUTES):
             return False, f"within {NO_ENTRY_BEFORE_CLOSE_MINUTES}m of the {end:%H:%M} session end"
+        change = session_end(now)
+        if now >= change - timedelta(minutes=NO_ENTRY_BEFORE_SESSION_CHANGE_MINUTES):
+            return False, (
+                f"within {NO_ENTRY_BEFORE_SESSION_CHANGE_MINUTES}m of the {change:%H:%M} session change"
+            )
         return True, name
 
     def _time_to_flatten(self) -> bool:
@@ -455,7 +497,21 @@ class TopTradeRateAlgo:
         if self._pnl_date != today:
             self._pnl_date = today
             self.daily_pnl = 0.0
+            self._pnl_loaded = False
             log("daily P&L reset")
+
+    async def _load_daily_pnl(self) -> bool:
+        """Set daily_pnl from today's fills, so the loss limit survives restarts
+        and counts manual closes and real fees. False when it has never been
+        read; a failed read later keeps the running total."""
+        execs = await self.backend.executions()
+        if execs is None:
+            return self._pnl_loaded
+        realized = realized_today(execs)
+        if not self._pnl_loaded:
+            log(f"today's realized P&L from fills: {realized:+.2f}")
+        self.daily_pnl, self._pnl_loaded = realized, True
+        return True
 
     # --- signal helpers ---
 
@@ -677,6 +733,9 @@ class TopTradeRateAlgo:
         if not await self.backend.market_data_live():
             log("entries paused: market data not live (competing session?)")
             return
+        if not await self._load_daily_pnl():
+            log("entries paused: can't read today's fills for the daily loss limit")
+            return
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
             log(
                 f"entries paused: daily loss limit reached ({self.daily_pnl:+.2f} <= {DAILY_LOSS_LIMIT})"
@@ -862,6 +921,14 @@ class TopTradeRateAlgo:
                 f"roc={trend.momentum * 100:.2f}% vwap_dist={trend.vwap_dist * 100:.2f}%)"
             )
             return None  # leave on list — trend may form on a later poll
+        fees = 2 * FEE_PER_ORDER
+        trade_risk = shares * price * stop_pct
+        if fees > MAX_FEE_RISK * trade_risk:
+            log(
+                f"[{symbol}] skip: ${fees:.2f} round-trip fees > {MAX_FEE_RISK:.0%} "
+                f"of ${trade_risk:.2f} risk"
+            )
+            return None  # leave on list — a wider or tighter stop may change the size
 
         rvol = await self.backend.rvol(symbol, use_rth=market_session(now_ny()) == "RTH")
         if rvol is not None and rvol < MIN_RVOL:
@@ -920,9 +987,8 @@ class TopTradeRateAlgo:
             "stop_adjust_stop_price": limit_price,
             "stop_adjust_trailing_amount": trail,
         }
-        tp_qty = int(shares * SCALE_OUT_FRACTION)
-        if not 1 <= tp_qty < shares:
-            tp_qty = 0  # a 1-share position just rides the adjustable stop
+        # A position too small to scale out of just rides the adjustable stop.
+        tp_qty = scale_out_qty(shares, trigger - limit_price)
         return exits, trigger, tp_qty, trigger
 
     async def _place_take_profit(
@@ -1362,13 +1428,13 @@ class TopTradeRateAlgo:
             if await self._soft_sell(pos, pos.shares, reason, session):
                 await self._handle_exit(pos.symbol, pos, reason, wait_for_fills=True)
             return
-        if armed and not pos.scaled_out:
-            half = int(pos.shares * SCALE_OUT_FRACTION)
-            if half >= 1 and half < pos.shares:
+        if armed and not pos.scaled_out and not pos.scale_skipped:
+            half = scale_out_qty(pos.shares, BREAKEVEN_FRACTION * r)
+            if half:
                 await self._soft_sell(pos, half, "soft-take-profit", session)
                 pos.scaled_out = pos.shares < pos.initial_shares
             else:
-                pos.scaled_out = True  # a 1-share position just rides the trail
+                pos.scale_skipped = True  # rides the trail whole
             return
         pnl_pct = (bid - pos.entry_price) / pos.entry_price
         if not armed and await self._is_stalled(pos, pnl_pct):
@@ -1599,7 +1665,7 @@ class TopTradeRateAlgo:
             "mfe_r": round((pos.high_price - pos.entry_price) / unit, 3) if unit else None,
             "mae_r": round((pos.low_price - pos.entry_price) / unit, 3) if unit else None,
             "scaled_out": pos.scaled_out,
-            "trailed": pos.trailing_placed,
+            "trailed": pos.trailing_placed or reason == "soft-trail",
             **{k: (pos.features or {}).get(k) for k in JOURNAL_FEATURES},
         }
         try:
@@ -1616,7 +1682,8 @@ class TopTradeRateAlgo:
         Cancel-then-place throughout (two live SELL orders would over-sell).
         If the scale-out can't fill this tick, the stop is re-armed and the
         whole step retries on the next monitor pass."""
-        sell_shares = int(pos.shares * SCALE_OUT_FRACTION)
+        r = pos.entry_price * pos.stop_pct
+        sell_shares = scale_out_qty(pos.shares, BREAKEVEN_FRACTION * r)
         keep_shares = pos.shares - sell_shares
 
         await self.backend.cancel(pos.hard_stop_id)
