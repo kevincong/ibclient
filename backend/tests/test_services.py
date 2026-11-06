@@ -2,6 +2,8 @@
 fill-waiting, run against a minimal fake IB (no TWS needed)."""
 
 import asyncio
+import contextlib
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -319,3 +321,103 @@ def test_executions_report_commission_from_stored_fill(monkeypatch):
     monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
     [row] = asyncio.run(order_service.get_executions())
     assert row["commission"] == 1.0 and row["realizedPNL"] == 0.0
+
+
+def _depth_book(monkeypatch, bids=0, asks=0, age=0.0):
+    """get_depth over a fake book; returns the ticker for the test to fill."""
+    from app.services import market_service as market_mod
+
+    ticker = SimpleNamespace(
+        domBids=[SimpleNamespace(price=100.0 - i, size=10.0) for i in range(bids)],
+        domAsks=[SimpleNamespace(price=101.0 + i, size=10.0) for i in range(asks)],
+    )
+
+    @contextlib.asynccontextmanager
+    async def use(contract, num_rows, smart):
+        yield ticker
+
+    async def stock(symbol):
+        return SimpleNamespace(symbol=symbol)
+
+    monkeypatch.setattr(market_mod, "market_depth", SimpleNamespace(ticker=use, age=lambda c: age))
+    monkeypatch.setattr(market_mod.contracts, "stock", stock)
+    return ticker
+
+
+def _add_depth_rows(ticker, start, stop):
+    for i in range(start, stop):
+        ticker.domBids.append(SimpleNamespace(price=100.0 - i, size=10.0))
+        ticker.domAsks.append(SimpleNamespace(price=101.0 + i, size=10.0))
+
+
+def test_depth_snapshot_waits_out_the_gap_in_a_new_book(monkeypatch):
+    """A new book lands in bursts with a pause between them: rows after the
+    pause must not be missed."""
+    from app.services import market_service as market_mod
+
+    monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 5.0)
+    ticker = _depth_book(monkeypatch, bids=10, asks=10)
+
+    async def run():
+        async def second_burst():
+            await asyncio.sleep(0.5)
+            _add_depth_rows(ticker, 10, 20)
+
+        burst = asyncio.create_task(second_burst())
+        book = await market_mod.market_service.get_depth("QQQ", 20)
+        await burst
+        return book
+
+    book = asyncio.run(run())
+    assert len(book["bids"]) == 20 and len(book["asks"]) == 20
+
+
+def test_depth_snapshot_returns_a_full_book_at_once(monkeypatch):
+    from app.services import market_service as market_mod
+
+    monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 60.0)
+    _depth_book(monkeypatch, bids=5, asks=5)
+    book = asyncio.run(asyncio.wait_for(market_mod.market_service.get_depth("QQQ", 5), 1.0))
+    assert len(book["bids"]) == 5 and len(book["asks"]) == 5
+
+
+def test_depth_snapshot_polling_a_thin_book_stays_instant(monkeypatch):
+    """Once a subscription has had time to fill, fewer rows than asked for is
+    simply what the book has."""
+    from app.services import market_service as market_mod
+
+    monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 60.0)
+    _depth_book(monkeypatch, bids=3, asks=2, age=61.0)
+    book = asyncio.run(asyncio.wait_for(market_mod.market_service.get_depth("QQQ", 20), 1.0))
+    assert len(book["bids"]) == 3 and len(book["asks"]) == 2
+
+
+def test_depth_snapshot_gives_up_on_filling_a_new_thin_book(monkeypatch):
+    from app.services import market_service as market_mod
+
+    monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 0.05)
+    _depth_book(monkeypatch, bids=3, asks=2)
+    book = asyncio.run(asyncio.wait_for(market_mod.market_service.get_depth("QQQ", 20), 1.0))
+    assert len(book["bids"]) == 3 and len(book["asks"]) == 2
+
+
+def test_depth_snapshot_still_errors_on_an_empty_book(monkeypatch):
+    from app.services import market_service as market_mod
+
+    monkeypatch.setattr(market_mod, "SNAPSHOT_TIMEOUT", 0.05)
+    _depth_book(monkeypatch)
+    with pytest.raises(MarketDataError):
+        asyncio.run(market_mod.market_service.get_depth("QQQ", 5))
+
+
+def test_depth_pool_tracks_subscription_age():
+    from app.core.market_data import _DepthPool
+
+    pool = _DepthPool()
+    contract = SimpleNamespace(conId=1)
+    ib = SimpleNamespace(reqMktDepth=lambda *a, **k: None, cancelMktDepth=lambda *a, **k: None)
+    assert pool.age(contract) == math.inf, "unknown means long since filled"
+    pool._subscribe(ib, contract, ("", 5, True))
+    assert pool.age(contract) < 1.0
+    pool._cancel(ib, contract, ("", 5, True))
+    assert pool.age(contract) == math.inf

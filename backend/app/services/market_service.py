@@ -14,6 +14,9 @@ from app.core.polling import poll_until
 # a few hundred ms on a cold one), with this as the ceiling.
 SNAPSHOT_TIMEOUT = 1.5
 SHORTABLE_TIMEOUT = 0.5
+# A new depth subscription fills in bursts: about 10 rows per side at once, the
+# rest up to about 3 s later. How long after subscribing a book may still grow.
+DEPTH_FILL_SECONDS = 3.5
 HISTORY_TIMEOUT = 30.0
 # IB market data types (ticker.marketDataType).
 DATA_TYPES = {1: "live", 2: "frozen", 3: "delayed", 4: "delayed-frozen"}
@@ -226,6 +229,18 @@ class MarketService:
             "live": live,
         }
 
+    @staticmethod
+    async def _wait_for_book(ticker, contract, num_rows: int) -> None:
+        """Wait for rows on both sides, then, while the subscription is new,
+        for all the rows asked for. A book that has had time to fill is used
+        as it is, so polling a thin one stays instant."""
+        await poll_until(lambda: bool(ticker.domBids and ticker.domAsks), SNAPSHOT_TIMEOUT)
+        if ticker.domBids and ticker.domAsks:
+            await poll_until(
+                lambda: len(ticker.domBids) >= num_rows and len(ticker.domAsks) >= num_rows,
+                max(0.0, DEPTH_FILL_SECONDS - market_depth.age(contract)),
+            )
+
     async def get_depth(self, symbol: str, num_rows: int = 5, smart_depth: bool = True) -> dict:
         """Level 2 order book snapshot: top ``num_rows`` price levels per side.
 
@@ -238,7 +253,7 @@ class MarketService:
         """
         contract = await contracts.stock(symbol)
         async with market_depth.ticker(contract, num_rows, smart_depth) as ticker:
-            await poll_until(lambda: bool(ticker.domBids and ticker.domAsks), SNAPSHOT_TIMEOUT)
+            await self._wait_for_book(ticker, contract, num_rows)
             bids = [
                 {"price": float(lvl.price), "size": float(lvl.size)}
                 for lvl in list(ticker.domBids)[:num_rows]

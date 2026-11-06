@@ -23,6 +23,7 @@ IBKR pacing limits).
 import asyncio
 import logging
 import math
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -163,12 +164,22 @@ class _MktDataPool(_Pool):
 class _DepthPool(_Pool):
     linger = DEPTH_LINGER
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._started: dict[int, float] = {}
+
+    def age(self, contract) -> float:
+        """Seconds since this contract's current subscription started."""
+        return time.monotonic() - self._started.get(contract.conId, -math.inf)
+
     def _subscribe(self, ib, contract, params):
         _, num_rows, smart = params
+        self._started[contract.conId] = time.monotonic()
         # reqMktDepth clears the ticker's DOM itself.
         return ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart)
 
     def _cancel(self, ib, contract, params):
+        self._started.pop(contract.conId, None)
         ib.cancelMktDepth(contract, isSmartDepth=params[2])
 
     def ticker(self, contract, num_rows: int, smart: bool):
