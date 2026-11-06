@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.responses import ok
-from app.models.order_models import Symbol
+from app.models.common import Symbol
 from app.services.position_service import position_service
 
 router = APIRouter(prefix="/positions", tags=["positions"])

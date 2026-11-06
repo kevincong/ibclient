@@ -1,6 +1,5 @@
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -9,12 +8,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import account, algos, market, news, orders, positions, watchlist
+from app.api import account, algos, health, market, news, orders, positions, watchlist
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
-from app.core.market_calendar import NY, now_ny, session
 from app.core.order_tags import ORDER_REF, clean
-from app.services import data_feed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ibclient")
@@ -105,6 +102,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(health.router)
 app.include_router(account.router)
 app.include_router(orders.router)
 app.include_router(positions.router)
@@ -112,42 +110,3 @@ app.include_router(watchlist.router)
 app.include_router(market.router)
 app.include_router(news.router)
 app.include_router(algos.router)
-
-
-@app.get("/")
-async def root():
-    return {"message": "IBKR Trading API", "status": "running"}
-
-
-@app.get("/health")
-async def health():
-    connected = ib_connection.connected
-    server_ok = connected and ib_connection.server_connected
-    data_live = ib_connection.market_data_live
-    data_feed.schedule_probe()
-    lost_at = ib_connection.data_lost_since
-    return {
-        "status": "healthy" if server_ok else "degraded",
-        "ib_connected": connected,
-        # TWS itself can be up while its link to IB's servers is down (1100).
-        "ib_server_connected": server_ok,
-        "mode": ib_connection.mode,
-        "client_id": ib_connection.client_id,
-        "accounts": ib_connection.ib.managedAccounts() if connected else [],
-        # US equity session (RTH | EXT | OVERNIGHT | CLOSED) and the NY clock.
-        "session": session(now := now_ny()),
-        "ny_time": now.isoformat(timespec="seconds"),
-        # False while another session (e.g. the IBKR mobile app on the same
-        # username) holds the live market data; prices are delayed/frozen.
-        "market_data": {
-            "live": data_live,
-            "competing_since": (
-                datetime.fromtimestamp(lost_at, NY).isoformat(timespec="seconds")
-                if lost_at and not data_live
-                else None
-            ),
-            # What the other session is blocking: "quotes" (live prices are
-            # delayed/frozen) and/or "historical" (bars and scanner refused).
-            "blocked": sorted(ib_connection.data_lost_reasons) if not data_live else [],
-        },
-    }

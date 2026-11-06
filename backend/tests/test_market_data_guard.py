@@ -82,12 +82,12 @@ def test_quote_reports_whether_data_is_live(monkeypatch):
 
 
 def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
-    import main
+    from app.api import health
     from app.services import data_feed
 
     conn = IBConnection()
     conn._on_error(1, 10197, "No market data during competing live session", None)
-    monkeypatch.setattr(main, "ib_connection", conn)
+    monkeypatch.setattr(health, "ib_connection", conn)
     monkeypatch.setattr(data_feed, "ib_connection", conn)
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
     monkeypatch.setattr(conn, "ib", SimpleNamespace(managedAccounts=lambda: ["DU1"]), raising=False)

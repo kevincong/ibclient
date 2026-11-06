@@ -55,7 +55,7 @@ backend/
   │   │                   #   top_trade_rate.open.json (open trades, for the journal)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
   ├── tests/           # pytest suite (no IBKR needed)
-  ├── main.py          # FastAPI entry point (/health, middleware, routers)
+  ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
@@ -152,7 +152,8 @@ positions on restart.
   routed to `OVERNIGHT` in the overnight session; whole shares only);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
   (algo registry, running state, run-log summaries, start/stop, owned
-  symbols); `data_feed` (competing-session probe)
+  symbols); `data_feed` (competing-session probe, and the `market_data` status
+  block shared by `/health` and MCP `get_status`)
 - `api/`: thin routes. Every response is `{"success": true, "data": ...}`;
   errors are `{"success": false, "detail": ...}` with the status from the
   service's typed error (400 bad request, 404 not found, 422 validation with a

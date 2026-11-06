@@ -11,9 +11,11 @@ server's get_status, which run in separate processes with separate sessions.
 import asyncio
 import logging
 import time
+from datetime import datetime
 
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
+from app.core.market_calendar import NY
 from app.core.market_data import market_data
 from app.services.market_service import market_service
 
@@ -24,6 +26,25 @@ PROBE_LIVE_SECONDS = 60.0  # while it is
 PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
 
 _last_probe = float("-inf")  # probe right away after a (re)start
+
+
+def market_data_status() -> dict:
+    """The feed state as reported by /health and MCP get_status. ``live`` is
+    false while another session (e.g. the IBKR mobile app on the same username)
+    holds the live market data; prices are then delayed/frozen."""
+    live = ib_connection.market_data_live
+    lost_at = ib_connection.data_lost_since
+    return {
+        "live": live,
+        "competing_since": (
+            datetime.fromtimestamp(lost_at, NY).isoformat(timespec="seconds")
+            if lost_at and not live
+            else None
+        ),
+        # What the other session is blocking: "quotes" (live prices are
+        # delayed/frozen) and/or "historical" (bars and scanner refused).
+        "blocked": sorted(ib_connection.data_lost_reasons) if not live else [],
+    }
 
 
 def probe_due() -> bool:
