@@ -52,9 +52,15 @@ def write_atomic(path: str, text: str) -> None:
 def append_journal(prefix: str, row: dict) -> None:
     """Append one trade to ``logs/<prefix>_journal.csv`` (header written once).
     Unlike the per-run logs this file spans runs, so trades accumulate into a
-    dataset for tuning the algo."""
+    dataset for tuning the algo. When the columns change, the old file is kept
+    as ``.bak-<timestamp>`` so rows never land under the wrong header."""
     os.makedirs(LOG_DIR, exist_ok=True)
     path = os.path.join(LOG_DIR, f"{prefix}_journal.csv")
+    if os.path.exists(path):
+        with open(path, newline="") as f:
+            header = next(csv.reader(f), None)
+        if header != list(row):
+            os.replace(path, f"{path}.bak-{datetime.now():%Y%m%d_%H%M%S}")
     new = not os.path.exists(path)
     with open(path, "a", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(row))

@@ -266,6 +266,10 @@ class MarketService:
             ]
 
         if not bids and not asks:
+            # Possibly rejected (e.g. error 309, all depth lines in use). A rejected
+            # subscription never recovers and each poll would keep it alive, so
+            # drop it: the next poll asks IB again.
+            market_depth.drop_idle(contract)
             raise MarketDataError(
                 f"No market depth for {symbol} — check that the account has a "
                 "Level 2 depth subscription (e.g. NYSE ArcaBook / Nasdaq TotalView)"

@@ -112,8 +112,6 @@ def test_algos_pause_entries_and_software_stops_when_data_not_live(broker, monke
     from test_algos import FAKE_NOW, _ttr_market
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
-    monkeypatch.setattr(tt, "REGIME_GATE", False)
-    monkeypatch.setattr(tt, "FLOW_CONFIRM", False)
     algo = tt.TopTradeRateAlgo()
     algo.backend.http = broker.client()
     _ttr_market(broker, ["AAA"])
@@ -122,8 +120,8 @@ def test_algos_pause_entries_and_software_stops_when_data_not_live(broker, monke
 
     async def run():
         broker.data_live = False
-        await algo.evaluate_candidates(["AAA"])
-        assert not broker.orders, "entered on non-live data"
+        await algo.refresh_watch(["AAA"])
+        assert not algo.watching and not broker.orders, "entered on non-live data"
         assert any("NOT live" in m for m in logs)
 
         # A quote that says it isn't live blocks the entry even if /health lags.

@@ -39,9 +39,10 @@ ALGOS = [
         "key": "top_trade_rate",
         "title": "Top Trade Rate",
         "script": "top_trade_rate_algo.py",
-        "style": "Momentum",
-        "summary": "Scans the most active stocks, enters genuine uptrends with a "
-        "vol-scaled stop, banks half at +0.5x stop, trails the runner.",
+        "style": "Order book",
+        "summary": "Watches the most active stocks' order books and goes long or short "
+        "on a hard imbalance, with a vol-scaled stop; banks half at +0.5x stop, trails "
+        "the runner.",
         "sessions": ["RTH"],  # default; choose per run (session_env)
         "configurable_sessions": ["RTH", "EXT", "OVERNIGHT"],
         "session_env": "TTR_SESSIONS",

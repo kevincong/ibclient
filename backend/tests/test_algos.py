@@ -7,8 +7,11 @@ stops, ratchets, graduations, gates, and exit accounting.
 
 import asyncio
 import contextlib
+import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from conftest import bars_for
 
@@ -857,11 +860,7 @@ def _zigzag(start: float, n: int = 40, up: float = 0.005, down: float = 0.002) -
     return bars
 
 
-def _falling_index():
-    return _zigzag(500.0, up=0.002, down=0.004)
-
-
-def _ttr_market(broker, symbols, regime_up=True):
+def _ttr_market(broker, symbols):
     for s in symbols:
         broker.history[s] = _zigzag(50.0)
         last = broker.history[s][-1]["close"]
@@ -872,93 +871,16 @@ def _ttr_market(broker, symbols, regime_up=True):
             "last": last,
             "spread_pct": 0.0004,
         }
-    for idx in ("SPY", "QQQ"):
-        broker.history[idx] = _zigzag(500.0) if regime_up else _falling_index()
+        _ttr_book(broker, s, 0.0)
 
 
-def test_top_trade_rate_entry_guards(broker, monkeypatch):
-    """Universe, regime, concentration, and no-chasing guards: ETFs and sub-$5
-    names and OTC listings are dropped; a falling index blocks all entries; one name per
-    industry category; at most MAX_NEW_PER_SCAN per scan and
-    MAX_OPEN_POSITIONS open; an unfilled entry backs the symbol off."""
-    import top_trade_rate_algo as tt
-
-    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
-    monkeypatch.setattr(tt, "REGIME_GATE", True)
-    monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 4)
-    algo = tt.TopTradeRateAlgo()
-    algo.backend.http = broker.client()
-    scan = ["AAA", "BBB", "SOXS", "CCC", "PENY", "OTCY"]
-    _ttr_market(broker, scan, regime_up=False)
-    broker.contracts.update(
-        {
-            "AAA": {"symbol": "AAA", "stockType": "COMMON", "category": "Semiconductors"},
-            "BBB": {"symbol": "BBB", "stockType": "COMMON", "category": "Semiconductors"},
-            "CCC": {"symbol": "CCC", "stockType": "COMMON", "category": "Software"},
-            "SOXS": {"symbol": "SOXS", "stockType": "ETF", "longName": "SEMI BEAR 3X"},
-            "OTCY": {"symbol": "OTCY", "stockType": "ADR", "primaryExchange": "PINK"},
-        }
-    )
-    broker.history["PENY"] = _zigzag(3.0)
-
-    async def run():
-        # Falling index: nothing is scored or bought.
-        await algo.evaluate_candidates(scan)
-        assert not broker.orders_of("limit", "BUY"), "bought into a falling market"
-
-        # Bullish regime: AAA (best rank) and CCC enter; BBB shares AAA's
-        # category; SOXS (ETF) and PENY (< $5) are dropped for good.
-        _ttr_market(broker, scan, regime_up=True)
-        broker.history["PENY"] = _zigzag(3.0)
-        await algo.evaluate_candidates(scan)
-        bought = [o["symbol"] for o in broker.orders_of("limit", "BUY")]
-        assert bought == ["AAA", "CCC"]
-        assert "SOXS" not in algo.potential_trading_list
-        assert "PENY" not in algo.potential_trading_list
-        assert "OTCY" not in algo.potential_trading_list
-        assert "BBB" in algo.potential_trading_list  # waits for the category slot
-        assert algo.active_positions["AAA"].category == "Semiconductors"
-        assert algo.active_positions["AAA"].features["score"] > 0
-
-        # At MAX_OPEN_POSITIONS nothing new is tried.
-        for s in ("X1", "X2"):
-            algo.active_positions[s] = tt.ActivePosition(s, 1, 10.0, FAKE_NOW)
-        n_orders = len(broker.orders)
-        await algo.evaluate_candidates(scan)
-        assert len(broker.orders) == n_orders
-
-        # An unfilled entry backs the symbol off instead of re-chasing it.
-        broker.fill_all = False
-        assert not await algo._open_position("DDD", 10, 50.0, 0.01)
-        assert algo._in_cooldown("DDD")
-        await algo.backend.aclose()
-
-    asyncio.run(run())
-
-
-def test_top_trade_rate_open_position_cap_is_optional(broker, monkeypatch):
-    """TTR_MAX_OPEN=0 means no cap on open positions; a set cap still blocks
-    entries, and the per-scan limit applies either way."""
-    tt, algo = _ttr_algo(broker, monkeypatch)
-    monkeypatch.setattr(tt, "MAX_PER_CATEGORY", 99)
-    scan = ["AAA", "BBB", "CCC"]
-    _ttr_market(broker, scan, regime_up=True)
-    for i in range(10):
-        s = f"X{i}"
-        algo.active_positions[s] = tt.ActivePosition(s, 1, 10.0, FAKE_NOW)
-
-    async def run():
-        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 10)
-        await algo.evaluate_candidates(scan)
-        assert not broker.orders_of("limit", "BUY"), "bought past the cap"
-
-        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 0)
-        await algo.evaluate_candidates(scan)
-        bought = broker.orders_of("limit", "BUY")
-        assert len(bought) == tt.MAX_NEW_PER_SCAN
-        await algo.backend.aclose()
-
-    asyncio.run(run())
+def _ttr_book(broker, symbol, lean):
+    """A book with imbalance ``lean`` in [-1, 1] at every level."""
+    bid_size, ask_size = 100 * (1 + lean), 100 * (1 - lean)
+    broker.depth[symbol] = {
+        "bids": [{"price": 49.99 - i * 0.01, "size": bid_size} for i in range(5)],
+        "asks": [{"price": 50.01 + i * 0.01, "size": ask_size} for i in range(5)],
+    }
 
 
 def _ttr_algo(broker, monkeypatch, now=FAKE_NOW):
@@ -970,9 +892,14 @@ def _ttr_algo(broker, monkeypatch, now=FAKE_NOW):
     return tt, algo
 
 
-def _ttr_evaluate(algo, symbols):
+def _ttr_signal(algo, symbols, polls=None):
+    """One scan, then enough book polls to fill the imbalance window."""
+    import top_trade_rate_algo as tt
+
     async def run():
-        await algo.evaluate_candidates(symbols)
+        await algo.refresh_watch(symbols)
+        for _ in range(tt.IMBALANCE_WINDOW if polls is None else polls):
+            await algo.poll_depth()
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -998,7 +925,7 @@ def _ttr_saved_trade(tt, symbol="ABC"):
         entry_price=100.0,
         entry_time=FAKE_NOW - timedelta(minutes=30),
         stop_pct=0.01,
-        features={"score": 0.7},
+        features={"imbalance": 0.7},
     )
 
 
@@ -1046,7 +973,7 @@ def test_top_trade_rate_journals_trade_closed_while_stopped(broker, monkeypatch)
     assert row["reason"] == "closed_while_stopped" and row["pnl_source"] == "fills"
     assert row["net_pnl"] == -12.0 and row["commission"] == 2.0 and row["exit_price"] == 99.0
     assert row["exit_time"] == "09:50:00" and row["minutes_held"] == 20.0
-    assert row["score"] == 0.7
+    assert row["imbalance"] == 0.7
     assert algo.daily_pnl == 0.0
     assert algo._load_open_trades() == {}, "would be journaled again on the next start"
 
@@ -1124,113 +1051,6 @@ def test_top_trade_rate_excursion_comes_from_bars(broker, monkeypatch):
     (row,) = rows
     assert row["mfe_r"] == 0.6, "best bar inside the trade"
     assert row["mae_r"] == -1.0, "the exit price is worse than any bar inside the trade"
-
-
-def test_top_trade_rate_log_shows_regime_while_at_the_cap(broker, monkeypatch):
-    """The position cap is checked first, but must not hide the market's state."""
-    tt, algo = _ttr_algo(broker, monkeypatch)
-    monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 1)
-    algo.active_positions["ABC"] = _ttr_saved_trade(tt)
-    lines = []
-    monkeypatch.setattr(tt, "log", lines.append)
-    _ttr_market(broker, ["AAA"], regime_up=False)
-
-    _ttr_evaluate(algo, ["AAA"])
-    paused = [line for line in lines if "entries paused" in line]
-    assert len(paused) == 1 and "1 open (max 1) | market down (SPY" in paused[0]
-
-
-def _ttr_direction_algo(broker, monkeypatch, spy_up=False, qqq_up=False, now=FAKE_NOW):
-    tt, algo = _ttr_algo(broker, monkeypatch, now)
-    monkeypatch.setattr(tt, "REGIME_GATE", False)
-    _ttr_market(broker, ["AAA", "SQQQ"])
-    broker.contracts["SQQQ"] = {"symbol": "SQQQ", "stockType": "ETF", "longName": "SHORT QQQ"}
-    broker.history["SPY"] = _zigzag(500.0) if spy_up else _falling_index()
-    broker.history["QQQ"] = _zigzag(500.0) if qqq_up else _falling_index()
-    return tt, algo
-
-
-def test_top_trade_rate_bearish_market_buys_inverse_etfs_only(broker, monkeypatch):
-    """Both indexes falling: inverse ETFs at half risk, even off the scanner, and
-    no stocks. Only inverse ETFs with a passing signal are bought."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch)
-
-    async def run():
-        full = await algo._score_candidate("AAA", {"AAA": 0}, 1)
-        half = await algo._score_candidate("SQQQ", {"SQQQ": 0}, 1)
-        assert abs(half.shares * 2 - full.shares) <= 1, "inverse ETFs trade at half risk"
-        await algo.evaluate_candidates(["AAA"])
-        await algo.backend.aclose()
-
-    asyncio.run(run())
-    assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["SQQQ"]
-    assert "SQQQ" in algo.active_positions and "AAA" not in algo.active_positions
-
-
-def test_top_trade_rate_holds_one_inverse_etf_at_a_time(broker, monkeypatch):
-    """They're one correlated bet on the market (and IB reports no category)."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch)
-    _ttr_market(broker, ["SPXU"], regime_up=False)
-
-    _ttr_evaluate(algo, [])
-    assert len(broker.orders_of("limit", "BUY")) == 1
-
-
-def test_top_trade_rate_inverse_etf_needs_a_passing_signal(broker, monkeypatch):
-    _, algo = _ttr_direction_algo(broker, monkeypatch)
-    broker.history["SQQQ"] = _zigzag(50.0, up=0.002, down=0.004)
-
-    _ttr_evaluate(algo, ["AAA"])
-    assert not broker.orders_of("limit", "BUY")
-
-
-def test_top_trade_rate_mixed_market_trades_stocks_not_inverse_etfs(broker, monkeypatch):
-    """No market filter by default: one index falling doesn't pause stock entries,
-    and it isn't bearish enough for inverse ETFs, even if one is on the scanner."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch, spy_up=True)
-
-    _ttr_evaluate(algo, ["AAA", "SQQQ"])
-    assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["AAA"]
-    assert "SQQQ" not in algo.potential_trading_list
-
-
-def test_top_trade_rate_missing_index_data_is_not_bearish(broker, monkeypatch):
-    _, algo = _ttr_direction_algo(broker, monkeypatch)
-    broker.history["QQQ"] = []
-
-    _ttr_evaluate(algo, ["AAA"])
-    assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["AAA"]
-
-
-def test_top_trade_rate_bearish_outside_rth_stays_out(broker, monkeypatch):
-    pre_market = FAKE_NOW.replace(hour=8)
-    tt, algo = _ttr_direction_algo(broker, monkeypatch, now=pre_market)
-    monkeypatch.setattr(tt, "SESSIONS", {"RTH", "EXT"})
-    lines = []
-    monkeypatch.setattr(tt, "log", lines.append)
-
-    _ttr_evaluate(algo, ["AAA"])
-    assert not broker.orders_of("limit", "BUY")
-    assert not algo.active_positions
-    assert any("market bearish outside RTH" in line for line in lines)
-
-
-def test_top_trade_rate_holding_an_inverse_etf_blocks_another(broker, monkeypatch):
-    """Also for one the broker holds but this run didn't open (after a restart)."""
-    _, algo = _ttr_direction_algo(broker, monkeypatch)
-    _ttr_market(broker, ["SPXU"], regime_up=False)
-    broker.positions["SPXU"] = {"symbol": "SPXU", "position": 10, "marketPrice": 50.0}
-
-    _ttr_evaluate(algo, ["AAA"])
-    assert not broker.orders_of("limit", "BUY")
-
-
-def test_top_trade_rate_gate_on_never_trades_inverse_etfs(broker, monkeypatch):
-    tt, algo = _ttr_direction_algo(broker, monkeypatch)
-    monkeypatch.setattr(tt, "REGIME_GATE", True)
-
-    _ttr_evaluate(algo, ["AAA"])
-    assert not broker.orders_of("limit", "BUY")
 
 
 def test_positions_keeps_the_last_snapshot_through_a_failed_read(broker, monkeypatch):
@@ -1311,22 +1131,6 @@ def test_top_trade_rate_stop_and_restart_journals_the_trade_once(broker, monkeyp
     (row,) = rows
     assert row["symbol"] == "ABC" and row["reason"] == "closed_while_stopped"
     assert row["net_pnl"] == -12.0
-
-
-def test_top_trade_rate_scoring_uses_no_market_data_lines(broker, monkeypatch):
-    """Every queued symbol is scored each scan, against IB's ~100 line limit, so
-    scoring must not open subscriptions. Only the entry itself gets a quote."""
-    tt, algo = _ttr_algo(broker, monkeypatch)
-    symbols = [f"S{i:03d}" for i in range(150)]
-    _ttr_market(broker, symbols, regime_up=False)
-    broker.history["SPY"] = _zigzag(500.0)
-    for s in symbols:
-        broker.history[s] = _zigzag(50.0, up=0.002, down=0.004)  # no entry signal
-
-    _ttr_evaluate(algo, symbols)
-    assert len(algo.potential_trading_list) == tt.MAX_PENDING == 99
-    paths = [r.url.path for r in broker.requests]
-    assert not [p for p in paths if p.startswith(("/market/price/", "/market/quote/"))]
 
 
 def test_top_trade_rate_flatten_books_the_real_fills(broker, monkeypatch):
@@ -1477,7 +1281,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
             breakeven_moved=True,
             scaled_out=True,
             booked_pnl=4.0,  # the scale-out, already in daily_pnl
-            features={"score": 0.71, "rsi": 64.0, "category": "Software"},
+            features={"imbalance": 0.71, "imbalance_last": 0.64, "category": "Software"},
         )
         algo.active_positions["ABC"] = pos
         algo.daily_pnl = 4.0
@@ -1492,7 +1296,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
         assert row["exit_price"] == 100.4 and row["shares"] == 10
         assert row["risk_usd"] == 10.0 and row["r_multiple"] == 0.1
         assert row["mfe_r"] == 1.2 and row["mae_r"] == -0.4
-        assert row["score"] == 0.71 and row["category"] == "Software" and row["roc_pct"] is None
+        assert row["imbalance"] == 0.71 and row["category"] == "Software"
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -1715,48 +1519,6 @@ def test_top_trade_rate_restart_adopts_broker_take_profit(broker, monkeypatch):
     asyncio.run(run())
 
 
-def test_top_trade_rate_rvol_and_order_flow_gates(broker, monkeypatch):
-    """Relative volume gates and scores candidates; right before entry the
-    last minute's trades must be mostly buyer-initiated on a busy tape.
-    Missing flow data fails open."""
-    import top_trade_rate_algo as tt
-
-    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
-    monkeypatch.setattr(tt, "REGIME_GATE", False)
-    monkeypatch.setattr(tt, "FLOW_CONFIRM", True)
-    algo = tt.TopTradeRateAlgo()
-    algo.backend.http = broker.client()
-    scan = ["QUIET", "SOLD", "THIN", "GOOD"]
-    _ttr_market(broker, scan)
-    broker.contracts.update({s: {"symbol": s, "stockType": "COMMON", "category": s} for s in scan})
-    broker.rvol.update({"QUIET": 1.1, "SOLD": 2.0, "THIN": 2.0, "GOOD": 2.6})
-    broker.flow.update(
-        {
-            "SOLD": {"trades": 80, "buy_ratio": 0.38, "span_s": 40},
-            "THIN": {"trades": 6, "buy_ratio": 0.9, "span_s": 60},
-            "GOOD": {"trades": 120, "buy_ratio": 0.71, "span_s": 30},
-        }
-    )
-    monkeypatch.setattr(tt, "MAX_NEW_PER_SCAN", 4)
-
-    async def run():
-        await algo.evaluate_candidates(scan)
-        assert [o["symbol"] for o in broker.orders_of("limit", "BUY")] == ["GOOD"]
-        assert "QUIET" in algo.potential_trading_list and not algo._in_cooldown("QUIET")
-        assert algo._in_cooldown("SOLD") and algo._in_cooldown("THIN")
-        feats = algo.active_positions["GOOD"].features
-        assert feats["rvol"] == 2.6 and feats["buy_ratio"] == 0.71 and feats["flow_trades"] == 120
-
-        # Flow endpoint down: fail open (enter without confirmation).
-        broker.flow.clear()
-        algo.cooldowns.clear()
-        await algo.evaluate_candidates(["SOLD"])
-        assert "SOLD" in algo.active_positions
-        await algo.backend.aclose()
-
-    asyncio.run(run())
-
-
 def _ttr_exec(symbol, ref, pnl, when=FAKE_NOW):
     return {"symbol": symbol, "orderRef": ref, "realizedPNL": pnl, "time": _utc(when)}
 
@@ -1780,9 +1542,10 @@ def test_top_trade_rate_realized_today_counts_its_own_symbols(broker, monkeypatc
 def test_top_trade_rate_loss_limit_survives_a_restart(broker, monkeypatch):
     """A fresh run starts from today's fills: past the limit it buys nothing."""
     tt, algo = _ttr_algo(broker, monkeypatch)
-    _ttr_market(broker, ["AAA"], regime_up=True)
+    _ttr_market(broker, ["AAA"])
     broker.executions = [_ttr_exec("ABC", tt.ORDER_REF, -32.66)]
-    _ttr_evaluate(algo, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)
+    _ttr_signal(algo, ["AAA"])
     assert algo.daily_pnl == -32.66
     assert not broker.orders_of("limit", "BUY"), "bought past the daily loss limit"
 
@@ -1791,7 +1554,7 @@ def test_top_trade_rate_pauses_when_fills_are_unreadable(broker, monkeypatch):
     """No entries until the loss limit has been read once; later a failed read
     keeps the running total."""
     tt, algo = _ttr_algo(broker, monkeypatch)
-    _ttr_market(broker, ["AAA"], regime_up=True)
+    _ttr_market(broker, ["AAA"])
     broker.executions = [_ttr_exec("ABC", tt.ORDER_REF, -1.0)]
     good = algo.backend.executions
 
@@ -1800,7 +1563,9 @@ def test_top_trade_rate_pauses_when_fills_are_unreadable(broker, monkeypatch):
 
     async def run():
         monkeypatch.setattr(algo.backend, "executions", unreadable)
-        await algo.evaluate_candidates(["AAA"])
+        _ttr_book(broker, "AAA", 0.8)
+        await algo.refresh_watch(["AAA"])
+        assert not algo.watching, "watching with an unknown daily P&L"
         assert not broker.orders_of("limit", "BUY"), "bought with an unknown daily P&L"
 
         monkeypatch.setattr(algo.backend, "executions", good)
@@ -1812,15 +1577,6 @@ def test_top_trade_rate_pauses_when_fills_are_unreadable(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
-
-
-def test_top_trade_rate_skips_entries_fees_would_eat(broker, monkeypatch):
-    tt, algo = _ttr_algo(broker, monkeypatch)
-    _ttr_market(broker, ["AAA"], regime_up=True)
-    monkeypatch.setattr(tt, "MAX_FEE_RISK", 0.01)
-    _ttr_evaluate(algo, ["AAA"])
-    assert not broker.orders_of("limit", "BUY"), "bought a trade the fees would eat"
-    assert "AAA" in algo.potential_trading_list
 
 
 def test_top_trade_rate_scales_out_only_when_it_pays(broker, monkeypatch):
@@ -1862,3 +1618,565 @@ def test_top_trade_rate_journal_flags_match_what_happened(broker, monkeypatch):
     asyncio.run(run())
     (row,) = rows
     assert row["trailed"] is True and row["scaled_out"] is False
+
+
+# --- top trade rate: entries from book imbalance ---
+
+
+def test_book_imbalance_weights_levels_and_merges_prices():
+    from algo_common import book_imbalance
+
+    def side(*rows):
+        return [{"price": p, "size": q} for p, q in rows]
+
+    assert book_imbalance(side((10.0, 300)), side((10.1, 100))) == 0.5
+    assert book_imbalance(side((10.0, 100)), side((10.1, 300))) == -0.5
+    # The touch outweighs deeper levels: 100 + 0.6 x 100 bids vs 100 asks.
+    assert book_imbalance(side((10.0, 100), (9.9, 100)), side((10.1, 100))) == 60 / 260
+    # SMART depth lists a price once per exchange: that's one level, not two.
+    merged = book_imbalance(side((10.0, 100), (10.0, 100)), side((10.1, 100)))
+    assert merged == 100 / 300
+    # Unsorted rows still use the best prices first; only ``levels`` of them count.
+    assert book_imbalance(side((9.9, 100), (10.0, 300)), side((10.1, 300)), levels=1) == 0.0
+    # Nothing to read: empty, one-sided, locked or crossed.
+    assert book_imbalance([], side((10.1, 100))) is None
+    assert book_imbalance(side((10.0, 100)), []) is None
+    assert book_imbalance(side((10.1, 100)), side((10.1, 100))) is None
+    assert book_imbalance(side((10.2, 100)), side((10.1, 100))) is None
+
+
+def _validate_bracket(broker):
+    """Sent brackets must pass the real API model: the mock accepts anything."""
+    from app.models.order_models import BracketOrderRequest
+
+    for request in broker.requests:
+        if request.url.path == "/orders/bracket":
+            BracketOrderRequest(**json.loads(request.content))
+
+
+def test_top_trade_rate_goes_long_on_bid_pressure(broker, monkeypatch):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)
+    _ttr_signal(algo, ["AAA"])
+    _validate_bracket(broker)
+    pos = algo.active_positions["AAA"]
+    assert pos.side == 1 and pos.exit_action == "SELL"
+    entry = broker.orders_of("limit", "BUY")[-1]
+    assert entry["limit_price"] == round(broker.quotes["AAA"]["ask"] * (1 + tt.QUOTE_BUFFER_PCT), 2)
+    stop = broker.orders_of("stop", "SELL")[-1]
+    assert stop["stop_price"] < entry["limit_price"] < stop["stop_adjust_trigger_price"]
+    assert pos.features["imbalance"] == 0.8 and pos.features["imbalance_last"] == 0.8
+    assert "AAA" not in algo.watching
+
+
+def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
+    """The mirror image: sells at the bid, with the stop above and the broker
+    exits below, and the take-profit buys back half."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", -0.8)
+    _ttr_signal(algo, ["AAA"])
+    _validate_bracket(broker)
+    pos = algo.active_positions["AAA"]
+    assert pos.side == -1 and pos.exit_action == "BUY"
+    assert broker.positions["AAA"]["position"] == -pos.shares
+    entry = broker.orders_of("limit", "SELL")[-1]
+    assert entry["limit_price"] == round(broker.quotes["AAA"]["bid"] * (1 - tt.QUOTE_BUFFER_PCT), 2)
+    stop = broker.orders_of("stop", "BUY")[-1]
+    assert stop["stop_price"] == round(entry["limit_price"] * (1 + pos.stop_pct), 2)
+    assert stop["stop_adjust_trigger_price"] < entry["limit_price"]
+    assert stop["stop_adjust_stop_price"] == entry["limit_price"]
+    tp = broker.orders_of("limit", "BUY")[-1]
+    assert tp["limit_price"] == stop["stop_adjust_trigger_price"]
+    assert (tp["quantity"], tp["oca_group"]) == (pos.shares // 2, stop["_oca_group"])
+    assert algo.backend.ledger.shares("AAA") == -pos.shares
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [0.0, 0.0, 0.0, 0.0, 0.9],  # one flicker, not a lean
+        [0.9, 0.9, 0.9, 0.9, 0.0],  # the lean has gone
+        [0.4, 0.4, 0.4, 0.4, 0.4],  # never hard enough
+        [0.9, -0.9, -0.9, 0.9, 0.9],  # no persistence
+        [-0.9, -0.9, -0.9, -0.9, 0.9],  # last read disagrees
+    ],
+)
+def test_top_trade_rate_needs_a_lasting_hard_lean(broker, monkeypatch, reads):
+    _, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        for lean in reads:
+            _ttr_book(broker, "AAA", lean)
+            await algo.poll_depth()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert not algo.active_positions and not broker.orders
+
+
+def test_top_trade_rate_window_is_consecutive_reads(broker, monkeypatch):
+    """A failed book read restarts the window, and says so only once in a while."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)
+    lines = []
+    monkeypatch.setattr(tt, "log", lines.append)
+    calls = []
+    monkeypatch.setattr(algo.backend, "log", calls.append)
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        for _ in range(tt.IMBALANCE_WINDOW - 1):
+            await algo.poll_depth()
+        book = broker.depth.pop("AAA")
+        for _ in range(tt.DEPTH_FAIL_LOG_AFTER + 2):
+            await algo.poll_depth()
+        assert not algo.watching["AAA"].samples and not broker.orders
+        assert sum("no usable depth" in line for line in lines) == 1
+        assert not [c for c in calls if "/market/depth" in c], "a failed poll logged every second"
+        broker.depth["AAA"] = book
+        await algo.poll_depth()
+        assert not broker.orders, "entered on a window with a gap in it"
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_rotates_within_ibs_depth_line_limit(broker, monkeypatch):
+    """IB allows few depth lines: never more than DEPTH_LINES at once, every
+    scanner symbol gets a turn, and the watch needs no market-data lines."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    scan = [f"S{i}" for i in range(7)]
+    _ttr_market(broker, scan)
+
+    async def run():
+        seen = []
+        for tick in range(3):
+            monkeypatch.setattr(tt.time, "monotonic", lambda t=tick: 1000.0 + t)
+            await algo.refresh_watch(scan)
+            assert len(algo.watching) == tt.DEPTH_LINES == 3
+            seen.append(list(algo.watching))
+            await algo.poll_depth()
+        await algo.backend.aclose()
+        return seen
+
+    seen = asyncio.run(run())
+    assert seen[0] == ["S0", "S1", "S2"]  # scanner rank first
+    assert seen[1] == ["S3", "S4", "S5"]
+    assert seen[2][0] == "S6"
+    paths = [r.url.path for r in broker.requests]
+    assert not [p for p in paths if p.startswith(("/market/price/", "/market/quote/"))]
+
+
+def test_top_trade_rate_keeps_the_window_of_a_symbol_still_watched(broker, monkeypatch):
+    _, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        await algo.poll_depth()
+        await algo.refresh_watch(["AAA"])
+        assert len(algo.watching["AAA"].samples) == 1
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_universe_guards(broker, monkeypatch):
+    """ETFs, OTC listings and sub-$5 names are never watched; held and
+    cooling-down symbols wait."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "DEPTH_LINES", 10)
+    scan = ["ETF", "OTCY", "PENY", "COOL", "HELD", "GOOD"]
+    _ttr_market(broker, scan)
+    broker.contracts.update(
+        {
+            "ETF": {"symbol": "ETF", "stockType": "ETF"},
+            "OTCY": {"symbol": "OTCY", "stockType": "ADR", "primaryExchange": "PINK"},
+        }
+    )
+    broker.history["PENY"] = _zigzag(3.0)
+    broker.positions["HELD"] = {"symbol": "HELD", "position": 5, "marketPrice": 50.0}
+    algo._back_off("COOL", 10)
+
+    async def run():
+        await algo.refresh_watch(scan)
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert list(algo.watching) == ["GOOD"]
+
+
+def test_top_trade_rate_short_only_in_rth(broker, monkeypatch):
+    """Outside RTH a short signal does nothing; a long one still enters there."""
+    tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=17))
+    monkeypatch.setattr(tt, "SESSIONS", frozenset({"EXT"}))
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", -0.8)
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert not broker.orders, "shorted outside RTH"
+        assert not await algo._open_position("AAA", 10, 50.0, 0.02, side=-1)
+        _ttr_book(broker, "AAA", 0.8)
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert algo.active_positions["AAA"].side == 1 and algo.active_positions["AAA"].soft
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_signal_rechecks_the_guards(broker, monkeypatch):
+    """A scan may be a minute old when the signal comes: re-check before entry."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        algo.daily_pnl = tt.DAILY_LOSS_LIMIT
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert not broker.orders, "entered past the daily loss limit"
+
+        algo.daily_pnl = 0.0
+        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 1)
+        algo.active_positions["X"] = tt.ActivePosition("X", 1, 10.0, FAKE_NOW)
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert not broker.orders, "entered past the position cap"
+
+        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 0)  # 0: no cap
+        broker.positions["AAA"] = {"symbol": "AAA", "position": 5, "marketPrice": 50.0}
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert not broker.orders, "added to a position held elsewhere"
+        assert "AAA" not in algo.watching
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_unfilled_or_wide_entry_backs_off(broker, monkeypatch):
+    """No chasing: either way the symbol stops being watched for a while, and
+    the other watched symbols start a fresh window."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["WIDE", "DRY"])
+    _ttr_book(broker, "WIDE", 0.9)
+    _ttr_book(broker, "DRY", -0.8)
+    broker.quotes["WIDE"]["spread_pct"] = 0.02
+    broker.fill_all = False
+
+    async def run():
+        await algo.refresh_watch(["WIDE", "DRY"])
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert algo._in_cooldown("WIDE") and "WIDE" not in algo.watching  # strongest first
+        assert not broker.orders, "paid through a wide spread"
+        assert not algo.watching["DRY"].samples, "window went stale during the entry"
+
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert broker.orders_of("limit", "SELL"), "the short was tried"
+        assert algo._in_cooldown("DRY") and not algo.watching and not algo.active_positions
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_skips_entries_fees_would_eat(broker, monkeypatch):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)
+    monkeypatch.setattr(tt, "MAX_FEE_RISK", 0.01)
+    _ttr_signal(algo, ["AAA"])
+    assert not algo.watching and not broker.orders
+
+
+def _ttr_short(tt, **kw):
+    return tt.ActivePosition(
+        **{
+            "symbol": "ABC",
+            "side": -1,
+            "shares": 10,
+            "entry_price": 50.0,
+            "entry_time": FAKE_NOW - timedelta(minutes=1),
+            "stop_pct": 0.02,
+            "last_market_price": 50.0,
+            **kw,
+        }
+    )
+
+
+def test_top_trade_rate_short_native_exit_lifecycle(broker, monkeypatch):
+    """Broker take-profit books a gain as price falls, the trigger is read from
+    the low, and the trail is replaced with a BUY trail."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(
+        tt, native=True, hard_stop_id=7, tp_id=8, tp_price=49.5, tp_remaining=5, adjust_trigger=49.5
+    )
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": -5, "marketPrice": 49.4}
+
+    async def run():
+        await algo.monitor_positions()
+        assert pos.shares == 5 and pos.scaled_out and pos.tp_id is None
+        assert pos.booked_pnl == 2.5 and algo.daily_pnl == 2.5
+        assert pos.trailing_placed and pos.trailing_id == 7
+
+        broker.positions["ABC"]["marketPrice"] = 47.7  # +2.3R
+        await algo.monitor_positions()
+        widened = broker.orders_of("trailing-stop")[-1]
+        assert widened["action"] == "BUY" and widened["quantity"] == 5
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_short_price_rise_does_not_trigger(broker, monkeypatch):
+    """A long's profit trigger is a short's loss: nothing may fire on the way up."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, native=True, hard_stop_id=7, adjust_trigger=49.5)
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": -10, "marketPrice": 50.6}
+
+    async def run():
+        await algo.monitor_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert not pos.trailing_placed and pos.hard_stop_id == 7 and not broker.orders
+
+
+def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
+    """Without broker exits: buy back half at the ask, breakeven BUY stop, then a
+    BUY trail; a stalled short is closed and re-protected above."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, hard_stop_id=7)
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": -10, "marketPrice": 49.45}
+    broker.quotes["ABC"] = {"symbol": "ABC", "bid": 49.44, "ask": 49.45, "last": 49.45}
+
+    async def run():
+        await algo.monitor_positions()
+        buy = broker.orders_of("limit", "BUY")[-1]
+        assert buy["quantity"] == 5
+        assert buy["limit_price"] == round(49.45 * (1 + tt.QUOTE_BUFFER_PCT), 2)
+        assert pos.shares == 5 and pos.scaled_out and pos.booked_pnl > 0
+        stop = broker.orders_of("stop")[-1]
+        assert (stop["action"], stop["stop_price"]) == ("BUY", 50.0)
+        assert pos.breakeven_moved
+
+        broker.positions["ABC"]["marketPrice"] = 48.9  # past +1R
+        await algo.monitor_positions()
+        trail = broker.orders_of("trailing-stop")[-1]
+        assert trail["action"] == "BUY" and pos.trailing_placed
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert pos.stop_level() == 51.0 and tt.TopTradeRateAlgo._protective_stop_price(pos) == 50.0
+
+
+def test_top_trade_rate_short_software_stop_outside_rth(broker, monkeypatch):
+    """Outside RTH a short's stop watches the ask above, and ratchets down."""
+    tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=17))
+    pos = _ttr_short(tt, soft=True, soft_stop=51.0)
+    algo.active_positions["ABC"] = pos
+
+    async def run():
+        # In profit past the trigger: half bought back, trail from the entry.
+        broker.quotes["ABC"] = {"symbol": "ABC", "bid": 49.3, "ask": 49.3, "last": 49.3}
+        await algo._manage_soft(pos, "EXT", 10)
+        assert pos.soft_stop == 49.96  # low 49.30 + 0.66 x $1 R
+        assert broker.orders_of("limit", "BUY")[-1]["quantity"] == 5
+        assert pos.shares == 5
+
+        # A falling price never loosens it; the ask through it covers the rest.
+        broker.quotes["ABC"].update(bid=49.5, ask=50.0)
+        await algo._manage_soft(pos, "EXT", 5)
+        assert pos.soft_stop == 49.96
+        assert broker.orders_of("limit", "BUY")[-1]["quantity"] == 5
+        assert "ABC" not in algo.active_positions
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_short_protection_hands_over_at_session_change(broker, monkeypatch):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, hard_stop_id=7, trailing_placed=True, trailing_id=9, trail_pct=1.0)
+    pos.low_price = 49.0
+    assert algo._current_protection(pos) == round(49.0 * 1.01, 2)
+    pos.low_price = 49.9
+    assert algo._current_protection(pos) == 50.0  # never worse than the entry
+
+    async def run():
+        pos.soft, pos.soft_stop = True, 49.5
+        await algo._harden(pos)
+        stop = broker.orders_of("stop")[-1]
+        assert (stop["action"], stop["stop_price"]) == ("BUY", 49.5)
+        assert pos.breakeven_moved  # 49.50 is in a short's profit
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_short_journal_books_real_fills(broker, monkeypatch):
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    pos = _ttr_short(
+        tt, entry_price=100.0, stop_pct=0.01, entry_time=FAKE_NOW - timedelta(minutes=5)
+    )
+    pos.low_price, pos.high_price = 98.0, 100.5
+    algo.active_positions["ABC"] = pos
+    broker.executions = [
+        {
+            "symbol": "ABC",
+            "side": "SLD",
+            "shares": 10,
+            "price": 100.0,
+            "commission": 1.0,
+            "time": _utc(FAKE_NOW - timedelta(minutes=5)),
+        },
+        {
+            "symbol": "ABC",
+            "side": "BOT",
+            "shares": 10,
+            "price": 99.0,
+            "commission": 1.0,
+            "orderRef": tt.ORDER_REF,
+            "time": _utc(FAKE_NOW),
+        },
+    ]
+
+    async def run():
+        await algo._handle_exit("ABC", pos, "trail")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (row,) = rows
+    assert row["side"] == "short" and row["net_pnl"] == 8.0 and row["exit_price"] == 99.0
+    assert row["mfe_r"] == 2.0 and row["mae_r"] == -0.5 and row["r_multiple"] == 0.8
+
+
+def test_top_trade_rate_short_approx_pnl_without_fills(broker, monkeypatch):
+    tt, algo, rows = _ttr_journal_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, last_market_price=49.0)
+    algo.active_positions["ABC"] = pos
+
+    async def run():
+        await algo._handle_exit("ABC", pos, "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert rows[0]["net_pnl"] == 10.0 and rows[0]["pnl_source"] == "approx"
+
+
+def test_top_trade_rate_adopts_shorts_on_restart(broker, monkeypatch):
+    """Its own short keeps its BUY stop; one without a stop gets it above."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    algo.backend.ledger.add("ABC", -10)
+    algo.backend.ledger.add("DEF", -4)
+    broker.positions.update(
+        {
+            "ABC": {"symbol": "ABC", "position": -10, "avgCost": 50.0, "marketPrice": 49.0},
+            "DEF": {"symbol": "DEF", "position": -4, "avgCost": 20.0, "marketPrice": 20.0},
+        }
+    )
+    broker.open_orders = [
+        {"symbol": "ABC", "action": "BUY", "orderType": "STP", "orderId": 7},
+        {
+            "symbol": "ABC",
+            "action": "BUY",
+            "orderType": "LMT",
+            "orderId": 8,
+            "limitPrice": 49.5,
+            "remaining": 5,
+        },
+        {"symbol": "DEF", "action": "SELL", "orderType": "STP", "orderId": 9},  # wrong side
+    ]
+
+    async def run():
+        await algo._reconcile_existing_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    abc, de = algo.active_positions["ABC"], algo.active_positions["DEF"]
+    assert (abc.side, abc.shares, abc.hard_stop_id, abc.tp_id, abc.native) == (-1, 10, 7, 8, True)
+    assert (de.side, de.shares) == (-1, 4)
+    stop = broker.orders_of("stop")[-1]
+    assert (stop["symbol"], stop["action"]) == ("DEF", "BUY")
+    assert stop["stop_price"] == round(20.0 * (1 + tt.HARD_STOP_PCT), 2)
+
+
+def test_top_trade_rate_flattens_shorts(broker, monkeypatch):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, hard_stop_id=7)
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": -10, "marketPrice": 50.0}
+
+    async def run():
+        await algo.flatten_owned()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert 7 in broker.cancelled and "ABC" not in broker.positions and not algo.active_positions
+
+
+def test_top_trade_rate_saved_trade_without_a_side_is_a_long(broker, monkeypatch):
+    """Open-trades file from before shorts existed."""
+    import run_logger
+
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    algo.active_positions["ABC"] = _ttr_saved_trade(tt)
+    algo._save_open_trades()
+    path = algo._open_trades_path()
+    with open(path) as f:
+        saved = json.load(f)
+    del saved["ABC"]["side"]
+    run_logger.write_atomic(path, json.dumps(saved))
+    assert algo._load_open_trades()["ABC"].side == 1
+
+
+def test_enter_with_stop_short_partial_fill_buys_back_only_the_filled(broker):
+    from algo_common import BackendClient
+
+    broker.fill_qty = 4
+    client = BackendClient(log=lambda m: None, owner="t")
+    client.http = broker.client()
+
+    async def run():
+        result = await client.enter_with_stop("ABC", "SELL", 10, 20.0, 20.5)
+        await client.aclose()
+        return result
+
+    result = asyncio.run(run())
+    assert result["filled"] == 4 and broker.positions["ABC"]["position"] == -4
+    stop = broker.orders_of("stop")[-1]
+    assert (stop["action"], stop["quantity"], stop["stop_price"]) == ("BUY", 4, 20.5)
+    assert client.ledger.shares("ABC") == -4
+
+
+def test_journal_keeps_the_old_file_when_columns_change(tmp_path):
+    # A fresh copy: conftest stubs out the journal so tests can't write to it.
+    import importlib.util
+
+    import run_logger
+
+    spec = importlib.util.spec_from_file_location("run_logger_copy", run_logger.__file__)
+    journal = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(journal)
+    journal.LOG_DIR = str(tmp_path)
+
+    journal.append_journal("x", {"a": 1, "b": 2})
+    journal.append_journal("x", {"a": 3, "b": 4})
+    journal.append_journal("x", {"a": 5, "c": 6})
+    assert (tmp_path / "x_journal.csv").read_text().splitlines() == ["a,c", "5,6"]
+    (old,) = tmp_path.glob("x_journal.csv.bak-*")
+    assert old.read_text().splitlines() == ["a,b", "1,2", "3,4"]

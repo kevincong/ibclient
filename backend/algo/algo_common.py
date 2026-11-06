@@ -59,6 +59,36 @@ DATA_LIVE_CACHE_SECONDS = 5.0
 OWNED_SETTLE_SECONDS = 60.0
 
 
+def _price_levels(rows: list[dict], best_first_key, levels: int) -> list[float]:
+    """Sizes of the best ``levels`` prices, merging rows at the same price:
+    SMART depth lists a price once per exchange."""
+    sizes: dict[float, float] = {}
+    for row in rows:
+        sizes[row["price"]] = sizes.get(row["price"], 0.0) + row["size"]
+    return [sizes[p] for p in sorted(sizes, key=best_first_key)[:levels]]
+
+
+def book_imbalance(
+    bids: list[dict], asks: list[dict], levels: int = 5, decay: float = 0.6
+) -> float | None:
+    """Depth-weighted book imbalance in [-1, 1], positive when bids outweigh
+    asks: (B - A) / (B + A), with level i weighted ``decay ** i`` so the touch
+    dominates (Cont/Kukanov/Stoikov). None for an empty, one-sided or crossed
+    book, which says nothing about pressure."""
+    if not bids or not asks:
+        return None
+    if max(b["price"] for b in bids) >= min(a["price"] for a in asks):
+        return None
+    bid_depth = sum(
+        size * decay**i for i, size in enumerate(_price_levels(bids, lambda p: -p, levels))
+    )
+    ask_depth = sum(
+        size * decay**i for i, size in enumerate(_price_levels(asks, lambda p: p, levels))
+    )
+    total = bid_depth + ask_depth
+    return (bid_depth - ask_depth) / total if total > 0 else None
+
+
 class OwnershipLedger:
     """Shares an algo opened, per symbol (signed: + long, - short), persisted
     in ``logs/<owner>.owned.json`` across runs.
@@ -263,13 +293,15 @@ class BackendClient:
 
     # --- raw verbs ---
 
-    async def get(self, path: str, params: dict | None = None) -> dict | None:
+    async def get(self, path: str, params: dict | None = None, quiet: bool = False) -> dict | None:
+        """``quiet``: the caller polls fast and reports failures itself."""
         try:
             r = await self.http.get(path, params=params, headers=self.headers)
             r.raise_for_status()
             return r.json()
         except Exception as e:
-            self.log(f"GET {path} failed: {e}")
+            if not quiet:
+                self.log(f"GET {path} failed: {e}")
             return None
 
     async def post(self, path: str, payload: dict | None = None) -> dict | None:
@@ -297,12 +329,12 @@ class BackendClient:
         price = data["data"].get("price")
         return float(price) if price and price > 0 else None
 
-    async def depth(self, symbol: str, num_rows: int = 5) -> dict | None:
+    async def depth(self, symbol: str, num_rows: int = 5, quiet: bool = False) -> dict | None:
         """Level 2 book snapshot ({bids: [{price,size}], asks: [...]}) or None.
 
         Requires an IBKR market-depth subscription on the backend's account;
         without one the endpoint 500s and this returns None every call."""
-        data = await self.get(f"/market/depth/{symbol}", params={"num_rows": num_rows})
+        data = await self.get(f"/market/depth/{symbol}", {"num_rows": num_rows}, quiet=quiet)
         if data and data.get("success"):
             return data.get("data")
         return None
@@ -476,13 +508,16 @@ class BackendClient:
                 avg_fill_price = final.get("avgFillPrice") or avg_fill_price
         return filled, avg_fill_price
 
-    async def place_stop(self, symbol: str, shares: int, stop_price: float) -> int | None:
-        """Protective SELL stop; returns the orderId or None."""
+    async def place_stop(
+        self, symbol: str, shares: int, stop_price: float, action: str = "SELL"
+    ) -> int | None:
+        """Protective stop (SELL for a long, BUY for a short); returns the
+        orderId or None."""
         resp = await self.post(
             "/orders/stop",
             {
                 "symbol": symbol,
-                "action": "SELL",
+                "action": action,
                 "quantity": shares,
                 "stop_price": stop_price,
             },
@@ -490,16 +525,22 @@ class BackendClient:
         return resp["data"].get("orderId") if resp and resp.get("success") else None
 
     async def place_trailing(
-        self, symbol: str, shares: int, trailing_pct: float, stop_price: float | None = None
+        self,
+        symbol: str,
+        shares: int,
+        trailing_pct: float,
+        stop_price: float | None = None,
+        action: str = "SELL",
     ) -> int | None:
-        """SELL trailing stop; returns the orderId or None.
+        """Trailing stop (SELL for a long, BUY for a short); returns the
+        orderId or None.
 
         ``stop_price`` sets the initial trailStopPrice — a floor the stop starts
         at and only ratchets up from. Used to lock in a minimum profit (the
         trail never falls back below this level)."""
         payload = {
             "symbol": symbol,
-            "action": "SELL",
+            "action": action,
             "quantity": shares,
             "trailing_percent": trailing_pct,
         }
@@ -521,9 +562,22 @@ class BackendClient:
         stop_price: float,
         exits: dict | None = None,
     ) -> dict | None:
-        """Marketable BUY limit with an attached protective SELL stop (one IB
-        bracket), so the stop is live at the broker the instant the entry
-        fills instead of an HTTP round-trip later.
+        """``enter_with_stop`` for a long."""
+        return await self.enter_with_stop(symbol, "BUY", shares, limit_price, stop_price, exits)
+
+    async def enter_with_stop(
+        self,
+        symbol: str,
+        action: str,
+        shares: int,
+        limit_price: float,
+        stop_price: float,
+        exits: dict | None = None,
+    ) -> dict | None:
+        """Marketable limit (BUY to go long, SELL to go short) with an attached
+        protective stop on the other side (one IB bracket), so the stop is live
+        at the broker the instant the entry fills instead of an HTTP round-trip
+        later.
 
         ``exits`` adds broker-managed exit fields to the bracket (``oca_type``
         and the ``stop_adjust_*`` adjustable-stop fields of
@@ -539,13 +593,14 @@ class BackendClient:
         (``filled == 0`` means no position and nothing left working), or None
         if the request failed.
         Keeps the cancel-then-place convention: there is never more than one
-        live SELL stop.
+        live stop on a position.
         """
+        exit_action = "SELL" if action == "BUY" else "BUY"
         resp = await self.post(
             "/orders/bracket",
             {
                 "symbol": symbol,
-                "action": "BUY",
+                "action": action,
                 "quantity": shares,
                 "limit_price": limit_price,
                 "stop_loss_price": stop_price,
@@ -570,11 +625,13 @@ class BackendClient:
             # re-read in case more shares filled before the cancel landed.
             filled, avg = await self._cancel_remainder(order_id, filled, parent.get("avgFillPrice"))
             parent = {**parent, "avgFillPrice": avg}
-            # The attached stop is sized for the full order; selling that many
-            # off a partial fill would open a short. Replace it with one for
-            # exactly the filled shares (or drop it when nothing filled).
+            # The attached stop is sized for the full order; firing that many
+            # off a partial fill would flip the position. Replace it with one
+            # for exactly the filled shares (or drop it when nothing filled).
             await self.cancel(stop_id)
-            stop_id = await self.place_stop(symbol, filled, stop_price) if filled else None
+            stop_id = (
+                await self.place_stop(symbol, filled, stop_price, exit_action) if filled else None
+            )
         else:
             status = (await self.order(stop_id) or {}).get("status") if stop_id else None
             if stop_id is None or status in DEAD_ORDER_STATES:
@@ -587,10 +644,10 @@ class BackendClient:
                 # next to a full-size standalone stop could over-sell.
                 await self.cancel(tp_id)
                 tp_id, native = None, False
-                stop_id = await self.place_stop(symbol, filled, stop_price)
+                stop_id = await self.place_stop(symbol, filled, stop_price, exit_action)
 
         native = native and filled > 0
-        self._record_fill(symbol, "BUY", filled)
+        self._record_fill(symbol, action, filled)
         return {
             "orderId": order_id,
             "filled": filled,
