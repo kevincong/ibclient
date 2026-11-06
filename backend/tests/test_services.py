@@ -339,7 +339,11 @@ def _depth_book(monkeypatch, bids=0, asks=0, age=0.0):
     async def stock(symbol):
         return SimpleNamespace(symbol=symbol)
 
-    monkeypatch.setattr(market_mod, "market_depth", SimpleNamespace(ticker=use, age=lambda c: age))
+    monkeypatch.setattr(
+        market_mod,
+        "market_depth",
+        SimpleNamespace(ticker=use, age=lambda c: age, drop_idle=lambda c: None),
+    )
     monkeypatch.setattr(market_mod.contracts, "stock", stock)
     return ticker
 
@@ -421,3 +425,48 @@ def test_depth_pool_tracks_subscription_age():
     assert pool.age(contract) < 1.0
     pool._cancel(ib, contract, ("", 5, True))
     assert pool.age(contract) == math.inf
+
+
+def test_depth_rejected_subscription_is_requested_again(monkeypatch):
+    """IB rejects a depth request while all its lines are in use (error 309). The
+    poll after a line frees up must ask again, not keep polling the dead one."""
+    from app.core import market_data as md
+    from app.services import market_service as market_mod
+
+    contract = SimpleNamespace(conId=1, symbol="AAA", exchange="SMART")
+    requested = []
+
+    class FakeIB:
+        def isConnected(self):
+            return True
+
+        def reqMktDepth(self, contract, numRows, isSmartDepth):
+            requested.append(contract.symbol)
+            full = len(requested) > 1
+            level = SimpleNamespace(price=10.0, size=100.0)
+            return SimpleNamespace(domBids=[level] if full else [], domAsks=[level] if full else [])
+
+        def cancelMktDepth(self, contract, isSmartDepth=False):
+            pass
+
+    ib = FakeIB()
+    pool = md._DepthPool()
+    monkeypatch.setattr(md, "ib_connection", SimpleNamespace(get_ib=lambda: ib, epoch=1))
+    monkeypatch.setattr(market_mod, "market_depth", pool)
+    monkeypatch.setattr(market_mod, "SNAPSHOT_TIMEOUT", 0.0)
+    monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 0.0)
+
+    async def stock(symbol, exchange="SMART"):
+        return contract
+
+    monkeypatch.setattr(market_mod.contracts, "stock", stock)
+
+    async def run():
+        with pytest.raises(MarketDataError):
+            await market_mod.market_service.get_depth("AAA")
+        assert pool.active() == 0, "kept the rejected subscription"
+        book = await market_mod.market_service.get_depth("AAA")
+        assert book["bids"] and book["asks"] and requested == ["AAA", "AAA"]
+        pool.drop_all()
+
+    asyncio.run(run())

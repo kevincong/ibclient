@@ -135,7 +135,9 @@ positions on restart.
   ref-counted market-data/depth subscriptions per conId with a short linger,
   `drop_idle`/`drop_all` — never call `reqMktData`/`reqMktDepth` directly:
   ib_async clobbers reqIds on overlapping requests and tickers keep stale
-  values after cancel), `polling` (`poll_until`), `ticks` (`round_to_tick`:
+  values after cancel; IB allows 3 concurrent depth requests and rejects more
+  with error 309, and `get_depth` drops a subscription with an empty book so the
+  next poll asks again), `polling` (`poll_until`), `ticks` (`round_to_tick`:
   every order price is snapped to $0.01 at or above $1 and $0.0001 below),
   `contracts` (qualified-contract cache), `market_calendar`
   (RTH/EXT/OVERNIGHT/CLOSED with NYSE holidays and early closes,
@@ -274,41 +276,42 @@ stops) while market data isn't live, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position).
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
 `close_shifted`. The RTH entry algos (ORB, VWAP, top trade rate, order flow)
-enter through `BackendClient.buy_with_stop`: an IB bracket so the protective
+enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective
 stop is live the instant the entry fills; the stop is priced off the limit
 (worst-case fill), resized on partial fills, and replaced if IB rejected it.
 
-- `top_trade_rate_algo.py` — polls the TOP_TRADE_RATE scanner, ranks
-  candidates (scanner rank + relative volume, trend, momentum), opens guarded
-  longs. Risk design per the published "stocks in play" research
-  (Zarattini/Barbon/Aziz): vol-scaled stop width (1.5×30-min vol, clamped
-  0.8–2.5%), risk-based sizing ($12/stop distance, ≤$1.5k). Exits are
-  broker-managed by default (`TTR_NATIVE_EXITS`): an IB adjustable stop that
-  IB converts at +0.5×stop into a trail from entry (0.66×stop behind the
-  high), plus a half-size take-profit at +0.5×stop joining the stop's OCA
-  group after the fill; software widens the trail in tiers. The software
-  ladder (sell half at the bid + breakeven at +0.5×stop, trail at +1×stop) is
-  the fallback. Stall time-stop 45 min; cooldown 30 min after losers, 10 min
-  after winners. Sessions are switchable per run (`TTR_SESSIONS`, any of
-  RTH/EXT/OVERNIGHT, default RTH; dashboard Start dialog): positions carry
-  across adjacent enabled sessions and are flattened before the enabled block
-  ends. Outside RTH: half risk, 0.3% spread gate, session-routed limits,
-  software stop / half take-profit / trail off the live bid; broker and
-  software protection hand over at session changes. Guards: price ≥ $5,
-  exchange-listed stock/ADR only (no ETFs, no OTC/pink); with SPY+QQQ both
-  below VWAP and falling, only inverse ETFs instead (`TTR_INVERSE_ETFS`, RTH,
-  half risk, one at a time; `TTR_REGIME_GATE=1` instead requires both bullish for
-  any entry);
-  ≤2 new per scan / 1 per industry category (no open-position cap unless
-  `TTR_MAX_OPEN` is set), daily loss limit read from today's fills (survives
-  restarts), no entry when fees exceed 40% of its risk (`TTR_MAX_FEE_RISK`) or
-  within 5 min of a session change, 15-min
-  back-off after an unfilled entry, time-of-day relative volume ≥ 1.5×, and
-  right before entry ≥ 55% buyer-initiated volume over ≥ 20 trades in the
-  last minute (`TTR_MIN_RVOL`, `TTR_FLOW_CONFIRM`). Each closed trade is
-  journaled (`logs/top_trade_rate_journal.csv`) with entry features, real
-  fills + commissions, R multiple and MFE/MAE (from 1-min bars), including
-  trades that closed while the algo was stopped (`closed_while_stopped`).
+- `top_trade_rate_algo.py` — enters on the order book alone. The
+  TOP_TRADE_RATE scanner names the active stocks; IB allows only 3 concurrent
+  depth requests, so 3 are watched at a time (`TTR_DEPTH_LINES`), rotating each
+  minute. Each is read every second for its depth-weighted imbalance
+  (`algo_common.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
+  price merged across exchanges). A 5-read mean ≥ 0.5 with the latest ≥ 0.35
+  (`TTR_ENTER_IMBALANCE`, `TTR_ENTER_LAST_MIN`) enters at once: long on bid
+  pressure, short on ask pressure (shorts RTH only). No trend, momentum, RVOL,
+  tape or index filter. Size and stop are computed when a symbol's turn starts,
+  from the "stocks in play" risk design (Zarattini/Barbon/Aziz): vol-scaled stop
+  width (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,
+  ≤$1.5k). Exits are the same for both sides, mirrored (`ActivePosition.side`),
+  and broker-managed by default (`TTR_NATIVE_EXITS`): an IB adjustable stop that
+  IB converts at +0.5×stop into a trail from entry (0.66×stop behind the best
+  price), plus a half-size take-profit at +0.5×stop joining the stop's OCA group
+  after the fill; software widens the trail in tiers. The software ladder (close
+  half at the touch + breakeven at +0.5×stop, trail at +1×stop) is the fallback.
+  Stall time-stop 45 min; cooldown 30 min after losers, 10 min after winners.
+  Sessions are switchable per run (`TTR_SESSIONS`, any of RTH/EXT/OVERNIGHT,
+  default RTH; dashboard Start dialog): positions carry across adjacent enabled
+  sessions and are flattened before the enabled block ends. Outside RTH: half
+  risk, 0.3% spread gate, session-routed limits, software stop / half take-profit
+  / trail off the live touch; broker and software protection hand over at session
+  changes. Guards: price ≥ $5, exchange-listed stock/ADR only (no ETFs, no
+  OTC/pink); at most 5 open (`TTR_MAX_OPEN`, 0 = no cap), daily loss limit read
+  from today's fills (survives restarts), no entry when fees exceed 40% of its
+  risk (`TTR_MAX_FEE_RISK`) or within 5 min of a session change, 15-min back-off
+  after an unfilled entry; re-checked when a signal fires. Each closed trade is
+  journaled (`logs/top_trade_rate_journal.csv`, old file kept as `.bak-*` when the
+  columns change) with side, entry imbalance, real fills + commissions, R multiple
+  and MFE/MAE (from 1-min bars), including trades that closed while the algo was
+  stopped (`closed_while_stopped`).
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
   Hysteresis (strong ROC to enter, weaker to stay) plus a 10-min minimum hold

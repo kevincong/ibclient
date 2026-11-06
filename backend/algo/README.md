@@ -86,19 +86,26 @@ until the next session.
 
 ## The algos
 
-### `top_trade_rate_algo.py` — scanner momentum (sessions switchable)
+### `top_trade_rate_algo.py` — order-book imbalance (sessions switchable)
 
-Objective: protect mini profits across frequent trades. The risk design
-follows the published "stocks in play" day-trading research (Zarattini,
-Barbon & Aziz, SSRN 4729284 / 4824172): trade only unusually active names,
-size stops off each symbol's own volatility (never fixed percentages), and
-size positions off dollar risk (never fixed notional). Kaminski & Lo (JFM
-2014) shows tight stops add value precisely in momentum regimes like these.
+Entries depend only on the order book. IBKR's TOP_TRADE_RATE scanner names the
+active stocks every minute, and IB allows only 3 concurrent Level 2 requests,
+so 3 of them are watched at a time (`TTR_DEPTH_LINES`): least recently watched
+first, scanner rank breaking ties, so the whole list gets a turn. Other depth
+users, such as the order-flow algo, share those 3 lines. Each watched book is
+read every second:
 
-Polls IBKR's TOP_TRADE_RATE scanner every minute (its "stocks in play"
-filter), quality-gates candidates (EMA stack aligned, above VWAP, bullish
-RSI, positive ROC), scores them (activity + trend + momentum) and enters the
-best first.
+    imbalance = (B - A) / (B + A), level i weighted 0.6^i, top 5 prices per side
+
+When the mean of the last 5 reads is at least 0.5 (`TTR_ENTER_IMBALANCE`) and
+the latest is at least 0.35 (`TTR_ENTER_LAST_MIN`) on the same side, it enters
+at once: **long on bid pressure, short on ask pressure**, strongest signal
+first. Shorts are RTH only; a short IB can't locate shares for doesn't fill and
+backs off like any unfilled entry. Size and stop are worked out when a symbol's
+turn starts, so the signal only needs a quote and the order. Requires a Level 2
+subscription (ArcaBook / TotalView). Sizes and stops follow the "stocks in
+play" research (Zarattini, Barbon & Aziz, SSRN 4729284): stops off each
+symbol's own volatility, positions off dollar risk.
 
 **Sessions.** Any of RTH, EXT (pre-market 4:00–9:30 and after-hours
 16:00–20:00) and OVERNIGHT (20:00–4:00, routed to IB's `OVERNIGHT` venue,
@@ -110,59 +117,39 @@ RTH+EXT, and positions held in a session that isn't enabled are closed.
 Outside RTH, IB stops are unreliable and overnight is limit-only, so:
 
 - entries are session-routed marketable limits at **half the dollar risk**
-  behind a **0.3% spread gate**, trend/RVOL/regime data include extended
-  hours;
-- protection is software-managed off the live bid every 5 s: the stop, half
-  sold at +0.5× stop, then a trail from the entry 0.66× stop behind the high
+  behind a **0.3% spread gate**, and volatility includes extended hours (longs
+  only: a short is never opened outside RTH, but one can be carried there);
+- protection is software-managed off the live bid (a short: the ask) every 5 s:
+  the stop, half sold at +0.5× stop, then a trail from the entry 0.66× stop behind the high
   (widening in tiers) — the same shape as the RTH broker exits, but it can
   slip on gaps;
 - at a session change into or out of RTH the protection hands over: broker
   exits are cancelled and held in software at the same level, or a broker
   stop goes back in at the software level.
 
-Loss-avoidance guards (from reviewing live runs, where losers clustered in
-sub-$5 names, leveraged ETFs, simultaneous entries and chased re-entries):
+The signal has no trend, momentum, relative-volume, tape or index filter. What
+remains around it is risk control:
 
 - **Universe**: price ≥ $5; exchange-listed common stock / ADR / REIT only
-  (`GET /market/contract/{symbol}`). ETFs are dropped, apart from the inverse ETFs below (the scanner is full
-  of 3× leveraged/inverse products, which are index bets), as are OTC/pink
-  listings (thin books that gap through stops).
-- **Market data lines**: scoring reads prices from 1-min bars and holds no
-  market-data lines, so the queue (`MAX_PENDING`, 99) can't use up IB's ~100
-  lines. Each entry takes one live quote for its order price.
-- **Market direction**: when SPY and QQQ are both below session VWAP and lower
-  than 15 minutes ago, the only entries are inverse ETFs (`TTR_INVERSE_ETFS`,
-  default SQQQ, SPXU, SOXS), during RTH and at half risk. They must pass the
-  same trend, relative volume, score and order flow checks, and use the normal
-  long stops and exits. It holds one at a time, and a held position keeps its
-  stop when the market turns. Otherwise stocks are traded and inverse ETFs aren't.
-  `TTR_REGIME_GATE=1` instead pauses all entries unless both indexes are above
-  VWAP and rising, so inverse ETFs are never traded with it on.
-- **Concentration**: 2 new per scan and one per IB industry category (e.g. one
-  semiconductor at a time). No cap on open positions unless `TTR_MAX_OPEN` is
-  set; the $30 daily loss limit counts realized P&L only, so it doesn't limit
-  open risk. It's read from today's fills before each scan, so a restart can't
-  reset it, and it includes manual closes of the symbols this algo traded.
+  (`GET /market/contract/{symbol}`): no ETFs, which are index bets, and no
+  OTC/pink listings, whose thin books gap through stops.
+- **Open positions**: at most 5 (`TTR_MAX_OPEN`, 0 for no cap). The $30 daily
+  loss limit counts realized P&L only, so it doesn't limit open risk. It's read
+  from today's fills before each scan, so a restart can't reset it, and it
+  includes manual closes of the symbols this algo traded.
 - **Costs**: an entry is skipped when its round-trip fees exceed 40% of its risk
   (`TTR_MAX_FEE_RISK`, at `TTR_FEE_PER_ORDER`, default $1), and half isn't sold
   at the mini profit unless that sale earns back its own fee.
 - **Session changes**: no new entries in the last 5 min before any session
   change, as well as 15 min before the enabled sessions end.
-- **No chasing**: an entry that doesn't fill backs the symbol off for 15 min;
-  a too-wide spread for 5 min.
-- **In play, by volume**: time-of-day relative volume (`GET /market/rvol`:
-  today's volume so far vs the same time on the prior sessions) must be
-  ≥ 1.5× (`TTR_MIN_RVOL`), and makes up half of the activity score next to
-  the scanner rank — the paper's actual "stocks in play" measure.
-- **Buyers in control**: right before entry, the last minute of trades
-  (`GET /market/flow`, Lee-Ready on IB ticks, Level 1 data only) must hold
-  ≥ 20 reported trades and ≥ 55% buyer-initiated volume; otherwise the symbol
-  backs off 3 min. Missing flow data doesn't block entries.
-  `TTR_FLOW_CONFIRM=0` disables.
+- **No chasing**: a spread above 0.4% backs the symbol off for 5 min; an entry
+  that doesn't fill, for 15 min.
+
+These are re-checked when a signal fires, not just at the scan.
 
 Every closed trade appends a row to `logs/top_trade_rate_journal.csv` (kept
-across runs): entry features (score, EMA separation, ROC, RSI, VWAP distance,
-vol, spread, category, relative volume, buy ratio and trade count), real exit price and commissions from
+across runs; when the columns change the old file is kept as `.bak-<timestamp>`): side (long / short), entry features (imbalance mean and last read, vol, spread,
+category), real exit price and commissions from
 `/orders/executions`, net P&L, the result in R, max favorable / adverse
 excursion in R (from 1-min bars plus the exit price, skipping the entry and
 exit minutes), hold time and exit reason (stop / breakeven-stop / trail / stall
@@ -177,6 +164,8 @@ the next start with reason `closed_while_stopped`, and doesn't count toward
 that run's daily P&L. Without fills from today's executions its row is marked
 `pnl_source=approx`, with the exit time being when the close was noticed.
 
+Longs and shorts run the same exits, mirrored: for a short, "+0.5× stop" is
+price below the entry, "sold" is bought back, and the trail follows the low.
 Per position, all brackets are multiples of a vol-scaled stop width
 (1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop
 distance, capped at $1,500 notional:
@@ -322,12 +311,11 @@ If you start/stop them manually:
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
-| `TTR_REGIME_GATE`     | `0` (`1`: bullish only)     | top trade rate|
-| `TTR_INVERSE_ETFS`    | `SQQQ,SPXU,SOXS` (empty: off) | top trade rate|
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
-| `TTR_MIN_RVOL`        | `1.5`                       | top trade rate|
-| `TTR_MAX_OPEN`        | `0` (no cap)                | top trade rate|
-| `TTR_FLOW_CONFIRM`    | `1` (`0` disables)          | top trade rate|
+| `TTR_MAX_OPEN`        | `5` (`0`: no cap)           | top trade rate|
+| `TTR_ENTER_IMBALANCE` | `0.5`                       | top trade rate|
+| `TTR_ENTER_LAST_MIN`  | `0.35`                      | top trade rate|
+| `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
 | `TTR_SESSIONS`        | `RTH` (any of `RTH,EXT,OVERNIGHT`) | top trade rate|
 
 Strategy parameters (thresholds, sizes, windows) are constants at the top of

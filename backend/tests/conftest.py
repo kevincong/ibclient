@@ -128,7 +128,7 @@ class MockBroker:
                 }
             )
         if path == "/orders/bracket":
-            # Recorded as a BUY "limit" parent + attached SELL "stop" child so
+            # Recorded as a "limit" parent + attached opposite "stop" child so
             # assertions read the same as the old limit-then-stop flow.
             payload = json.loads(request.content or b"{}")
             filled = (
@@ -140,10 +140,11 @@ class MockBroker:
             )
             self.next_id += 1
             parent = {**payload, "_kind": "limit", "orderId": self.next_id, "_filled": filled}
+            exit_action = "SELL" if payload["action"] == "BUY" else "BUY"
             self.next_id += 1
             stop = {
                 "symbol": payload["symbol"],
-                "action": "SELL",
+                "action": exit_action,
                 "quantity": payload["quantity"],
                 "stop_price": payload["stop_loss_price"],
                 "_kind": "stop",
@@ -159,7 +160,7 @@ class MockBroker:
                 self.next_id += 1
                 take_profit = {
                     "symbol": payload["symbol"],
-                    "action": "SELL",
+                    "action": exit_action,
                     "quantity": payload["quantity"],  # TWS sizes children to the parent
                     "limit_price": payload["take_profit_price"],
                     "_kind": "limit",
