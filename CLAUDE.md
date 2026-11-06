@@ -196,7 +196,8 @@ positions on restart.
   `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
   when IB sent no prices, though `last` may still be a bar close), historical bars
   (`GET /market/history/{symbol}`), Level 2 depth (`GET /market/depth/{symbol}`,
-  needs an IBKR depth subscription such as ArcaBook or TotalView)
+  needs an IBKR depth subscription such as ArcaBook or TotalView; a new
+  subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated
   volume (Lee-Ready: quote rule against the prevailing bid/ask, tick test as
   fallback) from IB historical TRADES + BID_ASK ticks, unreported prints
