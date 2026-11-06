@@ -20,13 +20,13 @@ os.environ.setdefault("IB_CLIENT_ID_POOL", "10")
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session
 from app.core.order_tags import ORDER_REF
+from app.models.common import Symbol
 from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
     MarketOrderRequest,
     QuickOrderRequest,
     StopOrderRequest,
-    Symbol,
     TrailingStopOrderRequest,
 )
 from app.services import data_feed
@@ -122,7 +122,6 @@ async def get_status() -> str:
         for a in algos:
             for sym in a["owned"]:
                 owners.setdefault(sym, []).append(a["title"])
-        live = ib_connection.market_data_live
         return {
             "connection": {
                 "connected": ib_connection.connected,
@@ -130,10 +129,7 @@ async def get_status() -> str:
                 "mode": ib_connection.mode,
                 "client_id": ib_connection.client_id,
             },
-            "market_data": {
-                "live": live,
-                "blocked": [] if live else sorted(ib_connection.data_lost_reasons),
-            },
+            "market_data": data_feed.market_data_status(),
             "session": session(now),
             "ny_time": now.isoformat(timespec="seconds"),
             "algos": [

@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Query
 
 from app.api.responses import ok
-from app.models.order_models import Symbol
+from app.models.common import Symbol
 from app.services.market_service import market_service
 
 router = APIRouter(prefix="/market", tags=["market"])

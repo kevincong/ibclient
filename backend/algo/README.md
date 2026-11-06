@@ -343,6 +343,3 @@ all round-trip without IBKR:
 ```bash
 pytest
 ```
-
-`analysis/` holds post-trade run reviews (log forensics that motivated the
-current execution rules — start with `soxl_soxs_2026-06-26_review.md`).

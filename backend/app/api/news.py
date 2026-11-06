@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Query
 
 from app.api.responses import ok
-from app.models.order_models import Symbol
+from app.models.common import Symbol
 from app.services.news_service import news_service
 
 router = APIRouter(prefix="/news", tags=["news"])

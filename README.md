@@ -185,7 +185,6 @@ backend/
   │   └── services/      # business logic talking to ib_async
   ├── algo/              # standalone trading algos (HTTP clients of the API)
   │   ├── algo_common.py # shared BackendClient, indicators, logging, clock
-  │   ├── analysis/      # post-trade run reviews
   │   └── README.md      # algo runbook (strategies, risk rules, operations)
   ├── tests/             # pytest suite (API wiring + strategy behavior)
   ├── main.py            # FastAPI entry point

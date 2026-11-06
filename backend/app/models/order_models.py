@@ -2,23 +2,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
+from app.models.common import Symbol, normalize
 
-def _normalize(value):
-    return value.strip().upper() if isinstance(value, str) else value
-
-
-# Ticker symbol, normalized so "aapl " and "AAPL" address the same contract.
-# Also used as the type of {symbol} path parameters.
-Symbol = Annotated[str, BeforeValidator(_normalize), Field(min_length=1, max_length=12)]
 # Case-insensitive on input ("buy" -> "BUY"); anything else is a 422.
-Action = Annotated[Literal["BUY", "SELL"], BeforeValidator(_normalize)]
+Action = Annotated[Literal["BUY", "SELL"], BeforeValidator(normalize)]
 # Time in force. GTC keeps a protective stop alive across sessions/days.
-Tif = Annotated[Literal["DAY", "GTC", "IOC", "FOK", "OPG"], BeforeValidator(_normalize)]
+Tif = Annotated[Literal["DAY", "GTC", "IOC", "FOK", "OPG"], BeforeValidator(normalize)]
 # IB OCA types: 1 = cancel the others, 2 = reduce the others by the filled
 # amount (with block), 3 = reduce (no block).
 OcaType = Literal[1, 2, 3]
 # Routing destination, e.g. SMART or OVERNIGHT.
-Exchange = Annotated[str, BeforeValidator(_normalize), Field(min_length=1, max_length=16)]
+Exchange = Annotated[str, BeforeValidator(normalize), Field(min_length=1, max_length=16)]
 
 
 class OrderRequest(BaseModel):
