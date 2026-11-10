@@ -283,7 +283,11 @@ class MarketService:
         contract = await contracts.stock(symbol)
         return await self._history(contract, bar_size, duration, use_rth)
 
-    async def _history(self, contract, bar_size: str, duration: str, use_rth: bool) -> list:
+    async def _history(
+        self, contract, bar_size: str, duration: str, use_rth: bool, what: str = "TRADES"
+    ) -> list:
+        """``what``: IB whatToShow, e.g. TRADES or OPTION_IMPLIED_VOLATILITY
+        (the underlying's 30-day implied vol, one bar per period)."""
         ib = ib_connection.get_ib()
         # reqHistoricalDataAsync has its own timeout (returns [] and cancels the
         # request); the outer ceiling only guards against it never resolving.
@@ -293,7 +297,7 @@ class MarketService:
                 endDateTime="",
                 durationStr=duration,
                 barSizeSetting=bar_size,
-                whatToShow="TRADES",
+                whatToShow=what,
                 useRTH=use_rth,
                 formatDate=1,
                 timeout=HISTORY_TIMEOUT,

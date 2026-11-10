@@ -32,11 +32,15 @@ def portfolio_items() -> list[dict]:
     """Portfolio rows with market value and P&L (shared by /positions and
     /account/portfolio)."""
     ib = ib_connection.get_ib()
-    return [
-        {
+    rows = []
+    for item in ib.portfolio():
+        c = item.contract
+        row = {
             "account": item.account,
-            "symbol": item.contract.symbol,
-            "secType": item.contract.secType,
+            "symbol": c.symbol,
+            "secType": c.secType,
+            "conId": c.conId,
+            "localSymbol": c.localSymbol or None,
             "position": item.position,
             "avgCost": item.averageCost,
             "marketPrice": item.marketPrice,
@@ -44,8 +48,15 @@ def portfolio_items() -> list[dict]:
             "unrealizedPNL": item.unrealizedPNL,
             "realizedPNL": item.realizedPNL,
         }
-        for item in ib.portfolio()
-    ]
+        if c.secType == "OPT":
+            row |= {
+                "expiry": c.lastTradeDateOrContractMonth,
+                "strike": c.strike,
+                "right": c.right,
+                "multiplier": c.multiplier,
+            }
+        rows.append(row)
+    return rows
 
 
 class PositionService:

@@ -35,12 +35,16 @@ log = logging.getLogger(__name__)
 # price, quote and shortability checks.
 GENERIC_TICKS = "236"
 MKT_LINGER = 30.0
+# Option chains are snapshotted dozens of contracts at a time; release those
+# lines quickly so a chain read doesn't hold IB's ~100-line market-data budget.
+OPTION_LINGER = 5.0
 DEPTH_LINGER = 10.0
 # How long a caller wanting different params (route, depth rows) waits for
 # in-flight readers of the current subscription before replacing it.
 SWAP_WAIT = 3.0
 
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
+_RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
 
 
 @dataclass(eq=False)
@@ -145,12 +149,16 @@ class _Pool:
 
 class _MktDataPool(_Pool):
     linger = MKT_LINGER
+    generic_ticks = GENERIC_TICKS
 
     def _subscribe(self, ib, contract, params):
-        ticker = ib.reqMktData(contract, GENERIC_TICKS, False, False)
+        ticker = ib.reqMktData(contract, self.generic_ticks, False, False)
         # No await between request and reset, so no fresh tick can be wiped.
         for name in _RESET_FIELDS:
             setattr(ticker, name, math.nan)
+        for name in _RESET_GREEKS:
+            if hasattr(ticker, name):
+                setattr(ticker, name, None)
         return ticker
 
     def _cancel(self, ib, contract, params):
@@ -159,6 +167,14 @@ class _MktDataPool(_Pool):
     def ticker(self, contract):
         """``async with market_data.ticker(contract) as t`` — a live Ticker."""
         return self.use(contract, (contract.exchange,))
+
+
+class _OptionDataPool(_MktDataPool):
+    """Option quotes + IB model greeks (default tick set: tick 236 is a
+    stock-only generic tick)."""
+
+    linger = OPTION_LINGER
+    generic_ticks = ""
 
 
 class _DepthPool(_Pool):
@@ -189,4 +205,6 @@ class _DepthPool(_Pool):
 market_data = _MktDataPool()
 # Live feed back after a competing session: re-subscribe everything fresh.
 ib_connection.data_restored_callbacks.append(market_data.drop_all)
+option_data = _OptionDataPool()
+ib_connection.data_restored_callbacks.append(option_data.drop_all)
 market_depth = _DepthPool()

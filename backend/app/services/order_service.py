@@ -40,6 +40,14 @@ def trade_info(trade) -> dict:
         "account": o.account,
         "symbol": trade.contract.symbol,
         "conId": trade.contract.conId,
+        # STK / OPT / BAG (option combo): algos only manage their stock orders.
+        "secType": trade.contract.secType,
+        "localSymbol": trade.contract.localSymbol or None,
+        "comboLegs": [
+            {"conId": leg.conId, "ratio": leg.ratio, "action": leg.action}
+            for leg in trade.contract.comboLegs or []
+        ]
+        or None,
         "action": o.action,
         "orderType": o.orderType,
         "quantity": float(o.totalQuantity),
@@ -344,6 +352,7 @@ class OrderService:
                     "account": e.acctNumber,
                     "symbol": f.contract.symbol,
                     "secType": f.contract.secType,
+                    "localSymbol": f.contract.localSymbol or None,
                     "side": e.side,
                     "shares": float(e.shares),
                     "price": float(e.price),

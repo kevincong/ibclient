@@ -26,7 +26,10 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
   `.venv/bin/python` (not by `start.sh`)
 - Exposes trading operations as MCP tools (orders incl. bracket, cancel /
   cancel-all, open orders, order status, executions, P&L, quotes, positions,
-  `get_status`). It calls the services in-process with its own IB session on
+  `get_status`; options: `analyze_option_regime`, `list_option_strategies`,
+  `get_option_chain`, `get_option_quotes`, `preview_option_strategy` /
+  `place_option_strategy`, `preview_option_order` / `place_option_order`,
+  `get_option_positions`, `close_option_position`). It calls the services in-process with its own IB session on
   client id + `IB_CLIENT_ID_OFFSET` (default 100); several can run at once
   (one per Claude app window / Claude Code session), each taking the first
   free id of 101-110 (`IB_CLIENT_ID_POOL`; error 326 fails over immediately).
@@ -213,6 +216,47 @@ positions on restart.
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)
+- Options (`/options/*`, `services/option_service.py`):
+  - Chain (`GET /options/chain/{symbol}`: SMART expirations + strikes of the
+    symbol's own trading class, cached 1 h) and quotes (`GET
+    /options/quotes/{symbol}?expiry=&right=&strikes=&around=`: bid/ask/mid,
+    IV, delta/gamma/theta/vega from IB model greeks, Black-Scholes fallback
+    marked `greeks_source: model`). Option tickers use their own pool
+    (`market_data.option_data`, no generic ticks, 5 s linger) and are
+    snapshotted 24 at a time to spare IB's ~100 market-data lines
+  - Regime (`GET /options/regime/{symbol}`, `core/trend_regime.py`, cached
+    10 min): 1 Y of daily bars → trend `strong_uptrend` / `uptrend` / `range` /
+    `downtrend` / `strong_downtrend` (close vs EMA20/50, EMA20 slope, ADX ≥ 25
+    strong, ≥ 18 moderate), volatility `low` / `normal` / `high` from IV rank
+    (IB `OPTION_IMPLIED_VOLATILITY` history; realized-vol rank fallback), and
+    `squeeze` (range with HV10/HV60 < 0.7)
+  - Strategies (`core/option_strategies.py`, `GET /options/strategies`):
+    defined-risk / long-premium catalog with legs by target |delta| and DTE
+    (long call/put, bull/bear call/put verticals, iron condor, iron
+    butterfly, long straddle/strangle, call/put calendar) and the trend ×
+    volatility `PLAYBOOK` (cheap premium → buy, rich → sell; trend picks the
+    side). `GET /options/recommend/{symbol}` and `strategy: "auto"` use it
+  - Build/price (`POST /options/strategy/preview`, `POST
+    /options/order/preview`): expiry by target DTE, candidate strikes by
+    Black-Scholes delta at current IV, then strikes by quoted delta; returns
+    signed `net_mid` / `net_natural` (+ debit, - credit), position greeks and
+    `risk` (`core/option_math.risk_profile`: P/L at the earliest expiry, later
+    legs valued with Black-Scholes; max profit/loss, None = unbounded;
+    breakevens; lognormal probability of profit)
+  - Orders (`POST /options/strategy`, `POST /options/order`): one leg → plain
+    option limit; 2-4 legs → one IB BAG combo `BUY` whose limit is the signed
+    net premium. Prices snap to the contract's IB market rule (fallback
+    $0.05/$0.10), rounded toward marketable. Unbounded-loss positions (naked
+    short calls) are a 400 unless `allow_undefined_risk`; a limit with the
+    wrong sign for the position is a 400
+  - Positions: `GET /options/positions`; `POST
+    /options/positions/close/{conId}` (cancels exit-side resting orders,
+    limit at the touch or mid). `/positions/close-all` still closes stock
+    only. `/positions/` rows carry `conId`/`localSymbol` (+ expiry/strike/
+    right/multiplier for options); open orders and executions carry
+    `secType`/`localSymbol` (and `comboLegs`). `BackendClient` filters
+    positions, open orders and executions to `secType == "STK"`, so algos
+    never see option rows on their symbols
 - News: providers (`GET /news/providers`), headlines (`GET /news/headlines/{symbol}`,
   newest first, optional `provider_codes` / `total_results`), and article
   bodies (`GET /news/article/{provider_code}/{article_id}`); needs IBKR

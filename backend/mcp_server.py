@@ -21,6 +21,13 @@ from app.core.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session
 from app.core.order_tags import ORDER_REF
 from app.models.common import Symbol
+from app.models.option_models import (
+    OptionCloseRequest,
+    OptionLegsOrderRequest,
+    OptionLegsPreviewRequest,
+    OptionStrategyOrderRequest,
+    OptionStrategyPreviewRequest,
+)
 from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
@@ -33,6 +40,7 @@ from app.services import data_feed
 from app.services.account_service import account_service
 from app.services.algo_service import algo_service
 from app.services.market_service import market_service
+from app.services.option_service import option_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
 from app.services.watchlist_service import watchlist_service
@@ -64,7 +72,10 @@ mcp = MCPServer(
         "order, and if an algo owns that symbol tell the user, since closing or adding to it "
         "changes what the algo manages. Orders placed here are tagged manual:mcp and the algos "
         "never adopt manual positions. If get_status shows market data is not live (e.g. the "
-        "IBKR mobile app is logged in on the same username), warn that quotes may be delayed."
+        "IBKR mobile app is logged in on the same username), warn that quotes may be delayed. "
+        "For options: analyze_option_regime picks a strategy from the trend and IV; always "
+        "preview (preview_option_strategy / preview_option_order) and show the user the legs, "
+        "net debit/credit and max loss before placing."
     ),
     lifespan=server_lifespan,
 )
@@ -473,6 +484,276 @@ async def get_top_trade_rate(limit: int = 20) -> str:
     async def run():
         symbols = await watchlist_service.get_top_trade_rate(limit=max(1, min(limit, 50)))
         return {"name": "top-trade-rate", "symbols": symbols}
+
+    return await _call(run)
+
+
+# --- Options Tools ---
+
+
+@mcp.tool()
+async def list_option_strategies() -> str:
+    """The option strategy catalog (legs by target delta, target DTE) and the
+    trend × volatility playbook that maps a market regime to a strategy."""
+
+    async def run():
+        return option_service.catalog()
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def analyze_option_regime(symbol: str) -> str:
+    """Classify the underlying's trend (strong up/uptrend/range/downtrend/strong
+    down via EMA20/50, slope, ROC and ADX), volatility (IV rank, else realized
+    vol rank: low/normal/high) and squeeze state, and the option strategy that
+    regime calls for, with alternatives and a rationale.
+
+    Args:
+        symbol: Underlying ticker (e.g., AAPL, SPY)
+    """
+
+    async def run():
+        return await option_service.get_regime(_symbol.validate_python(symbol))
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def get_option_chain(symbol: str) -> str:
+    """Listed option expirations (YYYYMMDD) and strikes for an underlying.
+
+    Args:
+        symbol: Underlying ticker
+    """
+
+    async def run():
+        return await option_service.get_chain(_symbol.validate_python(symbol))
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def get_option_quotes(
+    symbol: str,
+    expiry: str | None = None,
+    right: str = "both",
+    strikes: list[float] | None = None,
+    around: int = 6,
+) -> str:
+    """Option bid/ask/mid, implied vol and greeks for one expiration.
+
+    Args:
+        symbol: Underlying ticker
+        expiry: Expiration YYYYMMDD (default: the one nearest 30 days out)
+        right: C, P or both
+        strikes: Specific strikes (default: `around` strikes each side of spot)
+        around: Strikes each side of spot when strikes is omitted (1-15)
+    """
+
+    async def run():
+        r = right.strip().upper()
+        if r not in ("C", "P", "BOTH"):
+            raise ValueError("right must be C, P or both")
+        return await option_service.get_quotes(
+            _symbol.validate_python(symbol),
+            expiry,
+            "both" if r == "BOTH" else r,
+            strikes,
+            max(1, min(around, 15)),
+        )
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def preview_option_strategy(
+    symbol: str,
+    strategy: str = "auto",
+    quantity: int = 1,
+    dte: int | None = None,
+    expiry: str | None = None,
+    back_expiry: str | None = None,
+) -> str:
+    """Build a strategy from live quotes WITHOUT placing it: legs, net mid /
+    natural price (+debit / -credit), position greeks, max profit / max loss,
+    breakevens and probability of profit.
+
+    Args:
+        symbol: Underlying ticker
+        strategy: auto (what the current regime recommends) or a catalog name, e.g.
+            bull_call_spread, bull_put_spread, iron_condor, long_straddle, call_calendar
+        quantity: Number of strategy units
+        dte: Target days to expiry (default: the strategy's own target)
+        expiry: Exact front expiration YYYYMMDD
+        back_expiry: Calendar back-month expiration YYYYMMDD
+    """
+
+    async def run():
+        r = OptionStrategyPreviewRequest(
+            symbol=symbol,
+            strategy=strategy,
+            quantity=quantity,
+            dte=dte,
+            expiry=expiry,
+            back_expiry=back_expiry,
+        )
+        return await option_service.build_strategy(
+            r.symbol, r.strategy, r.quantity, r.dte, r.expiry, r.back_expiry
+        )
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def place_option_strategy(
+    symbol: str,
+    strategy: str = "auto",
+    quantity: int = 1,
+    dte: int | None = None,
+    expiry: str | None = None,
+    back_expiry: str | None = None,
+    price_mode: str = "mid",
+    limit_price: float | None = None,
+    tif: str = "DAY",
+) -> str:
+    """Build a strategy from fresh quotes and send it as ONE combo limit order
+    (all legs fill together). Preview first and confirm with the user.
+
+    Args:
+        symbol: Underlying ticker
+        strategy: auto or a catalog name (see list_option_strategies)
+        quantity: Number of strategy units
+        dte: Target days to expiry
+        expiry: Exact front expiration YYYYMMDD
+        back_expiry: Calendar back-month expiration YYYYMMDD
+        price_mode: mid (default) or natural (pay the touch)
+        limit_price: Explicit net premium per share: + debit, - credit
+        tif: DAY or GTC
+    """
+
+    async def run():
+        r = OptionStrategyOrderRequest(
+            symbol=symbol,
+            strategy=strategy,
+            quantity=quantity,
+            dte=dte,
+            expiry=expiry,
+            back_expiry=back_expiry,
+            price_mode=price_mode,
+            limit_price=limit_price,
+            tif=tif,
+        )
+        return await option_service.place_strategy(
+            r.symbol,
+            r.strategy,
+            r.quantity,
+            r.dte,
+            r.expiry,
+            r.back_expiry,
+            price_mode=r.price_mode,
+            limit_price=r.limit_price,
+            tif=r.tif,
+        )
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def preview_option_order(symbol: str, legs: list[dict], quantity: int = 1) -> str:
+    """Price explicit option legs WITHOUT placing them (same output as
+    preview_option_strategy).
+
+    Args:
+        symbol: Underlying ticker
+        legs: 1-4 legs, each {"expiry": "YYYYMMDD", "strike": 200, "right": "C",
+            "action": "BUY", "ratio": 1}
+        quantity: Number of units
+    """
+
+    async def run():
+        r = OptionLegsPreviewRequest(symbol=symbol, legs=legs, quantity=quantity)
+        priced, _ = await option_service.price_legs(
+            r.symbol, [leg.model_dump() for leg in r.legs], r.quantity
+        )
+        return priced
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def place_option_order(
+    symbol: str,
+    legs: list[dict],
+    quantity: int = 1,
+    price_mode: str = "mid",
+    limit_price: float | None = None,
+    tif: str = "DAY",
+    allow_undefined_risk: bool = False,
+) -> str:
+    """Place explicit option legs as one order: a single option, or a combo
+    whose limit is the signed net premium (+ debit / - credit). Positions with
+    unlimited loss are refused unless allow_undefined_risk. Confirm first.
+
+    Args:
+        symbol: Underlying ticker
+        legs: 1-4 legs, each {"expiry", "strike", "right" (C/P), "action" (BUY/SELL), "ratio"}
+        quantity: Number of contracts / combo units
+        price_mode: mid or natural
+        limit_price: Explicit signed net premium per share
+        tif: DAY or GTC
+        allow_undefined_risk: Allow uncovered short calls
+    """
+
+    async def run():
+        r = OptionLegsOrderRequest(
+            symbol=symbol,
+            legs=legs,
+            quantity=quantity,
+            price_mode=price_mode,
+            limit_price=limit_price,
+            tif=tif,
+            allow_undefined_risk=allow_undefined_risk,
+        )
+        return await option_service.place_legs_order(
+            r.symbol,
+            [leg.model_dump() for leg in r.legs],
+            r.quantity,
+            price_mode=r.price_mode,
+            limit_price=r.limit_price,
+            tif=r.tif,
+            allow_undefined_risk=r.allow_undefined_risk,
+        )
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def get_option_positions() -> str:
+    """Open option positions with strike, right, expiry, DTE and P&L."""
+
+    async def run():
+        return option_service.get_positions()
+
+    return await _call(run)
+
+
+@mcp.tool()
+async def close_option_position(
+    con_id: int, price_mode: str = "natural", limit_price: float | None = None
+) -> str:
+    """Close one option position (by its conId from get_option_positions) with
+    a limit order; resting orders on the exit side are cancelled first.
+
+    Args:
+        con_id: The option contract's conId
+        price_mode: natural (at the touch, default) or mid
+        limit_price: Explicit per-share premium
+    """
+
+    async def run():
+        r = OptionCloseRequest(price_mode=price_mode, limit_price=limit_price)
+        return await option_service.close_position(con_id, r.price_mode, r.limit_price)
 
     return await _call(run)
 
