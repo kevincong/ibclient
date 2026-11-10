@@ -2,7 +2,7 @@ import { useState } from 'react'
 import clsx from 'clsx'
 import { ListOrdered, X } from 'lucide-react'
 import { useTradeAction } from '../lib/hooks'
-import { money, price, qty, tone } from '../lib/format'
+import { money, optionLabel, price, qty, tone } from '../lib/format'
 import { Badge, Button, Card, Empty, Segmented, Spinner } from './ui'
 import { useToast } from '../lib/toast'
 
@@ -20,6 +20,20 @@ function orderPrice(o) {
 }
 
 const th = 'px-3 py-2 font-medium'
+
+/** What an order / fill trades beyond the underlying: an option's terms, or a multi-leg combo. */
+function Instrument({ row }) {
+  if (row.secType === 'OPT' && row.strike) return <div className="num text-[11px] font-normal text-ink-2">{optionLabel(row)}</div>
+  if (row.secType === 'BAG')
+    return <div className="text-[11px] font-normal text-ink-2">Option combo · {row.comboLegs?.length ?? '?'} legs</div>
+  return null
+}
+
+/** Combo limits are net premiums: negative = a credit received. */
+function limitLabel(o) {
+  if (o.secType !== 'BAG' || o.limitPrice == null) return orderPrice(o)
+  return `${Math.abs(o.limitPrice).toFixed(2)} ${o.limitPrice < 0 ? 'cr' : 'db'}`
+}
 
 /** Who placed an order (IB orderRef): algo:<key> or manual:<where>. */
 function Source({ ref_ }) {
@@ -58,6 +72,7 @@ function WorkingOrders({ query }) {
             <td className="px-3 py-2 font-semibold">
               {o.symbol}
               {o.parentId && <span className="ml-1.5 text-[11px] font-normal text-ink-3">↳ #{o.parentId}</span>}
+              <Instrument row={o} />
               <Source ref_={o.orderRef} />
             </td>
             <td className={clsx('px-3 py-2 text-xs font-semibold', o.action === 'BUY' ? 'text-long' : 'text-short')}>{o.action}</td>
@@ -65,7 +80,7 @@ function WorkingOrders({ query }) {
             <td className="num px-3 py-2 text-right">
               {qty(o.filled)} / {qty(o.quantity)}
             </td>
-            <td className="num px-3 py-2 text-right">{orderPrice(o)}</td>
+            <td className="num px-3 py-2 text-right">{limitLabel(o)}</td>
             <td className="px-3 py-2 text-xs text-ink-2">
               {o.tif}
               {o.outsideRth && <span className="ml-1 text-ink-3">+ext</span>}
@@ -110,7 +125,7 @@ function Fills({ query }) {
           <th className={th}>Time ET</th>
           <th className={th}>Symbol</th>
           <th className={th}>Side</th>
-          <th className={clsx(th, 'text-right')}>Shares</th>
+          <th className={clsx(th, 'text-right')}>Qty</th>
           <th className={clsx(th, 'text-right')}>Price</th>
           <th className={clsx(th, 'text-right')}>Comm.</th>
           <th className={clsx(th, 'text-right')}>Realized</th>
@@ -122,6 +137,7 @@ function Fills({ query }) {
             <td className="num px-3 py-2 text-xs text-ink-2">{time(f.time)}</td>
             <td className="px-3 py-2 font-semibold">
               {f.symbol}
+              <Instrument row={f} />
               <Source ref_={f.orderRef} />
             </td>
             <td className={clsx('px-3 py-2 text-xs font-semibold', f.side === 'BOT' ? 'text-long' : 'text-short')}>

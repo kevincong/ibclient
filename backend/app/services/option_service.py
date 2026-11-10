@@ -445,7 +445,7 @@ class OptionService:
             quantity = math.floor(max_risk / per_unit + 1e-9)
             if quantity < 1:
                 raise BadRequestError(
-                    f"max_risk ${max_risk:,.0f} is below one unit's max loss (${per_unit:,.0f})"
+                    f"A ${max_risk:,.0f} risk budget is below one unit's max loss (${per_unit:,.0f})"
                 )
             result = price(quantity)
         if spec.with_shares:

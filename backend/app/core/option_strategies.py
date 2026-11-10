@@ -280,12 +280,16 @@ def recommend(regime: dict) -> dict:
     primary = STRATEGIES[picks[0]]
     vol_word = {"low": "cheap", "normal": "fairly priced", "high": "rich"}[regime["volatility"]]
     trend_word = key.replace("_", " ")
+    source = "implied" if regime.get("vol_rank_source") == "iv" else "realized"
+    action = primary.notes.split(": ", 1)[-1]
     holder = HOLDER_PLAYBOOK[key][regime["volatility"]]
     return {
         "strategy": primary.name,
         "alternatives": list(picks[1:]),
-        "rationale": f"{trend_word} with {vol_word} option premium "
-        f"(vol rank from {regime.get('vol_rank_source', 'hv')}): {primary.notes}",
+        # The notes read "when it fits: what it does"; the regime sentence
+        # already says when, so only the second half is appended.
+        "rationale": f"{trend_word.capitalize()} with {vol_word} option premium (by {source} "
+        f"volatility rank). {action[:1].upper()}{action[1:]}",
         # If the account already holds the shares (None = leave them unhedged).
         "with_shares": holder,
     }

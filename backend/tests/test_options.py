@@ -45,6 +45,10 @@ def test_bull_call_spread_profile():
     assert p["max_loss"] == pytest.approx(250.0)
     assert p["breakevens"] == [pytest.approx(102.5)]
     assert 0 < p["pop"] < 1
+    # Payoff-diagram curve: spans spot and strikes, strikes are exact knots.
+    curve = dict(map(tuple, p["curve"]))
+    assert min(curve) == pytest.approx(80.0) and max(curve) == pytest.approx(132.0)
+    assert curve[100.0] == pytest.approx(-250.0) and curve[110.0] == pytest.approx(750.0)
 
 
 def test_iron_condor_profile_has_two_breakevens():

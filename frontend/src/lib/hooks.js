@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 
@@ -16,6 +17,47 @@ export const useAlgoLog = (key, live) =>
   usePoll(['algos', key, 'log'], `/algos/${key}/log?lines=400`, live ? 3000 : false, { enabled: !!key })
 export const useQuote = (symbol) =>
   usePoll(['quote', symbol], `/market/quote/${symbol}`, 3000, { enabled: !!symbol, retry: false })
+
+/** `value`, once it has stopped changing for `ms` (don't query on every click). */
+export function useDebounced(value, ms = 600) {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return settled
+}
+
+// --- options ---
+// The regime costs two IB history requests (the backend caches it 10 min),
+// so it's fetched for a settled symbol only and never retried in a loop.
+export const useOptionCatalog = () =>
+  useQuery({ queryKey: ['options', 'catalog'], queryFn: () => api('/options/strategies'), staleTime: Infinity })
+export const useOptionRegime = (symbol) =>
+  useQuery({
+    queryKey: ['options', 'regime', symbol],
+    queryFn: () => api(`/options/regime/${symbol}`),
+    enabled: !!symbol,
+    staleTime: 600000,
+    refetchInterval: 600000,
+    retry: false,
+  })
+export const useOptionChain = (symbol, enabled = true) =>
+  useQuery({
+    queryKey: ['options', 'chain', symbol],
+    queryFn: () => api(`/options/chain/${symbol}`),
+    enabled: !!symbol && enabled,
+    staleTime: 3600000,
+    retry: false,
+  })
+export const useOptionQuotes = (symbol, expiry, enabled = true) =>
+  usePoll(['options', 'quotes', symbol, expiry], `/options/quotes/${symbol}?expiry=${expiry}&around=8`, 15000, {
+    enabled: !!symbol && !!expiry && enabled,
+    retry: false,
+  })
+
+/** Price a strategy or explicit legs without placing anything. */
+export const useOptionPreview = () => useMutation({ mutationFn: ({ path, body }) => api(path, { method: 'POST', body }) })
 
 /** Start / stop / stop-and-flatten an algo process. */
 export function useAlgoAction() {

@@ -50,7 +50,9 @@ taking the first free id of 101-110 so several MCP servers can run at once.)
   tags), pauses when market data isn't live, and can be started, stopped or
   stopped-and-flattened from the dashboard
 - **Dashboard** (React + Tailwind): KPIs, scanner watchlist, chart, order
-  ticket with risk sizing, positions with stop protection, exposure, orders
+  ticket with risk sizing, an options panel (regime and suggested strategy,
+  strategy builder, chain, payoff diagram, option positions), positions with
+  stop protection, exposure, orders
   and fills with their source, algo monitor with live logs and session
   switches, kill switches — see [frontend/README.md](frontend/README.md)
 - **MCP server** for the Claude app / Claude Code, incl. `get_status`

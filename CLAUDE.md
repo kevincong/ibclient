@@ -248,7 +248,8 @@ positions on restart.
     `risk` (`core/option_math.risk_profile`: P/L at the earliest expiry, later
     legs valued with Black-Scholes, stock legs at spot; max profit/loss,
     None = unbounded or not defined by the earliest expiry, e.g. a reverse
-    calendar; breakevens; lognormal probability of profit) and `warnings`
+    calendar; breakevens; lognormal probability of profit; `curve` of
+    `[price, $]` points per unit for the dashboard's payoff diagram) and `warnings`
     (non-live or missing quotes, markets wider than 25% of mid, model-only
     greeks, front expiry < 7 days, too few shares for a stock-holder
     strategy). Stock-holder strategies include the held shares (one
@@ -277,7 +278,8 @@ positions on restart.
     the reversed legs to `POST /options/order`. Equity options only (no index
     options such as SPX); orders outside RTH queue for the open. `/positions/` rows carry `conId`/`localSymbol` (+ expiry/strike/
     right/multiplier for options); open orders and executions carry
-    `secType`/`localSymbol` (and `comboLegs`). `BackendClient` filters
+    `secType`/`localSymbol` (`comboLegs` for combos; `expiry`/`strike`/
+    `right` for options). `BackendClient` filters
     positions, open orders and executions to `secType == "STK"`, so algos
     never see option rows on their symbols
 - News: providers (`GET /news/providers`), headlines (`GET /news/headlines/{symbol}`,
@@ -304,8 +306,19 @@ positions on restart.
 - Scanner watchlist + chart + order ticket (live quote with DELAYED/FROZEN
   tag, spread gate, bracket orders with risk-based sizing, one-click
   protective stop); dashboard orders are tagged `manual:dashboard`
-- Positions with stop-protection status and owning algo (from the ledgers),
-  exposure chart, working orders and fills with their source (`orderRef`)
+- Options panel for the selected symbol (`OptionsPanel.jsx`): regime read-out
+  and suggested strategy; strategy builder (`Auto` or a catalog strategy,
+  contracts or max-loss sizing, DTE) and a chain view for picking up to 4
+  custom legs (also closes / rolls); both call the backend previews and show
+  legs, max profit / loss, breakevens, chance of profit, greeks, warnings and
+  a payoff diagram (`PayoffChart.jsx`, drawn from `risk.curve`). Orders
+  always confirm and send exactly the previewed legs to `POST
+  /options/order`. A Positions tab lists option positions with Close. The
+  regime query is debounced per symbol (it costs IB history requests)
+- Positions (stock only: `insights.holdings` excludes option rows, which
+  share the underlying's symbol) with stop-protection status and owning algo
+  (from the ledgers), exposure chart, working orders and fills with their
+  source (`orderRef`) and, for options, strike / right / expiry or combo legs
 - Algo cards: status, sessions, run stats, live log tail; Start (with session
   checkboxes for top trade rate), Stop, Stop & flatten
 

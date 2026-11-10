@@ -10,8 +10,9 @@
   so one function covers verticals, condors, straddles and calendars.
   Stock legs (``right="S"``, e.g. the shares under a covered call) are
   valued at the underlying price. Reports max profit / max loss (None =
-  unbounded or not defined by the earliest expiry), breakevens and an
-  approximate probability of profit under a lognormal at ``vol``.
+  unbounded or not defined by the earliest expiry), breakevens, an
+  approximate probability of profit under a lognormal at ``vol``, and the
+  P/L ``curve`` (``[price, dollars]`` points) for a payoff diagram.
 - ``uncovered_calls``: whether a set of positions is short calls that no
   long call (expiring no earlier) or long stock covers — unlimited risk.
 """
@@ -24,6 +25,10 @@ RISK_FREE_RATE = 0.04
 # reference price (spot or strike), plus every strike as an exact knot.
 GRID_UPPER = 3.0
 GRID_POINTS = 600
+# Payoff-diagram curve: from 80% of the lowest to 120% of the highest of spot
+# and the strikes.
+CURVE_MARGIN = (0.8, 1.2)
+CURVE_POINTS = 60
 
 
 def _norm_cdf(x: float) -> float:
@@ -255,6 +260,18 @@ def risk_profile(
     def dollars(v):
         return None if v is None else round(v * multiplier, 2)
 
+    # The curve a payoff diagram draws: the region around spot and the
+    # strikes, with every strike as an exact knot.
+    strikes = [leg.strike for leg in options]
+    lo, hi = CURVE_MARGIN[0] * min([spot, *strikes]), CURVE_MARGIN[1] * max([spot, *strikes])
+    points = sorted(
+        {lo + (hi - lo) * i / CURVE_POINTS for i in range(CURVE_POINTS + 1)}
+        | {k for k in strikes if lo <= k <= hi}
+    )
+    curve = [
+        [round(x, 2), dollars(_value_at(legs, x, t_eval, r, fallback_vol) - debit)] for x in points
+    ]
+
     return {
         "net_premium": round(debit, 4),
         "kind": "debit" if debit > 0 else "credit" if debit < 0 else "even",
@@ -263,5 +280,6 @@ def risk_profile(
         "breakevens": [round(b, 2) for b in breakevens],
         "pop": pop,
         "defined_risk": max_loss is not None,
+        "curve": curve,
         "evaluated_at_years": round(t_eval, 5),
     }
