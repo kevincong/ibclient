@@ -281,13 +281,20 @@ class BackendClient:
     """
 
     def __init__(
-        self, log: Callable[[str], None], base_url: str = BACKEND_URL, owner: str | None = None
+        self,
+        log: Callable[[str], None],
+        base_url: str = BACKEND_URL,
+        owner: str | None = None,
+        ledger: bool = True,
     ) -> None:
         """``owner``: the algo's key. Its orders are tagged ``algo:<owner>``
-        (IB orderRef) and its fills recorded in an OwnershipLedger."""
+        (IB orderRef) and its fills recorded in an OwnershipLedger.
+        ``ledger=False`` keeps the tag but no share ledger: the ledger is
+        keyed by stock symbol, so an options algo — whose positions share
+        their underlying's symbol — tracks its trades itself."""
         self.log = log
         self._data_live, self._data_checked_at = True, float("-inf")
-        self.ledger = OwnershipLedger(owner) if owner else None
+        self.ledger = OwnershipLedger(owner) if owner and ledger else None
         self._last_positions: dict[str, dict] = {}
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
@@ -689,6 +696,82 @@ class BackendClient:
         if order_id is None:
             return
         await self.post(f"/orders/cancel/{order_id}")
+
+    # --- options ---
+
+    async def call(
+        self, method: str, path: str, payload: dict | None = None
+    ) -> tuple[dict | None, str | None]:
+        """``(data, error)`` of one backend call. Unlike ``get`` / ``post`` the
+        backend's reason comes back instead of being logged: an options
+        preview is refused for ordinary reasons (budget below one unit, no
+        two-sided quote) that the caller decides how to report."""
+        try:
+            r = await self.http.request(method, path, json=payload, headers=self.headers)
+        except Exception as e:
+            return None, f"backend unreachable: {e}"
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        if r.status_code >= 400 or not isinstance(body, dict) or not body.get("success"):
+            detail = body.get("detail") if isinstance(body, dict) else None
+            return None, str(detail or f"HTTP {r.status_code}")
+        return body.get("data"), None
+
+    async def option_regime(self, symbol: str) -> tuple[dict | None, str | None]:
+        """Trend / volatility regime and the strategy it calls for."""
+        return await self.call("GET", f"/options/regime/{symbol}")
+
+    async def option_chain(self, symbol: str) -> tuple[dict | None, str | None]:
+        """Listed expirations and strikes."""
+        return await self.call("GET", f"/options/chain/{symbol}")
+
+    async def option_preview(
+        self, symbol: str, strategy: str, **params
+    ) -> tuple[dict | None, str | None]:
+        """Build and price a catalog strategy (``max_risk`` / ``quantity`` /
+        ``dte``); nothing is ordered."""
+        body = {"symbol": symbol, "strategy": strategy} | {
+            k: v for k, v in params.items() if v is not None
+        }
+        return await self.call("POST", "/options/strategy/preview", body)
+
+    async def option_price_legs(
+        self, symbol: str, legs: list[dict], quantity: int
+    ) -> tuple[dict | None, str | None]:
+        """Current prices and risk of explicit legs."""
+        body = {"symbol": symbol, "legs": legs, "quantity": quantity}
+        return await self.call("POST", "/options/order/preview", body)
+
+    async def option_order(
+        self, symbol: str, legs: list[dict], quantity: int, limit_price: float, tif: str = "DAY"
+    ) -> tuple[dict | None, str | None]:
+        """One order for the legs (a combo for 2+). ``limit_price`` is the
+        signed net premium per share: + debit paid, - credit received."""
+        body = {
+            "symbol": symbol,
+            "legs": legs,
+            "quantity": quantity,
+            "limit_price": limit_price,
+            "tif": tif,
+        }
+        return await self.call("POST", "/options/order", body)
+
+    async def option_positions(self) -> list[dict] | None:
+        """Option positions at the broker; None (not []) when unreachable."""
+        data, _ = await self.call("GET", "/options/positions")
+        return data
+
+    async def close_option(self, con_id: int) -> tuple[dict | None, str | None]:
+        """Close one option contract's position at the touch."""
+        return await self.call("POST", f"/options/positions/close/{con_id}")
+
+    async def order_status(self, order_id: int) -> dict | None:
+        """``order`` without the failure log: an order from before a backend
+        restart is unknown, which the caller handles."""
+        data, _ = await self.call("GET", f"/orders/{order_id}")
+        return data
 
     # --- position exits ---
 
