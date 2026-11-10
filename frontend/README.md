@@ -29,7 +29,29 @@ standalone algos.
   position. Quick buy/sell uses the backend's preset dollar amount. On a LIVE
   account every order asks for confirmation. Every dashboard order is tagged
   `manual:dashboard` (IB orderRef), so the algos never adopt it.
-- **Positions**: per position the algo that owns it (from its ownership
+- **Options** (for the selected symbol):
+  - *Strategy*: the underlying's regime (trend, premium cheap / fair / rich
+    with its volatility rank, squeeze, ADX / IV / HV) and the strategy it
+    calls for, with alternatives and what to do if you hold the shares. Pick
+    `Auto` or any catalog strategy, size by contracts or by a max-loss
+    budget, optionally set days to expiry, then **Build & price**.
+  - *Chain*: one expiration's calls and puts around the money (bid / ask /
+    delta, refreshed every 15 s). Click an ask to buy or a bid to sell, up
+    to 4 legs, then **Price legs** (also how to close or roll a spread in one
+    order).
+  - Both produce the same preview, priced by the backend: legs, max profit /
+    max loss, breakevens, chance of profit, position greeks, warnings (wide
+    markets, quotes not live, estimated greeks, near expiry, too few shares)
+    and a payoff diagram at the front expiry (hover or arrow keys read the
+    P/L at a price). The order box prices at the mid or natural, or at your
+    own net limit, and always asks for confirmation; it sends exactly the
+    previewed legs as one order (a combo for 2+ legs).
+  - *Positions*: option positions across all symbols with expiry, days
+    left, mark and P&L; **Close** sells / buys back one contract line at the
+    touch.
+- **Positions**: stock positions only (options have their own tab, so an
+  option is never shown, stop-checked or closed as its underlying). Per
+  position the algo that owns it (from its ownership
   ledger) or "Manual", P&L $ and %, weight of net liq, and protection: the working exit
   stop/trail, its level and distance, or a red **None**. A banner lists
   unprotected positions.
@@ -37,7 +59,9 @@ standalone algos.
 - **Orders**: working orders (bracket children marked, cancel per order) and
   today's fills with commission and realized P&L; each shows its source
   (`algo · <key>`, `manual · dashboard/mcp`, or `untagged` for orders placed
-  before tagging or outside this platform).
+  before tagging or outside this platform). Option orders and fills show
+  their strike / right / expiry; combos show their leg count and a net limit
+  marked `cr` (credit) or `db` (debit).
 - **Algos**: every algo in `backend/algo/`, whether it's running, whether the
   current session is one it trades, and its latest run's orders / fills /
   exits / errors and logged P&L. **Log** opens a live tail filtered to trades &
@@ -79,13 +103,16 @@ src/
 ├── lib/
 │   ├── api.js               # fetch wrapper that unwraps {success, data | detail}
 │   ├── hooks.js             # polled queries + trade mutations
-│   ├── insights.js          # account totals (base currency), stop protection, algo ownership
-│   ├── format.js            # money / pct / price formatting
+│   ├── insights.js          # account totals (base currency), stock vs option holdings,
+│   │                        #   stop protection, algo ownership
+│   ├── format.js            # money / pct / price / option-contract formatting
 │   └── toast.js             # toast context hook
 └── components/
     ├── TopBar.jsx  KpiStrip.jsx  Watchlist.jsx  TradingViewWidget.jsx
     ├── OrderTicket.jsx  PositionsTable.jsx  ExposureChart.jsx
     ├── OrdersPanel.jsx  AlgosPanel.jsx
+    ├── OptionsPanel.jsx     # regime, strategy builder, chain legs, preview + order, positions
+    ├── PayoffChart.jsx      # P/L-at-expiry diagram (SVG, hover + keyboard read-out)
     ├── Toast.jsx            # toast provider
     └── ui.jsx               # Card, Badge, Button, Segmented, Field, ConfirmDialog…
 ```
@@ -97,7 +124,11 @@ src/
 `/orders/executions`, `/orders/{market,limit,stop,trailing-stop,bracket,quick}`,
 `/orders/cancel/{id}`, `/orders/cancel-all`, `/market/quote/{symbol}`,
 `/watchlist/top-trade-rate`, `/algos/`, `/algos/{key}/log`,
-`/algos/{key}/start`, `/algos/{key}/stop`. Non-GET requests send
+`/algos/{key}/start`, `/algos/{key}/stop`, and for options
+`/options/strategies`, `/options/regime/{symbol}`, `/options/chain/{symbol}`,
+`/options/quotes/{symbol}`, `/options/strategy/preview`,
+`/options/order/preview`, `/options/order`,
+`/options/positions/close/{conId}`. Non-GET requests send
 `X-Order-Ref: manual:dashboard`.
 
 Requires Node 20.19+ or 22.12+ (Vite 8).

@@ -37,18 +37,28 @@ taking the first free id of 101-110 so several MCP servers can run at once.)
   executions, cancel / cancel-all, positions with safe closes (cancels resting
   exits first, whole shares only), quotes with a live/delayed flag, history,
   Level 2 depth, order flow, relative volume, contract info, news, scanners
+- **Options**: chains, quotes with greeks, a trend × volatility regime
+  classifier (EMA/ADX trend, IV rank, squeeze) that recommends a strategy
+  (long calls/puts, debit and credit verticals, iron condors and
+  butterflies, straddles/strangles, calendars, cash-secured puts; for shares
+  held: covered calls, protective puts, collars), previews with max
+  profit/loss, breakevens, probability of profit and liquidity warnings,
+  sizing by a dollar risk budget, one-order combo (BAG) placement, closes
+  and rolls, and a guard against leaving short calls uncovered
 - **Eight trading algos** — see the [algo runbook](backend/algo/README.md).
   Each only manages positions it opened (ownership ledger + IB `orderRef`
   tags), pauses when market data isn't live, and can be started, stopped or
   stopped-and-flattened from the dashboard
 - **Dashboard** (React + Tailwind): KPIs, scanner watchlist, chart, order
-  ticket with risk sizing, positions with stop protection, exposure, orders
+  ticket with risk sizing, an options panel (regime and suggested strategy,
+  strategy builder, chain, payoff diagram, option positions), positions with
+  stop protection, exposure, orders
   and fills with their source, algo monitor with live logs and session
   switches, kill switches — see [frontend/README.md](frontend/README.md)
 - **MCP server** for the Claude app / Claude Code, incl. `get_status`
   (connection, live data, which algos own which symbols); usable from the
   phone via Remote Control (step 8)
-- **Test suite** (167 tests) that runs without IBKR
+- **Test suite** (249 tests) that runs without IBKR
 
 ## Prerequisites
 
@@ -167,6 +177,12 @@ Keep in mind:
 | POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
 | GET  | `/positions/` | Positions |
 | POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |
+| GET  | `/options/strategies`, `/options/chain/{symbol}`, `/options/quotes/{symbol}` | Strategy catalog + playbook, expirations/strikes, quotes with IV and greeks |
+| GET  | `/options/regime/{symbol}`, `/options/recommend/{symbol}` | Trend/volatility regime and the strategy it calls for (built and priced) |
+| POST | `/options/strategy/preview`, `/options/strategy` | Build (`auto` or a named strategy, optional `max_risk` sizing) / place it as one combo order |
+| POST | `/options/order/preview`, `/options/order` | Price / place explicit legs, incl. closes and rolls (signed limit: + debit, - credit) |
+| GET  | `/options/positions` | Option positions with strike, right, expiry, DTE |
+| POST | `/options/positions/close/{conId}` | Close one option position with a limit order |
 | GET  | `/news/providers`, `/news/headlines/{symbol}`, `/news/article/{provider}/{id}` | News |
 | GET  | `/watchlist/`, `/watchlist/{name}`, `/watchlist/most-active`, `/watchlist/top-trade-rate` | Watchlists and scanners |
 | GET  | `/algos/`, `/algos/{key}/log` | Algo status, owned symbols, log tail |

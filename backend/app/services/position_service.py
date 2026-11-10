@@ -32,11 +32,15 @@ def portfolio_items() -> list[dict]:
     """Portfolio rows with market value and P&L (shared by /positions and
     /account/portfolio)."""
     ib = ib_connection.get_ib()
-    return [
-        {
+    rows = []
+    for item in ib.portfolio():
+        c = item.contract
+        row = {
             "account": item.account,
-            "symbol": item.contract.symbol,
-            "secType": item.contract.secType,
+            "symbol": c.symbol,
+            "secType": c.secType,
+            "conId": c.conId,
+            "localSymbol": c.localSymbol or None,
             "position": item.position,
             "avgCost": item.averageCost,
             "marketPrice": item.marketPrice,
@@ -44,8 +48,15 @@ def portfolio_items() -> list[dict]:
             "unrealizedPNL": item.unrealizedPNL,
             "realizedPNL": item.realizedPNL,
         }
-        for item in ib.portfolio()
-    ]
+        if c.secType == "OPT":
+            row |= {
+                "expiry": c.lastTradeDateOrContractMonth,
+                "strike": c.strike,
+                "right": c.right,
+                "multiplier": c.multiplier,
+            }
+        rows.append(row)
+    return rows
 
 
 class PositionService:
@@ -68,7 +79,7 @@ class PositionService:
         await order_service.refresh_open_orders()
         return await self._close(position, _current_session())
 
-    async def _cancel_resting_exits(self, position) -> list[int]:
+    async def cancel_resting_exits(self, position) -> list[int]:
         """Cancel open orders that would trade *against* this position (e.g.
         a protective SELL stop on a long, or an earlier close still working).
 
@@ -94,7 +105,7 @@ class PositionService:
         return [t.order.orderId for t in resting]
 
     @staticmethod
-    def _live_quantity(position) -> float:
+    def live_quantity(position) -> float:
         """Current size of the same (account, conId) position."""
         ib = ib_connection.get_ib()
         return next(
@@ -119,8 +130,8 @@ class PositionService:
                 f"{symbol}: {abs(position.position):g}-share position is fractional; IB "
                 "doesn't accept fractional orders via the API. Close it in TWS."
             )
-        cancelled = await self._cancel_resting_exits(position)
-        signed_qty = self._live_quantity(position) if cancelled else position.position
+        cancelled = await self.cancel_resting_exits(position)
+        signed_qty = self.live_quantity(position) if cancelled else position.position
         if not signed_qty or (signed_qty > 0) != (position.position > 0):
             return {
                 "orderId": None,

@@ -40,6 +40,7 @@ export function protectionFor(position, openOrders = []) {
   const px = position.marketPrice
   const stops = openOrders.filter(
     (o) =>
+      isStock(o) &&
       o.symbol === position.symbol &&
       o.action === (long ? 'SELL' : 'BUY') &&
       PROTECTIVE.has(o.orderType) &&
@@ -78,4 +79,17 @@ export function algoAttribution(algos = []) {
   return map
 }
 
-export const holdings = (positions = []) => positions.filter((p) => p.position)
+/** Rows without a secType (older backends) are stock. */
+export const isStock = (row) => (row.secType ?? 'STK') === 'STK'
+
+/**
+ * Stock positions only. An option on the same underlying shares its symbol
+ * but is a different instrument: it must not be shown, protected or closed
+ * as the stock (closing by symbol trades the shares).
+ */
+export const holdings = (positions = []) => positions.filter((p) => p.position && isStock(p))
+
+export const optionHoldings = (positions = []) =>
+  positions
+    .filter((p) => p.position && p.secType === 'OPT')
+    .sort((a, b) => a.symbol.localeCompare(b.symbol) || (a.expiry ?? '').localeCompare(b.expiry ?? '') || a.strike - b.strike)

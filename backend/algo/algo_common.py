@@ -266,6 +266,12 @@ def rsi(values: list[float], period: int) -> float:
 DEAD_ORDER_STATES = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
 
 
+def _is_stock(row: dict) -> bool:
+    """Backend position / order rows carry ``secType``; rows without one
+    (older backends) are stock."""
+    return row.get("secType", "STK") == "STK"
+
+
 class BackendClient:
     """Async HTTP client for the FastAPI backend.
 
@@ -378,10 +384,14 @@ class BackendClient:
         return float(value) if value is not None else None
 
     async def executions(self) -> list[dict] | None:
-        """Today's fills with commissions; None (not []) when unreachable so
-        callers can tell "no fills" from "couldn't ask"."""
+        """Today's stock fills with commissions; None (not []) when
+        unreachable so callers can tell "no fills" from "couldn't ask".
+        Option fills are left out: they share the underlying's symbol and
+        would be matched to the algo's stock trades."""
         data = await self.get("/orders/executions")
-        return data.get("data", []) if data and data.get("success") else None
+        if not data or not data.get("success"):
+            return None
+        return [e for e in data.get("data", []) if _is_stock(e)]
 
     async def history(self, symbol: str, bar_size: str, duration: str, use_rth: bool) -> list[dict]:
         data = await self.get(
@@ -405,7 +415,9 @@ class BackendClient:
         data = await self.get("/positions/")
         if not data or not data.get("success"):
             return None  # unknown: never sync the ledger against this
-        positions = {p["symbol"]: p for p in data.get("data", [])}
+        # Stock only: an option on the same underlying (e.g. AAPL calls) must
+        # not overwrite or pose as the AAPL stock row the algos manage.
+        positions = {p["symbol"]: p for p in data.get("data", []) if _is_stock(p)}
         if self.ledger is not None:
             self.ledger.sync(positions)
         self._last_positions = positions
@@ -432,10 +444,13 @@ class BackendClient:
             self.ledger.add(symbol, filled if action == "BUY" else -filled)
 
     async def open_orders(self) -> list[dict]:
+        """Open stock orders. Option / combo orders share the underlying's
+        symbol, so they're left out: an algo reconciling "its" symbol's
+        orders must never cancel or count an options order."""
         data = await self.get("/orders/open")
         if not data or not data.get("success"):
             return []
-        return data.get("data", [])
+        return [o for o in data.get("data", []) if _is_stock(o)]
 
     # --- news ---
 

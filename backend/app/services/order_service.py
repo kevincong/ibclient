@@ -30,6 +30,18 @@ def _price(value) -> float | None:
     return _num(value) or None
 
 
+def option_terms(contract) -> dict:
+    """Strike / right / expiry of an option contract ({} for anything else),
+    so clients can label option orders and fills."""
+    if contract.secType != "OPT":
+        return {}
+    return {
+        "expiry": contract.lastTradeDateOrContractMonth,
+        "strike": contract.strike,
+        "right": contract.right,
+    }
+
+
 def trade_info(trade) -> dict:
     """Full status of one order: identity, prices, fill progress, and any
     IB messages (rejection reasons arrive as error log entries)."""
@@ -40,6 +52,15 @@ def trade_info(trade) -> dict:
         "account": o.account,
         "symbol": trade.contract.symbol,
         "conId": trade.contract.conId,
+        # STK / OPT / BAG (option combo): algos only manage their stock orders.
+        "secType": trade.contract.secType,
+        "localSymbol": trade.contract.localSymbol or None,
+        **option_terms(trade.contract),
+        "comboLegs": [
+            {"conId": leg.conId, "ratio": leg.ratio, "action": leg.action}
+            for leg in trade.contract.comboLegs or []
+        ]
+        or None,
         "action": o.action,
         "orderType": o.orderType,
         "quantity": float(o.totalQuantity),
@@ -344,6 +365,8 @@ class OrderService:
                     "account": e.acctNumber,
                     "symbol": f.contract.symbol,
                     "secType": f.contract.secType,
+                    "localSymbol": f.contract.localSymbol or None,
+                    **option_terms(f.contract),
                     "side": e.side,
                     "shares": float(e.shares),
                     "price": float(e.price),

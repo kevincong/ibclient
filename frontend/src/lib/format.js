@@ -48,3 +48,23 @@ export function ago(iso) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
   return `${Math.floor(s / 86400)}d ago`
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** IB expiry "20261218" -> "Dec 18 '26". */
+export function expiryLabel(e) {
+  if (!e || e.length < 8) return '—'
+  return `${MONTHS[Number(e.slice(4, 6)) - 1]} ${Number(e.slice(6, 8))} '${e.slice(2, 4)}`
+}
+
+/** Calendar days until an IB expiry date (New York date). */
+export function daysTo(e) {
+  if (!e || e.length < 8) return null
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  const [y, m, d] = today.split('-').map(Number)
+  const exp = Date.UTC(Number(e.slice(0, 4)), Number(e.slice(4, 6)) - 1, Number(e.slice(6, 8)))
+  return Math.round((exp - Date.UTC(y, m - 1, d)) / 86400000)
+}
+
+/** "200 C · Dec 18 '26" for an option row / leg (strike, right, expiry). */
+export const optionLabel = (o) => `${Number(o.strike)} ${o.right === 'C' ? 'Call' : 'Put'} · ${expiryLabel(o.expiry)}`

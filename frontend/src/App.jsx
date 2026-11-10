@@ -9,9 +9,10 @@ import PositionsTable from './components/PositionsTable'
 import ExposureChart from './components/ExposureChart'
 import OrdersPanel from './components/OrdersPanel'
 import AlgosPanel from './components/AlgosPanel'
+import OptionsPanel from './components/OptionsPanel'
 import { Badge, Card } from './components/ui'
 import { useAccount, useAlgos, useExecutions, useHealth, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
-import { accountTotals, algoAttribution, holdings, pnlTotals, protectionFor } from './lib/insights'
+import { accountTotals, algoAttribution, holdings, optionHoldings, pnlTotals, protectionFor } from './lib/insights'
 import { money, price, tone } from './lib/format'
 
 export default function App() {
@@ -29,6 +30,7 @@ export default function App() {
     () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
     [positions.data, openOrders.data],
   )
+  const optionRows = useMemo(() => optionHoldings(positions.data), [positions.data])
   const attribution = useMemo(() => algoAttribution(algos.data), [algos.data])
 
   const stats = useMemo(() => {
@@ -93,6 +95,8 @@ export default function App() {
             <OrderTicket key={selected} symbol={selected} position={selectedPos} netLiq={stats.netLiqUsd} live={live} />
           </div>
         </div>
+
+        <OptionsPanel symbol={selected} positions={optionRows} live={live} onSelectSymbol={setPicked} />
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
           <div className="flex min-w-0 flex-col gap-4">
