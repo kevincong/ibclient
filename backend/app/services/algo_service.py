@@ -118,6 +118,18 @@ ALGOS = [
         "sessions": ["RTH"],
         "horizon": "Multi-day",
     },
+    {
+        "key": "option_regime",
+        "title": "Option Regime",
+        "script": "option_regime_algo.py",
+        "style": "Options",
+        "summary": "Reads each ETF's trend and option-premium regime and opens the "
+        "defined-risk structure it calls for (credit or debit spreads, iron condors), "
+        "sized by max loss; exits at 50% of max profit, a 50% stop, before expiry week "
+        "or on a regime flip.",
+        "sessions": ["RTH"],
+        "horizon": "Multi-week",
+    },
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
 

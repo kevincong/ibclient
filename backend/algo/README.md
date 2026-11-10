@@ -14,7 +14,8 @@ vwap_reversion ────────┼─────│ FastAPI      │─
 news_sentiment ────────┤HTTP │ backend      │  API   └─────────────┘
 etf_dual_momentum ─────┤     │ (1 session)  │
 pairs_stat_arb ────────┤     └──────────────┘
-order_flow_imbalance ──┘
+order_flow_imbalance ──┤
+option_regime ─────────┘
 ```
 
 Backend positions (`GET /positions/`) are every algo's source of truth for
@@ -63,6 +64,7 @@ python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
+python backend/algo/option_regime_algo.py
 ```
 
 Or from the dashboard: each algo card has **Start**, and while running
@@ -262,6 +264,72 @@ without one the depth endpoint errors and the algo idles. Scalp economics:
 the target must clear two commissions, so size `OFI_NOTIONAL` to your
 commission tier.
 
+### `option_regime_algo.py` — regime-driven defined-risk options (RTH, multi-week)
+
+Opens one option structure per underlying, chosen by the backend's regime
+playbook (`GET /options/regime/{symbol}`): the trend picks the side and the
+volatility rank picks whether to sell premium or buy it.
+
+| Regime | Rich premium | Fair | Cheap |
+|---|---|---|---|
+| Uptrend / strong uptrend | bull put credit spread | bull call debit spread | bull call spread / long call |
+| Range | iron condor | iron condor | (calendar: not traded) |
+| Range in a squeeze | iron condor | long strangle | long straddle |
+| Downtrend / strong downtrend | bear call credit spread | bear put debit spread | bear put spread / long put |
+
+- **Universe** `OPT_SYMBOLS` (default SPY, QQQ, IWM, GLD, TLT): liquid ETFs
+  with penny-wide option markets and no earnings gaps (the regime read can't
+  see an earnings date coming, so think twice before adding single stocks).
+- **Sizing by max loss.** Every structure has a known maximum loss; the
+  quantity is the units that fit `OPT_RISK_PER_TRADE` ($300). The
+  delta-picked strikes on a $600 ETF are $15 apart, so when one unit risks
+  more than the budget the spread is **narrowed** (the further
+  out-of-the-money leg moves toward the other; a condor's wings shrink
+  together) to the widest version that fits. A long option that doesn't fit
+  gives way to the playbook's next strategy.
+- **Entry gates**: RTH 10:00 until 30 min before the close; live market data
+  and live option quotes; no preview warnings (wide markets, estimated
+  greeks, near expiry); crossing cost (mid to natural) at most 15% of the
+  premium; reward:risk at least 0.20 for credit and 0.65 for debit spreads;
+  round-trip fees at most 15% of the profit target.
+- **Portfolio caps**: one trade per underlying, `OPT_MAX_OPEN` (4) trades,
+  `OPT_MAX_TOTAL_RISK` ($1,200) of summed max loss, `OPT_MAX_NEW_PER_DAY` (2),
+  no new trades after `OPT_DAILY_LOSS_LIMIT` ($300) of realized loss, no
+  re-entry on an underlying the day its trade closed, and never on an
+  underlying that has option positions the algo doesn't own.
+- **Execution**: all legs as ONE combo limit order, so a spread is never
+  half-filled into a naked leg. The limit starts 25% of the way from the mid
+  to the natural price; after 2 minutes unfilled it is cancelled and the
+  next attempt (30 minutes later, from fresh quotes) concedes 50%.
+- **Exits** (every minute, only on live quotes): profit target at 50% of max
+  profit (long options: +100% of the debit); stop at a loss of 50% of max
+  loss, confirmed on two consecutive marks; time exit `OPT_EXIT_DTE` (10)
+  days before expiry; regime flip (a bullish spread in a downtrend, a condor
+  in a strong trend). Closes send the reversed legs as one order and concede
+  more each retry (stops start halfway to the natural and go to it).
+- **State and recovery**: the algo keeps its own trade book,
+  `logs/option_regime.trades.json` (legs, quantity, entry, risk, working
+  order, today's counters), written on every change — a restart resumes
+  exactly where it stopped, including orders still working. Each cycle the
+  book is reconciled with the broker: a trade whose legs are gone (closed by
+  hand, exercised, expired) is dropped; fewer units held means fewer units
+  managed; a trade that lost a leg is unwound leg by leg, short legs first.
+  It does **not** use the share ownership ledger (that is keyed by stock
+  symbol), so its trades don't appear as "owned" on stock positions; find
+  them in the dashboard's Options → Positions tab and by the `algo ·
+  option_regime` source on orders and fills.
+- **Stop / flatten**: Stop leaves the positions open with **no broker-side
+  stop** (their loss is capped by the structure itself); nothing manages
+  targets, stops or the time exit until the algo runs again, so don't leave
+  it stopped into expiry week. Stop & flatten cancels working orders and
+  closes every trade at the natural price (regular hours only).
+- **Journal**: each closed trade appends to `logs/option_regime_journal.csv`
+  (strategy, legs, regime at entry, entry/exit net, P&L after estimated
+  fees, R multiple, days held, exit reason).
+- **Requirements**: options trading permission for spreads (IBKR level 2+;
+  long options only need level 1) and an options market-data subscription
+  (OPRA) — without live option quotes every entry is skipped.
+
 ## When to turn algos on and off
 
 The algos gate themselves by session, so the simplest operation is to **leave
@@ -277,6 +345,9 @@ If you start/stop them manually:
   SOXL/SOXS, dual momentum, and pairs are the exceptions — they hold across
   sessions by design; killing their process just pauses management until the
   next start re-adopts the positions.
+- **Option regime** also holds for weeks: keep it running through the life of
+  its trades (see its section) — it is the only thing watching their targets,
+  stops and expiry.
 - **Do not kill an algo while it holds positions.** The broker-side stop
   survives, but the software management (breakeven/trailing ratchets, time
   stops, the 15:55 flatten) dies with the process — and protective stops are
@@ -317,6 +388,15 @@ If you start/stop them manually:
 | `TTR_ENTER_LAST_MIN`  | `0.35`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
 | `TTR_SESSIONS`        | `RTH` (any of `RTH,EXT,OVERNIGHT`) | top trade rate|
+| `OPT_SYMBOLS`         | `SPY,QQQ,IWM,GLD,TLT`       | option regime |
+| `OPT_RISK_PER_TRADE`  | `300` (max loss per trade)  | option regime |
+| `OPT_MAX_TOTAL_RISK`  | `1200` (summed max loss)    | option regime |
+| `OPT_MAX_OPEN`        | `4`                         | option regime |
+| `OPT_MAX_NEW_PER_DAY` | `2`                         | option regime |
+| `OPT_MAX_CONTRACTS`   | `5` (units per trade)       | option regime |
+| `OPT_DAILY_LOSS_LIMIT`| `300`                       | option regime |
+| `OPT_EXIT_DTE`        | `10`                        | option regime |
+| `OPT_STRATEGIES`      | verticals, iron condor, long options | option regime |
 
 Strategy parameters (thresholds, sizes, windows) are constants at the top of
 each algo file, documented inline.
@@ -327,6 +407,12 @@ Strategy behavior is covered by `backend/tests/test_algos.py`, which drives
 the real cycle/monitor code against a mocked backend (`MockBroker` in
 `conftest.py`) — entries, gates, ratchets, graduations, and exit accounting
 all round-trip without IBKR:
+
+The option-regime algo is tested end to end instead
+(`backend/tests/test_option_regime.py`): the algo drives the real FastAPI
+app in-process, whose real options routes and service run over a fake IB
+that quotes options off Black-Scholes, fills (or rests) orders and keeps
+positions.
 
 ```bash
 pytest

@@ -55,7 +55,8 @@ backend/
   │   ├── run_logger.py   # per-run logs, pid markers, trade journal CSV
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
-  │   │                   #   top_trade_rate.open.json (open trades, for the journal)
+  │   │                   #   top_trade_rate.open.json (open trades, for the journal),
+  │   │                   #   option_regime.trades.json (the options algo's trade book)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
   ├── tests/           # pytest suite (no IBKR needed)
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
@@ -343,7 +344,9 @@ wipes it). Restart adoption (and SOXL/SOXS's holding check) uses
 Shared mechanics live in `algo_common.py`: `BackendClient` (the async HTTP
 wrapper for the backend REST API — market data, positions, orders incl.
 `fill_limit` (marketable limit that cancels and re-reads the remainder) and
-`buy_with_stop`, cancels, closes, `market_data_live()`), `OwnershipLedger`,
+`buy_with_stop`, cancels, closes, `market_data_live()`, and the option calls
+— regime, chain, strategy / legs preview, combo order, option positions —
+which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`), `make_logger` (console +
 per-run file logs), the `ema`/`rsi` indicator math, and the clock/session
@@ -447,6 +450,32 @@ stop is live the instant the entry fills; the stop is priced off the limit
   stop, daily trade/loss caps, flat 10 min before the close. Requires an IBKR
   Level 2 depth subscription (ArcaBook/TotalView).
 
+- `option_regime_algo.py` — regime-driven defined-risk options on liquid ETFs
+  (`OPT_SYMBOLS`, default SPY/QQQ/IWM/GLD/TLT), RTH, held for weeks. Per
+  symbol it takes the first strategy of the regime's recommendation +
+  alternatives that is in `OPT_STRATEGIES` (verticals, iron condor, long
+  options; no calendars, stock-backed strategies or cash-secured puts),
+  previews one unit, and if its max loss exceeds `OPT_RISK_PER_TRADE` ($300)
+  narrows the spread (`_narrow`: the further-OTM leg of each vertical pair
+  moves toward the other, to the widest common width that fits) before
+  sizing by max loss. Gates: live data and live option quotes, no preview
+  warnings, crossing cost ≤ 15% of premium, reward:risk ≥ 0.20 credit / 0.65
+  debit, fees ≤ 15% of target; caps: one trade per underlying, 4 open,
+  $1,200 summed max loss, 2 new a day, daily loss limit, no same-day
+  re-entry, and no entry where foreign option positions exist. All legs go
+  as one combo limit (25% from mid toward natural, cancelled after 2 min,
+  retried 30 min later at 50%). Exits: 50% of max profit (+100% of debit for
+  long options), stop at 50% of max loss on two consecutive marks,
+  `OPT_EXIT_DTE` (10) days before expiry, regime flip against the bias;
+  closes are the reversed legs with escalating concessions. It keeps its own
+  trade book (`logs/option_regime.trades.json`, resumes after a restart) and
+  reconciles it with `/options/positions` every cycle (gone → dropped, fewer
+  units → shrunk, missing leg → unwound short legs first); it uses
+  `BackendClient(owner=..., ledger=False)` — tagged `algo:option_regime` but
+  no share ledger, which is keyed by stock symbol. Journal:
+  `logs/option_regime_journal.csv`. Tested end to end against the real app
+  over a fake IB (`tests/test_option_regime.py`).
+
 Run (backend must be up), or use Start / Stop / Stop & flatten on the
 dashboard:
 
@@ -459,4 +488,5 @@ python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
+python backend/algo/option_regime_algo.py
 ```

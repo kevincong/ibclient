@@ -45,7 +45,7 @@ taking the first free id of 101-110 so several MCP servers can run at once.)
   profit/loss, breakevens, probability of profit and liquidity warnings,
   sizing by a dollar risk budget, one-order combo (BAG) placement, closes
   and rolls, and a guard against leaving short calls uncovered
-- **Eight trading algos** — see the [algo runbook](backend/algo/README.md).
+- **Nine trading algos** (eight stock, one options) — see the [algo runbook](backend/algo/README.md).
   Each only manages positions it opened (ownership ledger + IB `orderRef`
   tags), pauses when market data isn't live, and can be started, stopped or
   stopped-and-flattened from the dashboard
@@ -58,7 +58,7 @@ taking the first free id of 101-110 so several MCP servers can run at once.)
 - **MCP server** for the Claude app / Claude Code, incl. `get_status`
   (connection, live data, which algos own which symbols); usable from the
   phone via Remote Control (step 8)
-- **Test suite** (249 tests) that runs without IBKR
+- **Test suite** (266 tests) that runs without IBKR
 
 ## Prerequisites
 
