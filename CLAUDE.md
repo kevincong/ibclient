@@ -142,7 +142,9 @@ positions on restart.
   with error 309, and `get_depth` drops a subscription with an empty book so the
   next poll asks again), `polling` (`poll_until`), `ticks` (`round_to_tick`:
   every order price is snapped to $0.01 at or above $1 and $0.0001 below),
-  `contracts` (qualified-contract cache), `market_calendar`
+  `contracts` (qualified stock + option contract cache, with each option's
+  IB market rule), `option_math` / `trend_regime` / `option_strategies` (pure
+  options pricing, regime classification and strategy catalog), `market_calendar`
   (RTH/EXT/OVERNIGHT/CLOSED with NYSE holidays and early closes,
   `session_end`, and `close_shifted` so close-anchored times like a 15:55
   flatten become 12:55 on a 13:00 early close; shared with the algos),
@@ -231,28 +233,49 @@ positions on restart.
     (IB `OPTION_IMPLIED_VOLATILITY` history; realized-vol rank fallback), and
     `squeeze` (range with HV10/HV60 < 0.7)
   - Strategies (`core/option_strategies.py`, `GET /options/strategies`):
-    defined-risk / long-premium catalog with legs by target |delta| and DTE
-    (long call/put, bull/bear call/put verticals, iron condor, iron
-    butterfly, long straddle/strangle, call/put calendar) and the trend ×
+    catalog with legs by target |delta| and DTE — long call/put, bull/bear
+    call/put verticals, iron condor, iron butterfly, long straddle/strangle,
+    call/put calendar, cash-secured put, and for shares already held
+    (`with_shares`) covered call, protective put, collar — plus the trend ×
     volatility `PLAYBOOK` (cheap premium → buy, rich → sell; trend picks the
-    side). `GET /options/recommend/{symbol}` and `strategy: "auto"` use it
+    side) and `HOLDER_PLAYBOOK` (what to do with shares held:
+    `recommendation.with_shares`). `GET /options/recommend/{symbol}` and
+    `strategy: "auto"` use it
   - Build/price (`POST /options/strategy/preview`, `POST
     /options/order/preview`): expiry by target DTE, candidate strikes by
     Black-Scholes delta at current IV, then strikes by quoted delta; returns
     signed `net_mid` / `net_natural` (+ debit, - credit), position greeks and
     `risk` (`core/option_math.risk_profile`: P/L at the earliest expiry, later
-    legs valued with Black-Scholes; max profit/loss, None = unbounded;
-    breakevens; lognormal probability of profit)
+    legs valued with Black-Scholes, stock legs at spot; max profit/loss,
+    None = unbounded or not defined by the earliest expiry, e.g. a reverse
+    calendar; breakevens; lognormal probability of profit) and `warnings`
+    (non-live or missing quotes, markets wider than 25% of mid, model-only
+    greeks, front expiry < 7 days, too few shares for a stock-holder
+    strategy). Stock-holder strategies include the held shares (one
+    contract's worth per unit) in greeks and risk, and report `shares_held`;
+    the order never buys them. `max_risk` ($) sizes the quantity as the
+    units whose max loss fits it (400 if not even one, or if undefined)
   - Orders (`POST /options/strategy`, `POST /options/order`): one leg → plain
-    option limit; 2-4 legs → one IB BAG combo `BUY` whose limit is the signed
-    net premium. Prices snap to the contract's IB market rule (fallback
-    $0.05/$0.10), rounded toward marketable. Unbounded-loss positions (naked
-    short calls) are a 400 unless `allow_undefined_risk`; a limit with the
-    wrong sign for the position is a 400
+    option limit for ratio × quantity contracts; 2-4 legs → one IB BAG combo
+    `BUY` whose limit is the signed net premium. Prices snap to the
+    contract's IB market rule (fallback $0.05/$0.10), rounded toward
+    marketable. Explicit legs also close or roll existing positions. The
+    unlimited-risk gate (`_uncovered_after`, `option_math.uncovered_calls`)
+    is structural and runs on the account's position *after* the order
+    (existing options and shares on the underlying included, no quotes
+    needed): short calls must be covered by long calls expiring no earlier
+    or by shares, so closes, rolls and covered calls pass while naked calls
+    and reverse calendars are a 400 unless `allow_undefined_risk` (an
+    account already uncovered is only blocked from selling more calls). A
+    limit with the wrong sign for the position is a 400. A symbol whose
+    regime can't be read is retried at most every 5 min (quotes fall back to
+    a 35% IV estimate meanwhile)
   - Positions: `GET /options/positions`; `POST
     /options/positions/close/{conId}` (cancels exit-side resting orders,
     limit at the touch or mid). `/positions/close-all` still closes stock
-    only. `/positions/` rows carry `conId`/`localSymbol` (+ expiry/strike/
+    only, and a combo is closed leg by leg here — or in one order by sending
+    the reversed legs to `POST /options/order`. Equity options only (no index
+    options such as SPX); orders outside RTH queue for the open. `/positions/` rows carry `conId`/`localSymbol` (+ expiry/strike/
     right/multiplier for options); open orders and executions carry
     `secType`/`localSymbol` (and `comboLegs`). `BackendClient` filters
     positions, open orders and executions to `secType == "STK"`, so algos

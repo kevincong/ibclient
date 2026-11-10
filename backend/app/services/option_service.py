@@ -17,8 +17,12 @@ Flow for "pick a strategy from the market's character":
    order for a single leg. Combo limit prices are signed: positive = debit
    paid, negative = credit received.
 
-Positions with unbounded loss (naked short calls) are refused unless the
-request opts in with ``allow_undefined_risk``.
+Orders that would leave the account short calls not covered by long calls
+(expiring no earlier) or by its shares — unlimited risk — are refused unless
+the request opts in with ``allow_undefined_risk``. The check runs on the
+position *after* the order, so closing or rolling legs and covered calls
+against held shares pass. Stock-holder strategies (covered call, protective
+put, collar) show the held shares in their risk profile.
 """
 
 import logging
@@ -56,6 +60,12 @@ OPTION_SNAPSHOT_TIMEOUT = 2.5
 CANDIDATE_STRIKES = 2
 DEFAULT_IV = 0.35
 MAX_QUOTE_CONTRACTS = 60
+# A symbol whose history can't be read (new listing, no data permission) is
+# not asked again for this long, so quotes don't wait on it every call.
+REGIME_RETRY_SECONDS = 300.0
+# Preview warnings.
+WIDE_SPREAD_PCT = 0.25
+SHORT_DTE = 7
 
 
 def _num(value) -> float | None:
@@ -84,11 +94,22 @@ def _sign(action: str) -> int:
     return 1 if action == "BUY" else -1
 
 
+def _touch(ticker) -> tuple[float | None, float | None]:
+    """Bid / ask of an option ticker. IB sends -1 for "no bid/ask"; a $0
+    bid is a real (worthless) bid, a $0 ask is not."""
+    bid, ask = _num(ticker.bid), _num(ticker.ask)
+    return (
+        bid if bid is not None and bid >= 0 else None,
+        ask if ask is not None and ask > 0 else None,
+    )
+
+
 class OptionService:
     def __init__(self) -> None:
         self._chain_cache: dict[str, tuple[float, dict]] = {}
         self._regime_cache: dict[str, tuple[float, dict]] = {}
         self._rule_cache: dict[int, list[tuple[float, float]]] = {}
+        self._regime_failed: dict[str, float] = {}
 
     # --- chain ---
 
@@ -161,11 +182,7 @@ class OptionService:
     @staticmethod
     def _row(spec, contract, ticker, spot, fallback_iv, now) -> dict:
         expiry, strike, right = spec
-        bid = _num(ticker.bid)
-        ask = _num(ticker.ask)
-        # IB sends -1 for "no bid/ask"; a $0 bid is a real (worthless) bid.
-        bid = bid if bid is not None and bid >= 0 else None
-        ask = ask if ask is not None and ask > 0 else None
+        bid, ask = _touch(ticker)
         last = _num(ticker.last)
         greeks = getattr(ticker, "modelGreeks", None)
         und = _num(getattr(greeks, "undPrice", None)) or spot
@@ -209,14 +226,20 @@ class OptionService:
         return row
 
     async def _spot_and_iv(self, symbol: str) -> tuple[float, float]:
+        """Underlying price and an IV estimate for strike screening and model
+        greeks: current implied vol, else 20-day realized vol, else
+        DEFAULT_IV."""
         spot = await market_service.get_price(symbol)
         iv = None
-        try:
-            regime = await self.get_regime(symbol)
-            ind = regime["indicators"]
-            iv = ind.get("iv") or ind.get("hv20")
-        except Exception as e:  # history unavailable: still quote the chain
-            log.info("No regime for %s (%s); using default IV", symbol, e)
+        failed = self._regime_failed.get(symbol)
+        if failed is None or time.monotonic() - failed >= REGIME_RETRY_SECONDS:
+            try:
+                regime = await self.get_regime(symbol)
+                ind = regime["indicators"]
+                iv = ind.get("iv") or ind.get("hv20")
+            except Exception as e:  # history unavailable: still quote the chain
+                log.info("No regime for %s (%s); using default IV", symbol, e)
+                self._regime_failed[symbol] = time.monotonic()
         return spot, iv or DEFAULT_IV
 
     async def get_quotes(
@@ -264,9 +287,9 @@ class OptionService:
         if cached and time.monotonic() - cached[0] < REGIME_CACHE_SECONDS:
             return cached[1]
         stock = await contracts.stock(symbol)
-        bars = await market_service._history(stock, "1 day", "1 Y", use_rth=True)
+        bars = await market_service.get_contract_history(stock, "1 day", "1 Y", use_rth=True)
         try:
-            iv_bars = await market_service._history(
+            iv_bars = await market_service.get_contract_history(
                 stock, "1 day", "1 Y", use_rth=True, what="OPTION_IMPLIED_VOLATILITY"
             )
             iv_history = [b["close"] for b in iv_bars]
@@ -304,6 +327,7 @@ class OptionService:
                         for leg in s.legs
                     ],
                     "notes": s.notes,
+                    "with_shares": s.with_shares,
                 }
                 for s in strategies.STRATEGIES.values()
             ],
@@ -311,6 +335,7 @@ class OptionService:
                 trend: {vol: list(picks) for vol, picks in by_vol.items()}
                 for trend, by_vol in strategies.PLAYBOOK.items()
             },
+            "holder_playbook": strategies.HOLDER_PLAYBOOK,
         }
 
     @staticmethod
@@ -327,7 +352,7 @@ class OptionService:
                     abs(om.bs_delta(spot, listed[i], t, iv, spec.right)) - spec.delta
                 ),
             )
-        return set(listed[max(0, idx - CANDIDATE_STRIKES) : idx + CANDIDATE_STRIKES + 2])
+        return set(listed[max(0, idx - CANDIDATE_STRIKES) : idx + CANDIDATE_STRIKES + 1])
 
     async def build_strategy(
         self,
@@ -337,13 +362,16 @@ class OptionService:
         dte: int | None = None,
         expiry: str | None = None,
         back_expiry: str | None = None,
+        max_risk: float | None = None,
     ) -> dict:
         """Concrete legs, prices and risk for a catalog strategy (``auto`` =
-        the one the current regime recommends). Nothing is ordered."""
-        built, _ = await self._build(symbol, strategy, quantity, dte, expiry, back_expiry)
+        the one the current regime recommends). Nothing is ordered.
+        ``max_risk`` (dollars) sizes the quantity: as many units as fit
+        within that max loss."""
+        built, _ = await self._build(symbol, strategy, quantity, dte, expiry, back_expiry, max_risk)
         return built
 
-    async def _build(self, symbol, strategy, quantity, dte, expiry, back_expiry):
+    async def _build(self, symbol, strategy, quantity, dte, expiry, back_expiry, max_risk=None):
         """``build_strategy`` plus the legs' qualified contracts, in leg order."""
         regime = None
         if strategy == "auto":
@@ -391,7 +419,42 @@ class OptionService:
         except ValueError as e:
             raise MarketDataError(f"{symbol}: {e}") from e
 
-        result = self._price_position(symbol, legs, quantity, spot, iv, chain["multiplier"])
+        mult = float(chain["multiplier"] or 100)
+        shares = self._shares_held(symbol) if spec.with_shares else 0.0
+
+        def price(qty):
+            # Stock-holder strategies carry their shares (one contract's worth
+            # per unit) at today's price, so the profile is the hedged whole.
+            return self._price_position(
+                symbol,
+                legs,
+                qty,
+                spot,
+                iv,
+                chain["multiplier"],
+                stock_units=1 if spec.with_shares else 0,
+            )
+
+        result = price(quantity)
+        if max_risk is not None:
+            per_unit = (result["risk"] or {}).get("max_loss")
+            if not per_unit:
+                raise BadRequestError(
+                    f"{spec.name}: no defined max loss from current quotes to size by max_risk"
+                )
+            quantity = math.floor(max_risk / per_unit + 1e-9)
+            if quantity < 1:
+                raise BadRequestError(
+                    f"max_risk ${max_risk:,.0f} is below one unit's max loss (${per_unit:,.0f})"
+                )
+            result = price(quantity)
+        if spec.with_shares:
+            result["shares_held"] = shares
+            if shares < quantity * mult:
+                result["warnings"].append(
+                    f"{spec.title} assumes {quantity * mult:g} {symbol} shares held; "
+                    f"the account holds {shares:g}"
+                )
         result |= {
             "strategy": spec.name,
             "title": spec.title,
@@ -415,10 +478,20 @@ class OptionService:
         return {"regime": regime, "proposal": built}
 
     def _price_position(
-        self, symbol, legs: list[dict], quantity: int, spot: float, iv: float, multiplier
+        self,
+        symbol,
+        legs: list[dict],
+        quantity: int,
+        spot: float,
+        iv: float,
+        multiplier,
+        stock_units: float = 0,
     ) -> dict:
-        """Net mid / natural prices, position greeks and the expiry risk
-        profile of quoted legs (rows with ``action`` and ``ratio``)."""
+        """Net mid / natural prices, position greeks, the expiry risk profile
+        and warnings for quoted legs (rows with ``action`` and ``ratio``).
+        ``stock_units`` adds held shares (contract-sized units per strategy
+        unit, at ``spot``) to the greeks and profile — never to the prices,
+        since they aren't part of the order."""
         mult = float(multiplier or 100)
         quoted = all(leg.get("mid") is not None for leg in legs)
         net_mid = sum(_sign(l["action"]) * l["ratio"] * l["mid"] for l in legs) if quoted else None
@@ -442,6 +515,7 @@ class OptionService:
             )
             for g in ("delta", "gamma", "theta", "vega")
         }
+        greeks["delta"] = round(greeks["delta"] + stock_units * mult * quantity, 4)
         profile = None
         if quoted:
             om_legs = [
@@ -455,6 +529,8 @@ class OptionService:
                 )
                 for l in legs
             ]
+            if stock_units:
+                om_legs.append(om.Leg("S", 0.0, stock_units, spot, 0.0))
             profile = om.risk_profile(om_legs, spot, vol=iv, multiplier=mult)
             for key in ("max_profit", "max_loss"):
                 if profile[key] is not None:
@@ -492,7 +568,74 @@ class OptionService:
             "position_greeks": greeks,
             "risk": profile,
             "live": all(l.get("data_type") == "live" for l in legs),
+            "warnings": self._warnings(legs, quoted),
         }
+
+    @staticmethod
+    def _warnings(legs: list[dict], quoted: bool) -> list[str]:
+        """What a trader should know before sending this: stale or missing
+        quotes, wide markets, model-only greeks, imminent expiry."""
+        out = []
+        if not quoted:
+            out.append("Some legs have no two-sided quote: pass limit_price to place")
+        stale = sorted({l["data_type"] for l in legs if l.get("data_type") not in ("live", None)})
+        if stale:
+            out.append(f"Option quotes are not live ({', '.join(stale)})")
+        for l in legs:
+            mid, bid, ask = l.get("mid"), l.get("bid"), l.get("ask")
+            if mid and bid is not None and ask and (ask - bid) / mid > WIDE_SPREAD_PCT:
+                out.append(
+                    f"{l.get('localSymbol') or l['strike']}: wide market "
+                    f"{bid:g}/{ask:g} ({(ask - bid) / mid:.0%} of mid)"
+                )
+        if any(l.get("greeks_source") == "model" for l in legs):
+            out.append("No IB model greeks (options data subscription?): deltas are estimates")
+        years = min((l["years"] for l in legs if l.get("years") is not None), default=None)
+        if years is not None and years * 365 < SHORT_DTE:
+            out.append(f"Front expiry is {years * 365:.1f} days away: high gamma / assignment risk")
+        return out
+
+    @staticmethod
+    def _shares_held(symbol: str) -> float:
+        ib = ib_connection.get_ib()
+        return sum(
+            p.position
+            for p in ib.positions()
+            if p.contract.symbol == symbol and p.contract.secType == "STK"
+        )
+
+    def _uncovered_after(self, symbol, legs, contracts_, quantity, multiplier) -> bool:
+        """Would the account be short calls without cover once this order
+        fills? Existing option positions and shares on the underlying count,
+        so closes, rolls and covered calls pass. An account already short
+        uncovered calls is only blocked from selling more."""
+        ib = ib_connection.get_ib()
+        now = market_calendar.now_ny()
+        mult = float(multiplier or 100)
+        book: dict[int, list] = {}
+        stock = 0.0
+        for p in ib.positions():
+            c = p.contract
+            if c.symbol != symbol or not p.position:
+                continue
+            if c.secType == "STK":
+                stock += p.position
+            elif c.secType == "OPT" and c.right:
+                expiry = c.lastTradeDateOrContractMonth
+                entry = book.setdefault(c.conId, [c.right[0], 0.0, _years_to(expiry, now)])
+                entry[1] += p.position
+
+        def calls(entries):
+            return [(r, q, t) for r, q, t in entries if r == "C"] + [("S", stock / mult, 0.0)]
+
+        before = om.uncovered_calls(calls(book.values()))
+        after_book = {k: list(v) for k, v in book.items()}
+        for c, l in zip(contracts_, legs, strict=True):
+            entry = after_book.setdefault(c.conId, [l["right"], 0.0, _years_to(l["expiry"], now)])
+            entry[1] += _sign(l["action"]) * l["ratio"] * quantity
+        after = om.uncovered_calls(calls(after_book.values()))
+        sells_calls = any(l["right"] == "C" and l["action"] == "SELL" for l in legs)
+        return after and (not before or sells_calls)
 
     # --- ordering ---
 
@@ -552,26 +695,34 @@ class OptionService:
         wait_fill: bool,
         allow_undefined_risk: bool,
     ) -> dict:
-        risk = priced.get("risk")
-        if risk and risk["max_loss"] is None and not allow_undefined_risk:
-            raise BadRequestError(
-                "This position has unlimited risk (uncovered short calls); pass "
-                "allow_undefined_risk=true to place it anyway"
-            )
         legs = priced["legs"]
+        if not allow_undefined_risk and self._uncovered_after(
+            priced["symbol"], legs, contracts_, quantity, priced["multiplier"]
+        ):
+            raise BadRequestError(
+                "This order leaves short calls uncovered (unlimited risk): no long call "
+                "expiring as late and no shares cover them. Pass allow_undefined_risk=true "
+                "to place it anyway"
+            )
         net = self._resolve_limit(priced, price_mode, limit_price)
         ladder = await self._coarsest(contracts_)
         ib = ib_connection.get_ib()
         symbol = priced["symbol"]
 
-        if len(legs) == 1 and legs[0]["ratio"] == 1:
+        if len(legs) == 1:
+            # One option: a plain order for ratio × quantity contracts, priced
+            # per contract. Paying up rounds up, selling rounds down: never
+            # less marketable.
             leg = legs[0]
             contract = contracts_[0]
             action = leg["action"]
-            # Paying up rounds up, selling rounds down: never less marketable.
             price = round_to_increments(
-                abs(net), ladder, "up" if action == "BUY" else "down", floor_tick=True
+                abs(net) / leg["ratio"],
+                ladder,
+                "up" if action == "BUY" else "down",
+                floor_tick=True,
             )
+            quantity *= leg["ratio"]
             order = LimitOrder(action, quantity, price, tif=tif)
             signed = price * _sign(action)
         else:
@@ -628,11 +779,23 @@ class OptionService:
         limit_price: float | None = None,
         tif: str = "DAY",
         wait_fill: bool = False,
+        max_risk: float | None = None,
+        allow_undefined_risk: bool = False,
     ) -> dict:
-        """Build a catalog strategy from fresh quotes and send it as one order."""
-        built, found = await self._build(symbol, strategy, quantity, dte, expiry, back_expiry)
+        """Build a catalog strategy from fresh quotes and send it as one order
+        (the shares of a stock-holder strategy are not bought)."""
+        built, found = await self._build(
+            symbol, strategy, quantity, dte, expiry, back_expiry, max_risk
+        )
         return await self._place(
-            built, found, quantity, price_mode, limit_price, tif, wait_fill, False
+            built,
+            found,
+            built["quantity"],
+            price_mode,
+            limit_price,
+            tif,
+            wait_fill,
+            allow_undefined_risk,
         )
 
     async def price_legs(self, symbol: str, legs: list[dict], quantity: int = 1):
@@ -724,8 +887,8 @@ class OptionService:
         if position is None:
             raise NotFoundError(f"No option position with conId {con_id}")
         await order_service.refresh_open_orders()
-        cancelled = await position_service._cancel_resting_exits(position)
-        qty = position_service._live_quantity(position) if cancelled else position.position
+        cancelled = await position_service.cancel_resting_exits(position)
+        qty = position_service.live_quantity(position) if cancelled else position.position
         if not qty:
             return {"conId": con_id, "status": "AlreadyFlat", "cancelledOrders": cancelled}
         action = "SELL" if qty > 0 else "BUY"
@@ -744,9 +907,7 @@ class OptionService:
         if limit_price is None:
             async with option_data.ticker(contract) as t:
                 await poll_until(lambda: valid_price(t.bid) or valid_price(t.ask), 2.0)
-                bid, ask = _num(t.bid), _num(t.ask)
-            bid = bid if bid is not None and bid >= 0 else None
-            ask = ask if ask is not None and ask > 0 else None
+                bid, ask = _touch(t)
             if price_mode == "mid" and bid is not None and ask:
                 price = (bid + ask) / 2
             else:

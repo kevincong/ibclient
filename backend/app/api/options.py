@@ -80,7 +80,13 @@ async def recommend(
 async def preview_strategy(req: OptionStrategyPreviewRequest):
     return ok(
         await option_service.build_strategy(
-            req.symbol, req.strategy, req.quantity, req.dte, req.expiry, req.back_expiry
+            req.symbol,
+            req.strategy,
+            req.quantity,
+            req.dte,
+            req.expiry,
+            req.back_expiry,
+            max_risk=req.max_risk,
         )
     )
 
@@ -101,6 +107,8 @@ async def place_strategy(req: OptionStrategyOrderRequest):
             limit_price=req.limit_price,
             tif=req.tif,
             wait_fill=req.wait_fill,
+            max_risk=req.max_risk,
+            allow_undefined_risk=req.allow_undefined_risk,
         )
     )
 

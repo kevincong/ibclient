@@ -72,7 +72,7 @@ class OptionLegsPreviewRequest(BaseModel):
 
 class OptionLegsOrderRequest(_OptionOrderCommon, OptionLegsPreviewRequest):
     allow_undefined_risk: bool = Field(
-        False, description="Allow positions with unlimited loss (uncovered short calls)"
+        False, description="Allow leaving short calls uncovered (unlimited loss)"
     )
 
 
@@ -83,10 +83,16 @@ class OptionStrategyPreviewRequest(BaseModel):
     dte: int | None = Field(None, ge=1, le=730, description="Target days to (front) expiry")
     expiry: Expiry | None = Field(None, description="Exact (front) expiration")
     back_expiry: Expiry | None = Field(None, description="Calendar back-month expiration")
+    max_risk: float | None = Field(
+        None, gt=0, description="Size by risk: as many units as fit this max loss ($)"
+    )
 
 
 class OptionStrategyOrderRequest(_OptionOrderCommon, OptionStrategyPreviewRequest):
-    pass
+    allow_undefined_risk: bool = Field(
+        False,
+        description="Allow leaving short calls uncovered (e.g. a covered call without shares)",
+    )
 
 
 class OptionCloseRequest(BaseModel):

@@ -8,8 +8,12 @@
   expiry. Legs expiring then are worth their intrinsic value; later legs
   (calendars) are valued with Black-Scholes at their own implied volatility,
   so one function covers verticals, condors, straddles and calendars.
-  Reports max profit / max loss (None = unbounded), breakevens and an
+  Stock legs (``right="S"``, e.g. the shares under a covered call) are
+  valued at the underlying price. Reports max profit / max loss (None =
+  unbounded or not defined by the earliest expiry), breakevens and an
   approximate probability of profit under a lognormal at ``vol``.
+- ``uncovered_calls``: whether a set of positions is short calls that no
+  long call (expiring no earlier) or long stock covers — unlimited risk.
 """
 
 import math
@@ -31,6 +35,8 @@ def _norm_pdf(x: float) -> float:
 
 
 def intrinsic(spot: float, strike: float, right: str) -> float:
+    if right == "S":  # a stock leg is worth the underlying itself
+        return spot
     return max(0.0, spot - strike) if right == "C" else max(0.0, strike - spot)
 
 
@@ -45,6 +51,8 @@ def bs_price(
 ) -> float:
     """Black-Scholes premium per share. ``t`` in years; at or past expiry
     (or with no volatility) it is the intrinsic value."""
+    if right == "S":
+        return spot
     if t <= 0 or vol <= 0 or spot <= 0:
         return intrinsic(spot, strike, right)
     d1, d2 = _d1_d2(spot, strike, t, vol, r)
@@ -110,10 +118,12 @@ def implied_vol(
 
 @dataclass
 class Leg:
-    """One option leg. ``qty`` is signed: +ratio long, -ratio short.
-    ``price`` is the premium per share paid (long) or received (short),
-    always positive. ``t`` is years to this leg's expiry; ``iv`` is used only
-    to value legs that outlive the earliest expiry (calendars)."""
+    """One leg. ``qty`` is signed: +ratio long, -ratio short. ``price`` is
+    the premium per share paid (long) or received (short), always positive.
+    ``t`` is years to this leg's expiry; ``iv`` is used only to value legs
+    that outlive the earliest expiry (calendars). ``right="S"`` is stock: one
+    unit = one contract's worth of shares (the multiplier), ``price`` its
+    cost per share, ``strike`` and ``t`` unused."""
 
     right: str
     strike: float
@@ -129,9 +139,39 @@ def net_premium(legs: list[Leg]) -> float:
     return sum(leg.qty * leg.price for leg in legs)
 
 
+def uncovered_calls(legs: list[tuple[str, float, float]]) -> bool:
+    """True if short calls are left uncovered at some point in time.
+
+    ``legs`` are ``(right, qty, t)``: signed quantities in contracts (stock as
+    ``"S"`` in contract units, its ``t`` ignored). A short call is covered by
+    long stock or by a long call that is still alive when the short one is,
+    i.e. one expiring no earlier. So after each expiry, the calls still
+    alive plus the stock must not be net short."""
+    stock = sum(q for right, q, _ in legs if right == "S")
+    calls = [(q, t) for right, q, t in legs if right == "C"]
+    for _, t_cut in calls:
+        alive = sum(q for q, t in calls if t >= t_cut - 1e-9)
+        if alive + max(stock, 0.0) < -1e-9:
+            return True
+    return False
+
+
+def _later_shorts_uncovered(legs: list[Leg], t_eval: float) -> bool:
+    """A short option outliving the earliest expiry with fewer longs of the
+    same right alive as long: its risk only shows after ``t_eval``."""
+    for right in ("C", "P"):
+        later = [leg for leg in legs if leg.right == right and leg.t > t_eval + 1e-9]
+        if any(leg.qty < 0 for leg in later) and sum(leg.qty for leg in later) < 0:
+            return True
+    return False
+
+
 def _value_at(legs: list[Leg], spot: float, t_eval: float, r: float, fallback_vol: float) -> float:
     total = 0.0
     for leg in legs:
+        if leg.right == "S":
+            total += leg.qty * spot
+            continue
         remaining = leg.t - t_eval
         if remaining <= 1e-9:
             value = intrinsic(spot, leg.strike, leg.right)
@@ -165,23 +205,31 @@ def risk_profile(
     positive number of dollars at risk. ``pop`` is the lognormal
     probability, at ``vol``, that the position is in profit at that expiry.
     """
-    if not legs:
-        raise ValueError("risk_profile needs at least one leg")
-    t_eval = min(leg.t for leg in legs)
-    fallback_vol = vol or next((leg.iv for leg in legs if leg.iv), 0.3)
+    options = [leg for leg in legs if leg.right != "S"]
+    if not options:
+        raise ValueError("risk_profile needs at least one option leg")
+    t_eval = min(leg.t for leg in options)
+    fallback_vol = vol or next((leg.iv for leg in options if leg.iv), 0.3)
     debit = net_premium(legs)
 
-    top = GRID_UPPER * max([spot, *(leg.strike for leg in legs)])
+    top = GRID_UPPER * max([spot, *(leg.strike for leg in options)])
     grid = {top * i / GRID_POINTS for i in range(GRID_POINTS + 1)}
-    grid.update(leg.strike for leg in legs)
+    grid.update(leg.strike for leg in options)
     xs = sorted(grid)
     pnl = [_value_at(legs, x, t_eval, r, fallback_vol) - debit for x in xs]
 
-    # Past the last strike the payoff is linear: slope = net calls held.
+    # Past the last strike the payoff is linear: slope = net calls + stock.
     # (A later-expiry call also tends to slope 1, so calendars are covered.)
-    tail_slope = sum(leg.qty for leg in legs if leg.right == "C")
+    tail_slope = sum(leg.qty for leg in legs if leg.right in ("C", "S"))
     max_profit = None if tail_slope > 0 else max(pnl)
     max_loss = None if tail_slope < 0 else -min(pnl)
+    # Uncovered shorts that outlive the earliest expiry (a reverse calendar):
+    # the worst case comes later than this curve, so it isn't bounded here.
+    undefined = _later_shorts_uncovered(options, t_eval) or uncovered_calls(
+        [(leg.right, leg.qty, leg.t) for leg in legs]
+    )
+    if undefined:
+        max_loss = None
 
     breakevens = []
     for i in range(len(xs) - 1):
@@ -214,5 +262,6 @@ def risk_profile(
         "max_loss": dollars(max_loss),
         "breakevens": [round(b, 2) for b in breakevens],
         "pop": pop,
+        "defined_risk": max_loss is not None,
         "evaluated_at_years": round(t_eval, 5),
     }

@@ -574,6 +574,7 @@ async def preview_option_strategy(
     dte: int | None = None,
     expiry: str | None = None,
     back_expiry: str | None = None,
+    max_risk: float | None = None,
 ) -> str:
     """Build a strategy from live quotes WITHOUT placing it: legs, net mid /
     natural price (+debit / -credit), position greeks, max profit / max loss,
@@ -582,11 +583,13 @@ async def preview_option_strategy(
     Args:
         symbol: Underlying ticker
         strategy: auto (what the current regime recommends) or a catalog name, e.g.
-            bull_call_spread, bull_put_spread, iron_condor, long_straddle, call_calendar
+            bull_call_spread, bull_put_spread, iron_condor, long_straddle, call_calendar,
+            cash_secured_put, or for shares already held covered_call, protective_put, collar
         quantity: Number of strategy units
         dte: Target days to expiry (default: the strategy's own target)
         expiry: Exact front expiration YYYYMMDD
         back_expiry: Calendar back-month expiration YYYYMMDD
+        max_risk: Size by risk instead: as many units as fit this max loss in dollars
     """
 
     async def run():
@@ -597,9 +600,10 @@ async def preview_option_strategy(
             dte=dte,
             expiry=expiry,
             back_expiry=back_expiry,
+            max_risk=max_risk,
         )
         return await option_service.build_strategy(
-            r.symbol, r.strategy, r.quantity, r.dte, r.expiry, r.back_expiry
+            r.symbol, r.strategy, r.quantity, r.dte, r.expiry, r.back_expiry, max_risk=r.max_risk
         )
 
     return await _call(run)
@@ -616,6 +620,7 @@ async def place_option_strategy(
     price_mode: str = "mid",
     limit_price: float | None = None,
     tif: str = "DAY",
+    max_risk: float | None = None,
 ) -> str:
     """Build a strategy from fresh quotes and send it as ONE combo limit order
     (all legs fill together). Preview first and confirm with the user.
@@ -630,6 +635,7 @@ async def place_option_strategy(
         price_mode: mid (default) or natural (pay the touch)
         limit_price: Explicit net premium per share: + debit, - credit
         tif: DAY or GTC
+        max_risk: Size by risk: as many units as fit this max loss in dollars
     """
 
     async def run():
@@ -643,6 +649,7 @@ async def place_option_strategy(
             price_mode=price_mode,
             limit_price=limit_price,
             tif=tif,
+            max_risk=max_risk,
         )
         return await option_service.place_strategy(
             r.symbol,
@@ -654,6 +661,7 @@ async def place_option_strategy(
             price_mode=r.price_mode,
             limit_price=r.limit_price,
             tif=r.tif,
+            max_risk=r.max_risk,
         )
 
     return await _call(run)
@@ -692,8 +700,10 @@ async def place_option_order(
     allow_undefined_risk: bool = False,
 ) -> str:
     """Place explicit option legs as one order: a single option, or a combo
-    whose limit is the signed net premium (+ debit / - credit). Positions with
-    unlimited loss are refused unless allow_undefined_risk. Confirm first.
+    whose limit is the signed net premium (+ debit / - credit). Also closes or
+    rolls existing legs (sell what you hold / buy back what you're short). Orders
+    that leave short calls uncovered by longer-dated calls or held shares are
+    refused unless allow_undefined_risk. Confirm first.
 
     Args:
         symbol: Underlying ticker

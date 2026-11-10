@@ -5,9 +5,10 @@ fake IB, the API surface, and the algos ignoring option rows."""
 import asyncio
 import math
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
-from ib_async import Option
+from ib_async import Option, Stock
 
 from app.core import market_calendar, trend_regime
 from app.core import option_math as om
@@ -77,6 +78,23 @@ def test_calendar_profile_values_back_month():
     assert p["breakevens"][0] < 100 < p["breakevens"][1]
 
 
+def test_reverse_calendar_and_covered_call_risk():
+    """A short call outliving the long one is naked after the front expiry;
+    shares cover a short call (stock legs are valued at the spot)."""
+    reverse = [om.Leg("C", 100, 1, 2.0, 30 / 365, 0.3), om.Leg("C", 100, -1, 3.4, 60 / 365, 0.3)]
+    assert om.risk_profile(reverse, spot=100)["max_loss"] is None
+    assert om.uncovered_calls([("C", 1, 0.1), ("C", -1, 0.2)])
+    assert not om.uncovered_calls([("C", -1, 0.1), ("C", 1, 0.2)])
+    assert not om.uncovered_calls([("S", 1, 0.0), ("C", -1, 0.1)])
+    assert om.uncovered_calls([("S", 1, 0.0), ("C", -2, 0.1)])
+
+    covered = [om.Leg("S", 0, 1, 100.0, 0), om.Leg("C", 105, -1, 2.0, 0.1)]
+    p = om.risk_profile(covered, spot=100)
+    assert p["max_profit"] == pytest.approx(700.0)  # (105 - 100 + 2) * 100
+    assert p["max_loss"] == pytest.approx(9800.0)  # shares to zero, less premium
+    assert p["breakevens"] == [pytest.approx(98.0)]
+
+
 # --- ticks ---
 
 
@@ -140,6 +158,13 @@ def test_playbook_maps_regimes_to_strategies():
     assert rec("range", "low", squeeze=True) == "long_straddle"
     assert rec("downtrend", "normal") == "bear_put_spread"
     assert rec("strong_downtrend", "high") == "bear_call_spread"
+    holder = strategies.recommend({"trend": "range", "volatility": "high"})["with_shares"]
+    assert holder == "covered_call"
+    assert strategies.recommend({"trend": "downtrend", "volatility": "low"})["with_shares"] == (
+        "protective_put"
+    )
+    for by_vol in strategies.HOLDER_PLAYBOOK.values():
+        assert all(v is None or strategies.STRATEGIES[v].with_shares for v in by_vol.values())
     # Every playbook entry names a catalog strategy.
     for by_vol in strategies.PLAYBOOK.values():
         for picks in by_vol.values():
@@ -204,6 +229,10 @@ class FakeOptIB:
     def __init__(self, spot=100.0, vol=0.3):
         self.spot, self.vol = spot, vol
         self.placed = []
+        self.held = []  # position rows (contract, position)
+
+    def positions(self):
+        return [SimpleNamespace(account="DU1", contract=c, position=q) for c, q in self.held]
 
     def isConnected(self):
         return True
@@ -338,12 +367,134 @@ def test_single_short_put_is_a_plain_sell(opt_ib):
 def test_naked_short_call_refused_and_wrong_sign_limit(opt_ib):
     e = opt_ib.chain["expirations"][1]
     naked = [{"expiry": e, "strike": 105.0, "right": "C", "action": "SELL", "ratio": 1}]
-    with pytest.raises(BadRequestError, match="unlimited risk"):
+    with pytest.raises(BadRequestError, match="uncovered"):
         asyncio.run(option_service.place_legs_order("XYZ", naked))
     debit = [{"expiry": e, "strike": 100.0, "right": "C", "action": "BUY", "ratio": 1}]
     with pytest.raises(BadRequestError, match="wrong sign"):
         asyncio.run(option_service.place_legs_order("XYZ", debit, limit_price=-1.0))
     assert opt_ib.placed == []
+
+
+def test_naked_call_refused_even_without_quotes(opt_ib, monkeypatch):
+    """The unlimited-risk gate is structural: it must not depend on quotes
+    being available to compute a risk profile."""
+    monkeypatch.setattr(opt_ib, "reqMktData", lambda *a: FakeOptTicker())
+    e = opt_ib.chain["expirations"][1]
+    naked = [{"expiry": e, "strike": 105.0, "right": "C", "action": "SELL", "ratio": 1}]
+    with pytest.raises(BadRequestError, match="uncovered"):
+        asyncio.run(option_service.place_legs_order("XYZ", naked, limit_price=-1.0))
+    assert opt_ib.placed == []
+
+
+def test_reverse_calendar_refused(opt_ib):
+    exps = opt_ib.chain["expirations"]
+    legs = [
+        {"expiry": exps[1], "strike": 100.0, "right": "C", "action": "BUY", "ratio": 1},
+        {"expiry": exps[3], "strike": 100.0, "right": "C", "action": "SELL", "ratio": 1},
+    ]
+    with pytest.raises(BadRequestError, match="uncovered"):
+        asyncio.run(option_service.place_legs_order("XYZ", legs))
+
+
+def test_closing_a_long_straddle_is_allowed(opt_ib):
+    """Selling calls you hold is a close, not a naked short."""
+    e = opt_ib.chain["expirations"][1]
+    call, put = asyncio.run(contracts.options("XYZ", [(e, 100.0, "C"), (e, 100.0, "P")]))
+    opt_ib.held = [(call, 2), (put, 2)]
+    legs = [
+        {"expiry": e, "strike": 100.0, "right": "C", "action": "SELL", "ratio": 1},
+        {"expiry": e, "strike": 100.0, "right": "P", "action": "SELL", "ratio": 1},
+    ]
+    asyncio.run(option_service.place_legs_order("XYZ", legs, quantity=2))
+    contract, order = opt_ib.placed[0]
+    assert contract.secType == "BAG" and order.lmtPrice < 0  # a credit received
+
+
+def test_covered_call_needs_shares(opt_ib):
+    """A covered call profiles the shares with the short call; placing it
+    without the shares is refused, with them it's a plain call sale."""
+    built = asyncio.run(option_service.build_strategy("XYZ", "covered_call"))
+    assert built["risk"]["max_profit"] is not None and built["risk"]["max_loss"] > 5000
+    assert built["position_greeks"]["delta"] > 0  # long stock, short a 0.30-delta call
+    assert any("assumes 100 XYZ shares" in w for w in built["warnings"])
+    with pytest.raises(BadRequestError, match="uncovered"):
+        asyncio.run(option_service.place_strategy("XYZ", "covered_call"))
+
+    opt_ib.held = [(Stock("XYZ", "SMART", "USD", conId=1), 200)]
+    result = asyncio.run(option_service.place_strategy("XYZ", "covered_call", quantity=2))
+    contract, order = opt_ib.placed[0]
+    assert contract.secType == "OPT" and contract.right == "C"
+    assert order.action == "SELL" and order.totalQuantity == 2
+    assert result["position"]["shares_held"] == 200
+    assert not any("assumes" in w for w in result["position"]["warnings"])
+
+
+def test_cash_secured_put_and_protective_put(opt_ib):
+    csp = asyncio.run(option_service.build_strategy("XYZ", "cash_secured_put"))
+    (leg,) = csp["legs"]
+    assert leg["action"] == "SELL" and leg["right"] == "P" and leg["strike"] < 100
+    assert csp["risk"]["max_loss"] == pytest.approx((leg["strike"] - leg["mid"]) * 100, rel=1e-3)
+    hedge = asyncio.run(option_service.build_strategy("XYZ", "protective_put"))
+    # Shares + put: the loss is capped near (spot - strike + premium) per share.
+    (put,) = hedge["legs"]
+    assert hedge["risk"]["max_loss"] == pytest.approx(
+        (100 - put["strike"] + put["mid"]) * 100, rel=1e-3
+    )
+    assert hedge["risk"]["max_profit"] is None
+
+
+def test_max_risk_sizes_quantity(opt_ib):
+    one = asyncio.run(option_service.build_strategy("XYZ", "bull_call_spread"))
+    per_unit = one["risk"]["max_loss"]
+    sized = asyncio.run(
+        option_service.build_strategy("XYZ", "bull_call_spread", max_risk=per_unit * 3.5)
+    )
+    assert sized["quantity"] == 3
+    assert sized["risk"]["max_loss_total"] == pytest.approx(per_unit * 3)
+    with pytest.raises(BadRequestError, match="below one unit"):
+        asyncio.run(option_service.build_strategy("XYZ", "bull_call_spread", max_risk=1.0))
+
+
+def test_single_leg_ratio_is_a_plain_order(opt_ib):
+    e = opt_ib.chain["expirations"][1]
+    legs = [{"expiry": e, "strike": 95.0, "right": "P", "action": "BUY", "ratio": 2}]
+    result = asyncio.run(option_service.place_legs_order("XYZ", legs, quantity=3))
+    contract, order = opt_ib.placed[0]
+    assert contract.secType == "OPT" and order.totalQuantity == 6
+    assert result["limitPrice"] == pytest.approx(result["position"]["net_mid"] / 2, abs=0.06)
+
+
+def test_preview_warns_on_wide_markets_and_short_expiry(opt_ib, monkeypatch):
+    original = opt_ib.reqMktData
+
+    def wide(contract, *a):
+        ticker = original(contract, *a)
+
+        def widen():
+            ticker.bid, ticker.ask = 0.5, 1.5
+
+        asyncio.get_running_loop().call_soon(widen)
+        return ticker
+
+    monkeypatch.setattr(opt_ib, "reqMktData", wide)
+    e = opt_ib.chain["expirations"][0]  # 10 days out: no short-DTE warning
+    legs = [{"expiry": e, "strike": 100.0, "right": "C", "action": "BUY", "ratio": 1}]
+    priced, _ = asyncio.run(option_service.price_legs("XYZ", legs))
+    assert any("wide market" in w for w in priced["warnings"])
+
+
+def test_regime_failure_is_not_retried_every_call(opt_ib, monkeypatch):
+    calls = []
+
+    async def failing_regime(symbol):
+        calls.append(symbol)
+        raise RuntimeError("no history")
+
+    monkeypatch.setattr(option_service, "get_regime", failing_regime)
+    monkeypatch.setattr(option_service, "_regime_failed", {})
+    for _ in range(3):
+        _, iv = asyncio.run(option_service._spot_and_iv("XYZ"))
+    assert calls == ["XYZ"] and iv == pytest.approx(0.35)
 
 
 # --- API ---

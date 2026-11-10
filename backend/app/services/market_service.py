@@ -281,13 +281,14 @@ class MarketService:
     ) -> list:
         """Historical bars for a symbol, oldest first."""
         contract = await contracts.stock(symbol)
-        return await self._history(contract, bar_size, duration, use_rth)
+        return await self.get_contract_history(contract, bar_size, duration, use_rth)
 
-    async def _history(
+    async def get_contract_history(
         self, contract, bar_size: str, duration: str, use_rth: bool, what: str = "TRADES"
     ) -> list:
-        """``what``: IB whatToShow, e.g. TRADES or OPTION_IMPLIED_VOLATILITY
-        (the underlying's 30-day implied vol, one bar per period)."""
+        """Bars for a qualified contract. ``what``: IB whatToShow, e.g. TRADES
+        or OPTION_IMPLIED_VOLATILITY (the underlying's 30-day implied vol as
+        an annualized decimal, one bar per period)."""
         ib = ib_connection.get_ib()
         # reqHistoricalDataAsync has its own timeout (returns [] and cancels the
         # request); the outer ceiling only guards against it never resolving.
@@ -319,7 +320,7 @@ class MarketService:
 
     async def _last_bar_close(self, contract):
         """Most recent valid 1-min bar close (incl. extended hours), or None."""
-        bars = await self._history(contract, "1 min", "1 D", use_rth=False)
+        bars = await self.get_contract_history(contract, "1 min", "1 D", use_rth=False)
         return next((float(b["close"]) for b in reversed(bars) if valid_price(b["close"])), None)
 
     async def is_shortable(self, contract) -> bool:

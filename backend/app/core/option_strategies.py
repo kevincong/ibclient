@@ -1,7 +1,10 @@
 """Option strategy catalog, regime → strategy mapping, and leg selection
 (pure Python, no IB imports).
 
-Every strategy is defined risk or long premium — no naked short options.
+Every strategy is defined risk or long premium — no naked short calls. The
+stock-holder strategies (covered call, protective put, collar) are built
+around 100 shares per contract that the account must already hold; a
+cash-secured put's risk is the cash to buy the shares.
 Legs are described by a target |delta| (or ATM) and an expiry slot
 (``front`` / ``back`` for calendars), so the same template works on any
 underlying: strikes are picked from a quoted chain by the nearest delta.
@@ -22,9 +25,14 @@ strong downtrend   long put            bear put spread     bear call spread
 Cheap premium is bought (debit, long vega), rich premium sold (credit,
 short vega); the trend picks the side, its strength how much directional
 exposure to take.
+
+For shares already held (``HOLDER_PLAYBOOK``, ``recommend(...)["with_shares"]``):
+a strong uptrend keeps the shares unhedged, an up/range market with rich
+premium sells covered calls, a downtrend buys a protective put when premium
+is cheap and a collar (the call sale pays for the put) when it is not.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 
 
@@ -42,12 +50,14 @@ class Strategy:
     name: str
     title: str
     bias: str  # bullish / bearish / neutral / volatile
-    premium: str  # debit / credit
+    premium: str  # debit / credit / even (collar)
     legs: tuple[LegSpec, ...]
     dte: int  # target days to (front) expiry
     back_dte: int | None = None  # calendar back-month target
     notes: str = ""
-    tags: tuple[str, ...] = field(default=())
+    # Built around 100 shares per contract held in the account (not bought
+    # by the order); they're part of its risk profile.
+    with_shares: bool = False
 
 
 B, S = "BUY", "SELL"
@@ -175,7 +185,57 @@ STRATEGIES: dict[str, Strategy] = {
             back_dte=60,
             notes="Quiet range with cheap premium, put side.",
         ),
+        Strategy(
+            "cash_secured_put",
+            "Cash-secured put",
+            "bullish",
+            "credit",
+            (LegSpec(S, "P", 0.30),),
+            35,
+            notes="Get paid to wait for a lower entry: keep the premium, or buy the shares "
+            "at the strike less the premium. Needs cash for 100 shares per contract.",
+        ),
+        Strategy(
+            "covered_call",
+            "Covered call",
+            "neutral",
+            "credit",
+            (LegSpec(S, "C", 0.30),),
+            35,
+            notes="Income on shares held: sell an out-of-the-money call, capping the upside.",
+            with_shares=True,
+        ),
+        Strategy(
+            "protective_put",
+            "Protective put",
+            "bearish",
+            "debit",
+            (LegSpec(B, "P", 0.30),),
+            45,
+            notes="Insurance on shares held: losses below the put strike are capped.",
+            with_shares=True,
+        ),
+        Strategy(
+            "collar",
+            "Collar",
+            "bearish",
+            "even",
+            (LegSpec(B, "P", 0.25), LegSpec(S, "C", 0.25)),
+            45,
+            notes="Hedge shares held cheaply: the call sale pays for the put; upside capped.",
+            with_shares=True,
+        ),
     )
+}
+
+# For shares already held: trend -> volatility -> strategy (None = hold as is).
+HOLDER_PLAYBOOK: dict[str, dict[str, str | None]] = {
+    "strong_uptrend": {"low": None, "normal": None, "high": None},
+    "uptrend": {"low": None, "normal": "covered_call", "high": "covered_call"},
+    "range": {"low": "covered_call", "normal": "covered_call", "high": "covered_call"},
+    "squeeze": {"low": "protective_put", "normal": "collar", "high": "collar"},
+    "downtrend": {"low": "protective_put", "normal": "collar", "high": "collar"},
+    "strong_downtrend": {"low": "protective_put", "normal": "protective_put", "high": "collar"},
 }
 
 # trend -> volatility -> (primary, alternatives)
@@ -220,11 +280,14 @@ def recommend(regime: dict) -> dict:
     primary = STRATEGIES[picks[0]]
     vol_word = {"low": "cheap", "normal": "fairly priced", "high": "rich"}[regime["volatility"]]
     trend_word = key.replace("_", " ")
+    holder = HOLDER_PLAYBOOK[key][regime["volatility"]]
     return {
         "strategy": primary.name,
         "alternatives": list(picks[1:]),
         "rationale": f"{trend_word} with {vol_word} option premium "
         f"(vol rank from {regime.get('vol_rank_source', 'hv')}): {primary.notes}",
+        # If the account already holds the shares (None = leave them unhedged).
+        "with_shares": holder,
     }
 
 
