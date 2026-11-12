@@ -337,6 +337,15 @@ def select_legs(strategy: Strategy, chains: dict[str, list[dict]], spot: float) 
     chosen: list[dict] = []
     for i, spec in enumerate(strategy.legs):
         rows = chains.get(spec.slot) or []
+        # A later leg in another expiry reuses this leg's strike (calendars):
+        # only strikes listed there too qualify, since back months often
+        # trade on a coarser grid ($5 vs the front weekly's $1).
+        for dep in strategy.legs[i + 1 :]:
+            if dep.same_strike_as == i and dep.slot != spec.slot:
+                shared = {
+                    r["strike"] for r in chains.get(dep.slot) or [] if r["right"] == dep.right
+                }
+                rows = [r for r in rows if r["strike"] in shared]
         if spec.same_strike_as is not None:
             strike = chosen[spec.same_strike_as]["strike"]
             row = next(

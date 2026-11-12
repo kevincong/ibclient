@@ -470,3 +470,43 @@ def test_depth_rejected_subscription_is_requested_again(monkeypatch):
         pool.drop_all()
 
     asyncio.run(run())
+
+
+def test_open_orders_drop_other_clients_orders_gone_at_tws(monkeypatch):
+    """IB sends status events only to the client that placed an order, so an
+    MCP/TWS order cancelled there would stay 'Submitted' in our cache
+    forever. Whatever reqAllOpenOrders no longer reports is retired."""
+    stock = Stock("SPY", "SMART", "USD", conId=756733)
+
+    def trade(order_id, client_id, perm_id, qty=1):
+        order = SimpleNamespace(
+            orderId=order_id, clientId=client_id, permId=perm_id, totalQuantity=qty
+        )
+        return FakeTrade(stock, order)
+
+    ours, theirs_open, theirs_cancelled, theirs_filled = (
+        trade(10, 1, 100),
+        trade(35, 101, 200),
+        trade(36, 101, 300),
+        trade(37, 101, 400, qty=5),
+    )
+
+    class IB(FakeIB):
+        client = SimpleNamespace(clientId=1)
+
+        async def reqAllOpenOrdersAsync(self):
+            return [theirs_open]  # ours hasn't been echoed yet; the others are gone
+
+        def fills(self):
+            return [SimpleNamespace(execution=SimpleNamespace(permId=400, shares=5.0))]
+
+    ib = IB([])
+    ib.resting = [ours, theirs_open, theirs_cancelled, theirs_filled]
+    monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
+
+    asyncio.run(order_service.refresh_open_orders())
+
+    assert ib.openTrades() == [ours, theirs_open]
+    assert theirs_cancelled.orderStatus.status == "Cancelled"
+    assert theirs_filled.orderStatus.status == "Filled"
+    assert theirs_filled.orderStatus.filled == 5.0

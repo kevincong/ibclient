@@ -557,3 +557,57 @@ def test_algo_client_ignores_option_rows(broker):
     assert positions["AAPL"]["position"] == 10
     assert [o["orderId"] for o in orders] == [1]
     assert [e["secType"] for e in execs] == ["STK"]
+
+
+def test_calendar_picks_a_strike_both_months_list():
+    """Back months often list $5 strikes where the front weekly lists $1:
+    the shared strike must exist in both, not just be the front's ATM."""
+    front = _chain_rows("20990101", spot=100.6, strikes=[98, 99, 100, 101, 102])
+    back = _chain_rows("20990201", spot=100.6, strikes=[95, 100, 105])
+    legs = strategies.select_legs(
+        strategies.STRATEGIES["call_calendar"], {"front": front, "back": back}, 100.6
+    )
+    assert [leg["strike"] for leg in legs] == [100, 100]
+    assert [leg["expiry"] for leg in legs] == ["20990101", "20990201"]
+
+
+def test_preview_calendar_on_coarser_back_month(opt_ib, monkeypatch):
+    """Spot between the back month's strikes: the front ATM (102.5) isn't
+    listed there, so the calendar moves to the nearest shared strike."""
+    back = opt_ib.chain["expirations"][3]
+    listed = contracts.options
+
+    async def options(symbol, specs, trading_class="", multiplier="100"):
+        found = await listed(symbol, specs, trading_class, multiplier)
+        return [
+            None if e == back and k % 5 else c for (e, k, _), c in zip(specs, found, strict=True)
+        ]
+
+    async def get_price(symbol):
+        return 102.4
+
+    opt_ib.spot = 102.4
+    monkeypatch.setattr(contracts, "options", options)
+    monkeypatch.setattr(market_service, "get_price", get_price)
+
+    built = asyncio.run(option_service.build_strategy("XYZ", "call_calendar"))
+    front_leg, back_leg = built["legs"]
+    assert front_leg["strike"] == back_leg["strike"] == 100.0
+    assert back_leg["expiry"] == back
+
+
+def test_wrong_sign_limit_refused_without_quotes(opt_ib, monkeypatch):
+    """With the options market closed there's no mid to compare against;
+    the model value still knows a debit spread from a credit."""
+    monkeypatch.setattr(opt_ib, "reqMktData", lambda *a: FakeOptTicker())
+    e = opt_ib.chain["expirations"][2]
+    debit = [
+        {"expiry": e, "strike": 95.0, "right": "C", "action": "BUY", "ratio": 1},
+        {"expiry": e, "strike": 105.0, "right": "C", "action": "SELL", "ratio": 1},
+    ]
+    with pytest.raises(BadRequestError, match="wrong sign"):
+        asyncio.run(option_service.place_legs_order("XYZ", debit, limit_price=-1.0))
+    assert opt_ib.placed == []
+
+    asyncio.run(option_service.place_legs_order("XYZ", debit, limit_price=1.0))
+    assert len(opt_ib.placed) == 1

@@ -58,6 +58,8 @@ QUOTE_BATCH = 24
 OPTION_SNAPSHOT_TIMEOUT = 2.5
 # Listed strikes quoted on each side of a leg's estimated strike.
 CANDIDATE_STRIKES = 2
+_SIGN_REFERENCES = (("net_mid", "mid"), ("net_natural", "natural"), ("net_model", "model value"))
+SHARED_STRIKE_CANDIDATES = 5  # each side, for legs sharing a strike across expiries
 DEFAULT_IV = 0.35
 MAX_QUOTE_CONTRACTS = 60
 # A symbol whose history can't be read (new listing, no data permission) is
@@ -339,7 +341,7 @@ class OptionService:
         }
 
     @staticmethod
-    def _candidate_strikes(spec, listed, spot, t, iv) -> set[float]:
+    def _candidate_strikes(spec, listed, spot, t, iv, width: int = CANDIDATE_STRIKES) -> set[float]:
         """Listed strikes around the one whose Black-Scholes delta (at the
         current IV) is nearest the leg's target, so only a handful of
         contracts per leg need quoting."""
@@ -352,7 +354,7 @@ class OptionService:
                     abs(om.bs_delta(spot, listed[i], t, iv, spec.right)) - spec.delta
                 ),
             )
-        return set(listed[max(0, idx - CANDIDATE_STRIKES) : idx + CANDIDATE_STRIKES + 1])
+        return set(listed[max(0, idx - width) : idx + width + 1])
 
     async def build_strategy(
         self,
@@ -406,10 +408,16 @@ class OptionService:
 
         spot, iv = await self._spot_and_iv(symbol)
         wanted: set[tuple[str, float, str]] = set()
-        for leg in spec.legs:
+        # Legs sharing one strike across expiries (calendars) need a strike
+        # both months list; ``chain["strikes"]`` is the union of all
+        # expirations, so look wider to reach the coarser month's grid.
+        shared = {i for i, leg in enumerate(spec.legs) if leg.same_strike_as is not None}
+        shared |= {spec.legs[i].same_strike_as for i in shared}
+        for i, leg in enumerate(spec.legs):
             e = slots[leg.slot]
             t = _years_to(e, now)
-            for k in self._candidate_strikes(leg, chain["strikes"], spot, t, iv):
+            width = SHARED_STRIKE_CANDIDATES if i in shared else CANDIDATE_STRIKES
+            for k in self._candidate_strikes(leg, chain["strikes"], spot, t, iv, width):
                 wanted.add((e, k, leg.right))
         items = await self._option_contracts(chain, sorted(wanted))
         rows = await self._snapshot(items, spot, iv)
@@ -506,6 +514,19 @@ class OptionService:
             if natural_ok
             else None
         )
+        # Black-Scholes value of the position: tells debit from credit when
+        # the legs aren't quoted (closed market), for the limit's sign check.
+        model = [
+            _sign(l["action"])
+            * l["ratio"]
+            * om.bs_price(
+                l.get("undPrice") or spot, l["strike"], l["years"], l.get("iv") or iv, l["right"]
+            )
+            for l in legs
+        ]
+        net_model = sum(model)
+        if abs(net_model) < max(0.10, 0.05 * sum(abs(v) for v in model)):
+            net_model = None  # too close to even to call (e.g. a collar)
         greeks = {
             g: round(
                 sum(_sign(l["action"]) * l["ratio"] * (l.get(g) or 0.0) for l in legs)
@@ -565,6 +586,8 @@ class OptionService:
             # Signed per-unit premium: + debit paid, - credit received.
             "net_mid": None if net_mid is None else round(net_mid, 4),
             "net_natural": None if net_natural is None else round(net_natural, 4),
+            # Model estimate (None when near even); only a sanity reference.
+            "net_model": None if net_model is None else round(net_model, 4),
             "position_greeks": greeks,
             "risk": profile,
             "live": all(l.get("data_type") == "live" for l in legs),
@@ -675,12 +698,17 @@ class OptionService:
                     "pass limit_price"
                 )
             return quoted
-        reference = priced["net_mid"] or priced["net_natural"]
+        # Without quotes (closed market) the model value still tells a debit
+        # from a credit, so the check doesn't depend on the session.
+        reference, source = next(
+            ((priced.get(k), label) for k, label in _SIGN_REFERENCES if priced.get(k)),
+            (None, None),
+        )
         if reference and abs(reference) > 0.05 and (reference > 0) != (limit_price > 0):
             kind = "debit (+)" if reference > 0 else "credit (-)"
             raise BadRequestError(
                 f"limit_price {limit_price:+g} has the wrong sign: this position is a {kind} "
-                f"(mid {reference:+g}). Use + for a debit, - for a credit."
+                f"({source} {reference:+g}). Use + for a debit, - for a credit."
             )
         return limit_price
 

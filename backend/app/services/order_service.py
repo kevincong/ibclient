@@ -305,10 +305,42 @@ class OrderService:
         on failure fall back to ib_async's cached view."""
         ib = ib_connection.get_ib()
         try:
-            await ib_request(ib.reqAllOpenOrdersAsync(), "open orders", OPEN_ORDERS_TIMEOUT)
+            live = await ib_request(ib.reqAllOpenOrdersAsync(), "open orders", OPEN_ORDERS_TIMEOUT)
         except Exception as e:
             log.warning("reqAllOpenOrders failed; using cached open orders: %s", e)
+        else:
+            self._retire_foreign_orders(ib, live)
         return ib
+
+    @staticmethod
+    def _retire_foreign_orders(ib, live) -> None:
+        """Close out cached orders of other API clients (an MCP server, TWS)
+        that TWS no longer reports as open. IB sends order-status events only
+        to the client that placed the order, so once such an order is
+        cancelled or filled elsewhere ib_async would list it as working
+        forever. Our own orders are left to their status events."""
+        own = getattr(getattr(ib, "client", None), "clientId", None)
+        if own is None:
+            return
+        still_open = {id(t) for t in live or []}
+        for trade in ib.openTrades():
+            order = trade.order
+            if order.clientId == own or id(trade) in still_open:
+                continue
+            filled = sum(
+                f.execution.shares for f in ib.fills() if f.execution.permId == order.permId
+            )
+            status = trade.orderStatus
+            if order.permId and filled >= order.totalQuantity > 0:
+                status.status, status.filled, status.remaining = "Filled", filled, 0.0
+            else:
+                status.status = "Cancelled"
+            log.info(
+                "Order %s of client %s is no longer open at TWS: marked %s",
+                order.orderId,
+                order.clientId,
+                status.status,
+            )
 
     async def get_open_orders(self):
         """List live (open) orders so external clients can track/cancel them."""
