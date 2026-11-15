@@ -74,7 +74,6 @@ Run (backend must be up):
 import asyncio
 import json
 import os
-import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -91,6 +90,7 @@ from algo_common import (
     session_end,
 )
 from algo_common import session as market_session
+from app.core import clock
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60  # scanner refresh, and how long a group of symbols is watched
@@ -637,7 +637,7 @@ class TopTradeRateAlgo:
         for symbol in eligible:
             if len(watching) >= DEPTH_LINES:
                 break
-            self._last_watched[symbol] = time.monotonic()
+            self._last_watched[symbol] = clock.monotonic()
             watch = await self._prepare_watch(symbol)
             if watch:
                 if symbol in self.watching:  # still watched: its window stays valid

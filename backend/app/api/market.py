@@ -54,6 +54,11 @@ async def get_depth(
 
 @router.get("/history/{symbol}")
 async def get_history(
-    symbol: Symbol, bar_size: str = "5 mins", duration: str = "2 D", use_rth: bool = False
+    symbol: Symbol,
+    bar_size: str = "5 mins",
+    duration: str = "2 D",
+    use_rth: bool = False,
+    end: str | None = None,
 ):
-    return ok(await market_service.get_history(symbol, bar_size, duration, use_rth))
+    """``end`` (ISO date / datetime, New York time) pages back through history."""
+    return ok(await market_service.get_history(symbol, bar_size, duration, use_rth, end))

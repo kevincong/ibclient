@@ -1,0 +1,285 @@
+"""Command line: ``python -m backtest <command>`` from ``backend/``.
+
+    fetch   pull 1-minute bars from the running backend into the data folder
+    gen     generate made-up bars (to try the tooling without IB)
+    info    what the data folder holds
+    run     one backtest
+    sweep   a grid of parameter values, ranked
+
+See backtest/README.md.
+"""
+
+import argparse
+import ast
+import csv
+import itertools
+import json
+import os
+import sys
+import time as wall
+from datetime import date, datetime, time, timedelta
+
+from app.core.market_calendar import NY
+
+from . import DATA_DIR, RESULTS_DIR, fetch, report, runner
+from .data import DataStore
+
+
+def _value(text: str):
+    try:
+        return ast.literal_eval(text)
+    except ValueError, SyntaxError:
+        return text
+
+
+def _assignments(items: list[str], many: bool) -> dict:
+    """NAME=value pairs; with ``many`` each value is a comma-separated list."""
+    out = {}
+    for item in items or []:
+        name, sep, text = item.partition("=")
+        if not sep or not name:
+            raise SystemExit(f"expected NAME=value, got {item!r}")
+        if not many:
+            out[name] = text if name.startswith("env.") else _value(text)
+        else:
+            values = _value(text)
+            out[name] = list(values) if isinstance(values, (tuple, list)) else [values]
+    return out
+
+
+def _hours(text: str) -> tuple[time, time]:
+    try:
+        start, end = (time.fromisoformat(part) for part in text.split("-"))
+    except ValueError:
+        raise SystemExit(f"--hours must look like 09:25-16:05, got {text!r}") from None
+    return start, end
+
+
+def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], list]:
+    store = DataStore(args.data)
+    start = date.fromisoformat(args.start) if args.start else date.min
+    end = date.fromisoformat(args.end) if args.end else date.max
+    continuous = args.continuous or args.algo in runner.MULTI_DAY
+    spans = runner.windows(store, start, end, _hours(args.hours), continuous)
+    if not spans:
+        raise SystemExit(
+            f"no 1-minute bars in {args.data} for that range — run `fetch` (or `gen`) first"
+        )
+    for combo in combos:
+        runner.split_overrides(combo)  # fail on a bad sim.* name before starting workers
+    tasks = [
+        {
+            "algo": args.algo,
+            "data_dir": args.data,
+            "label": label,
+            "start": t0,
+            "end": t1,
+            "combo": i,
+            "overrides": combo,
+            "out_dir": os.path.join(out_dir, label) if out_dir else None,
+        }
+        for i, combo in enumerate(combos)
+        for label, t0, t1 in spans
+    ]
+    return tasks, spans
+
+
+def _combine(results: list[dict]) -> dict:
+    trades = [t for r in results for t in r["trades"]]
+    open_rows = [t for r in results for t in r["open"]]
+    return {
+        "summary": report.summarize(trades, open_rows),
+        "trades": trades,
+        "open": open_rows,
+        "journal": [row for r in results for row in r["journal"]],
+        "errors": [f"{r['label']}: {r['error']}" for r in results if r["error"]],
+    }
+
+
+def _write_csv(path: str, rows: list[dict]) -> None:
+    if not rows:
+        return
+    names = list(dict.fromkeys(k for row in rows for k in row))
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=names)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _out_dir(args, kind: str) -> str:
+    path = args.out or os.path.join(
+        RESULTS_DIR, f"{args.algo}_{kind}_{datetime.now():%Y%m%d_%H%M%S}"
+    )
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def cmd_run(args) -> None:
+    overrides = _assignments(args.set, many=False)
+    out = _out_dir(args, "run")
+    tasks, spans = _tasks(args, [overrides], out)
+    started = wall.monotonic()
+    done = []
+
+    def progress(result: dict) -> None:
+        done.append(result)
+        pnl = sum(t["pnl"] for t in result["trades"])
+        note = f"  ERROR {result['error']}" if result["error"] else ""
+        print(f"  {result['label']}: {len(result['trades'])} trades {pnl:+.2f}{note}", flush=True)
+
+    print(f"{args.algo}: {len(spans)} window(s), {args.jobs} worker(s)")
+    combined = _combine(runner.run_many(tasks, args.jobs, progress))
+    print(report.format_summary(combined["summary"]))
+    for error in combined["errors"]:
+        print(f"  ERROR {error}")
+    _write_csv(os.path.join(out, "trades.csv"), combined["trades"] + combined["open"])
+    _write_csv(os.path.join(out, "journal.csv"), combined["journal"])
+    with open(os.path.join(out, "summary.json"), "w") as f:
+        json.dump({"algo": args.algo, "overrides": overrides, **combined["summary"]}, f, indent=1)
+    print(f"{wall.monotonic() - started:.1f}s | results in {out}")
+    if combined["errors"]:
+        sys.exit(1)
+
+
+def cmd_sweep(args) -> None:
+    fixed = _assignments(args.set, many=False)
+    grid = _assignments(args.grid, many=True)
+    if not grid:
+        raise SystemExit("sweep needs at least one --grid NAME=v1,v2,...")
+    names = list(grid)
+    combos = [
+        fixed | dict(zip(names, values, strict=True))
+        for values in itertools.product(*grid.values())
+    ]
+    tasks, spans = _tasks(args, combos, None)
+    print(
+        f"{args.algo}: {len(combos)} combination(s) x {len(spans)} window(s) = "
+        f"{len(tasks)} runs, {args.jobs} worker(s)"
+    )
+    started = wall.monotonic()
+    count = 0
+
+    def progress(_result: dict) -> None:
+        nonlocal count
+        count += 1
+        if count % max(1, len(tasks) // 20) == 0 or count == len(tasks):
+            print(f"  {count}/{len(tasks)} runs  ({wall.monotonic() - started:.0f}s)", flush=True)
+
+    results = runner.run_many(tasks, args.jobs, progress)
+    rows = []
+    for i, combo in enumerate(combos):
+        combined = _combine([r for r in results if r["combo"] == i])
+        rows.append(
+            {
+                "params": {n: combo[n] for n in names},
+                "summary": combined["summary"],
+                "errors": combined["errors"],
+            }
+        )
+    rows.sort(key=lambda r: r["summary"]["net_pnl"], reverse=True)
+    print(report.format_table(rows, names))
+    errors = [e for r in rows for e in r["errors"]]
+    for error in errors[:5]:
+        print(f"  ERROR {error}")
+    out = _out_dir(args, "sweep")
+    flat = [
+        r["params"] | {k: v for k, v in r["summary"].items() if not isinstance(v, dict)}
+        for r in rows
+    ]
+    _write_csv(os.path.join(out, "sweep.csv"), flat)
+    with open(os.path.join(out, "sweep.json"), "w") as f:
+        json.dump({"algo": args.algo, "fixed": fixed, "rows": rows}, f, indent=1)
+    print(f"{wall.monotonic() - started:.1f}s | results in {out}")
+    if errors:
+        sys.exit(1)
+
+
+def cmd_fetch(args) -> None:
+    symbols = [s for s in (args.symbols or "").split(",") if s.strip()]
+    if not symbols and not args.scanner:
+        raise SystemExit("fetch needs --symbols and/or --scanner")
+    fetch.fetch(
+        DataStore(args.data),
+        args.backend,
+        symbols,
+        args.days,
+        ext_hours=args.ext,
+        daily=args.daily,
+        scanner=args.scanner,
+    )
+
+
+def cmd_gen(args) -> None:
+    end = date.fromisoformat(args.end) if args.end else datetime.now(NY).date() - timedelta(days=1)
+    fetch.generate(DataStore(args.data), args.symbols.upper().split(","), args.days, end, args.seed)
+
+
+def cmd_info(args) -> None:
+    store = DataStore(args.data)
+    symbols = store.symbols()
+    if not symbols:
+        print(f"no bars in {args.data}")
+        return
+    for symbol in symbols:
+        days = store.days([symbol])
+        daily = len(store.bars(symbol, "1day"))
+        print(
+            f"{symbol:<6} {len(store.bars(symbol)):>7} 1-min bars, {len(days)} day(s) "
+            f"{days[0]}..{days[-1]}" + (f", {daily} daily bars" if daily else "")
+        )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="python -m backtest", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def common(p, algo: bool) -> None:
+        p.add_argument("--data", default=DATA_DIR, help="data folder (default backtest/data)")
+        if not algo:
+            return
+        p.add_argument("algo", choices=sorted(runner.ALGOS))
+        p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD (default: all data)")
+        p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
+        p.add_argument("--hours", default="09:25-16:05", help="simulated hours per day (New York)")
+        p.add_argument("--continuous", action="store_true", help="one run across all days")
+        p.add_argument("--set", action="append", metavar="NAME=VALUE", help="override (repeatable)")
+        p.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
+        p.add_argument("--out", help="results folder (default backtest/results/<run>)")
+
+    p = sub.add_parser("run", help="one backtest")
+    common(p, algo=True)
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("sweep", help="a grid of parameter values")
+    common(p, algo=True)
+    p.add_argument("--grid", action="append", metavar="NAME=V1,V2", help="values to try")
+    p.set_defaults(func=cmd_sweep)
+
+    p = sub.add_parser("fetch", help="pull bars from the running backend")
+    common(p, algo=False)
+    p.add_argument("--symbols", help="comma-separated symbols")
+    p.add_argument("--scanner", action="store_true", help="add (and save) today's scanner lists")
+    p.add_argument("--days", type=int, default=20, help="trading days of 1-minute bars")
+    p.add_argument("--ext", action="store_true", help="include extended-hours bars")
+    p.add_argument("--daily", metavar="DURATION", help='also fetch daily bars, e.g. "2 Y"')
+    p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("gen", help="generate made-up bars")
+    common(p, algo=False)
+    p.add_argument("--symbols", required=True)
+    p.add_argument("--days", type=int, default=5)
+    p.add_argument("--end", help="last day, YYYY-MM-DD (default yesterday)")
+    p.add_argument("--seed", type=int, default=1)
+    p.set_defaults(func=cmd_gen)
+
+    p = sub.add_parser("info", help="what the data folder holds")
+    common(p, algo=False)
+    p.set_defaults(func=cmd_info)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

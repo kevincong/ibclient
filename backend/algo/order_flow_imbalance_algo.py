@@ -104,6 +104,7 @@ class Scalp:
     entry_price: float
     entry_time: datetime
     hard_stop_id: int | None = None
+    realized: float = 0.0  # P&L of shares already sold (stop or partial exit fills)
 
 
 class OrderFlowImbalanceAlgo:
@@ -211,10 +212,11 @@ class OrderFlowImbalanceAlgo:
     # --- exits ---
 
     async def _exit(self, scalp: Scalp, bid: float | None, reason: str) -> None:
-        """Cancel the disaster stop, then sell at a bid-crossing limit.
-        Cancel-then-place — a live SELL stop plus our SELL limit would over-sell."""
-        await self.backend.cancel(scalp.hard_stop_id)
-        scalp.hard_stop_id = None
+        """Cancel the disaster stop, then sell what is still held at a
+        bid-crossing limit. Cancel-then-place — a live SELL stop plus our SELL
+        limit would over-sell."""
+        if not await self._retire_stop(scalp):
+            return
 
         if bid is None:
             quote = await self.backend.quote(scalp.symbol)
@@ -222,23 +224,57 @@ class OrderFlowImbalanceAlgo:
         ref = bid or scalp.entry_price
         limit_price = round(ref * (1 - QUOTE_BUFFER_PCT), 2)
         result = await self.backend.fill_limit(scalp.symbol, "SELL", scalp.shares, limit_price)
-        filled = int(result.get("filled") or 0) if result else 0
-        if filled < scalp.shares:
-            if filled > 0:
-                scalp.shares -= filled
-            # Not flat: re-arm the disaster stop and retry next poll.
+        filled = min(scalp.shares, int(result.get("filled") or 0)) if result else 0
+        exit_price = float((result or {}).get("avgFillPrice") or limit_price)
+        if filled:
+            self._bank(scalp, filled, exit_price)
+        if scalp.shares:
+            # Not flat: re-arm the disaster stop for what is left and retry next poll.
             log(f"[{scalp.symbol}] {reason} exit partial/unfilled; re-arming stop")
             disaster = round(scalp.entry_price * (1 - DISASTER_STOP_PCT), 2)
             scalp.hard_stop_id = await self.backend.place_stop(scalp.symbol, scalp.shares, disaster)
             return
+        self._closed(scalp, exit_price, reason)
 
-        exit_price = float(result.get("avgFillPrice") or limit_price)
-        realized = (exit_price - scalp.entry_price) * scalp.shares
+    async def _retire_stop(self, scalp: Scalp) -> bool:
+        """Cancel the disaster stop and account for anything it already sold:
+        price can gap through it between two polls, and selling the full
+        size after that would leave a short. False when nothing is left to
+        sell (the scalp is closed out here) or the stop's fills can't be read
+        (the exit is retried next poll rather than sold blind)."""
+        stop_id = scalp.hard_stop_id
+        if stop_id is None:
+            return True
+        await self.backend.cancel(stop_id)
+        stop = await self.backend.order(stop_id)
+        if stop is None:
+            log(f"[{scalp.symbol}] can't read the disaster stop's fills; exit retried next poll")
+            return False
+        scalp.hard_stop_id = None
+        sold = min(scalp.shares, int(stop.get("filled") or 0))
+        if not sold:
+            return True
+        disaster = round(scalp.entry_price * (1 - DISASTER_STOP_PCT), 2)
+        price = float(stop.get("avgFillPrice") or 0.0) or disaster
+        self._bank(scalp, sold, price)
+        if scalp.shares:
+            log(f"[{scalp.symbol}] disaster stop sold {sold} @ {price:.2f}; {scalp.shares} left")
+            return True
+        self._closed(scalp, price, "disaster stop")
+        return False
+
+    def _bank(self, scalp: Scalp, shares: int, price: float) -> None:
+        """Book ``shares`` sold at ``price``."""
+        realized = (price - scalp.entry_price) * shares
+        scalp.realized += realized
+        scalp.shares -= shares
         self.daily_pnl += realized
+
+    def _closed(self, scalp: Scalp, exit_price: float, reason: str) -> None:
         self.cooldowns[scalp.symbol] = now_ny()
         self.active.pop(scalp.symbol, None)
         log(
-            f"[{scalp.symbol}] scalp closed @ {exit_price:.2f} realized={realized:+.2f} "
+            f"[{scalp.symbol}] scalp closed @ {exit_price:.2f} realized={scalp.realized:+.2f} "
             f"({reason}) | dailyPnL={self.daily_pnl:+.2f} trades={self.trades_today}"
         )
 

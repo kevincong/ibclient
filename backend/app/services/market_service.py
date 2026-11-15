@@ -3,8 +3,9 @@ import time
 from datetime import UTC, datetime
 
 from app.core.contracts import contracts
-from app.core.errors import MarketDataError
+from app.core.errors import BadRequestError, MarketDataError
 from app.core.ib_connection import ib_connection, ib_request
+from app.core.market_calendar import NY
 from app.core.market_data import market_data, market_depth
 from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
 from app.core.polling import poll_until
@@ -35,6 +36,23 @@ def valid_price(value) -> bool:
 
 def _first_valid(*values):
     return next((float(v) for v in values if valid_price(v)), None)
+
+
+def _ib_end(end: str | None) -> str:
+    """IB ``endDateTime`` (UTC ``yyyymmdd-HH:MM:SS``) for an ISO date or
+    datetime; "" (now) for None. Naive values are New York time and a bare
+    date means the end of that day."""
+    if not end:
+        return ""
+    try:
+        when = datetime.fromisoformat(end)
+    except ValueError:
+        raise BadRequestError(f"end must be an ISO date or datetime, got {end!r}") from None
+    if len(end) <= 10:
+        when = when.replace(hour=23, minute=59, second=59)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=NY)
+    return when.astimezone(UTC).strftime("%Y%m%d-%H:%M:%S")
 
 
 def _ticker_price(ticker):
@@ -277,14 +295,29 @@ class MarketService:
         return {"symbol": symbol, "bids": bids, "asks": asks}
 
     async def get_history(
-        self, symbol: str, bar_size: str = "5 mins", duration: str = "2 D", use_rth: bool = False
+        self,
+        symbol: str,
+        bar_size: str = "5 mins",
+        duration: str = "2 D",
+        use_rth: bool = False,
+        end: str | None = None,
     ) -> list:
-        """Historical bars for a symbol, oldest first."""
+        """Historical bars for a symbol, oldest first. ``end``: ISO date or
+        datetime the bars end at (New York time unless it carries an offset;
+        a bare date means the end of that day); default now."""
         contract = await contracts.stock(symbol)
-        return await self.get_contract_history(contract, bar_size, duration, use_rth)
+        return await self.get_contract_history(
+            contract, bar_size, duration, use_rth, end=_ib_end(end)
+        )
 
     async def get_contract_history(
-        self, contract, bar_size: str, duration: str, use_rth: bool, what: str = "TRADES"
+        self,
+        contract,
+        bar_size: str,
+        duration: str,
+        use_rth: bool,
+        what: str = "TRADES",
+        end: str = "",
     ) -> list:
         """Bars for a qualified contract. ``what``: IB whatToShow, e.g. TRADES
         or OPTION_IMPLIED_VOLATILITY (the underlying's 30-day implied vol as
@@ -295,7 +328,7 @@ class MarketService:
         bars = await ib_request(
             ib.reqHistoricalDataAsync(
                 contract,
-                endDateTime="",
+                endDateTime=end,
                 durationStr=duration,
                 barSizeSetting=bar_size,
                 whatToShow=what,

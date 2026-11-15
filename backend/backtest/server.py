@@ -1,0 +1,384 @@
+"""The simulated backend: the REST surface the algos use, answered in-process.
+
+``SimHTTP`` stands in for ``BackendClient.http`` (an ``httpx.AsyncClient``),
+so every ``BackendClient`` method — and with it the algo — runs unchanged.
+Request bodies are validated with the backend's own pydantic models and the
+responses have the backend's shapes. Not simulated: news (no headlines),
+options, order flow and RVOL (404).
+"""
+
+import asyncio
+from datetime import datetime
+
+from pydantic import ValidationError
+
+from app.core import clock
+from app.core.market_calendar import NY, session
+from app.core.ticks import round_to_tick
+from app.models.order_models import (
+    BracketOrderRequest,
+    LimitOrderRequest,
+    MarketOrderRequest,
+    StopOrderRequest,
+    TrailingStopOrderRequest,
+)
+
+from .broker import Order, SimBroker
+from .synth import MarketSim
+
+WAIT_FILL_TIMEOUT = 20.0  # as app.services.order_service
+WAIT_FILL_POLL = 0.25
+EXT_HOURS_SLIPPAGE_PCT = 0.003  # close orders outside RTH: marketable limit past the touch
+
+
+class SimResponse:
+    def __init__(self, status_code: int, body: dict) -> None:
+        self.status_code, self._body = status_code, body
+
+    def json(self) -> dict:
+        return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}: {self._body.get('detail')}")
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        self.status, self.detail = status, detail
+
+
+class SimHTTP:
+    """The slice of ``httpx.AsyncClient`` that ``BackendClient`` uses."""
+
+    def __init__(self, backend: SimBackend) -> None:
+        self.backend = backend
+
+    async def request(self, method, path, params=None, json=None, headers=None) -> SimResponse:
+        try:
+            data = await self.backend.handle(method.upper(), path, params or {}, json, headers)
+            return SimResponse(200, {"success": True, "data": data})
+        except ApiError as e:
+            return SimResponse(e.status, {"success": False, "detail": e.detail})
+
+    async def get(self, path, params=None, headers=None) -> SimResponse:
+        return await self.request("GET", path, params=params, headers=headers)
+
+    async def post(self, path, json=None, headers=None) -> SimResponse:
+        return await self.request("POST", path, json=json, headers=headers)
+
+    async def aclose(self) -> None:
+        pass
+
+
+def _flag(value, default: bool) -> bool:
+    if value is None:
+        return default
+    return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes")
+
+
+class SimBackend:
+    def __init__(self, market: MarketSim, broker: SimBroker) -> None:
+        self.market, self.broker = market, broker
+        self.requests = 0
+
+    def client(self) -> SimHTTP:
+        return SimHTTP(self)
+
+    async def handle(self, method: str, path: str, params: dict, body, headers) -> object:
+        self.requests += 1
+        now = clock.time()
+        ref = (headers or {}).get("X-Order-Ref")
+        parts = [p for p in path.split("/") if p]
+        head, tail = (parts[0] if parts else ""), parts[1:]
+
+        if method == "GET":
+            if path == "/health":
+                return {"status": "healthy", "market_data": {"live": True}}
+            if head == "market" and len(tail) == 2:
+                return self._market(tail[0], tail[1].upper(), params, now)
+            if head == "watchlist" and tail in (["top-trade-rate"], ["most-active"]):
+                symbols = self.market.scanner(now, int(params.get("limit", 20)))
+                return {"name": tail[0], "symbols": symbols}
+            if path == "/positions/":
+                return self.broker.position_rows(now)
+            if path == "/orders/open":
+                return self.broker.open_orders(now)
+            if path == "/orders/executions":
+                return self.broker.executions_today(now)
+            if head == "orders" and len(tail) == 1 and tail[0].isdigit():
+                self.broker.advance(now)
+                order = self.broker.orders.get(int(tail[0]))
+                if order is None:
+                    raise ApiError(404, f"Order {tail[0]} not found")
+                return self.broker.info(order)
+            if head == "news":
+                return []
+        elif method == "POST":
+            if head == "orders" and tail and tail[0] == "cancel" and len(tail) == 2:
+                order_id = int(tail[1])
+                done = self.broker.cancel(order_id, now)
+                return {"orderId": order_id, "cancelled": done}
+            if path == "/orders/cancel-all":
+                return {"requested": True, "openOrdersBefore": self.broker.cancel_all(now)}
+            if head == "orders" and len(tail) == 1:
+                return await self._order(tail[0], body or {}, ref)
+            if head == "positions" and tail[:1] == ["close"] and len(tail) == 2:
+                return await self._close(tail[1].upper(), ref)
+        raise ApiError(404, f"{method} {path} is not simulated")
+
+    # --- market data ---
+
+    def _market(self, what: str, symbol: str, params: dict, now: float) -> object:
+        if what == "quote":
+            quote = self.market.quote(symbol, now)
+            if quote:
+                bid, ask, last = quote
+                return {
+                    "symbol": symbol,
+                    "bid": bid,
+                    "ask": ask,
+                    "last": last,
+                    "spread_pct": (ask - bid) / ((ask + bid) / 2),
+                    "data_type": "live",
+                    "live": True,
+                }
+            last = self.market.last_price(symbol, now)
+            if last is None:
+                raise ApiError(503, f"No market data for {symbol}")
+            # Between sessions: no book, only the last bar's close.
+            return {
+                "symbol": symbol,
+                "bid": None,
+                "ask": None,
+                "last": last,
+                "spread_pct": None,
+                "data_type": "none",
+                "live": False,
+            }
+        if what == "price":
+            price = self.market.last_price(symbol, now)
+            if price is None:
+                raise ApiError(503, f"No market data for {symbol}")
+            return {"symbol": symbol, "price": price}
+        if what == "depth":
+            book = self.market.book(symbol, now, int(params.get("num_rows", 5)))
+            if book is None:
+                raise ApiError(503, f"No market depth for {symbol}")
+            bids, asks = book
+            return {
+                "symbol": symbol,
+                "bids": [{"price": p, "size": float(s)} for p, s in bids],
+                "asks": [{"price": p, "size": float(s)} for p, s in asks],
+            }
+        if what == "contract":
+            return self.market.store.contract(symbol)
+        if what == "history":
+            return self.market.history(
+                symbol,
+                params.get("bar_size", "5 mins"),
+                params.get("duration", "2 D"),
+                _flag(params.get("use_rth"), False),
+                now,
+            )
+        raise ApiError(404, f"/market/{what} is not simulated")
+
+    # --- orders ---
+
+    async def _order(self, kind: str, body: dict, ref: str | None) -> dict:
+        models = {
+            "limit": LimitOrderRequest,
+            "stop": StopOrderRequest,
+            "trailing-stop": TrailingStopOrderRequest,
+            "bracket": BracketOrderRequest,
+            "market": MarketOrderRequest,
+        }
+        if kind not in models:
+            raise ApiError(404, f"POST /orders/{kind} is not simulated")
+        try:
+            req = models[kind].model_validate(body)
+        except ValidationError as e:
+            raise ApiError(422, "; ".join(err["msg"] for err in e.errors())) from None
+        await asyncio.sleep(self.broker.params.latency)  # the order's trip to the exchange
+        now = clock.time()
+        base = {"symbol": req.symbol, "action": req.action, "quantity": req.quantity, "ref": ref}
+        place = self.broker.place
+
+        if kind == "market":
+            return self._result(place(now, type="MKT", **base), orderType="MARKET")
+        if kind == "limit":
+            limit = round_to_tick(req.limit_price)
+            order = place(
+                now,
+                type="LMT",
+                limit=limit,
+                tif=req.tif,
+                outside_rth=req.outside_rth,
+                exchange=req.exchange,
+                oca_group=req.oca_group,
+                oca_type=(req.oca_type or 1) if req.oca_group else None,
+                **base,
+            )
+            if req.wait_fill:
+                await self._wait(order)
+            return self._result(
+                order,
+                orderType="LIMIT",
+                limitPrice=limit,
+                filled=order.filled,
+                avgFillPrice=round(order.avg, 4),
+            )
+        if kind == "stop":
+            stop = round_to_tick(req.stop_price)
+            order = place(
+                now, type="STP", stop=stop, tif=req.tif, outside_rth=req.outside_rth, **base
+            )
+            return self._result(order, orderType="STOP", stopPrice=stop, tif=req.tif)
+        if kind == "trailing-stop":
+            stop = round_to_tick(req.stop_price) if req.stop_price is not None else None
+            order = place(
+                now,
+                type="TRAIL",
+                trail_pct=req.trailing_percent,
+                stop=stop,
+                tif=req.tif,
+                outside_rth=req.outside_rth,
+                **base,
+            )
+            return self._result(
+                order,
+                orderType="TRAILING_STOP",
+                trailingPercent=req.trailing_percent,
+                trailStopPrice=stop,
+                tif=req.tif,
+            )
+        return await self._bracket(req, base, now)
+
+    async def _bracket(self, req: BracketOrderRequest, base: dict, now: float) -> dict:
+        legs = {"tif": req.tif, "outside_rth": req.outside_rth}
+        limit = round_to_tick(req.limit_price)
+        parent = self.broker.place(now, type="LMT", limit=limit, **legs, **base)
+        # TWS renames a bracket's OCA group once an explicit type is set (the
+        # algos join more exits to the group under TWS's name).
+        group = f"TWS{parent.id}" if req.oca_type else f"bracket-{parent.id}"
+        exit_base = base | {"action": "SELL" if req.action == "BUY" else "BUY"}
+        child = {
+            "parent_id": parent.id,
+            "oca_group": group,
+            "oca_type": req.oca_type or 1,
+            # Live at once if the entry already filled on arrival.
+            "active": parent.filled > 0,
+        }
+        take_profit = None
+        if req.take_profit_price is not None:
+            take_profit = self.broker.place(
+                now,
+                type="LMT",
+                limit=round_to_tick(req.take_profit_price),
+                **legs,
+                **child,
+                **exit_base,
+            )
+        adjust = None
+        if req.stop_adjust_trigger_price is not None:
+            adjust = {
+                "trigger": round_to_tick(req.stop_adjust_trigger_price),
+                "stop": round_to_tick(req.stop_adjust_stop_price),
+                "trail": round_to_tick(req.stop_adjust_trailing_amount)
+                if req.stop_adjust_trailing_amount is not None
+                else None,
+            }
+        stop_price = round_to_tick(req.stop_loss_price)
+        stop = self.broker.place(
+            now, type="STP", stop=stop_price, adjust=adjust, **legs, **child, **exit_base
+        )
+        if req.wait_fill:
+            await self._wait(parent)
+        return {
+            "symbol": req.symbol,
+            "action": req.action,
+            "quantity": req.quantity,
+            "parent": self._result(
+                parent,
+                orderType="LIMIT",
+                limitPrice=limit,
+                filled=parent.filled,
+                avgFillPrice=round(parent.avg, 4),
+            ),
+            "takeProfit": self._result(take_profit, orderType="LIMIT", limitPrice=take_profit.limit)
+            if take_profit
+            else None,
+            "stopLoss": self._result(stop, orderType="STOP", stopPrice=stop_price),
+        }
+
+    async def _wait(self, order: Order) -> None:
+        deadline = clock.time() + WAIT_FILL_TIMEOUT
+        while order.working and clock.time() < deadline:
+            await asyncio.sleep(WAIT_FILL_POLL)
+            self.broker.advance(clock.time())
+
+    @staticmethod
+    def _result(order: Order, **extra) -> dict:
+        return {
+            "orderId": order.id,
+            "symbol": order.symbol,
+            "action": order.action,
+            "quantity": order.quantity,
+            "status": order.status,
+            **extra,
+        }
+
+    async def _close(self, symbol: str, ref: str | None) -> dict:
+        """POST /positions/close: cancel the resting exits, then a market
+        order in RTH, else a marketable limit off the touch."""
+        broker = self.broker
+        broker.advance(clock.time())
+        if symbol not in broker.positions:
+            raise ApiError(404, f"No stock position found for symbol: {symbol}")
+        exit_action = "SELL" if broker.positions[symbol].qty > 0 else "BUY"
+        cancelled = []
+        for order in list(broker.live.values()):
+            if order.symbol == symbol and order.action == exit_action:
+                broker.cancel(order.id, clock.time())
+                cancelled.append(order.id)
+        await asyncio.sleep(broker.params.latency)
+        now = clock.time()
+        broker.advance(now)
+        pos = broker.positions.get(symbol)
+        if pos is None:
+            return {
+                "orderId": None,
+                "symbol": symbol,
+                "quantity": 0,
+                "status": "AlreadyFlat",
+                "cancelledOrders": cancelled,
+            }
+        base = {"symbol": symbol, "action": exit_action, "quantity": abs(pos.qty), "ref": ref}
+        name = session(datetime.fromtimestamp(now, NY))
+        if name == "RTH":
+            order, order_type, limit = broker.place(now, type="MKT", **base), "MARKET", None
+        else:
+            quote = self.market.quote(symbol, now)
+            touch = quote[0 if exit_action == "SELL" else 1] if quote else None
+            touch = touch or self.market.last_price(symbol, now)
+            if not touch:
+                raise ApiError(503, f"No quote to price the closing order for {symbol}")
+            sell = exit_action == "SELL"
+            factor = 1 - EXT_HOURS_SLIPPAGE_PCT if sell else 1 + EXT_HOURS_SLIPPAGE_PCT
+            limit = round_to_tick(touch * factor, "down" if sell else "up")
+            order = broker.place(
+                now,
+                type="LMT",
+                limit=limit,
+                outside_rth=True,
+                exchange="OVERNIGHT" if name == "OVERNIGHT" else "SMART",
+                **base,
+            )
+            order_type = "LIMIT"
+        return self._result(
+            order,
+            orderType=order_type,
+            limitPrice=limit,
+            cancelledOrders=cancelled,
+            fractionalRemainder=None,
+        )

@@ -22,7 +22,6 @@ import json
 import os
 import signal
 import sys
-import time
 from collections.abc import Callable
 
 import httpx
@@ -31,6 +30,7 @@ import run_logger
 
 # The session calendar is pure Python shared with the backend (no IB import).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app.core import clock
 from app.core.market_calendar import NY, close_shifted, is_rth, now_ny, session, session_end
 
 __all__ = [
@@ -128,7 +128,7 @@ class OwnershipLedger:
         if abs(new) < 1e-9:
             self._data.pop(symbol, None)
         else:
-            self._data[symbol] = {"shares": new, "updated": time.time()}
+            self._data[symbol] = {"shares": new, "updated": clock.time()}
         self._save()
 
     def sync(self, positions: dict[str, dict]) -> None:
@@ -136,7 +136,7 @@ class OwnershipLedger:
         (or flipped), cap the rest. Never grows — manual shares added to the
         same symbol stay unowned."""
         changed = False
-        now = time.time()
+        now = clock.time()
         for symbol, entry in list(self._data.items()):
             if now - float(entry.get("updated") or 0) < OWNED_SETTLE_SECONDS:
                 continue
@@ -362,7 +362,7 @@ class BackendClient:
         session on the same IBKR username (e.g. the mobile app) holds it, or
         when the backend can't be reached. Cached a few seconds; logs only
         when the state changes."""
-        now = time.monotonic()
+        now = clock.monotonic()
         if now - self._data_checked_at > DATA_LIVE_CACHE_SECONDS:
             health = await self.get("/health")
             live = bool(((health or {}).get("market_data") or {}).get("live", health is not None))

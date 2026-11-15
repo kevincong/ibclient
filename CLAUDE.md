@@ -58,6 +58,7 @@ backend/
   │   │                   #   top_trade_rate.open.json (open trades, for the journal),
   │   │                   #   option_regime.trades.json (the options algo's trade book)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
+  ├── backtest/        # Backtester: runs the algos on a simulated backend (README.md)
   ├── tests/           # pytest suite (no IBKR needed)
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
@@ -92,6 +93,11 @@ ruff format backend
 
 # Frontend
 cd frontend && npm run lint && npm run build
+
+# Backtest (from backend/; see backend/backtest/README.md)
+python -m backtest fetch --scanner --days 20      # bars from the running backend
+python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
+python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -204,7 +210,8 @@ positions on restart.
   latest bar close), live bid/ask quote (`GET /market/quote/{symbol}`:
   `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
   when IB sent no prices, though `last` may still be a bar close), historical bars
-  (`GET /market/history/{symbol}`), Level 2 depth (`GET /market/depth/{symbol}`,
+  (`GET /market/history/{symbol}`; optional `end` = ISO date / datetime, New
+  York time, to page back), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
   subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated
@@ -322,6 +329,34 @@ positions on restart.
   source (`orderRef`) and, for options, strike / right / expiry or combo legs
 - Algo cards: status, sessions, run stats, live log tail; Start (with session
   checkboxes for top trade rate), Stop, Stop & flatten
+
+## Backtesting (`backend/backtest/`)
+
+Runs the unmodified algo modules against a simulated backend on simulated
+time (about a second per trading day). `SimHTTP` replaces
+`BackendClient.http`, so the whole client and algo code path is exercised.
+
+- Time: every clock read goes through `app/core/clock.py` (`now_ny`, the
+  ledger's settle window, cooldown / cache timers). `backtest/vclock.py` is an
+  asyncio loop whose clock jumps to the next timer and points `clock` at it.
+  New algo code must use `now_ny()` / `clock.monotonic()` / `asyncio.sleep`,
+  never `time.time()`, `time.monotonic()` or `datetime.now()`.
+- Data: real 1-minute bars in `backtest/data/` (`fetch` pages back through
+  `GET /market/history?end=`; `fetch --scanner` also saves the day's scanner
+  list, which becomes that day's universe). Per-second quotes and the Level 2
+  book inside each bar are modelled (`synth.py`); `sim.edge` is the assumed
+  correlation between book imbalance and the coming move — results for
+  book-driven entries are only as good as that assumption, so sweep it.
+- Broker (`broker.py`): limits take the book then rest; stops / trails /
+  IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating;
+  DAY expiry; IBKR Pro commissions; lagging `/positions/` prices.
+- `runner.py`: one window per trading day in parallel worker processes
+  (continuous for the multi-day algos); overrides are algo constants
+  (`NAME=`), simulation parameters (`sim.NAME=`) or import-time env vars
+  (`env.NAME=`). The algo's ledger / journal files go to a temp folder per
+  run, never `backend/algo/logs/`.
+- Supported: top trade rate, ORB, VWAP reversion, order flow imbalance,
+  SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
 
 ## Trading Algos (`backend/algo/`)
 
