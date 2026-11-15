@@ -1,0 +1,371 @@
+"""The simulated market: per-second quotes and a Level 2 book inside real bars.
+
+What is real and what is modelled:
+
+* **Real**: every 1-minute bar's open / high / low / close / volume.
+* **Modelled L1**: a per-second last-price path through each bar that starts
+  at its open, touches its high and low and ends at its close; a bid/ask
+  around it whose width grows with the bar's range.
+* **Modelled L2**: price levels a tick apart behind the touch, sized off the
+  day's volume. Bid and ask sizes are skewed by an *imbalance* process: slow
+  noise plus ``edge`` x the (normalized) price move over the next
+  ``edge_horizon`` seconds. ``edge`` is therefore the assumed correlation
+  between book imbalance and the coming move — the one thing bars cannot tell
+  us. 0 means the book carries no information; results for book-driven
+  entries are only as good as this assumption, so sweep it.
+
+Everything is deterministic for a given ``seed``.
+"""
+
+import math
+import random
+import zlib
+from dataclasses import dataclass, fields
+from datetime import date, datetime, timedelta
+from itertools import pairwise
+
+from app.core.market_calendar import NY, RTH_OPEN, is_trading_day, rth_close
+
+from .data import Bar, DataStore, bar_row, ny_date
+
+LEVEL_SHAPE = (1.0, 1.4, 1.7, 1.9, 2.0)  # depth grows away from the touch
+DURATION_DAYS = {"D": 1, "W": 5, "M": 21, "Y": 252}  # trading days per IB duration unit
+
+
+@dataclass
+class SimParams:
+    seed: int = 1
+    # Book imbalance model (see the module docstring).
+    edge: float = 0.1  # correlation of imbalance with the next edge_horizon seconds' move
+    edge_horizon: int = 60
+    imb_sigma: float = 0.35  # spread of the imbalance around 0
+    imb_rho: float = 0.9  # per-second persistence of its noise
+    level_noise: float = 0.25  # log-normal noise on each level's size
+    depth_scale: float = 1.0  # multiplies every level's size
+    # Quoted spread in basis points: spread_bps + spread_vol_k x the bar's range (bps).
+    spread_bps: float = 1.5
+    spread_vol_k: float = 0.05
+    # Broker model (broker.SimBroker).
+    latency: float = 0.3  # seconds between an order request and its arrival
+    passive_fill: str = "through"  # resting limits fill when the touch crosses them
+    # ("touch": already when the last price reaches them — optimistic)
+    fee_per_share: float = 0.005  # IBKR Pro fixed pricing
+    fee_min: float = 1.0  # per order
+    fee_max_pct: float = 0.01  # of the trade's value
+    portfolio_refresh: float = 60.0  # seconds between /positions/ marketPrice updates
+
+    @classmethod
+    def names(cls) -> set[str]:
+        return {f.name for f in fields(cls)}
+
+
+def tick_size(price: float) -> float:
+    return 0.01 if price >= 1 else 0.0001
+
+
+def rth_bounds(day: date) -> tuple[float, float] | None:
+    """Epoch (open, close) of the day's regular session; None on a non-trading day."""
+    if not is_trading_day(day):
+        return None
+    return (
+        datetime.combine(day, RTH_OPEN, NY).timestamp(),
+        datetime.combine(day, rth_close(day), NY).timestamp(),
+    )
+
+
+class DaySeries:
+    """One symbol's simulated seconds for one day (index 0 = ``t0``)."""
+
+    def __init__(self, symbol: str, bars: list[Bar], params: SimParams) -> None:
+        day = ny_date(bars[0].ts)
+        self.seed = zlib.crc32(f"{params.seed}:{symbol}:{day}".encode())
+        rng = random.Random(self.seed)
+        self.t0 = int(bars[0].ts)
+        self.rth = rth_bounds(day) or (0.0, 0.0)
+        self.px: list[float] = []
+        self.bid: list[float] = []
+        self.ask: list[float] = []
+        self.vol: list[float] = []
+        tick = tick_size(bars[0].close)
+        self.tick = tick
+        for bar in bars:
+            gap = int(bar.ts) - (self.t0 + len(self.px))
+            if gap > 0:  # minutes without a trade: the quote just sits there
+                self._extend([self.px[-1]] * gap, [0.0] * gap, 0.0, params, rng)
+            path = _bar_path(rng, bar, tick)
+            weights = [rng.expovariate(1.0) for _ in path]
+            total = sum(weights)
+            volume = [bar.volume * w / total for w in weights]
+            self._extend(path, volume, (bar.high - bar.low) / bar.close, params, rng)
+        self.n = len(self.px)
+        self.cum = [0.0] * (self.n + 1)  # cum[i] = volume before second i
+        for i, v in enumerate(self.vol):
+            self.cum[i + 1] = self.cum[i] + v
+        minutes = max(1, len(bars))
+        self.depth = params.depth_scale * min(20000.0, max(100.0, 0.03 * self.cum[-1] / minutes))
+        self.imb = _imbalance(rng, self.px, tick, params)
+
+    def _extend(
+        self,
+        path: list[float],
+        volume: list[float],
+        range_pct: float,
+        params: SimParams,
+        rng: random.Random,
+    ) -> None:
+        tick = self.tick
+        for price in path:
+            bps = params.spread_bps + params.spread_vol_k * range_pct * 1e4
+            ticks = max(1, round(price * bps / 1e4 / tick))
+            if rng.random() < 0.2:
+                ticks += 1  # quotes flicker a tick wider now and then
+            bid = round(round((price - ticks * tick / 2) / tick) * tick, 4)
+            self.bid.append(bid)
+            self.ask.append(round(bid + ticks * tick, 4))
+        self.px.extend(path)
+        self.vol.extend(volume)
+
+    def index(self, t: float) -> int | None:
+        i = int(t) - self.t0
+        return i if 0 <= i < self.n else None
+
+    def is_rth(self, t: float) -> bool:
+        return self.rth[0] <= t < self.rth[1]
+
+
+def _bar_path(rng: random.Random, bar: Bar, tick: float) -> list[float]:
+    """60 last prices: open first, close last, high and low each touched."""
+    o, h, low, c = bar.open, bar.high, bar.low, bar.close
+    h, low = max(h, o, c), min(low, o, c)
+    if h - low < tick / 2:
+        return [o] * 59 + [c]
+    # An up bar more often dips first, then rallies; a down bar the reverse.
+    low_first = rng.random() < (0.65 if c >= o else 0.35)
+    first, second = (low, h) if low_first else (h, low)
+    points = [(0, o), (rng.randint(4, 26), first), (rng.randint(32, 55), second), (59, c)]
+    out = [o] * 60
+    amp, noise = 0.1 * (h - low), 0.0
+    for (t1, p1), (t2, p2) in pairwise(points):
+        for k in range(t2 - t1):
+            u = k / (t2 - t1)
+            noise = 0.8 * noise + 0.6 * rng.gauss(0.0, amp)  # smooth wiggle, pinned at the ends
+            value = p1 + (p2 - p1) * u + noise * 2 * math.sqrt(u * (1 - u))
+            out[t1 + k] = min(h, max(low, value))
+    out[59] = c
+    return [round(round(p / tick) * tick, 4) for p in out]
+
+
+def _imbalance(rng: random.Random, px: list[float], tick: float, params: SimParams) -> list[float]:
+    """Target book imbalance per second, in (-1, 1)."""
+    n = len(px)
+    diffs = [b - a for a, b in pairwise(px)]
+    sigma = math.sqrt(sum(d * d for d in diffs) / len(diffs)) if diffs else 0.0
+    sigma = max(sigma, tick / 4)
+    edge = min(1.0, max(-1.0, params.edge))
+    noise_w = math.sqrt(1 - edge * edge)
+    step = math.sqrt(1 - params.imb_rho**2)
+    z = rng.gauss(0.0, 1.0)
+    out = []
+    for i in range(n):
+        z = params.imb_rho * z + step * rng.gauss(0.0, 1.0)
+        ahead = min(n - 1, i + params.edge_horizon) - i
+        future = (px[i + ahead] - px[i]) / (sigma * math.sqrt(ahead)) if ahead else 0.0
+        value = params.imb_sigma * (noise_w * z + edge * min(3.0, max(-3.0, future)))
+        out.append(min(0.95, max(-0.95, value)))
+    return out
+
+
+def parse_bar_size(text: str) -> int | None:
+    """IB bar size -> seconds ("1 min", "5 mins", "1 hour", "1 day"); None if unsupported."""
+    try:
+        count, unit = text.split()
+        seconds = {"min": 60, "mins": 60, "hour": 3600, "hours": 3600, "day": 86400}[unit]
+        return int(count) * seconds
+    except KeyError, ValueError:
+        return None
+
+
+class MarketSim:
+    def __init__(self, store: DataStore, params: SimParams) -> None:
+        self.store, self.params = store, params
+        self._series: dict[tuple[str, date], DaySeries | None] = {}
+        self._current: dict[str, DaySeries] = {}  # the series last used per symbol
+        self._rth: dict[date, tuple[float, float] | None] = {}
+
+    # --- per-second data ---
+
+    def series(self, symbol: str, t: float) -> DaySeries | None:
+        """The symbol's simulated day covering ``t``, or None (no bars then)."""
+        current = self._current.get(symbol)
+        if current is not None and current.index(t) is not None:
+            return current
+        day = ny_date(t)
+        key = (symbol, day)
+        if key not in self._series:
+            start = datetime.combine(day, datetime.min.time(), NY)
+            bars = self.store.between(
+                symbol, start.timestamp(), (start + timedelta(days=1)).timestamp()
+            )
+            self._series[key] = DaySeries(symbol, bars, self.params) if bars else None
+        found = self._series[key]
+        if found is None or found.index(t) is None:
+            return None
+        self._current[symbol] = found
+        return found
+
+    def quote(self, symbol: str, t: float) -> tuple[float, float, float] | None:
+        """(bid, ask, last) at ``t``; None outside the symbol's bars."""
+        s = self.series(symbol, t)
+        if s is None:
+            return None
+        i = s.index(t)
+        return s.bid[i], s.ask[i], s.px[i]
+
+    def last_price(self, symbol: str, t: float) -> float | None:
+        quote = self.quote(symbol, t)
+        if quote:
+            return quote[2]
+        bar = self.store.last_before(symbol, t)
+        return bar.close if bar else None
+
+    def book(self, symbol: str, t: float, rows: int = 5) -> tuple[list, list] | None:
+        """(bids, asks) as [(price, size)], best first; None outside the bars."""
+        s = self.series(symbol, t)
+        if s is None:
+            return None
+        i = s.index(t)
+        rng = random.Random(s.seed + i)
+        lean, noise, tick = s.imb[i], self.params.level_noise, s.tick
+        bids, asks = [], []
+        for k in range(rows):
+            base = s.depth * LEVEL_SHAPE[min(k, len(LEVEL_SHAPE) - 1)]
+            bid_size = base * (1 + lean) * math.exp(rng.gauss(0.0, noise))
+            ask_size = base * (1 - lean) * math.exp(rng.gauss(0.0, noise))
+            bids.append((round(s.bid[i] - k * tick, 4), max(1, round(bid_size))))
+            asks.append((round(s.ask[i] + k * tick, 4), max(1, round(ask_size))))
+        return bids, asks
+
+    # --- bars ---
+
+    def _forming_bar(self, symbol: str, t: float) -> Bar | None:
+        """The 1-minute bar in progress at ``t``, from the simulated seconds."""
+        s = self.series(symbol, t)
+        if s is None:
+            return None
+        i = s.index(t)
+        start = i - (int(t) % 60)
+        if start < 0:
+            return None
+        prices = s.px[start : i + 1]
+        return Bar(
+            float(s.t0 + start),
+            prices[0],
+            max(prices),
+            min(prices),
+            prices[-1],
+            s.cum[i + 1] - s.cum[start],
+        )
+
+    def minute_bars(self, symbol: str, t: float, use_rth: bool, since: float = 0.0) -> list[Bar]:
+        """1-minute bars from ``since`` up to ``t``: finished ones are real,
+        the last is forming."""
+        minute = int(t) - int(t) % 60
+        bars = self.store.between(symbol, since, minute)
+        forming = self._forming_bar(symbol, t)
+        if forming:
+            bars = [*bars, forming]
+        if use_rth:
+            kept = []
+            for bar in bars:
+                day = ny_date(bar.ts)
+                if day not in self._rth:
+                    self._rth[day] = rth_bounds(day)
+                b = self._rth[day]
+                if b and b[0] <= bar.ts < b[1]:
+                    kept.append(bar)
+            bars = kept
+        return bars
+
+    def daily_bars(self, symbol: str, t: float) -> list[Bar]:
+        """Daily bars up to and including the day of ``t`` (today's so far)."""
+        today = ny_date(t)
+        midnight = datetime.combine(today, datetime.min.time(), NY).timestamp()
+        daily = self.store.before(symbol, midnight, "1day")
+        if not daily:  # no daily file: build the days from the minute bars
+            return _aggregate(self.minute_bars(symbol, t, use_rth=True), 86400)
+        return daily + _aggregate(self.minute_bars(symbol, t, True, since=midnight), 86400)
+
+    def history(
+        self, symbol: str, bar_size: str, duration: str, use_rth: bool, t: float
+    ) -> list[dict]:
+        """What GET /market/history would have returned at ``t``."""
+        size = parse_bar_size(bar_size)
+        try:
+            count, unit = duration.split()
+            count = int(count)
+        except ValueError:
+            return []
+        if size is None or unit not in ("S", *DURATION_DAYS):
+            return []
+        if size >= 86400:
+            bars = self.daily_bars(symbol, t)
+            days = max(1, count // 86400) if unit == "S" else count * DURATION_DAYS[unit]
+            return [bar_row(b, daily=True) for b in bars[-days:]]
+        if unit == "S":
+            bars = self.minute_bars(symbol, t, use_rth, since=t - count)
+        else:
+            # The last N trading days with bars: look back far enough to
+            # cover weekends and holidays, then keep the latest N dates.
+            days = count * DURATION_DAYS[unit]
+            bars = self.minute_bars(symbol, t, use_rth, since=t - (days * 1.5 + 5) * 86400)
+            keep = set(sorted({ny_date(b.ts) for b in bars})[-days:])
+            bars = [b for b in bars if ny_date(b.ts) in keep]
+        return [bar_row(b) for b in _aggregate(bars, size)]
+
+    # --- scanner ---
+
+    def scanner(self, t: float, limit: int) -> list[str]:
+        """Stand-in for IB's TOP_TRADE_RATE scan: the day's symbols ranked by
+        dollar volume over the last 5 minutes. The universe is the scanner
+        list saved that day by ``fetch --scanner`` when there is one, else
+        every symbol with bars."""
+        universe = self.store.scanner(ny_date(t)) or self.store.symbols()
+        ranked = []
+        for symbol in universe:
+            s = self.series(symbol, t)
+            if s is None:
+                continue
+            i = s.index(t)
+            traded = (s.cum[i + 1] - s.cum[max(0, i - 300)]) * s.px[i]
+            if traded > 0:
+                ranked.append((traded, symbol))
+        return [symbol for _, symbol in sorted(ranked, reverse=True)[:limit]]
+
+
+def _aggregate(bars: list[Bar], size: int) -> list[Bar]:
+    """1-minute bars -> ``size``-second bars, bucketed on the New York clock."""
+    if size <= 60:
+        return list(bars)
+    out: list[Bar] = []
+    key = None
+    for bar in bars:
+        when = datetime.fromtimestamp(bar.ts, NY)
+        if size >= 86400:
+            bucket = when.replace(hour=0, minute=0, second=0, microsecond=0)
+        else:
+            minutes = (when.hour * 60 + when.minute) // (size // 60) * (size // 60)
+            bucket = when.replace(hour=minutes // 60, minute=minutes % 60, second=0)
+        if bucket != key:
+            key = bucket
+            out.append(Bar(bucket.timestamp(), bar.open, bar.high, bar.low, bar.close, bar.volume))
+        else:
+            last = out[-1]
+            out[-1] = Bar(
+                last.ts,
+                last.open,
+                max(last.high, bar.high),
+                min(last.low, bar.low),
+                bar.close,
+                last.volume + bar.volume,
+            )
+    return out

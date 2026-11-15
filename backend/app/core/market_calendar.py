@@ -9,6 +9,8 @@ them each year.
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from app.core import clock
+
 NY = ZoneInfo("America/New_York")
 
 RTH_OPEN = time(9, 30)
@@ -122,4 +124,4 @@ def is_rth(now: datetime) -> bool:
 
 
 def now_ny() -> datetime:
-    return datetime.now(NY)
+    return clock.now(NY)

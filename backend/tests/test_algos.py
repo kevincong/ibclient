@@ -1756,7 +1756,7 @@ def test_top_trade_rate_rotates_within_ibs_depth_line_limit(broker, monkeypatch)
     async def run():
         seen = []
         for tick in range(3):
-            monkeypatch.setattr(tt.time, "monotonic", lambda t=tick: 1000.0 + t)
+            monkeypatch.setattr(tt.clock, "monotonic", lambda t=tick: 1000.0 + t)
             await algo.refresh_watch(scan)
             assert len(algo.watching) == tt.DEPTH_LINES == 3
             seen.append(list(algo.watching))

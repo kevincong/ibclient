@@ -1,0 +1,220 @@
+"""Run an algo against the simulated backend.
+
+``run_window`` runs one stretch of simulated time in this process;
+``run_many`` fans windows (one per trading day, or one continuous range) and
+parameter sets out to worker processes. Each worker is a fresh interpreter,
+so algo module state never leaks between runs.
+
+Overrides (``--set`` / ``--grid``) come in three kinds:
+
+    NAME=value        an algo module constant, e.g. STOP_VOL_MULT=2.0
+    sim.NAME=value    a simulation parameter (synth.SimParams), e.g. sim.edge=0.2
+    env.NAME=value    an environment variable read when the algo module is
+                      imported, e.g. env.TTR_SESSIONS=RTH,EXT
+"""
+
+import asyncio
+import contextlib
+import csv
+import difflib
+import importlib
+import multiprocessing
+import os
+import shutil
+import sys
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from datetime import date, datetime, time
+
+from app.core.market_calendar import NY, is_trading_day
+
+from . import vclock
+from .broker import SimBroker, trip_row
+from .data import DataStore
+from .server import SimBackend
+from .synth import MarketSim, SimParams
+
+# key -> (module, class). News and options have no simulated data.
+ALGOS = {
+    "top_trade_rate": ("top_trade_rate_algo", "TopTradeRateAlgo"),
+    "orb": ("opening_range_breakout_algo", "OpeningRangeBreakoutAlgo"),
+    "vwap_reversion": ("vwap_reversion_algo", "VwapReversionAlgo"),
+    "order_flow_imbalance": ("order_flow_imbalance_algo", "OrderFlowImbalanceAlgo"),
+    "soxl_soxs": ("soxl_soxs_momentum_algo", "SoxlSoxsMomentumAlgo"),
+    "etf_dual_momentum": ("etf_dual_momentum_algo", "EtfDualMomentumAlgo"),
+    "pairs_stat_arb": ("pairs_stat_arb_algo", "PairsStatArbAlgo"),
+}
+# Algos that hold positions overnight: one continuous run, not a run per day.
+MULTI_DAY = {"etf_dual_momentum", "pairs_stat_arb", "soxl_soxs"}
+
+
+def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:
+    """(module constants, sim parameters, environment variables)."""
+    module, sim, env = {}, {}, {}
+    for name, value in overrides.items():
+        if name.startswith("sim."):
+            sim[name[4:]] = value
+        elif name.startswith("env."):
+            env[name[4:]] = str(value)
+        else:
+            module[name] = value
+    unknown = set(sim) - SimParams.names()
+    if unknown:
+        raise ValueError(f"unknown simulation parameter(s): {', '.join(sorted(unknown))}")
+    return module, sim, env
+
+
+def run_window(task: dict) -> dict:
+    """One backtest. ``task``: ``algo``, ``data_dir``, ``start`` / ``end``
+    (epoch seconds), ``overrides`` and optionally ``out_dir`` (keeps the
+    algo's log there) and ``verbose`` (echo the algo's log)."""
+    import run_logger  # the algos' own logging module (backend/algo)
+
+    module_name, class_name = ALGOS[task["algo"]]
+    constants, sim, env = split_overrides(task.get("overrides") or {})
+    params = SimParams(**sim)
+    market = MarketSim(DataStore(task["data_dir"]), params)
+    broker = SimBroker(market, params)
+    backend = SimBackend(market, broker)
+
+    # The algo's state files (ownership ledger, open trades, journal) go to a
+    # fresh folder per run: state left by an earlier run would be adopted.
+    out_dir = task.get("out_dir")
+    log_dir = tempfile.mkdtemp(prefix="backtest-")
+    log_file = None
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        log_file = open(os.path.join(out_dir, "algo.log"), "w")  # noqa: SIM115
+
+    saved_env = {k: os.environ.get(k) for k in env}
+    saved: dict = {}
+    # The algos write ledgers, journals and logs under run_logger.LOG_DIR:
+    # never the real backend/algo/logs, which a live algo would adopt from.
+    saved_logger = (run_logger.LOG_DIR, run_logger.write_line)
+    run_logger.LOG_DIR = log_dir
+    run_logger.write_line = lambda prefix, line: log_file and log_file.write(line + "\n")
+    error = None
+
+    async def main(module) -> None:
+        nonlocal error
+        algo = getattr(module, class_name)()
+        await algo.backend.http.aclose()
+        algo.backend.http = backend.client()
+        running = asyncio.create_task(algo.run())
+        await asyncio.wait({running}, timeout=task["end"] - task["start"])
+        if running.done() and not running.cancelled() and running.exception():
+            error = repr(running.exception())
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await running
+        broker.advance(task["end"])
+        await algo.close()
+
+    try:
+        os.environ.update(env)
+        reload = bool(env) and module_name in sys.modules
+        module = importlib.import_module(module_name)
+        if reload:
+            module = importlib.reload(module)
+        for name in constants:
+            if not hasattr(module, name):
+                close = difflib.get_close_matches(name, [n for n in dir(module) if n.isupper()], 3)
+                hint = f" (did you mean {', '.join(close)}?)" if close else ""
+                raise ValueError(f"{module_name} has no constant {name}{hint}")
+        saved = {name: getattr(module, name) for name in constants}
+        for name, value in constants.items():
+            setattr(module, name, value)
+        quiet = contextlib.nullcontext() if task.get("verbose") else _silenced()
+        with quiet:
+            vclock.run(main(module), task["start"])
+        journal = _read_journals(log_dir)
+    finally:
+        for name, value in saved.items():
+            setattr(module, name, value)
+        run_logger.LOG_DIR, run_logger.write_line = saved_logger
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if log_file:
+            log_file.close()
+        shutil.rmtree(log_dir, ignore_errors=True)
+
+    return {
+        "label": task.get("label"),
+        "combo": task.get("combo", 0),
+        "trades": [trip_row(t) for t in broker.trips],
+        "open": [trip_row(t, unrealized) for t, unrealized in broker.open_trips(task["end"])],
+        "executions": len(broker.executions),
+        "requests": backend.requests,
+        "journal": journal,
+        "error": error,
+    }
+
+
+@contextlib.contextmanager
+def _silenced():
+    with open(os.devnull, "w") as null, contextlib.redirect_stdout(null):
+        yield
+
+
+def _read_journals(log_dir: str) -> list[dict]:
+    """Rows of the trade journal(s) the algo wrote during the run."""
+    rows = []
+    for name in sorted(os.listdir(log_dir)):
+        if name.endswith("_journal.csv"):
+            with open(os.path.join(log_dir, name), newline="") as f:
+                rows.extend(csv.DictReader(f))
+    return rows
+
+
+def _worker(task: dict) -> dict:
+    try:
+        return run_window(task)
+    except Exception as e:  # report it against its window instead of killing the pool
+        return {
+            "label": task.get("label"),
+            "combo": task.get("combo", 0),
+            "trades": [],
+            "open": [],
+            "executions": 0,
+            "requests": 0,
+            "journal": [],
+            "error": repr(e),
+        }
+
+
+def windows(
+    store: DataStore,
+    start: date,
+    end: date,
+    hours: tuple[time, time],
+    continuous: bool,
+) -> list[tuple[str, float, float]]:
+    """(label, start epoch, end epoch) per trading day with bars in
+    [start, end], or one window across them all."""
+    days = [d for d in store.days() if start <= d <= end and is_trading_day(d)]
+    if not days:
+        return []
+
+    def at(day: date, clock_time: time) -> float:
+        return datetime.combine(day, clock_time, NY).timestamp()
+
+    if continuous:
+        return [(f"{days[0]}..{days[-1]}", at(days[0], hours[0]), at(days[-1], hours[1]))]
+    return [(str(d), at(d, hours[0]), at(d, hours[1])) for d in days]
+
+
+def run_many(tasks: list[dict], jobs: int, progress=None) -> list[dict]:
+    """Run tasks in worker processes (a fresh interpreter each)."""
+    results = []
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(
+        max_workers=max(1, min(jobs, len(tasks))), mp_context=context, max_tasks_per_child=1
+    ) as pool:
+        for result in pool.map(_worker, tasks):
+            results.append(result)
+            if progress:
+                progress(result)
+    return results

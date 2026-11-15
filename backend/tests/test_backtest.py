@@ -1,0 +1,618 @@
+"""The backtester: simulated time, the market model, the simulated broker and
+backend, and whole-algo runs. No IBKR and no real waiting."""
+
+import asyncio
+import itertools
+import time as wall
+from datetime import date, datetime, timedelta
+
+import pytest
+from backtest import fetch, report, runner, vclock
+from backtest.broker import SimBroker
+from backtest.data import DataStore
+from backtest.server import SimBackend
+from backtest.synth import MarketSim, SimParams
+
+from app.core import clock
+from app.core.market_calendar import NY, now_ny
+
+DAY = date(2026, 11, 13)  # a Friday
+OPEN = datetime(2026, 11, 13, 9, 30, tzinfo=NY).timestamp()
+
+
+def make_store(tmp_path, bars_by_symbol) -> DataStore:
+    """``bars_by_symbol``: symbol -> [(minute, open, high, low, close, volume)]."""
+    store = DataStore(str(tmp_path / "data"))
+    for symbol, specs in bars_by_symbol.items():
+        store.save(
+            symbol,
+            [
+                {
+                    "date": str(datetime.fromtimestamp(OPEN + 60 * m, NY)),
+                    "open": o,
+                    "high": h,
+                    "low": lo,
+                    "close": c,
+                    "volume": v,
+                }
+                for m, o, h, lo, c, v in specs
+            ],
+        )
+    return store
+
+
+def flat(minutes, price, start=0, volume=60000):
+    return [(m, price, price, price, price, volume) for m in range(start, start + minutes)]
+
+
+def make_broker(tmp_path, bars, **params):
+    sim = SimParams(**params)
+    market = MarketSim(make_store(tmp_path, {"XYZ": bars}), sim)
+    return market, SimBroker(market, sim)
+
+
+def order(**fields):
+    return {"symbol": "XYZ", "action": "BUY", "quantity": 100, **fields}
+
+
+# --- simulated time ---
+
+
+def test_virtual_loop_skips_sleeps_and_drives_the_clock():
+    async def main():
+        start = now_ny()
+        await asyncio.sleep(3600)
+        await asyncio.gather(asyncio.sleep(30), asyncio.sleep(60))
+        return start, now_ny(), clock.monotonic()
+
+    began = wall.monotonic()
+    start, end, mono = vclock.run(main(), OPEN)
+    assert wall.monotonic() - began < 2
+    assert start == datetime(2026, 11, 13, 9, 30, tzinfo=NY)
+    assert (end - start).total_seconds() == pytest.approx(3660, abs=0.01)
+    assert mono == pytest.approx(OPEN + 3660, abs=0.01)
+    assert abs(clock.time() - wall.time()) < 5  # the real clock is back
+
+
+def test_virtual_loop_timeouts_fire_in_simulated_time():
+    async def main():
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.sleep(100), 5)
+        return clock.time()
+
+    assert vclock.run(main(), OPEN) == pytest.approx(OPEN + 5, abs=0.01)
+
+
+# --- market model ---
+
+
+def test_second_path_honours_each_bar(tmp_path):
+    bars = [(0, 100.0, 100.8, 99.6, 100.5, 50000), (1, 100.5, 100.9, 100.1, 100.2, 40000)]
+    market = MarketSim(make_store(tmp_path, {"XYZ": bars}), SimParams())
+    s = market.series("XYZ", OPEN)
+    for k, (_, o, h, lo, c, v) in enumerate(bars):
+        path = s.px[k * 60 : k * 60 + 60]
+        assert path[0] == o and path[-1] == c
+        assert max(path) == h and min(path) == lo
+        assert sum(s.vol[k * 60 : k * 60 + 60]) == pytest.approx(v)
+    assert all(b < a for b, a in zip(s.bid, s.ask, strict=True))
+    assert all(b <= p <= a for b, p, a in zip(s.bid, s.px, s.ask, strict=True))
+    assert market.quote("XYZ", OPEN + 120) is None  # past the last bar
+    assert market.quote("XYZ", OPEN - 1) is None
+
+
+def test_simulation_is_deterministic_per_seed(tmp_path):
+    bars = [(m, 50 + m * 0.01, 50.2 + m * 0.01, 49.9, 50.05 + m * 0.01, 9000) for m in range(5)]
+    store = make_store(tmp_path, {"XYZ": bars})
+    a, b = MarketSim(store, SimParams(seed=7)), MarketSim(store, SimParams(seed=7))
+    other = MarketSim(store, SimParams(seed=8))
+    t = OPEN + 130
+    assert a.series("XYZ", t).px == b.series("XYZ", t).px
+    assert a.book("XYZ", t) == b.book("XYZ", t)
+    assert a.series("XYZ", t).px != other.series("XYZ", t).px
+
+
+def test_edge_ties_book_imbalance_to_the_coming_move(tmp_path):
+    """edge=1: the book leans the way price is about to go; edge=0: it doesn't."""
+    up = [(m, 100 + m, 101 + m, 100 + m, 101 + m, 60000) for m in range(10)]
+    store = make_store(tmp_path, {"XYZ": up})
+
+    def mean_lean(edge):
+        market = MarketSim(store, SimParams(edge=edge, level_noise=0.0))
+        leans = []
+        for i in range(0, 480, 7):
+            bids, asks = market.book("XYZ", OPEN + i)
+            b, a = sum(s for _, s in bids), sum(s for _, s in asks)
+            leans.append((b - a) / (b + a))
+        return sum(leans) / len(leans)
+
+    assert mean_lean(1.0) > 0.3
+    assert abs(mean_lean(0.0)) < 0.15
+
+
+def test_book_levels_are_ordered_a_tick_apart(tmp_path):
+    market = MarketSim(make_store(tmp_path, {"XYZ": flat(2, 25.0)}), SimParams())
+    bids, asks = market.book("XYZ", OPEN + 10, rows=5)
+    assert [p for p, _ in bids] == sorted((p for p, _ in bids), reverse=True)
+    assert [p for p, _ in asks] == sorted(p for p, _ in asks)
+    assert bids[0][0] < asks[0][0]
+    assert round(bids[0][0] - bids[1][0], 4) == 0.01
+    assert all(size >= 1 for _, size in bids + asks)
+
+
+def test_history_never_shows_the_future(tmp_path):
+    bars = [(m, 10 + m, 10.5 + m, 9.5 + m, 10.2 + m, 1000) for m in range(30)]
+    market = MarketSim(make_store(tmp_path, {"XYZ": bars}), SimParams())
+    t = OPEN + 10 * 60 + 20  # 09:40:20
+    rows = market.history("XYZ", "1 min", "3600 S", True, t)
+    assert len(rows) == 11  # ten finished bars and the one forming
+    assert rows[9]["close"] == 10.2 + 9  # finished bars are the real ones
+    forming = rows[-1]
+    assert forming["date"].startswith("2026-11-13 09:40:00")
+    assert forming["open"] == 20.0 and forming["volume"] < 1000
+    assert 19.5 <= forming["low"] <= forming["high"] <= 20.5
+
+    five = market.history("XYZ", "5 mins", "1 D", True, t)
+    assert [r["date"][11:16] for r in five] == ["09:30", "09:35", "09:40"]
+    assert five[0]["open"] == 10 and five[0]["close"] == 10.2 + 4
+    assert five[0]["high"] == 10.5 + 4 and five[0]["volume"] == 5000
+
+    daily = market.history("XYZ", "1 day", "5 D", True, t)
+    assert len(daily) == 1 and daily[0]["date"] == "2026-11-13" and daily[0]["open"] == 10
+
+
+def test_scanner_ranks_by_recent_dollar_volume(tmp_path):
+    store = make_store(
+        tmp_path,
+        {
+            "BIG": flat(10, 50.0, volume=90000),
+            "MID": flat(10, 50.0, volume=30000),
+            "LATE": flat(5, 50.0, start=20),
+        },
+    )
+    market = MarketSim(store, SimParams())
+    assert market.scanner(OPEN + 300, 10) == ["BIG", "MID"]  # LATE has no bars yet
+    assert market.scanner(OPEN + 300, 1) == ["BIG"]
+    store.write_json(["MID", "LATE"], "scanner", f"{DAY}.json")  # the day's saved list
+    assert market.scanner(OPEN + 300, 10) == ["MID"]
+
+
+# --- broker ---
+
+
+def test_marketable_limit_fills_at_the_ask_and_pays_commission(tmp_path):
+    market, broker = make_broker(tmp_path, flat(5, 100.0))
+    _bid, ask, _ = market.quote("XYZ", OPEN + 5)
+    o = broker.place(OPEN + 5, type="LMT", limit=ask + 0.05, **order())
+    assert (o.status, o.filled) == ("Filled", 100)
+    assert ask <= o.avg <= ask + 0.05
+    fill = broker.executions[0]
+    assert (fill["side"], fill["shares"], fill["commission"]) == ("BOT", 100.0, 1.0)  # $1 minimum
+    assert fill["realizedPNL"] is None
+    row = broker.position_rows(OPEN + 5)[0]
+    assert row["position"] == 100 and row["avgCost"] == pytest.approx(o.avg + 0.01)
+
+
+def test_commission_scales_per_share_and_is_capped(tmp_path):
+    _, broker = make_broker(tmp_path, flat(5, 100.0), depth_scale=100)
+    big = broker.place(OPEN + 5, type="MKT", **order(quantity=1000))
+    assert big.commission == pytest.approx(5.0)  # $0.005 a share
+    _, cheap = make_broker(tmp_path / "b", flat(5, 2.0), depth_scale=100)
+    penny = cheap.place(OPEN + 5, type="MKT", **order(quantity=20))
+    assert penny.commission == pytest.approx(0.01 * penny.value)  # 1% of the trade's value
+
+
+def test_large_order_walks_the_book(tmp_path):
+    market, broker = make_broker(tmp_path, flat(5, 100.0), level_noise=0.0, edge=0.0, imb_sigma=0.0)
+    _bids, asks = market.book("XYZ", OPEN + 5, rows=10)
+    touch_price, touch_size = asks[0]
+    o = broker.place(OPEN + 5, type="LMT", limit=touch_price, **order(quantity=touch_size + 50))
+    assert o.filled == touch_size and o.status == "Submitted"  # the rest rests at its limit
+    swept = broker.place(OPEN + 6, type="MKT", **order(quantity=touch_size + 50))
+    assert swept.status == "Filled" and swept.avg > touch_price
+
+
+def test_resting_limit_fills_only_when_the_touch_crosses_it(tmp_path):
+    bars = flat(2, 100.0) + flat(2, 99.0, start=2)
+    _market, broker = make_broker(tmp_path, bars)
+    o = broker.place(OPEN + 5, type="LMT", limit=99.5, **order())
+    assert o.filled == 0 and o.status == "Submitted"
+    broker.advance(OPEN + 119)
+    assert o.filled == 0
+    broker.advance(OPEN + 125)
+    assert (o.status, o.avg) == ("Filled", 99.5)  # at its limit, not better
+
+
+def test_stop_triggers_on_last_and_sells_at_the_bid(tmp_path):
+    bars = flat(2, 100.0) + flat(2, 99.0, start=2)
+    _market, broker = make_broker(tmp_path, bars)
+    broker.place(OPEN + 5, type="MKT", **order())
+    stop = broker.place(OPEN + 6, type="STP", stop=99.5, **order(action="SELL"))
+    assert stop.status == "PreSubmitted"
+    broker.advance(OPEN + 119)
+    assert stop.working
+    broker.advance(OPEN + 121)
+    assert stop.status == "Filled" and stop.avg <= 99.0
+    assert "XYZ" not in broker.positions
+    trip = broker.trips[0]
+    assert trip.exit_type == "STP" and trip.pnl == pytest.approx(
+        (stop.avg - broker.executions[0]["price"]) * 100 - 2.0
+    )
+    assert broker.executions[-1]["realizedPNL"] == pytest.approx(trip.pnl)
+
+
+def test_trailing_stop_ratchets_and_never_loosens(tmp_path):
+    bars = (
+        flat(1, 100.0) + flat(1, 104.0, start=1) + flat(1, 103.0, start=2) + flat(1, 101.0, start=3)
+    )
+    _market, broker = make_broker(tmp_path, bars)
+    broker.place(OPEN + 5, type="MKT", **order())
+    trail = broker.place(OPEN + 6, type="TRAIL", trail_pct=2.0, **order(action="SELL"))
+    assert trail.stop == pytest.approx(98.0)
+    broker.advance(OPEN + 70)
+    assert trail.stop == pytest.approx(101.92)  # 2% under the 104 high
+    broker.advance(OPEN + 130)
+    assert trail.stop == pytest.approx(101.92) and trail.working  # 103: no loosening
+    broker.advance(OPEN + 190)
+    assert trail.status == "Filled"  # 101 is through it
+
+
+def test_short_stop_and_trail_mirror_the_long_side(tmp_path):
+    bars = flat(1, 100.0) + flat(1, 96.0, start=1) + flat(1, 99.0, start=2)
+    _market, broker = make_broker(tmp_path, bars)
+    broker.place(OPEN + 5, type="MKT", **order(action="SELL"))
+    assert broker.positions["XYZ"].qty == -100
+    trail = broker.place(OPEN + 6, type="TRAIL", trail_pct=2.0, **order())
+    broker.advance(OPEN + 70)
+    assert trail.stop == pytest.approx(97.92)
+    broker.advance(OPEN + 130)
+    assert trail.status == "Filled"
+    assert broker.trips[0].side == -1 and broker.trips[0].pnl > 0
+
+
+def test_orders_only_work_in_the_regular_session_unless_flagged(tmp_path):
+    pre = [(m, 100.0, 100.0, 100.0, 100.0, 5000) for m in range(-30, 5)]  # from 09:00
+    _market, broker = make_broker(tmp_path, pre)
+    rth_only = broker.place(OPEN - 600, type="MKT", **order())
+    ext = broker.place(OPEN - 600, type="LMT", limit=101.0, outside_rth=True, **order())
+    assert rth_only.filled == 0 and ext.status == "Filled"
+    broker.advance(OPEN + 1)
+    assert rth_only.status == "Filled"  # queued until the open
+
+
+def test_day_orders_expire_and_gtc_stops_survive_the_night(tmp_path):
+    _, broker = make_broker(tmp_path, flat(5, 100.0))
+    day = broker.place(OPEN + 5, type="LMT", limit=90.0, **order())
+    gtc = broker.place(OPEN + 5, type="STP", stop=80.0, tif="GTC", **order(action="SELL"))
+    broker.advance(OPEN + 86400)
+    assert day.status == "Cancelled" and gtc.working
+
+
+def test_fills_flip_through_flat_and_book_two_trips(tmp_path):
+    _market, broker = make_broker(tmp_path, flat(5, 100.0))
+    broker.place(OPEN + 5, type="MKT", **order())
+    broker.place(OPEN + 6, type="MKT", **order(action="SELL", quantity=150))
+    assert broker.positions["XYZ"].qty == -50
+    assert len(broker.trips) == 1 and broker.trips[0].side == 1
+    (trip, unrealized) = broker.open_trips(OPEN + 7)[0]
+    assert trip.side == -1 and abs(unrealized) < 5
+
+
+# --- the simulated backend, driven through BackendClient ---
+
+
+def simulate(tmp_path, bars, body, start=OPEN, **params):
+    """Run ``body(client, broker)`` on simulated time against the simulated backend."""
+    from algo_common import BackendClient
+
+    market, broker = make_broker(tmp_path, bars, **params)
+    backend = SimBackend(market, broker)
+    logs = []
+
+    async def main():
+        client = BackendClient(logs.append, owner="test")
+        await client.http.aclose()
+        client.http = backend.client()
+        return await body(client, broker)
+
+    return vclock.run(main(), start), logs
+
+
+def test_quote_depth_and_validation_through_the_client(tmp_path):
+    async def body(client, broker):
+        quote = await client.quote("XYZ")
+        depth = await client.depth("XYZ", 5)
+        bad = await client.post("/orders/limit", {"symbol": "XYZ", "action": "HOLD", "quantity": 1})
+        unknown = await client.order(999)
+        return quote, depth, bad, unknown, await client.market_data_live()
+
+    (quote, depth, bad, unknown, live), logs = simulate(tmp_path, flat(5, 100.0), body, OPEN + 5)
+    assert quote["live"] and quote["bid"] < quote["ask"] and quote["data_type"] == "live"
+    assert quote["spread_pct"] == pytest.approx((quote["ask"] - quote["bid"]) / 100, rel=0.01)
+    assert len(depth["bids"]) == len(depth["asks"]) == 5
+    assert bad is None and unknown is None and live
+    assert any("HTTP 422" in line for line in logs)
+
+
+def test_bracket_entry_stop_and_take_profit_reduce_each_other(tmp_path):
+    """The top-trade-rate exit design: an adjustable stop plus a half-size
+    take-profit in the stop's OCA group (type 2)."""
+    bars = (
+        flat(1, 100.0) + flat(1, 101.2, start=1) + flat(1, 100.4, start=2) + flat(2, 99.0, start=3)
+    )
+
+    async def body(client, broker):
+        exits = {
+            "oca_type": 2,
+            "stop_adjust_trigger_price": 101.0,
+            "stop_adjust_stop_price": 100.2,
+            "stop_adjust_trailing_amount": 0.5,
+        }
+        entry = await client.enter_with_stop("XYZ", "BUY", 100, 100.2, 98.5, exits)
+        assert entry["filled"] == 100 and entry["native"]
+        assert entry["stopOcaGroup"] and not entry["stopOcaGroup"].startswith("bracket-")
+        tp = await client.place_limit(
+            "XYZ", "SELL", 50, 101.0, wait_fill=False, oca_group=entry["stopOcaGroup"], oca_type=2
+        )
+        await asyncio.sleep(90)  # 101.2: take-profit fills, the stop becomes a trail
+        stop = await client.order(entry["stopOrderId"])
+        held = (await client.positions())["XYZ"]["position"]
+        await asyncio.sleep(120)  # back under the trail
+        return entry, tp, stop, held, await client.positions(), await client.executions()
+
+    (_entry, _tp, stop, held, after, execs), _ = simulate(tmp_path, bars, body, OPEN + 5)
+    assert held == 50
+    assert stop["orderType"] == "TRAIL" and stop["quantity"] == 50  # shrunk by the take-profit
+    assert stop["trailStopPrice"] == pytest.approx(100.7)  # 101.2 high less the $0.50 trail
+    assert after == {}
+    assert [e["side"] for e in execs] == ["BOT", "SLD", "SLD"]
+    assert execs[1]["price"] == 101.0 and execs[2]["price"] <= 100.7
+    assert all(e["orderRef"] == "algo:test" for e in execs)
+
+
+def test_unfilled_entry_is_cancelled_with_its_stop(tmp_path):
+    async def body(client, broker):
+        result = await client.enter_with_stop("XYZ", "BUY", 100, 95.0, 94.0)  # far below the ask
+        return result, await client.open_orders(), clock.time()
+
+    (result, open_orders, ended), _ = simulate(tmp_path, flat(5, 100.0), body, OPEN + 5)
+    assert result["filled"] == 0 and result["stopOrderId"] is None
+    assert open_orders == []
+    assert ended - (OPEN + 5) >= 20  # waited out the fill window, in simulated time
+
+
+def test_close_cancels_the_stop_then_sells(tmp_path):
+    async def body(client, broker):
+        entry = await client.buy_with_stop("XYZ", 100, 100.5, 98.0)
+        closed = await client.close_symbol("XYZ")
+        return entry, closed, await client.positions(), await client.order(entry["stopOrderId"])
+
+    (_entry, closed, positions, stop), _ = simulate(tmp_path, flat(5, 100.0), body, OPEN + 5)
+    assert closed and positions == {} and stop["status"] == "Cancelled"
+
+
+def test_positions_price_lags_like_ibs_portfolio(tmp_path):
+    bars = flat(1, 100.0) + flat(3, 102.0, start=1)
+
+    async def body(client, broker):
+        await client.fill_limit("XYZ", "BUY", 10, 100.5)
+        await asyncio.sleep(64)  # 09:31:10: price is 102, the portfolio hasn't refreshed
+        stale = (await client.positions())["XYZ"]["marketPrice"]
+        await asyncio.sleep(60)
+        return stale, (await client.positions())["XYZ"]["marketPrice"]
+
+    (stale, fresh), _ = simulate(tmp_path, bars, body, OPEN + 5, portfolio_refresh=120.0)
+    assert stale == 100.0 and fresh == 102.0
+
+
+# --- whole runs ---
+
+
+@pytest.fixture
+def generated(tmp_path):
+    store = DataStore(str(tmp_path / "gen"))
+    fetch.generate(store, ["AAA", "BBB", "CCC", "DDD"], 2, DAY, seed=3, say=lambda _: None)
+    return store
+
+
+def day_task(store, algo="top_trade_rate", **extra):
+    (label, start, end) = runner.windows(store, DAY, DAY, _hours(), False)[0]
+    return {
+        "algo": algo,
+        "data_dir": store.root,
+        "label": label,
+        "start": start,
+        "end": end,
+    } | extra
+
+
+def _hours():
+    from datetime import time
+
+    return time(9, 25), time(16, 5)
+
+
+def test_top_trade_rate_runs_a_day_and_is_reproducible(generated, monkeypatch):
+    import top_trade_rate_algo as tt
+
+    import run_logger
+
+    # Drop conftest's stubs: the run keeps the algo's files in its own folder
+    # and its journal is part of the result.
+    monkeypatch.undo()
+    log_dir = run_logger.LOG_DIR
+    began = wall.monotonic()
+    first = runner.run_window(day_task(generated))
+    assert wall.monotonic() - began < 60
+    assert first["error"] is None
+    assert first["trades"], "a full day should trade"
+    assert first["open"] == []  # flattened before the close
+    assert all(t["ref"] == "algo:top_trade_rate" for t in first["trades"])
+    # The algo journaled its own view of the same trades.
+    assert len(first["journal"]) == len(first["trades"])
+    assert {"r_multiple", "imbalance", "net_pnl"} <= set(first["journal"][0])
+    journal_net = sum(float(r["net_pnl"]) for r in first["journal"])
+    assert journal_net == pytest.approx(sum(t["pnl"] for t in first["trades"]), abs=0.05)
+    # Nothing leaked: the algo's state folder and clock are restored.
+    assert log_dir == run_logger.LOG_DIR
+    assert abs(clock.time() - wall.time()) < 5
+
+    again = runner.run_window(day_task(generated))
+    assert again["trades"] == first["trades"]
+
+    summary = report.summarize(first["trades"], first["open"])
+    assert summary["trades"] == len(first["trades"])
+    assert summary["net_pnl"] == pytest.approx(sum(t["pnl"] for t in first["trades"]), abs=0.01)
+    assert "trades" in report.format_summary(summary)
+    assert tt.NATIVE_EXITS is True
+
+
+def test_overrides_change_the_run_and_are_restored(generated):
+    import top_trade_rate_algo as tt
+
+    before = tt.MAX_OPEN_POSITIONS
+    capped = runner.run_window(
+        day_task(generated, overrides={"MAX_OPEN_POSITIONS": 1, "sim.edge": 0.3})
+    )
+    assert before == tt.MAX_OPEN_POSITIONS
+    assert capped["error"] is None
+    held = sorted((t["entry_time"], t["exit_time"]) for t in capped["trades"])
+    assert all(a[1] <= b[0] for a, b in itertools.pairwise(held))  # one at a time
+
+    with pytest.raises(ValueError, match="did you mean MAX_OPEN_POSITIONS"):
+        runner.run_window(day_task(generated, overrides={"MAX_OPEN_POSITION": 1}))
+    with pytest.raises(ValueError, match="unknown simulation parameter"):
+        runner.run_window(day_task(generated, overrides={"sim.egde": 1}))
+
+
+def test_opening_range_breakout_runs(tmp_path):
+    store = DataStore(str(tmp_path / "gen"))
+    symbols = ["TSLA", "NVDA", "AMD", "META", "QQQ", "SPY"]
+    fetch.generate(store, symbols, 1, DAY, seed=5, say=lambda _: None)
+    result = runner.run_window(day_task(store, "orb"))
+    assert result["error"] is None and result["open"] == []
+    assert result["requests"] > 100
+
+
+def test_windows_follow_the_data_and_the_calendar(generated):
+    from datetime import time
+
+    hours = (time(9, 25), time(16, 5))
+    per_day = runner.windows(generated, date.min, date.max, hours, False)
+    assert [label for label, _, _ in per_day] == ["2026-11-12", "2026-11-13"]
+    (label, start, end) = runner.windows(generated, date.min, date.max, hours, True)[0]
+    assert label == "2026-11-12..2026-11-13"
+    assert end - start == timedelta(days=1, hours=6, minutes=40).total_seconds()
+    assert runner.windows(generated, date(2027, 1, 1), date.max, hours, False) == []
+
+
+def test_report_statistics():
+    def trade(pnl, exit_time, side="long", exit_type="STP"):
+        return {
+            "symbol": "X", "side": side, "pnl": pnl, "fees": 2.0, "minutes": 10.0,
+            "exit_time": exit_time, "exit_type": exit_type,
+        }  # fmt: skip
+
+    trades = [
+        trade(30.0, "2026-11-12T15:00:00+00:00"),
+        trade(-10.0, "2026-11-12T16:00:00+00:00", side="short"),
+        trade(-25.0, "2026-11-13T15:00:00+00:00"),
+        trade(15.0, "2026-11-13T16:00:00+00:00", exit_type="TRAIL"),
+    ]
+    s = report.summarize(trades)
+    assert (s["trades"], s["win_rate"], s["net_pnl"], s["fees"]) == (4, 0.5, 10.0, 8.0)
+    assert s["profit_factor"] == pytest.approx(45 / 35, abs=0.01)
+    assert s["max_drawdown"] == 35.0
+    assert s["daily_pnl"] == {"2026-11-12": 20.0, "2026-11-13": -10.0}
+    assert s["short"] == {"trades": 1, "pnl": -10.0}
+    assert s["exits"]["TRAIL"] == {"trades": 1, "pnl": 15.0}
+    empty = report.summarize([])
+    assert empty["trades"] == 0 and empty["win_rate"] is None
+
+
+# --- the history endpoint's `end` (used by `fetch` to page back) ---
+
+
+def test_history_end_is_converted_for_ib():
+    from app.core.errors import BadRequestError
+    from app.services.market_service import _ib_end
+
+    assert _ib_end(None) == ""
+    assert _ib_end("2026-11-13") == "20261114-04:59:59"  # end of the New York day, in UTC
+    assert _ib_end("2026-07-01T16:00:00") == "20260701-20:00:00"
+    assert _ib_end("2026-11-13T16:00:00+00:00") == "20261113-16:00:00"
+    with pytest.raises(BadRequestError):
+        _ib_end("yesterday")
+
+
+def test_history_route_passes_end_through(monkeypatch):
+    from app.services.market_service import market_service
+    from tests.conftest import api_request
+
+    seen = {}
+
+    async def get_history(symbol, bar_size, duration, use_rth, end=None):
+        seen.update(symbol=symbol, bar_size=bar_size, end=end)
+        return []
+
+    monkeypatch.setattr(market_service, "get_history", get_history)
+    r = api_request("GET", "/market/history/spy", params={"bar_size": "1 min", "end": "2026-11-06"})
+    assert r.status_code == 200
+    assert seen == {"symbol": "SPY", "bar_size": "1 min", "end": "2026-11-06"}
+
+
+def test_fetch_pages_back_and_saves_scanner_and_contracts(tmp_path):
+    import httpx
+
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path, params = request.url.path, dict(request.url.params)
+        calls.append((path, params))
+
+        def ok(data):
+            return httpx.Response(200, json={"success": True, "data": data})
+
+        if path.startswith("/watchlist/"):
+            return ok({"symbols": ["NVDA", "AMD"] if "top" in path else ["AMD", "TSLA"]})
+        if path.startswith("/market/contract/"):
+            return ok({"symbol": path.rsplit("/", 1)[1], "stockType": "ETF"})
+        if path == "/market/history/BAD":
+            return httpx.Response(503, json={"success": False, "detail": "no data"})
+        if params["bar_size"] == "1 day":
+            return ok(
+                [{"date": "2026-11-12", "open": 1, "high": 2, "low": 1, "close": 2, "volume": 9}]
+            )
+        # Two pages: the week of the 9th, then (end = the day before it) the 2nd.
+        day = "2026-11-02" if params.get("end") else "2026-11-09"
+        return ok(
+            [
+                {
+                    "date": f"{day} 09:3{m}:00-05:00",
+                    "open": 5,
+                    "high": 6,
+                    "low": 4,
+                    "close": 5,
+                    "volume": 10,
+                }
+                for m in range(3)
+            ]
+        )
+
+    store = DataStore(str(tmp_path / "fetched"))
+    said = []
+    fetch.fetch(
+        store, "http://backend", ["nvda", "BAD"], days=10, daily="1 Y", scanner=True,
+        say=said.append, transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert store.symbols() == ["AMD", "NVDA", "TSLA"]
+    assert [str(d) for d in store.days(["NVDA"])] == ["2026-11-02", "2026-11-09"]
+    assert len(store.bars("NVDA")) == 6 and len(store.bars("NVDA", "1day")) == 1
+    paged = [p for path, p in calls if path == "/market/history/NVDA" and p["bar_size"] == "1 min"]
+    assert [p.get("end") for p in paged] == [None, "2026-11-08"]
+    assert all(p["use_rth"] == "true" and p["duration"] == "5 D" for p in paged)
+    assert store.contract("NVDA")["stockType"] == "ETF"
+    assert store.contract("ZZZ")["stockType"] == "COMMON"  # default for an unknown symbol
+    saved = store.scanner(datetime.now(NY).date())
+    assert saved == ["NVDA", "AMD", "TSLA"]
+    assert any(line.startswith("BAD: no data") for line in said)

@@ -195,3 +195,7 @@ backend/algo/logs/
 
 # start.sh process tracking
 .pids
+
+# Backtest data and results
+backend/backtest/data/
+backend/backtest/results/

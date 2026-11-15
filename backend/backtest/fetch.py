@@ -1,0 +1,161 @@
+"""Getting bars into the data folder: from the running backend (real IB
+history), or generated (for trying the tooling without IB)."""
+
+import math
+import random
+import zlib
+from datetime import date, datetime, timedelta
+
+import httpx
+
+from app.core.market_calendar import NY, RTH_OPEN, is_trading_day, rth_close
+
+from .data import DataStore
+
+CHUNK_DAYS = 5  # trading days of 1-minute bars per IB request
+
+
+def fetch(
+    store: DataStore,
+    backend_url: str,
+    symbols: list[str],
+    days: int,
+    ext_hours: bool = False,
+    daily: str | None = None,
+    scanner: bool = False,
+    say=print,
+    transport: httpx.BaseTransport | None = None,
+) -> None:
+    """Pull 1-minute bars for the last ``days`` trading days (paging back with
+    the history endpoint's ``end``), contract facts, and optionally daily bars
+    (``daily``: an IB duration such as "2 Y") and today's scanner list."""
+    with httpx.Client(base_url=backend_url, timeout=90.0, transport=transport) as http:
+
+        def get(path: str, **params):
+            try:
+                r = http.get(path, params=params)
+                body = r.json()
+            except (httpx.HTTPError, ValueError) as e:
+                return None, str(e)
+            if r.status_code >= 400 or not body.get("success"):
+                return None, str(body.get("detail") or f"HTTP {r.status_code}")
+            return body["data"], None
+
+        symbols = list(dict.fromkeys(s.upper() for s in symbols))
+        if scanner:
+            listed: list[str] = []
+            for name in ("top-trade-rate", "most-active"):
+                data, error = get(f"/watchlist/{name}", limit=50)
+                if error:
+                    say(f"scanner {name}: {error}")
+                else:
+                    listed += data.get("symbols", [])
+            listed = list(dict.fromkeys(listed))
+            if listed:
+                today = datetime.now(NY).date()
+                store.write_json(listed, "scanner", f"{today}.json")
+                say(f"scanner: saved {len(listed)} symbols for {today}")
+            symbols = list(dict.fromkeys(symbols + listed))
+
+        contracts = store._json("contracts.json") or {}
+        for symbol in symbols:
+            end, got = None, 0
+            for _ in range(math.ceil(days / CHUNK_DAYS)):
+                params = {
+                    "bar_size": "1 min",
+                    "duration": f"{CHUNK_DAYS} D",
+                    "use_rth": "false" if ext_hours else "true",
+                }
+                if end:
+                    params["end"] = str(end)
+                rows, error = get(f"/market/history/{symbol}", **params)
+                if error or not rows:
+                    say(f"{symbol}: {error or 'no more bars'}")
+                    break
+                got = store.save(symbol, rows)
+                first = datetime.fromisoformat(str(rows[0]["date"]))
+                end = first.date() - timedelta(days=1)
+            if daily:
+                rows, error = get(
+                    f"/market/history/{symbol}", bar_size="1 day", duration=daily, use_rth="true"
+                )
+                if rows:
+                    store.save(symbol, rows, "1day")
+                else:
+                    say(f"{symbol} daily: {error or 'no bars'}")
+            info, _ = get(f"/market/contract/{symbol}")
+            if info:
+                contracts[symbol] = info
+            say(f"{symbol}: {got} one-minute bars stored")
+        store.write_json(contracts, "contracts.json")
+
+
+def generate(
+    store: DataStore, symbols: list[str], days: int, end: date, seed: int = 1, say=print
+) -> None:
+    """Random-walk 1-minute RTH bars (and matching daily bars a year back) —
+    made-up prices for exercising the backtester, not for tuning anything."""
+    wanted, day = [], end
+    while len(wanted) < days:
+        if is_trading_day(day):
+            wanted.append(day)
+        day -= timedelta(days=1)
+    wanted.reverse()
+    for symbol in symbols:
+        rng = random.Random(zlib.crc32(f"{seed}:{symbol}".encode()))
+        price = rng.uniform(20, 300)
+        vol = rng.uniform(0.0006, 0.0016)  # per-minute volatility
+        base_volume = rng.uniform(2e4, 2e5)
+        daily, when = [], wanted[0] - timedelta(days=365)
+        history = price * rng.uniform(0.7, 1.1)
+        while when < wanted[0]:  # daily bars before the first intraday day
+            if is_trading_day(when):
+                close = history * math.exp(rng.gauss(0.0003, 0.015))
+                daily.append(_row(str(when), history, close, rng, 0.006, base_volume * 390))
+                history = close
+            when += timedelta(days=1)
+        price = history
+        rows = []
+        for day in wanted:
+            open_at = datetime.combine(day, RTH_OPEN, NY)
+            minutes = int(
+                (datetime.combine(day, rth_close(day), NY) - open_at).total_seconds() // 60
+            )
+            price *= math.exp(rng.gauss(0, 0.004))  # overnight gap
+            drift = rng.gauss(0, vol / 6)  # some days trend
+            first = price
+            for m in range(minutes):
+                # Volatility and volume are U-shaped across the session.
+                u = 1.0 + 1.5 * (abs(m - minutes / 2) / (minutes / 2)) ** 2
+                close = price * math.exp(drift + rng.gauss(0, vol * math.sqrt(u)))
+                volume = base_volume * u * rng.lognormvariate(0, 0.5)
+                stamp = str(open_at + timedelta(minutes=m))
+                rows.append(_row(stamp, price, close, rng, vol * 0.6, volume))
+                price = close
+            day_rows = rows[-minutes:]
+            daily.append(
+                {
+                    "date": str(day),
+                    "open": first,
+                    "high": max(r["high"] for r in day_rows),
+                    "low": min(r["low"] for r in day_rows),
+                    "close": price,
+                    "volume": sum(r["volume"] for r in day_rows),
+                }
+            )
+        store.save(symbol, rows)
+        store.save(symbol, daily, "1day")
+        say(f"{symbol}: generated {len(rows)} one-minute bars over {len(wanted)} day(s)")
+
+
+def _row(stamp: str, open_: float, close: float, rng: random.Random, wick: float, volume: float):
+    high = max(open_, close) * (1 + abs(rng.gauss(0, wick)))
+    low = min(open_, close) * (1 - abs(rng.gauss(0, wick)))
+    return {
+        "date": stamp,
+        "open": round(open_, 2),
+        "high": round(max(high, open_, close) + 0.004, 2),
+        "low": round(max(0.01, min(low, open_, close) - 0.004), 2),
+        "close": round(close, 2),
+        "volume": round(volume),
+    }
