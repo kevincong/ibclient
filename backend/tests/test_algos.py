@@ -509,6 +509,7 @@ def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
 
         # Bid reaches the target -> cancel the disaster stop, sell at the bid.
         target = scalp.entry_price * (1 + ofi.TARGET_PCT)
+        held = scalp.shares
         broker.depth["SPY"] = {
             "bids": [{"price": round(target + 0.05, 2), "size": 500}],
             "asks": [{"price": round(target + 0.07, 2), "size": 400}],
@@ -517,12 +518,92 @@ def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
         assert "SPY" not in algo.active, "target exit did not fire"
         assert disaster["orderId"] in broker.cancelled
         sells = broker.orders_of("limit", action="SELL")
-        assert sells[-1]["quantity"] == scalp.shares
+        assert sells[-1]["quantity"] == held
         assert algo.daily_pnl > 0
         assert algo._in_cooldown("SPY")
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def _ofi_scalp(broker, monkeypatch, shares=10, entry=500.0):
+    """An order-flow algo holding ``shares`` of SPY behind a resting disaster stop."""
+    import order_flow_imbalance_algo as ofi
+
+    monkeypatch.setattr(ofi, "now_ny", lambda: FAKE_NOW)
+    algo = ofi.OrderFlowImbalanceAlgo()
+    algo.backend.http = broker.client()
+    stop = {
+        "symbol": "SPY", "action": "SELL", "quantity": shares, "stop_price": 495.0,
+        "_kind": "stop", "orderId": 77,
+    }  # fmt: skip
+    broker.orders.append(stop)
+    broker.positions["SPY"] = {"symbol": "SPY", "position": shares, "avgCost": entry}
+    scalp = ofi.Scalp("SPY", shares, entry, FAKE_NOW, hard_stop_id=77)
+    algo.active["SPY"] = scalp
+    return ofi, algo, scalp, stop
+
+
+def test_order_flow_exit_never_sells_what_the_stop_already_sold(broker, monkeypatch):
+    """Price gapped through the disaster stop between two polls: the exit
+    must not sell again (that would open a short) — it books the stop's fill."""
+    ofi, algo, scalp, stop = _ofi_scalp(broker, monkeypatch)
+    stop["_filled"] = 10  # the broker stop sold everything
+    broker.positions.clear()
+
+    async def run():
+        await algo._exit(scalp, 494.0, "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == []
+    assert len(broker.orders_of("stop")) == 1  # nothing re-armed
+    assert "SPY" not in algo.active and algo._in_cooldown("SPY")
+    disaster = round(500.0 * (1 - ofi.DISASTER_STOP_PCT), 2)
+    assert algo.daily_pnl == pytest.approx((disaster - 500.0) * 10)
+
+
+def test_order_flow_exit_sells_only_what_a_partly_filled_stop_left(broker, monkeypatch):
+    _ofi, algo, scalp, stop = _ofi_scalp(broker, monkeypatch)
+    stop["_filled"] = 4
+
+    async def run():
+        await algo._exit(scalp, 494.0, "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    sells = broker.orders_of("limit", action="SELL")
+    assert [o["quantity"] for o in sells] == [6]
+    assert "SPY" not in algo.active
+
+
+def test_order_flow_exit_waits_when_the_stop_cannot_be_read(broker, monkeypatch):
+    """Unknown stop fills: don't sell blind; the next poll retries."""
+    _ofi, algo, scalp, _stop = _ofi_scalp(broker, monkeypatch)
+    broker.orders.clear()  # GET /orders/77 -> 404
+
+    async def run():
+        await algo._exit(scalp, 494.0, "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == []
+    assert algo.active["SPY"].hard_stop_id == 77 and scalp.shares == 10
+
+
+def test_order_flow_partial_exit_rearms_a_stop_for_the_remainder(broker, monkeypatch):
+    _ofi, algo, scalp, _stop = _ofi_scalp(broker, monkeypatch)
+    broker.fill_qty = 3  # the exit limit only gets 3 of 10
+
+    async def run():
+        await algo._exit(scalp, 501.0, "target")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert scalp.shares == 7 and "SPY" in algo.active
+    assert broker.orders_of("stop")[-1]["quantity"] == 7
+    assert scalp.hard_stop_id == broker.orders_of("stop")[-1]["orderId"]
+    assert algo.daily_pnl == pytest.approx(scalp.realized) and scalp.realized != 0
 
 
 def test_top_trade_rate_trail_widths_scale_with_stop():
