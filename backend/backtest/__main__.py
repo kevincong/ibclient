@@ -5,6 +5,7 @@
     info    what the data folder holds
     run     one backtest
     sweep   a grid of parameter values, ranked
+    edge    measure the book's real edge from recorded Level 2 data
 
 See backtest/README.md.
 """
@@ -21,7 +22,8 @@ from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY
 
-from . import DATA_DIR, RESULTS_DIR, fetch, report, runner
+from . import DATA_DIR, RESULTS_DIR, edge, fetch, report, runner
+from .book import BOOK_DIR
 from .data import DataStore
 
 
@@ -229,6 +231,22 @@ def cmd_info(args) -> None:
         )
 
 
+def cmd_edge(args) -> None:
+    result = edge.measure(
+        args.book,
+        args.data,
+        date.fromisoformat(args.start) if args.start else date.min,
+        date.fromisoformat(args.end) if args.end else date.max,
+        sim_horizon=args.horizon,
+        enter=args.enter,
+        last_min=args.last_min,
+    )
+    print(edge.format_report(result))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(result, f, indent=1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m backtest", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -264,6 +282,17 @@ def main() -> None:
     p.add_argument("--daily", metavar="DURATION", help='also fetch daily bars, e.g. "2 Y"')
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("edge", help="measure the book's edge from recordings")
+    common(p, algo=False)
+    p.add_argument("--book", default=BOOK_DIR, help="recordings (default backtest/data/book)")
+    p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD")
+    p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
+    p.add_argument("--horizon", type=int, default=60, help="sim.edge_horizon to calibrate at")
+    p.add_argument("--enter", type=float, default=0.5, help="ENTER_IMBALANCE of the signal")
+    p.add_argument("--last-min", type=float, default=0.35, help="ENTER_LAST_MIN of the signal")
+    p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
+    p.set_defaults(func=cmd_edge)
 
     p = sub.add_parser("gen", help="generate made-up bars")
     common(p, algo=False)

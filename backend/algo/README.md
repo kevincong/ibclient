@@ -65,6 +65,7 @@ python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
+python backend/algo/book_recorder.py      # records Level 2 books; never trades
 ```
 
 Or from the dashboard: each algo card has **Start**, and while running
@@ -329,6 +330,22 @@ volatility rank picks whether to sell premium or buy it.
 - **Requirements**: options trading permission for spreads (IBKR level 2+;
   long options only need level 1) and an options market-data subscription
   (OPRA) — without live option quotes every entry is skipped.
+
+### `book_recorder.py` — Level 2 recorder (RTH, no trading)
+
+Not a strategy: it places no orders and owns nothing. It saves the live book
+of the top-trade-rate names once a second (3 symbols at a time, rotating
+every 5 minutes) to `backend/backtest/data/book/<date>/<SYMBOL>.csv`, so that
+`python -m backtest edge` can measure whether book imbalance predicts the
+next move — the assumption (`sim.edge`) every top trade rate backtest rests
+on. See `backend/backtest/README.md`, "Measuring the real edge".
+
+It uses the account's 3 depth lines. Stop top trade rate and order flow
+imbalance while it records, or split the lines (`TTR_DEPTH_LINES=2`,
+`REC_DEPTH_LINES=1`). It pauses outside the regular session and while market
+data is not live. Settings: `REC_WATCH_SECONDS` (300), `REC_FOLLOW_SECONDS`
+(180), `REC_DEPTH_LINES` (3), `REC_SYMBOLS` (a fixed list instead of the
+scanner), `REC_DIR`.
 
 ## When to turn algos on and off
 

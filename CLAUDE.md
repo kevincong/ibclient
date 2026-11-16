@@ -98,6 +98,7 @@ cd frontend && npm run lint && npm run build
 python -m backtest fetch --scanner --days 20      # bars from the running backend
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
+python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -376,6 +377,16 @@ time (about a second per trading day). `SimHTTP` replaces
   run, never `backend/algo/logs/`.
 - `/market/history` durations in seconds count trading time, as IB's do
   ("3600 S" just after the open reaches into the previous session).
+- Measuring `sim.edge`: `algo/book_recorder.py` (dashboard card "Book
+  Recorder", registered with `trades: False`; places no orders) saves the live
+  book of the top-trade-rate names once a second to
+  `backtest/data/book/<date>/<SYMBOL>.csv` (`backtest/book.py`), rotating 3
+  symbols every 5 minutes and tracking each one's quote for 3 minutes after
+  its turn. It needs the 3 depth lines: stop the order-book algos or split
+  the lines (`TTR_DEPTH_LINES` / `REC_DEPTH_LINES`). `python -m backtest edge`
+  (`backtest/edge.py`) reports the imbalance-to-next-move correlation with an
+  interval, what followed the entry signal, and the `sim.edge` that
+  correlation corresponds to (same measurement on the simulator's book).
 - Supported: top trade rate, ORB, VWAP reversion, order flow imbalance,
   SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
 
@@ -548,4 +559,5 @@ python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
+python backend/algo/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 ```
