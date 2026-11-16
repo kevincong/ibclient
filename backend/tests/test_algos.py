@@ -2346,3 +2346,98 @@ def test_journal_keeps_the_old_file_when_columns_change(tmp_path):
     assert (tmp_path / "x_journal.csv").read_text().splitlines() == ["a,c", "5,6"]
     (old,) = tmp_path.glob("x_journal.csv.bak-*")
     assert old.read_text().splitlines() == ["a,b", "1,2", "3,4"]
+
+
+def test_top_trade_rate_adopts_a_converted_adjustable_stop_as_its_trail(broker, monkeypatch):
+    """IB reports an adjustable stop it has converted to a trail as "FIX PEGGED":
+    that is the position's protection, so no second stop may be placed."""
+    _tt, algo = _ttr_algo(broker, monkeypatch)
+    algo.backend.ledger.add("ABC", -15)
+    broker.positions["ABC"] = {
+        "symbol": "ABC",
+        "position": -15,
+        "avgCost": 382.2,
+        "marketPrice": 381.0,
+    }
+    broker.open_orders = [
+        {"symbol": "ABC", "action": "BUY", "orderType": "FIX PEGGED", "orderId": 7},
+    ]
+
+    async def run():
+        await algo._reconcile_existing_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    pos = algo.active_positions["ABC"]
+    assert pos.trailing_id == 7 and pos.trailing_placed and pos.hard_stop_id is None
+    assert broker.orders_of("stop") == []
+
+
+def _flip_setup(broker, monkeypatch, book):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "FLIP_EXIT", True)
+    broker.positions["ABC"] = {
+        "symbol": "ABC",
+        "position": 100,
+        "avgCost": 50.0,
+        "marketPrice": 50.5,
+    }
+    broker.depth["ABC"] = book
+    algo.active_positions["ABC"] = tt.ActivePosition(
+        symbol="ABC",
+        shares=100,
+        entry_price=50.0,
+        entry_time=FAKE_NOW,
+        last_market_price=50.5,
+        hard_stop_id=7,
+    )
+
+    async def run():
+        algo.refresh_guard()
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_guarded()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    return tt, algo
+
+
+def test_top_trade_rate_flip_exit_closes_a_winner_when_the_book_turns(broker, monkeypatch):
+    """A long in profit whose book leans hard to the ask is closed at once:
+    its stop is cancelled first, then the position is flattened."""
+    asks_heavy = {
+        "bids": [{"price": 50.40, "size": 100}],
+        "asks": [{"price": 50.42, "size": 900}],
+    }
+    _tt, algo = _flip_setup(broker, monkeypatch, asks_heavy)
+    assert "ABC" not in algo.active_positions and "ABC" not in broker.positions
+    assert 7 in broker.cancelled
+
+
+def test_top_trade_rate_flip_exit_leaves_losers_and_friendly_books_alone(broker, monkeypatch):
+    # The book turns, but closing at the 49.90 bid would lock in a loss: the stop decides.
+    losing = {"bids": [{"price": 49.90, "size": 100}], "asks": [{"price": 49.92, "size": 900}]}
+    _tt, algo = _flip_setup(broker, monkeypatch, losing)
+    assert "ABC" in algo.active_positions and broker.cancelled == []
+
+
+def test_top_trade_rate_flip_exit_holds_while_the_book_agrees(broker, monkeypatch):
+    bids_heavy = {"bids": [{"price": 50.40, "size": 900}], "asks": [{"price": 50.42, "size": 100}]}
+    _tt, algo = _flip_setup(broker, monkeypatch, bids_heavy)
+    assert "ABC" in algo.active_positions and broker.cancelled == []
+
+
+def test_top_trade_rate_guard_takes_depth_lines_from_the_scan(broker, monkeypatch):
+    """Guarded positions use depth lines; off by default they use none."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    for symbol, price in (("AAA", 50.5), ("BBB", 49.0), ("CCC", 51.0)):
+        algo.active_positions[symbol] = tt.ActivePosition(
+            symbol=symbol, shares=10, entry_price=50.0, entry_time=FAKE_NOW, last_market_price=price
+        )
+    algo.refresh_guard()
+    assert algo.guarding == {}  # FLIP_EXIT is off by default
+    monkeypatch.setattr(tt, "FLIP_EXIT", True)
+    monkeypatch.setattr(tt, "FLIP_LINES", 2)
+    algo.refresh_guard()
+    assert set(algo.guarding) == {"AAA", "CCC"}  # the two in profit
+    asyncio.run(algo.backend.aclose())

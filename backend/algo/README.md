@@ -189,6 +189,16 @@ distance, capped at $1,500 notional:
   order fee is a third of its gain at $12 risk.
 - **Further out**: the software widens the trail in stop-width tiers as it
   runs (clamped 0.5%–4%), cancelling any still-resting take-profit first.
+- **Flip exit** (off by default, `TTR_FLIP_EXIT=1`): up to `TTR_FLIP_LINES`
+  (2) of the depth lines read the books of held positions, those in profit
+  first. When a position's book leans against it as hard as an entry needs
+  (the same 5-read test, mirrored) and closing at the far touch would keep
+  more than `TTR_FLIP_MIN_PROFIT` after both commissions, its exit orders are
+  cancelled and it is closed at once (journal reason `flip`). Losing
+  positions are left to their stops. It trades far more often for small
+  wins: in backtests it gains a lot if the book's edge is 0.2 or more and
+  loses heavily below about 0.1, so measure the edge first
+  (`python -m backtest edge`). The lines it uses are taken from the scan.
 - Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are
   time-stopped.
 - Cooldowns are asymmetric: 30 min after a losing exit (regime likely
@@ -405,6 +415,14 @@ If you start/stop them manually:
 | `TTR_ENTER_LAST_MIN`  | `0.35`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
 | `TTR_SESSIONS`        | `RTH` (any of `RTH,EXT,OVERNIGHT`) | top trade rate|
+| `TTR_RISK_PER_TRADE`  | `12` ($ lost at the stop)   | top trade rate|
+| `TTR_MAX_NOTIONAL`    | `1500`                      | top trade rate|
+| `TTR_DAILY_LOSS_LIMIT`| `-30`                       | top trade rate|
+| `TTR_STALL_EXIT_MINUTES` | `45` (a huge value: off) | top trade rate|
+| `TTR_FLIP_EXIT`       | `0` (`1`: on)               | top trade rate|
+| `TTR_FLIP_LINES`      | `2` (depth lines for held positions) | top trade rate|
+| `TTR_FLIP_MIN_PROFIT` | `0` ($ kept after fees)     | top trade rate|
+| `TTR_RECORD_BOOKS`    | `0` (`1`: save every book read) | top trade rate|
 | `OPT_SYMBOLS`         | `SPY,QQQ,IWM,GLD,TLT`       | option regime |
 | `OPT_RISK_PER_TRADE`  | `300` (max loss per trade)  | option regime |
 | `OPT_MAX_TOTAL_RISK`  | `1200` (summed max loss)    | option regime |

@@ -110,6 +110,16 @@ LEVEL_DECAY = 0.6  # weight of level i is LEVEL_DECAY ** i: the touch dominates
 IMBALANCE_WINDOW = 5  # polls (~5 s): a lean that lasts, not one flickering quote
 ENTER_IMBALANCE = float(os.environ.get("TTR_ENTER_IMBALANCE", "0.5"))
 ENTER_LAST_MIN = float(os.environ.get("TTR_ENTER_LAST_MIN", "0.35"))
+# Flip exit: keep reading the book of positions that are in profit, and close
+# one at once when its book leans as hard against it as an entry needs
+# (the same 5-read test, mirrored) while the close would still net a gain
+# after fees. Up to FLIP_LINES of the depth lines go to held positions (those
+# in profit first, least recently read first); the rest scan for entries.
+FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") == "1"
+FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
+FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
+# Save every book read to backtest/data/book/ (see book_recorder.py).
+RECORD_BOOKS = os.environ.get("TTR_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation causes a few)
 
 # Entry guards
@@ -172,10 +182,16 @@ TRAIL_MAX_PCT = 4.0
 # Sizing — risk-based (the paper's 1%-of-capital rule, expressed in dollars):
 # shares = RISK_PER_TRADE / stop distance, capped by MAX_NOTIONAL. Equal risk
 # per trade instead of equal notional.
-RISK_PER_TRADE = 12.0  # $ lost if the initial stop is hit
-MAX_NOTIONAL = 1500.0  # hard notional cap regardless of stop tightness
+RISK_PER_TRADE = float(
+    os.environ.get("TTR_RISK_PER_TRADE", "12")
+)  # $ lost if the initial stop is hit
+MAX_NOTIONAL = float(
+    os.environ.get("TTR_MAX_NOTIONAL", "1500")
+)  # hard notional cap regardless of stop tightness
 
-DAILY_LOSS_LIMIT = -30.0  # halt new entries once today's realized P&L is below this
+DAILY_LOSS_LIMIT = float(
+    os.environ.get("TTR_DAILY_LOSS_LIMIT", "-30")
+)  # halt new entries once today's realized P&L is below this
 # Costs: IB charges per order, so a small position can't earn its fees back.
 FEE_PER_ORDER = float(os.environ.get("TTR_FEE_PER_ORDER", "1.0"))
 # Skip an entry whose round-trip fees (2 orders) exceed this share of its risk.
@@ -187,7 +203,7 @@ WINNER_COOLDOWN_MINUTES = 10  # after a profitable exit — trends that paid onc
 # it pays opportunity cost all day and tends to get dumped flat (or worse) at
 # the EOD flatten anyway. Exits positions still below STALL_FRACTION x stop
 # width and not yet graduated to a trailing stop.
-STALL_EXIT_MINUTES = 45
+STALL_EXIT_MINUTES = float(os.environ.get("TTR_STALL_EXIT_MINUTES", "45"))  # huge = off
 STALL_FRACTION = 0.4
 # Minutes before the enabled block of sessions ends (the real close for RTH
 # only; see the module docstring): no new entries, then flatten.
@@ -247,6 +263,9 @@ OPEN_TRADE_FIELDS = (
     "features",
 )
 EXCURSION_TIMEOUT_SECONDS = 5.0  # journal detail: never hold up exits for it
+# A resting trail as IB reports it: our own TRAIL order, or "FIX PEGGED" — what an
+# adjustable stop becomes once IB has converted it to a trail at its trigger.
+TRAIL_ORDER_TYPES = ("TRAIL", "FIX PEGGED")
 ORDER_REF = "algo:top_trade_rate"  # BackendClient(owner=...) tags our orders with this
 # Our own close reports its fills and commissions a moment later.
 FILL_WAIT_SECONDS = 3.0
@@ -400,8 +419,17 @@ class TopTradeRateAlgo:
         # Trades saved by an earlier run, not yet journaled or seen still held.
         self._offline_trades: dict[str, ActivePosition] = {}
         self._saved_open_trades: str | None = None
+        # Held positions whose book is read for the flip exit: symbol -> recent reads.
+        self.guarding: dict[str, deque] = {}
+        self._last_guarded: dict[str, float] = {}
+        # One exit decision at a time: the depth loop (flip exit) and the
+        # monitor loop both cancel and place a position's exit orders.
+        self._manage_lock = asyncio.Lock()
+        self._book_writer = None
 
     async def close(self) -> None:
+        if self._book_writer:
+            self._book_writer.close()
         await self.backend.aclose()
 
     # --- backend HTTP ---
@@ -519,11 +547,11 @@ class TopTradeRateAlgo:
                     for o in open_orders
                     if o["symbol"] == symbol
                     and o["action"] == exit_action
-                    and o["orderType"] in ("STP", "TRAIL")
+                    and o["orderType"] in ("STP", *TRAIL_ORDER_TYPES)
                 ),
                 None,
             )
-            is_trail = bool(stop and stop["orderType"] == "TRAIL")
+            is_trail = bool(stop and stop["orderType"] in TRAIL_ORDER_TYPES)
             # A resting exit limit is a broker take-profit from a previous run:
             # keep the position broker-managed so the software ladder doesn't
             # bank the same half again.
@@ -653,7 +681,7 @@ class TopTradeRateAlgo:
         eligible.sort(key=lambda s: self._last_watched.get(s, 0.0))  # stable: keeps rank
         watching: dict[str, Watch] = {}
         for symbol in eligible:
-            if len(watching) >= DEPTH_LINES:
+            if len(watching) >= DEPTH_LINES - len(self.guarding):
                 break
             self._last_watched[symbol] = clock.monotonic()
             watch = await self._prepare_watch(symbol)
@@ -665,7 +693,99 @@ class TopTradeRateAlgo:
         log(
             f"scanner {len(symbols)}, eligible {len(eligible)} | watching depth: "
             f"{', '.join(watching) or '(none)'} | active={len(self.active_positions)}"
+            + (f" | guarding: {', '.join(self.guarding)}" if self.guarding else "")
         )
+
+    def refresh_guard(self) -> None:
+        """Pick the held positions whose book is read for the flip exit: up to
+        FLIP_LINES of them, those in profit first, then least recently read."""
+        if not FLIP_EXIT or market_session(now_ny()) != "RTH":
+            self.guarding = {}
+            return
+        held = [p for p in self.active_positions.values() if not p.soft]
+        held.sort(
+            key=lambda p: (
+                p.gain(p.last_market_price or p.entry_price) <= 0,
+                self._last_guarded.get(p.symbol, 0.0),
+            )
+        )
+        guarding: dict[str, deque] = {}
+        for pos in held[: max(0, min(FLIP_LINES, DEPTH_LINES))]:
+            self._last_guarded[pos.symbol] = clock.monotonic()
+            guarding[pos.symbol] = self.guarding.get(pos.symbol) or deque(maxlen=IMBALANCE_WINDOW)
+        self.guarding = guarding
+        # Entry watches beyond the lines that are left give way.
+        for symbol in list(self.watching)[max(0, DEPTH_LINES - len(guarding)) :]:
+            del self.watching[symbol]
+
+    def _record_book(self, symbol: str, book: dict, imbalance: float) -> None:
+        if not RECORD_BOOKS:
+            return
+        from backtest.book import BookWriter, merge_levels
+
+        if self._book_writer is None:
+            self._book_writer = BookWriter()
+        bids = merge_levels(book.get("bids"), True, DEPTH_LEVELS)
+        asks = merge_levels(book.get("asks"), False, DEPTH_LEVELS)
+        now = now_ny()
+        self._book_writer.write(
+            now.date(), symbol, now.timestamp(), bids[0][0], asks[0][0], imbalance, bids, asks
+        )
+
+    async def poll_guarded(self) -> None:
+        """One read of every guarded position's book; close on a flip."""
+        symbols = [s for s in self.guarding if s in self.active_positions]
+        if not symbols:
+            return
+        books = await asyncio.gather(
+            *(self.backend.depth(s, DEPTH_ROWS, quiet=True) for s in symbols)
+        )
+        for symbol, book in zip(symbols, books, strict=True):
+            samples = self.guarding.get(symbol)
+            pos = self.active_positions.get(symbol)
+            if samples is None or pos is None:
+                continue
+            imbalance = (
+                book_imbalance(book.get("bids"), book.get("asks"), DEPTH_LEVELS, LEVEL_DECAY)
+                if book
+                else None
+            )
+            if imbalance is None:
+                samples.clear()
+                continue
+            self._record_book(symbol, book, imbalance)
+            samples.append(imbalance)
+            if imbalance_side(samples) != -pos.side:
+                continue
+            # What closing now would fetch: the far touch, less both orders' fees.
+            touch = (
+                max(b["price"] for b in book["bids"])
+                if pos.side > 0
+                else min(a["price"] for a in book["asks"])
+            )
+            net = pos.gain(touch) * pos.shares - 2 * FEE_PER_ORDER
+            if net > FLIP_MIN_PROFIT:
+                await self._exit_on_flip(symbol, sum(samples) / len(samples), net)
+
+    async def _exit_on_flip(self, symbol: str, mean: float, net: float) -> None:
+        async with self._manage_lock:
+            pos = self.active_positions.get(symbol)
+            if pos is None or pos.soft:
+                return
+            log(
+                f"[{symbol}] flip exit: book {mean:+.2f} against the "
+                f"{'long' if pos.side > 0 else 'short'} with ~{net:+.2f} to keep"
+            )
+            await self._cancel_exits(pos)
+            pos.native = False  # broker exits are gone; software manages what's left
+            if not await self.backend.close_symbol(symbol):
+                log(f"[{symbol}] flip close failed; re-placing protective stop")
+                pos.hard_stop_id = await self.backend.place_stop(
+                    symbol, pos.shares, self._protective_stop_price(pos), pos.exit_action
+                )
+                return
+            self.guarding.pop(symbol, None)
+            await self._handle_exit(symbol, pos, "flip", wait_for_fills=True)
 
     async def poll_depth(self) -> None:
         """One read of every watched book; enter on the strongest signal."""
@@ -690,6 +810,7 @@ class TopTradeRateAlgo:
                     log(f"[{watch.symbol}] no usable depth for {DEPTH_FAIL_LOG_AFTER} polls")
                 continue
             watch.failures = 0
+            self._record_book(watch.symbol, book, imbalance)
             watch.samples.append(imbalance)
             side = imbalance_side(watch.samples)
             if side > 0 or (side < 0 and shorts_ok):
@@ -1011,6 +1132,10 @@ class TopTradeRateAlgo:
         pos.tp_remaining = 0
 
     async def monitor_positions(self) -> None:
+        async with self._manage_lock:
+            await self._monitor_positions()
+
+    async def _monitor_positions(self) -> None:
         self._reset_daily_pnl_if_needed()
         if self._time_to_flatten():
             await self._flatten_all()
@@ -1643,6 +1768,7 @@ class TopTradeRateAlgo:
     async def _scan_loop(self) -> None:
         while self._running:
             try:
+                self.refresh_guard()
                 if market_session(now_ny()) in SESSIONS:
                     await self.refresh_watch(await self.fetch_top_trade_rate())
                 else:
@@ -1654,6 +1780,7 @@ class TopTradeRateAlgo:
     async def _depth_loop(self) -> None:
         while self._running:
             try:
+                await self.poll_guarded()
                 await self.poll_depth()
             except Exception as e:
                 log(f"depth loop error: {e}")
@@ -1685,7 +1812,7 @@ class TopTradeRateAlgo:
         log(
             f"algo running via {BACKEND_URL} | sessions={','.join(s for s in ALL_SESSIONS if s in SESSIONS)} "
             f"max_open={MAX_OPEN_POSITIONS or 'none'} native_exits={NATIVE_EXITS} "
-            f"depth_lines={DEPTH_LINES} imbalance>={ENTER_IMBALANCE} "
+            f"depth_lines={DEPTH_LINES} flip_exit={FLIP_EXIT} imbalance>={ENTER_IMBALANCE} "
             f"over {IMBALANCE_WINDOW} polls (last>={ENTER_LAST_MIN}) | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "

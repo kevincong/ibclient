@@ -451,6 +451,16 @@ stop is live the instant the entry fills; the stop is priced off the limit
   stop's OCA group after the fill. The software ladder (breakeven at +0.5×stop,
   trail at +1×stop) is the fallback.
   Stall time-stop 45 min; cooldown 30 min after losers, 10 min after winners.
+  Optional flip exit (`TTR_FLIP_EXIT=1`, off by default): up to `TTR_FLIP_LINES`
+  depth lines read the books of held positions in profit, and a book leaning
+  against one as hard as an entry needs closes it at once if that keeps more
+  than `TTR_FLIP_MIN_PROFIT` after fees; backtests show it pays only when the
+  book's edge is about 0.2 or more. `TTR_RECORD_BOOKS=1` saves every book the
+  algo reads in the recorder's format. Size, loss limit and stall time are
+  settable per run (`TTR_RISK_PER_TRADE`, `TTR_MAX_NOTIONAL`,
+  `TTR_DAILY_LOSS_LIMIT`, `TTR_STALL_EXIT_MINUTES`). On restart an IB
+  adjustable stop already converted to a trail (reported as `FIX PEGGED`) is
+  adopted as the position's trail.
   Sessions are switchable per run (`TTR_SESSIONS`, any of RTH/EXT/OVERNIGHT,
   default RTH; dashboard Start dialog): positions carry across adjacent enabled
   sessions and are flattened before the enabled block ends. Outside RTH: half
