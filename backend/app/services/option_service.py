@@ -150,6 +150,18 @@ class OptionService:
 
     # --- quotes ---
 
+    async def _strikes_for(self, chain: dict, expiry: str) -> list[float]:
+        """The strike grid of one expiration; the chain's union of all
+        expirations when IB can't tell (the lookup then costs some misses)."""
+        try:
+            listed = await contracts.expiry_strikes(
+                chain["symbol"], expiry, chain["tradingClass"], chain["multiplier"]
+            )
+        except Exception as e:
+            log.info("No strike list for %s %s (%s); using the chain's", chain["symbol"], expiry, e)
+            listed = []
+        return listed or chain["strikes"]
+
     async def _option_contracts(self, chain: dict, specs: list[tuple[str, float, str]]):
         found = await contracts.options(
             chain["symbol"], specs, chain["tradingClass"], chain["multiplier"]
@@ -264,7 +276,7 @@ class OptionService:
         if strikes:
             chosen = sorted(set(strikes))
         else:
-            listed = chain["strikes"]
+            listed = await self._strikes_for(chain, expiry)
             idx = min(range(len(listed)), key=lambda i: abs(listed[i] - spot))
             chosen = listed[max(0, idx - around) : idx + around + 1]
         rights = ("C", "P") if right == "both" else (right,)
@@ -408,16 +420,17 @@ class OptionService:
 
         spot, iv = await self._spot_and_iv(symbol)
         wanted: set[tuple[str, float, str]] = set()
-        # Legs sharing one strike across expiries (calendars) need a strike
-        # both months list; ``chain["strikes"]`` is the union of all
-        # expirations, so look wider to reach the coarser month's grid.
+        # Each leg is screened on its own expiration's strike grid. Legs
+        # sharing one strike across expiries (calendars) need a strike both
+        # months list, so look wider to reach the coarser month's grid.
+        grids = {e: await self._strikes_for(chain, e) for e in set(slots.values())}
         shared = {i for i, leg in enumerate(spec.legs) if leg.same_strike_as is not None}
         shared |= {spec.legs[i].same_strike_as for i in shared}
         for i, leg in enumerate(spec.legs):
             e = slots[leg.slot]
             t = _years_to(e, now)
             width = SHARED_STRIKE_CANDIDATES if i in shared else CANDIDATE_STRIKES
-            for k in self._candidate_strikes(leg, chain["strikes"], spot, t, iv, width):
+            for k in self._candidate_strikes(leg, grids[e], spot, t, iv, width):
                 wanted.add((e, k, leg.right))
         items = await self._option_contracts(chain, sorted(wanted))
         rows = await self._snapshot(items, spot, iv)

@@ -20,6 +20,8 @@ class ContractCache:
         self._cache: dict[tuple, Stock] = {}
         # (symbol, expiry, strike, right, tradingClass) -> (Option, marketRuleId)
         self._options: dict[tuple, tuple[Option, int | None]] = {}
+        # (symbol, expiry, tradingClass) -> the strikes IB lists for that expiration
+        self._expiry_strikes: dict[tuple, list[float]] = {}
 
     async def stock(self, symbol: str, exchange: str = "SMART") -> Stock:
         """Qualified stock contract routed to ``exchange``.
@@ -85,6 +87,47 @@ class ContractCache:
                 contract.exchange = "SMART"
                 self._options[key] = (contract, _market_rule(d, "SMART"))
         return [self._options[k][0] if k in self._options else None for k in keys]
+
+    async def expiry_strikes(
+        self, symbol: str, expiry: str, trading_class: str = "", multiplier: str = "100"
+    ) -> list[float]:
+        """The strikes IB lists for one expiration, sorted (cached). The
+        option chain only gives the union over all expirations, and a weekly
+        a month out often trades $5 apart where the union is $1 apart, so
+        strikes must be screened on the expiration's own grid. One
+        contract-details request for all of its calls, which also fills the
+        contract cache for them."""
+        key = (symbol, expiry, trading_class)
+        cached = self._expiry_strikes.get(key)
+        if cached is not None:
+            return cached
+        ib = ib_connection.get_ib()
+        request = Option(
+            symbol,
+            expiry,
+            right="C",
+            exchange="SMART",
+            multiplier=multiplier,
+            currency="USD",
+            tradingClass=trading_class,
+        )
+        details = await ib_request(
+            ib.reqContractDetailsAsync(request), f"strikes of {symbol} {expiry}"
+        )
+        strikes = set()
+        for d in details or []:
+            contract = d.contract
+            if not contract or contract.secType != "OPT" or not contract.strike:
+                continue
+            strikes.add(float(contract.strike))
+            contract.exchange = "SMART"
+            self._options.setdefault(
+                (symbol, expiry, float(contract.strike), "C", trading_class),
+                (contract, _market_rule(d, "SMART")),
+            )
+        if strikes:  # an empty answer is not cached: ask again next time
+            self._expiry_strikes[key] = sorted(strikes)
+        return sorted(strikes)
 
     def option_market_rule(self, contract) -> int | None:
         """Market rule id (price increments) of a cached option contract."""

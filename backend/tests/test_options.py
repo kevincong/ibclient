@@ -310,7 +310,13 @@ def opt_ib(monkeypatch):
     monkeypatch.setattr(option_service, "get_chain", get_chain)
     monkeypatch.setattr(option_service, "get_regime", get_regime)
     monkeypatch.setattr(market_service, "get_price", get_price)
+
+    async def expiry_strikes(symbol, expiry, trading_class="", multiplier="100"):
+        return ib.expiry_grids.get(expiry, [])  # unknown: the chain's union is used
+
+    ib.expiry_grids = {}
     monkeypatch.setattr(contracts, "options", options)
+    monkeypatch.setattr(contracts, "expiry_strikes", expiry_strikes)
     monkeypatch.setattr(contracts, "option_market_rule", lambda c: None)
     ib.chain = chain
     return ib
@@ -611,3 +617,67 @@ def test_wrong_sign_limit_refused_without_quotes(opt_ib, monkeypatch):
 
     asyncio.run(option_service.place_legs_order("XYZ", debit, limit_price=1.0))
     assert len(opt_ib.placed) == 1
+
+
+def test_strategy_strikes_come_from_the_expirations_own_grid(opt_ib, monkeypatch):
+    """The chain lists the union of every expiration's strikes ($1 apart here)
+    while the chosen expiration trades $5 apart. Screened on the union, most
+    candidates are contracts that don't exist (live, with skew, an iron
+    condor's wing and short then landed on one strike: "Strike grid too
+    coarse"). Screened on the expiration's own grid, only listed contracts
+    are asked for and all four legs get distinct strikes."""
+    opt_ib.chain["strikes"] = [float(k) for k in range(60, 141)]
+    coarse = [float(k) for k in range(60, 141, 5)]
+    listed = contracts.options
+    asked = []
+
+    async def options(symbol, specs, trading_class="", multiplier="100"):
+        asked.extend(k for _, k, _ in specs)
+        found = await listed(symbol, specs, trading_class, multiplier)
+        return [c if k in coarse else None for (_, k, _), c in zip(specs, found, strict=True)]
+
+    monkeypatch.setattr(contracts, "options", options)
+    asyncio.run(option_service.build_strategy("XYZ", "iron_condor"))
+    assert any(k not in coarse for k in asked)  # the union: misses
+
+    asked.clear()
+    opt_ib.expiry_grids = dict.fromkeys(opt_ib.chain["expirations"], coarse)
+    built = asyncio.run(option_service.build_strategy("XYZ", "iron_condor"))
+    assert asked and all(k in coarse for k in asked)
+    strikes = [leg["strike"] for leg in built["legs"]]
+    assert len(set(strikes)) == 4
+    long_put, short_put, short_call, long_call = sorted(strikes)
+    assert long_put < short_put < 100 < short_call < long_call
+
+
+def test_expiry_strikes_asks_ib_once_and_seeds_the_contract_cache(monkeypatch):
+    from app.core.contracts import ContractCache
+
+    calls = []
+
+    class IB:
+        async def reqContractDetailsAsync(self, contract):
+            calls.append(contract)
+            return [
+                SimpleNamespace(
+                    contract=Option("XYZ", "20991217", k, "C", "CBOE", conId=int(k)),
+                    validExchanges="SMART,CBOE",
+                    marketRuleIds="32,109",
+                )
+                for k in (105.0, 95.0, 100.0)
+            ]
+
+    monkeypatch.setattr(ib_connection, "get_ib", lambda: IB())
+    cache = ContractCache()
+
+    async def go():
+        first = await cache.expiry_strikes("XYZ", "20991217", "XYZ")
+        second = await cache.expiry_strikes("XYZ", "20991217", "XYZ")
+        (call,) = await cache.options("XYZ", [("20991217", 100.0, "C")], "XYZ")
+        return first, second, call
+
+    first, second, call = asyncio.run(go())
+    assert first == second == [95.0, 100.0, 105.0]
+    assert len(calls) == 1 and not calls[0].strike  # one strike-less request, then cached
+    assert call.conId == 100 and call.exchange == "SMART"
+    assert cache.option_market_rule(call) == 32
