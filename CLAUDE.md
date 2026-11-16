@@ -17,7 +17,8 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 **Frontend:**
 - React 19 + Vite, Tailwind CSS v4 (semantic theme tokens, dark default +
   light), TanStack Query (polling/mutations), lucide-react icons
-- TradingView chart widget for the selected symbol
+- Live chart of the selected symbol from the backend's IBKR bars and quote
+  (Lightweight Charts); the TradingView widget (exchange-delayed) is a toggle
 - Node 20.19+ / 22.12+ (Vite 8)
 
 **MCP Server:**

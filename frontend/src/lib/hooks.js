@@ -18,6 +18,26 @@ export const useAlgoLog = (key, live) =>
 export const useQuote = (symbol) =>
   usePoll(['quote', symbol], `/market/quote/${symbol}`, 3000, { enabled: !!symbol, retry: false })
 
+/** Bars for the live chart; reloaded every 20 s (the quote moves the last candle in between). */
+export const useHistory = (symbol, interval) =>
+  usePoll(
+    ['history', symbol, interval.key],
+    `/market/history/${symbol}?bar_size=${encodeURIComponent(interval.barSize)}&duration=${encodeURIComponent(interval.duration)}&use_rth=${interval.seconds === null}`,
+    interval.seconds === null ? 60000 : 20000,
+    { enabled: !!symbol, retry: false, placeholderData: (prev, q) => (q?.queryKey[1] === symbol && q?.queryKey[2] === interval.key ? prev : undefined) },
+  )
+
+/** 'dark' | 'light', following the top bar's toggle. */
+export function useTheme() {
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'dark')
+  useEffect(() => {
+    const on = (e) => setTheme(e.detail)
+    window.addEventListener('themechange', on)
+    return () => window.removeEventListener('themechange', on)
+  }, [])
+  return theme
+}
+
 /** `value`, once it has stopped changing for `ms` (don't query on every click). */
 export function useDebounced(value, ms = 600) {
   const [settled, setSettled] = useState(value)

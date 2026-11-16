@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import { CandlestickChart } from 'lucide-react'
 import TopBar from './components/TopBar'
 import KpiStrip from './components/KpiStrip'
 import Watchlist from './components/Watchlist'
 import TradingViewWidget from './components/TradingViewWidget'
+import { INTERVALS } from './lib/chart'
 import OrderTicket from './components/OrderTicket'
 import PositionsTable from './components/PositionsTable'
 import ExposureChart from './components/ExposureChart'
@@ -15,6 +16,61 @@ import { Badge, Card } from './components/ui'
 import { useAccount, useAlgos, useBacktests, useExecutions, useHealth, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
 import { accountTotals, algoAttribution, holdings, optionHoldings, pnlTotals, protectionFor } from './lib/insights'
 import { money, price, tone } from './lib/format'
+
+// The charting library is a third of the bundle: load it with the chart.
+const LiveChart = lazy(() => import('./components/LiveChart'))
+
+/** Which chart the desk shows (remembered): live IBKR candles or the TradingView widget. */
+function loadChart() {
+  const fallback = { source: 'live', interval: '1m' }
+  try {
+    return { ...fallback, ...JSON.parse(localStorage.getItem('chart') || '{}') }
+  } catch {
+    return fallback
+  }
+}
+
+const SEGMENT = 'px-2 py-1 text-[11px] font-medium transition-colors'
+
+function ChartControls({ chart, onChange }) {
+  const live = chart.source === 'live'
+  return (
+    <span className="flex items-center gap-2">
+      {live && (
+        <span className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Interval">
+          {INTERVALS.map((i) => (
+            <button
+              key={i.key}
+              type="button"
+              aria-pressed={chart.interval === i.key}
+              onClick={() => onChange({ ...chart, interval: i.key })}
+              className={`${SEGMENT} num ${chart.interval === i.key ? 'bg-surface-3 text-ink' : 'text-ink-3 hover:text-ink-2'}`}
+            >
+              {i.label}
+            </button>
+          ))}
+        </span>
+      )}
+      <span className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Chart source">
+        {[
+          ['live', 'Live · IBKR', 'Candles from your IBKR feed: no exchange delay'],
+          ['tradingview', 'TradingView', 'TradingView widget: drawing tools and studies, exchange-delayed data'],
+        ].map(([key, label, title]) => (
+          <button
+            key={key}
+            type="button"
+            title={title}
+            aria-pressed={chart.source === key}
+            onClick={() => onChange({ ...chart, source: key })}
+            className={`${SEGMENT} ${chart.source === key ? 'bg-surface-3 text-ink' : 'text-ink-3 hover:text-ink-2'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </span>
+    </span>
+  )
+}
 
 export default function App() {
   const health = useHealth()
@@ -29,6 +85,15 @@ export default function App() {
   const [picked, setPicked] = useState(null)
   // The new-backtest form's initial values (null = closed); an algo card opens it too.
   const [backtestDraft, setBacktestDraft] = useState(null)
+  const [chart, setChartState] = useState(loadChart)
+  const setChart = (next) => {
+    setChartState(next)
+    try {
+      localStorage.setItem('chart', JSON.stringify(next))
+    } catch {
+      // storage unavailable: the choice just won't persist
+    }
+  }
 
   const rows = useMemo(
     () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
@@ -84,7 +149,8 @@ export default function App() {
             className="h-[420px] overflow-hidden lg:h-full"
             bodyClassName="relative"
             actions={
-              selectedPos ? (
+              <>
+                {selectedPos ? (
                 <span className="flex items-center gap-2 text-xs">
                   <Badge tone={selectedPos.position > 0 ? 'accent' : 'loss'}>
                     {selectedPos.position > 0 ? 'LONG' : 'SHORT'} {Math.abs(selectedPos.position)}
@@ -92,10 +158,18 @@ export default function App() {
                   <span className="num text-ink-3">@ {price(selectedPos.avgCost)}</span>
                   <span className={`num font-semibold ${tone(selectedPos.unrealizedPNL)}`}>{money(selectedPos.unrealizedPNL, { sign: true })}</span>
                 </span>
-              ) : null
+                ) : null}
+                <ChartControls chart={chart} onChange={setChart} />
+              </>
             }
           >
-            <TradingViewWidget symbol={selected} />
+            {chart.source === 'live' ? (
+              <Suspense fallback={null}>
+                <LiveChart key={selected} symbol={selected} interval={INTERVALS.find((i) => i.key === chart.interval) ?? INTERVALS[0]} position={selectedPos} />
+              </Suspense>
+            ) : (
+              <TradingViewWidget symbol={selected} />
+            )}
           </Card>
           <div className="lg:h-full lg:min-h-0 [&>section]:h-full">
             <OrderTicket key={selected} symbol={selected} position={selectedPos} netLiq={stats.netLiqUsd} live={live} />

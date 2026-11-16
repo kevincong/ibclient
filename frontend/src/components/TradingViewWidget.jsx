@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useTheme } from '../lib/hooks'
 
 let scriptPromise = null
 
@@ -16,16 +17,6 @@ function loadTradingView() {
     document.head.appendChild(script)
   })
   return scriptPromise
-}
-
-function useTheme() {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'dark')
-  useEffect(() => {
-    const on = (e) => setTheme(e.detail)
-    window.addEventListener('themechange', on)
-    return () => window.removeEventListener('themechange', on)
-  }, [])
-  return theme
 }
 
 /** One TradingView advanced chart; rebuilt when the symbol or theme changes. */

@@ -32,6 +32,11 @@ export function price(v) {
   return v < 1 ? v.toFixed(4) : v.toFixed(2)
 }
 
+/** 1.2K / 3.4M: volumes and other counts where digits don't matter. */
+export function compact(v) {
+  return isNum(v) ? new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(v) : '—'
+}
+
 export function qty(v) {
   if (!isNum(v)) return '—'
   return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)
