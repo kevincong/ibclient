@@ -124,12 +124,9 @@ RECORD_BOOKS = os.environ.get("TTR_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation causes a few)
 
 # Entry guards
-MIN_PRICE = 5.0  # sub-$5 names: a 1-2% stop sits inside their tick noise
-# Tick-constrained stocks are skipped: when a cent is this many basis points
-# of the price or more (4 bps: under $25), the queues are thick and one side
-# of the book simply stays heavier for minutes. In recorded books and in live
-# trading that standing lean fired the entry with nothing behind it. 0: no limit.
-MAX_TICK_BPS = float(os.environ.get("TTR_MAX_TICK_BPS", "4"))
+# Price floor. Below about $2 a cent is 50+ bps, so the 0.8% minimum stop is
+# only a cent or two away from the entry.
+MIN_PRICE = float(os.environ.get("TTR_MIN_PRICE", "2"))
 # The lean must be new: an entry needs the 5-read mean to have been inside
 # +/- this (no lean) at some point while the symbol was watched, before it
 # crossed the entry threshold. A book already leaning when its turn starts
@@ -402,11 +399,6 @@ class Watch:
     calm: bool = False  # the book has been seen without a lean (see FRESH_LEAN_BELOW)
 
 
-def tick_bps(price: float) -> float:
-    """One price tick in basis points of the price."""
-    return (0.01 if price >= 1 else 0.0001) / price * 1e4
-
-
 def imbalance_side(samples: deque) -> int:
     """+1 long or -1 short when the book has leaned hard for a full window and
     still does; 0 otherwise."""
@@ -645,8 +637,6 @@ class TopTradeRateAlgo:
         vol30, price = read
         if price < MIN_PRICE:
             return None
-        if MAX_TICK_BPS > 0 and tick_bps(price) >= MAX_TICK_BPS:
-            return None  # tick-constrained: its lean is a standing state
         # Vol-scaled stop width, then risk-based sizing: equal dollar risk per
         # trade (RISK_PER_TRADE / stop distance), capped by MAX_NOTIONAL.
         stop_pct = min(max(STOP_VOL_MULT * vol30, MIN_STOP_PCT), MAX_STOP_PCT)
