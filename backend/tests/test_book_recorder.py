@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 import httpx
 import pytest
-from backtest import book, edge, fetch
+from backtest import book, calibrate, edge, fetch
 from backtest.data import DataStore
 from backtest.synth import MarketSim, SimParams
 
@@ -208,3 +208,37 @@ def test_edge_measurement_recovers_the_simulators_edge(tmp_path):
 def test_edge_report_without_recordings(tmp_path):
     result = edge.measure(str(tmp_path / "nothing"))
     assert "no book recordings" in edge.format_report(result)
+
+
+def test_calibrate_compares_recorded_and_simulated_books(tmp_path):
+    """A recording made from the simulator itself compares as identical, and
+    symbol-days without bars are reported, not dropped silently."""
+    store = DataStore(str(tmp_path / "data"))
+    fetch.generate(store, ["AAA"], 1, DAY, 3)
+    day = store.days()[0]
+    sim = MarketSim(store, SimParams())
+    writer = book.BookWriter(str(tmp_path / "book"))
+    for r in edge.simulated_rows(sim, "AAA", day)[:1500]:
+        writer.write(day, "AAA", r.ts, r.bid, r.ask, r.imbalance)
+        writer.write(day, "NOBARS", r.ts, r.bid, r.ask, r.imbalance)
+    writer.close()
+
+    result = calibrate.compare(str(tmp_path / "book"), str(tmp_path / "data"))
+    (pair,) = result["pairs"]
+    assert pair["symbol"] == "AAA" and pair["reads"] == 1500
+    assert pair["real"]["imb_sd"] == pytest.approx(pair["sim"]["imb_sd"], abs=0.01)
+    assert pair["real"]["signals_hr"] == pair["sim"]["signals_hr"]
+    assert result["no_bars"] == [(day, "NOBARS")]
+    text = calibrate.format_report(result)
+    assert "persistence after 30 s" in text and "NOBARS" in text
+
+
+def test_calibrate_says_what_to_fetch_when_nothing_matches(tmp_path):
+    writer = book.BookWriter(str(tmp_path / "book"))
+    for i in range(300):
+        writer.write(DAY, "ZZZ", 1000.0 + i, 10.0, 10.01, 0.1)
+    writer.close()
+    text = calibrate.format_report(
+        calibrate.compare(str(tmp_path / "book"), str(tmp_path / "data"))
+    )
+    assert "fetch --symbols ZZZ" in text

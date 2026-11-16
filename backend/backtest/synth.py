@@ -39,8 +39,22 @@ class SimParams:
     edge: float = 0.1  # correlation of imbalance with the next edge_horizon seconds' move
     edge_horizon: int = 60
     imb_sigma: float = 0.35  # spread of the imbalance around 0
-    imb_rho: float = 0.9  # per-second persistence of its noise
+    imb_rho: float = 0.85  # per-second persistence of its fast noise
+    # Tick-constrained stocks (a tick worth imb_tick_bps of the price or
+    # more: thick queues a cent apart) have a different book in the
+    # recordings: it leans one way for most of a session and changes
+    # smoothly. The *_tick values apply to them in full, and in proportion
+    # to tick / imb_tick_bps below that.
+    imb_tick_bps: float = 6.0
+    imb_rho_tick: float = 0.93
+    # Part of the noise is a slow lean that stands for minutes (one side of
+    # the book simply being heavier): imb_slow of the noise variance, plus up
+    # to imb_slow_tick more for tick-constrained stocks.
+    imb_slow: float = 0.15
+    imb_slow_tick: float = 0.6
+    imb_slow_rho: float = 0.9999  # per-second persistence of the slow lean
     level_noise: float = 0.25  # log-normal noise on each level's size
+    level_noise_tick: float = 0.15
     depth_scale: float = 1.0  # multiplies every level's size
     # Quoted spread in basis points: spread_bps + spread_vol_k x the bar's range (bps).
     spread_bps: float = 1.5
@@ -88,6 +102,7 @@ class DaySeries:
         self.vol: list[float] = []
         tick = tick_size(bars[0].close)
         self.tick = tick
+        self._quote_bid, self._quote_ticks = 0.0, 0  # the standing quote (see _extend)
         for bar in bars:
             gap = int(bar.ts) - (self.t0 + len(self.px))
             if gap > 0:  # minutes without a trade: the quote just sits there
@@ -104,6 +119,10 @@ class DaySeries:
         minutes = max(1, len(bars))
         self.depth = params.depth_scale * min(20000.0, max(100.0, 0.03 * self.cum[-1] / minutes))
         self.imb = _imbalance(rng, self.px, tick, params)
+        constrained = tick_constrained(tick, self.px[0], params)
+        self.level_noise = (
+            params.level_noise + (params.level_noise_tick - params.level_noise) * constrained
+        )
 
     def _extend(
         self,
@@ -117,11 +136,23 @@ class DaySeries:
         for price in path:
             bps = params.spread_bps + params.spread_vol_k * range_pct * 1e4
             ticks = max(1, round(price * bps / 1e4 / tick))
-            if rng.random() < 0.2:
-                ticks += 1  # quotes flicker a tick wider now and then
-            bid = round(round((price - ticks * tick / 2) / tick) * tick, 4)
+            # The quote stays put while trades print inside it and is only
+            # re-centred when the last price leaves the middle of it (by more
+            # than half a tick and a quarter of the spread): a penny-wide
+            # stock's last bounces between a bid and an ask that don't move.
+            mid = self._quote_bid + self._quote_ticks * tick / 2
+            if (
+                self._quote_ticks != ticks
+                or abs(price - mid) > max(tick / 2, ticks * tick / 4) + 1e-9
+            ):
+                self._quote_bid = round(
+                    math.floor((price - ticks * tick / 2) / tick + 0.5) * tick, 4
+                )
+                self._quote_ticks = ticks
+            bid = self._quote_bid
+            width = ticks + (1 if rng.random() < 0.2 and ticks > 1 else 0)  # flickers a tick wider
             self.bid.append(bid)
-            self.ask.append(round(bid + ticks * tick, 4))
+            self.ask.append(round(bid + width * tick, 4))
         self.px.extend(path)
         self.vol.extend(volume)
 
@@ -155,6 +186,13 @@ def _bar_path(rng: random.Random, bar: Bar, tick: float) -> list[float]:
     return [round(round(p / tick) * tick, 4) for p in out]
 
 
+def tick_constrained(tick: float, price: float, params: SimParams) -> float:
+    """0..1: how large the tick is against the price (1 at imb_tick_bps or more)."""
+    if price <= 0 or params.imb_tick_bps <= 0:
+        return 0.0
+    return min(1.0, tick / price * 1e4 / params.imb_tick_bps)
+
+
 def _imbalance(rng: random.Random, px: list[float], tick: float, params: SimParams) -> list[float]:
     """Target book imbalance per second, in (-1, 1)."""
     n = len(px)
@@ -163,14 +201,22 @@ def _imbalance(rng: random.Random, px: list[float], tick: float, params: SimPara
     sigma = max(sigma, tick / 4)
     edge = min(1.0, max(-1.0, params.edge))
     noise_w = math.sqrt(1 - edge * edge)
-    step = math.sqrt(1 - params.imb_rho**2)
+    constrained = tick_constrained(tick, px[0] if px else 0.0, params)
+    rho = params.imb_rho + (params.imb_rho_tick - params.imb_rho) * constrained
+    step = math.sqrt(1 - rho**2)
+    slow_share = min(0.95, max(0.0, params.imb_slow + params.imb_slow_tick * constrained))
+    slow_w, fast_w = math.sqrt(slow_share), math.sqrt(1 - slow_share)
+    slow_step = math.sqrt(1 - params.imb_slow_rho**2)
     z = rng.gauss(0.0, 1.0)
+    slow = rng.gauss(0.0, 1.0)
     out = []
     for i in range(n):
-        z = params.imb_rho * z + step * rng.gauss(0.0, 1.0)
+        z = rho * z + step * rng.gauss(0.0, 1.0)
+        slow = params.imb_slow_rho * slow + slow_step * rng.gauss(0.0, 1.0)
+        noise = fast_w * z + slow_w * slow
         ahead = min(n - 1, i + params.edge_horizon) - i
         future = (px[i + ahead] - px[i]) / (sigma * math.sqrt(ahead)) if ahead else 0.0
-        value = params.imb_sigma * (noise_w * z + edge * min(3.0, max(-3.0, future)))
+        value = params.imb_sigma * (noise_w * noise + edge * min(3.0, max(-3.0, future)))
         out.append(min(0.95, max(-0.95, value)))
     return out
 
@@ -235,7 +281,7 @@ class MarketSim:
             return None
         i = s.index(t)
         rng = random.Random(s.seed + i)
-        lean, noise, tick = s.imb[i], self.params.level_noise, s.tick
+        lean, noise, tick = s.imb[i], s.level_noise, s.tick
         bids, asks = [], []
         for k in range(rows):
             base = s.depth * LEVEL_SHAPE[min(k, len(LEVEL_SHAPE) - 1)]

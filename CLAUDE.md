@@ -99,6 +99,7 @@ python -m backtest fetch --scanner --days 20      # bars from the running backen
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
+python -m backtest calibrate                       # simulated vs recorded books, side by side
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -387,6 +388,12 @@ time (about a second per trading day). `SimHTTP` replaces
   (`backtest/edge.py`) reports the imbalance-to-next-move correlation with an
   interval, what followed the entry signal, and the `sim.edge` that
   correlation corresponds to (same measurement on the simulator's book).
+  `python -m backtest calibrate` (`backtest/calibrate.py`) compares the
+  simulator's book with the recorded ones at the same seconds (imbalance
+  spread, standing lean, persistence, signals per hour, quote moves); the
+  book model's `sim.imb_*` defaults and the quote that holds still between
+  trade-throughs come from it. Depth is not fitted: the depth feed shows
+  only part of the market.
 - Supported: top trade rate, ORB, VWAP reversion, order flow imbalance,
   SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
 

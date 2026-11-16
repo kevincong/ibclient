@@ -6,6 +6,7 @@
     run     one backtest
     sweep   a grid of parameter values, ranked
     edge    measure the book's real edge from recorded Level 2 data
+    calibrate  compare the simulator's book with the recorded ones
 
 See backtest/README.md.
 """
@@ -22,9 +23,10 @@ from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY
 
-from . import DATA_DIR, RESULTS_DIR, edge, fetch, report, runner
+from . import DATA_DIR, RESULTS_DIR, calibrate, edge, fetch, report, runner
 from .book import BOOK_DIR
 from .data import DataStore
+from .synth import SimParams
 
 
 def _value(text: str):
@@ -247,6 +249,22 @@ def cmd_edge(args) -> None:
             json.dump(result, f, indent=1)
 
 
+def cmd_calibrate(args) -> None:
+    _, sim, _ = runner.split_overrides(_assignments(args.set, many=False))
+    fixed = SimParams(**sim)
+    result = calibrate.compare(
+        args.book,
+        args.data,
+        date.fromisoformat(args.start) if args.start else date.min,
+        date.fromisoformat(args.end) if args.end else date.max,
+        fixed,
+    )
+    print(calibrate.format_report(result))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(result, f, indent=1, default=str)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m backtest", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -293,6 +311,15 @@ def main() -> None:
     p.add_argument("--last-min", type=float, default=0.35, help="ENTER_LAST_MIN of the signal")
     p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
     p.set_defaults(func=cmd_edge)
+
+    p = sub.add_parser("calibrate", help="simulated vs recorded books")
+    common(p, algo=False)
+    p.add_argument("--book", default=BOOK_DIR, help="recordings (default backtest/data/book)")
+    p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD")
+    p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
+    p.add_argument("--set", action="append", metavar="sim.NAME=VALUE", help="try a sim parameter")
+    p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
+    p.set_defaults(func=cmd_calibrate)
 
     p = sub.add_parser("gen", help="generate made-up bars")
     common(p, algo=False)
