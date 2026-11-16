@@ -45,7 +45,7 @@ folder. API: `/backtests/*` (`app/services/backtest_service.py`).
 | Layer | Source |
 |---|---|
 | 1-minute bars: open, high, low, close, volume | **Real** (IB history via the backend) |
-| Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range |
+| Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range; the quote holds still while the last price stays near its middle |
 | Level 2 book | **Modelled**: levels a tick apart, sized off the day's volume, skewed by an imbalance process |
 | Scanner | **Stand-in**: the day's symbols ranked by dollar volume over the last 5 minutes |
 
@@ -90,7 +90,10 @@ Simulation parameters:
 |---|---|---|
 | `seed` | 1 | everything is deterministic per seed |
 | `edge`, `edge_horizon` | 0.1, 60 | see above |
-| `imb_sigma`, `imb_rho` | 0.35, 0.9 | spread and per-second persistence of the imbalance |
+| `imb_sigma`, `imb_rho` | 0.35, 0.85 | spread of the imbalance and per-second persistence of its fast noise |
+| `imb_slow`, `imb_slow_rho` | 0.15, 0.9999 | share of the noise that is a slow, standing lean, and its per-second persistence |
+| `imb_tick_bps` | 6 | a stock is fully "tick-constrained" when its tick is this many bps of its price; the `*_tick` values below apply in proportion |
+| `imb_rho_tick`, `imb_slow_tick`, `level_noise_tick` | 0.93, 0.6, 0.15 | for tick-constrained stocks: smoother fast noise, this much more standing lean, less per-level size noise |
 | `level_noise`, `depth_scale` | 0.25, 1.0 | per-level size noise; multiplies all sizes |
 | `spread_bps`, `spread_vol_k` | 1.5, 0.05 | quoted spread model |
 | `latency` | 0.3 | seconds from an order request to its arrival |
@@ -140,8 +143,8 @@ chains) are not supported. `--hours` sets the simulated clock per day (default
 - `runner.py` — runs an algo for a window; workers are fresh processes.
   The algo's ledger / journal / open-trade files go to a temp folder per run,
   never `backend/algo/logs/`.
-- `report.py` — statistics. `book.py` / `edge.py` — recorded books and the
-  edge measurement. Tests: `tests/test_backtest.py`, `tests/test_book_recorder.py`.
+- `report.py` — statistics. `book.py` / `edge.py` / `calibrate.py` —
+  recorded books, the edge measurement and the simulated-vs-recorded comparison. Tests: `tests/test_backtest.py`, `tests/test_book_recorder.py`.
 
 ## Measuring the real edge
 
@@ -164,6 +167,26 @@ cd backend && python -m backtest edge     # what the recordings say
 - IB allows 3 depth requests at once. Stop top trade rate and order flow
   imbalance while recording, or split the lines (`TTR_DEPTH_LINES=2` with
   `REC_DEPTH_LINES=1`); otherwise both get holes (error 309).
+
+`python -m backtest calibrate` (`calibrate.py`) reads the simulator's book at
+the very seconds each recorded one was read and puts the two side by side:
+imbalance spread, standing lean, persistence after 1 / 5 / 30 s, entry
+signals per hour, how often the quote moves. Symbols are split into
+tick-constrained (a tick of 4 bps of the price or more) and the rest. It
+needs 1-minute bars for the recorded days (`fetch --symbols ... --days 5`,
+`--data` for another folder); `--set sim.NAME=value` tries a parameter. The
+book model's defaults were set this way (one session, 12 symbols, so re-run
+it as recordings accumulate):
+
+- low-priced, penny-wide stocks: the book leans one way for minutes and
+  changes smoothly (the `*_tick` parameters), and the quote stays put while
+  trades print inside it — the model used to move it in a third of all
+  seconds, the recordings in 2%;
+- still open: on the other stocks the recorded imbalance keeps a
+  correlation of about 0.25 after 30 s, the model's is near 0;
+- depth and level spacing are *not* fitted. The depth feed shows part of the
+  market (on high-priced names its best prices sit outside the real quote),
+  so it tells how the signal looks, not how much liquidity an order meets.
 
 `python -m backtest edge` (`edge.py`) reports:
 

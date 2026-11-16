@@ -118,7 +118,9 @@ def test_edge_ties_book_imbalance_to_the_coming_move(tmp_path):
     store = make_store(tmp_path, {"XYZ": up})
 
     def mean_lean(edge):
-        market = MarketSim(store, SimParams(edge=edge, level_noise=0.0))
+        market = MarketSim(
+            store, SimParams(edge=edge, level_noise=0.0, imb_slow=0.0, imb_slow_tick=0.0)
+        )
         leans = []
         for i in range(0, 480, 7):
             bids, asks = market.book("XYZ", OPEN + i)
@@ -628,3 +630,36 @@ def test_fetch_pages_back_and_saves_scanner_and_contracts(tmp_path):
     saved = store.scanner(datetime.now(NY).date())
     assert saved == ["NVDA", "AMD", "TSLA"]
     assert any(line.startswith("BAD: no data") for line in said)
+
+
+def _lean_persistence(tmp_path, price, lag=120):
+    """Correlation of the simulated book's lean with itself ``lag`` seconds on."""
+    flat = [(m, price, price + 0.02, price - 0.02, price, 60000) for m in range(60)]
+    store = make_store(tmp_path, {"XYZ": flat})
+    market = MarketSim(store, SimParams(edge=0.0))
+    series = market.series("XYZ", OPEN)
+    xs = series.imb[: 3600 - lag]
+    ys = series.imb[lag:3600]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
+    return cov / (sum((x - mx) ** 2 for x in xs) * sum((y - my) ** 2 for y in ys)) ** 0.5
+
+
+def test_tick_constrained_books_lean_one_way_for_minutes(tmp_path):
+    """Recorded books of low-priced stocks stand on one side for minutes;
+    high-priced ones forget within seconds. The simulator follows the tick's
+    size against the price."""
+    assert _lean_persistence(tmp_path / "cheap", 10.0) > 0.4  # a cent = 10 bps
+    assert _lean_persistence(tmp_path / "dear", 500.0) < 0.35  # a cent = 0.2 bps
+
+
+def test_penny_wide_quote_holds_still_between_trade_throughs(tmp_path):
+    """Last bounces between the bid and the ask of a penny-wide stock; the
+    quote itself must not move with every print."""
+    quiet = [(m, 10.00, 10.01, 10.00, 10.01, 60000) for m in range(30)]
+    store = make_store(tmp_path, {"XYZ": quiet})
+    series = MarketSim(store, SimParams()).series("XYZ", OPEN)
+    mids = [(b + a) / 2 for b, a in zip(series.bid, series.ask, strict=True)]
+    moves = sum(1 for a, b in itertools.pairwise(mids) if a != b)
+    assert moves / len(mids) < 0.02
+    assert all(b <= p <= a for p, b, a in zip(series.px, series.bid, series.ask, strict=True))
