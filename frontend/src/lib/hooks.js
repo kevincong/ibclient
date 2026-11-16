@@ -87,3 +87,41 @@ export function useTradeAction(pathFn) {
     },
   })
 }
+
+// --- backtests ---
+// Result folders on disk; polled fast only while one is running.
+export const useBacktests = () =>
+  useQuery({
+    queryKey: ['backtests', 'list'],
+    queryFn: () => api('/backtests/'),
+    refetchInterval: (q) => (q.state.data?.runs?.some((r) => r.status === 'running') ? 2000 : 20000),
+  })
+export const useBacktest = (id) =>
+  useQuery({
+    queryKey: ['backtests', 'run', id],
+    queryFn: () => api(`/backtests/${id}`),
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 2000 : false),
+    retry: false,
+  })
+/** The backtest data's bars for a symbol between two epoch-ms instants. */
+export const useBacktestBars = (symbol, startMs, endMs) =>
+  useQuery({
+    queryKey: ['backtests', 'bars', symbol, startMs, endMs],
+    queryFn: () =>
+      api(`/backtests/bars/${symbol}?start=${new Date(startMs).toISOString()}&end=${new Date(endMs).toISOString()}`),
+    enabled: !!symbol && !!startMs,
+    staleTime: Infinity,
+    retry: false,
+  })
+/** Start (`body`), stop or delete (`id`) a backtest. */
+export function useBacktestAction() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ action, id, body }) =>
+      action === 'start'
+        ? api('/backtests/run', { method: 'POST', body })
+        : api(`/backtests/${id}${action === 'stop' ? '/stop' : ''}`, { method: action === 'stop' ? 'POST' : 'DELETE' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['backtests'] }),
+  })
+}

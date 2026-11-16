@@ -1,19 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ticks } from '../lib/chart'
 import { money, price } from '../lib/format'
 
 const H = 210
 const PAD = { top: 18, right: 14, bottom: 24, left: 58 }
-
-/** About `n` round tick values covering [lo, hi]. */
-function ticks(lo, hi, n) {
-  const span = hi - lo || 1
-  const raw = span / n
-  const mag = 10 ** Math.floor(Math.log10(raw))
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw)
-  const out = []
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6)
-  return out
-}
 
 /**
  * Profit / loss at the front expiry against the underlying price: one line,

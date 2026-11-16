@@ -72,6 +72,21 @@ standalone algos.
   algo closes only its own positions first), each behind a confirmation that
   names the PAPER/LIVE account. The card shows "Stopping…" / "Flattening…"
   until that process exits.
+- **Backtests**: every result folder of the backtester
+  (`backend/backtest/results/`, whether started here or with `python -m
+  backtest`), newest first. **New backtest** (or the flask button on an algo
+  card) picks the algo, a date range within the saved bars, overrides
+  (`NAME=value`, `sim.NAME=value`, `env.NAME=value`, one per line) and, for a
+  sweep, grid lines (`NAME=v1,v2`); one runs at a time, with its console
+  output shown live and a **Stop**. A finished run shows net P&L, trades, win
+  rate, profit factor, average trade, max drawdown, best / worst day and
+  Sharpe; the cumulative P&L curve by trade (hover or arrow keys read a
+  trade, click selects it); net P&L per day; P&L by symbol, by the order
+  type that closed the trade and by side; and the trades table (sortable).
+  The selected trade is drawn on the real 1-minute bars it was simulated on,
+  with entry and exit marked and the holding period shaded. A sweep is a
+  ranked, sortable table of its combinations. **Tweak & rerun** reopens the
+  form with a run's settings; the trash button deletes its folder.
 
 ## Tech Stack
 
@@ -106,6 +121,7 @@ src/
 │   ├── insights.js          # account totals (base currency), stock vs option holdings,
 │   │                        #   stop protection, algo ownership
 │   ├── format.js            # money / pct / price / option-contract formatting
+│   ├── chart.js             # axis ticks, measured width, New York date / time labels
 │   └── toast.js             # toast context hook
 └── components/
     ├── TopBar.jsx  KpiStrip.jsx  Watchlist.jsx  TradingViewWidget.jsx
@@ -113,6 +129,8 @@ src/
     ├── OrdersPanel.jsx  AlgosPanel.jsx
     ├── OptionsPanel.jsx     # regime, strategy builder, chain legs, preview + order, positions
     ├── PayoffChart.jsx      # P/L-at-expiry diagram (SVG, hover + keyboard read-out)
+    ├── BacktestPanel.jsx    # backtest list, run / sweep form, stats, breakdowns, trades
+    ├── BacktestCharts.jsx   # equity curve, daily P&L bars, a trade on its bars (SVG)
     ├── Toast.jsx            # toast provider
     └── ui.jsx               # Card, Badge, Button, Segmented, Field, ConfirmDialog…
 ```
@@ -124,7 +142,9 @@ src/
 `/orders/executions`, `/orders/{market,limit,stop,trailing-stop,bracket,quick}`,
 `/orders/cancel/{id}`, `/orders/cancel-all`, `/market/quote/{symbol}`,
 `/watchlist/top-trade-rate`, `/algos/`, `/algos/{key}/log`,
-`/algos/{key}/start`, `/algos/{key}/stop`, and for options
+`/algos/{key}/start`, `/algos/{key}/stop`, `/backtests/`, `/backtests/{id}`,
+`/backtests/bars/{symbol}`, `/backtests/run`, `/backtests/{id}/stop`,
+`DELETE /backtests/{id}`, and for options
 `/options/strategies`, `/options/regime/{symbol}`, `/options/chain/{symbol}`,
 `/options/quotes/{symbol}`, `/options/strategy/preview`,
 `/options/order/preview`, `/options/order`,

@@ -166,7 +166,8 @@ positions on restart.
   routed to `OVERNIGHT` in the overnight session; whole shares only);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
   (algo registry, running state, run-log summaries, start/stop, owned
-  symbols); `data_feed` (competing-session probe, and the `market_data` status
+  symbols); `backtest_service` (reads `backtest/results/`, serves the bars
+  behind a trade, launches `python -m backtest` detached); `data_feed` (competing-session probe, and the `market_data` status
   block shared by `/health` and MCP `get_status`)
 - `api/`: thin routes. Every response is `{"success": true, "data": ...}`;
   errors are `{"success": false, "detail": ...}` with the status from the
@@ -304,6 +305,18 @@ positions on restart.
   running or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT
   (stop, positions keep their broker stops) or, with `?flatten=true`, SIGUSR1
   (the algo closes only its own positions, then exits)
+- Backtests (`/backtests/*`, `services/backtest_service.py`; no IB needed):
+  `GET /backtests/` lists the result folders (`backend/backtest/results/`,
+  made here or on the command line) with status running / done / failed /
+  stopped, the algos that can be backtested and what the bar data covers;
+  `GET /backtests/{id}` returns a run's summary + round trips or a sweep's
+  ranked rows, plus the console tail; `GET /backtests/bars/{symbol}?start=&end=`
+  serves the data folder's 1-minute bars (merged above 1500 bars);
+  `POST /backtests/run` (`algo`, `kind` run | sweep, `start` / `end`,
+  `overrides` = `NAME=value` items, `grid` = `NAME=v1,v2` items) launches the
+  CLI as a detached process group writing `meta.json` + `console.log` into
+  its folder (one at a time; 400 if it exits at once, e.g. no bars);
+  `POST /backtests/{id}/stop`, `DELETE /backtests/{id}`
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
@@ -328,7 +341,13 @@ positions on restart.
   (from the ledgers), exposure chart, working orders and fills with their
   source (`orderRef`) and, for options, strike / right / expiry or combo legs
 - Algo cards: status, sessions, run stats, live log tail; Start (with session
-  checkboxes for top trade rate), Stop, Stop & flatten
+  checkboxes for top trade rate), Stop, Stop & flatten; a flask button opens
+  the new-backtest form for that algo
+- Backtests panel (`BacktestPanel.jsx`, charts in `BacktestCharts.jsx`): run
+  list, New backtest / sweep form, and per run the headline stats, equity
+  curve by trade, daily P&L bars, P&L by symbol / exit type / side, the
+  trades table and the selected trade drawn on its real bars; sweeps are a
+  sortable ranked table
 
 ## Backtesting (`backend/backtest/`)
 

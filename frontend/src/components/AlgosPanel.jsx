@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { Bot, Check, OctagonX, Play, ScrollText, Square, Terminal, X } from 'lucide-react'
+import { Bot, Check, FlaskConical, OctagonX, Play, ScrollText, Square, Terminal, X } from 'lucide-react'
 import { useAlgoAction, useAlgoLog } from '../lib/hooks'
 import { ago, money, tone } from '../lib/format'
 import { useToast } from '../lib/toast'
@@ -36,7 +36,7 @@ function CopyCommand({ script }) {
   )
 }
 
-function AlgoCard({ algo, session, onOpen, onAction, pending, busy }) {
+function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }) {
   const run = algo.last_run
   const sessions = algo.active_sessions ?? algo.sessions
   const inWindow = session && sessions.includes(session)
@@ -130,6 +130,11 @@ function AlgoCard({ algo, session, onOpen, onAction, pending, busy }) {
             </Button>
             <CopyCommand script={algo.script} />
           </>
+        )}
+        {onBacktest && (
+          <Button size="sm" variant="ghost" className="w-7 px-0" onClick={onBacktest} title="Backtest this algo" aria-label={`Backtest ${algo.title}`}>
+            <FlaskConical size={13} />
+          </Button>
         )}
         <Button size="sm" variant="outline" disabled={!run} onClick={() => onOpen(algo)} aria-label={`${algo.title} log`}>
           <ScrollText size={13} /> Log
@@ -300,7 +305,7 @@ const DONE = {
   flattening: (a) => `${a.title} is closing its positions, then stopping`,
 }
 
-export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
+export default function AlgosPanel({ query, session, live, onSelectSymbol, backtestable, onBacktest }) {
   const toast = useToast()
   const action = useAlgoAction()
   const [confirm, setConfirm] = useState(null) // { algo, action }
@@ -334,6 +339,7 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol }) {
               algo={a}
               session={session}
               onOpen={setOpen}
+              onBacktest={backtestable?.has(a.key) ? () => onBacktest(a.key) : null}
               onAction={(algo, kind) => {
                 setStartSessions(algo.active_sessions ?? algo.sessions)
                 setConfirm({ algo, action: kind })
