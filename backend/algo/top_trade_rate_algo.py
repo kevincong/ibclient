@@ -125,6 +125,16 @@ DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation 
 
 # Entry guards
 MIN_PRICE = 5.0  # sub-$5 names: a 1-2% stop sits inside their tick noise
+# Tick-constrained stocks are skipped: when a cent is this many basis points
+# of the price or more (4 bps: under $25), the queues are thick and one side
+# of the book simply stays heavier for minutes. In recorded books and in live
+# trading that standing lean fired the entry with nothing behind it. 0: no limit.
+MAX_TICK_BPS = float(os.environ.get("TTR_MAX_TICK_BPS", "4"))
+# The lean must be new: an entry needs the 5-read mean to have been inside
+# +/- this (no lean) at some point while the symbol was watched, before it
+# crossed the entry threshold. A book already leaning when its turn starts
+# is a standing state, not a signal. 0: off.
+FRESH_LEAN_BELOW = float(os.environ.get("TTR_FRESH_LEAN_BELOW", "0.25"))
 # Contract types allowed (IB ContractDetails.stockType). ETFs/ETNs are out:
 # leveraged/inverse products dominate the trade-rate scanner and behave like
 # index bets. Unknown type (lookup failed) is allowed rather than blocking.
@@ -197,8 +207,8 @@ DAILY_LOSS_LIMIT = float(
 FEE_PER_ORDER = float(os.environ.get("TTR_FEE_PER_ORDER", "1.0"))
 # Skip an entry whose round-trip fees (2 orders) exceed this share of its risk.
 MAX_FEE_RISK = float(os.environ.get("TTR_MAX_FEE_RISK", "0.4"))
-COOLDOWN_MINUTES = 30  # after a losing exit (stop-out: regime likely turned)
-WINNER_COOLDOWN_MINUTES = 10  # after a profitable exit — trends that paid once
+COOLDOWN_MINUTES = 10  # after a losing exit (stop-out: regime likely turned)
+WINNER_COOLDOWN_MINUTES = 5  # after a profitable exit — trends that paid once
 # often continue; allow earlier re-entry
 # Time stop: momentum that hasn't shown up within the window is dead capital —
 # it pays opportunity cost all day and tends to get dumped flat (or worse) at
@@ -389,6 +399,12 @@ class Watch:
     category: str | None = None
     samples: deque = field(default_factory=lambda: deque(maxlen=IMBALANCE_WINDOW))
     failures: int = 0  # consecutive polls without a usable book
+    calm: bool = False  # the book has been seen without a lean (see FRESH_LEAN_BELOW)
+
+
+def tick_bps(price: float) -> float:
+    """One price tick in basis points of the price."""
+    return (0.01 if price >= 1 else 0.0001) / price * 1e4
 
 
 def imbalance_side(samples: deque) -> int:
@@ -629,6 +645,8 @@ class TopTradeRateAlgo:
         vol30, price = read
         if price < MIN_PRICE:
             return None
+        if MAX_TICK_BPS > 0 and tick_bps(price) >= MAX_TICK_BPS:
+            return None  # tick-constrained: its lean is a standing state
         # Vol-scaled stop width, then risk-based sizing: equal dollar risk per
         # trade (RISK_PER_TRADE / stop distance), capped by MAX_NOTIONAL.
         stop_pct = min(max(STOP_VOL_MULT * vol30, MIN_STOP_PCT), MAX_STOP_PCT)
@@ -689,6 +707,7 @@ class TopTradeRateAlgo:
             if watch:
                 if symbol in self.watching:  # still watched: its window stays valid
                     watch.samples = self.watching[symbol].samples
+                    watch.calm = self.watching[symbol].calm
                 watching[symbol] = watch
         self.watching = watching
         log(
@@ -818,6 +837,12 @@ class TopTradeRateAlgo:
             self._record_book(watch.symbol, book, imbalance)
             watch.samples.append(imbalance)
             side = imbalance_side(watch.samples)
+            if FRESH_LEAN_BELOW > 0:
+                full = len(watch.samples) == IMBALANCE_WINDOW
+                if full and abs(sum(watch.samples) / IMBALANCE_WINDOW) < FRESH_LEAN_BELOW:
+                    watch.calm = True
+                if not watch.calm:
+                    side = 0  # leaning since before we looked: not a new lean
             if side > 0 or (side < 0 and shorts_ok):
                 signals.append((watch, side))
         if signals:
@@ -825,6 +850,7 @@ class TopTradeRateAlgo:
             await self._enter_on_signal(watch, side)
             for other in self.watching.values():
                 other.samples.clear()  # stale: the entry took a while
+            watch.calm = False  # this lean is spent, whether or not it filled
 
     async def _enter_on_signal(self, watch: Watch, side: int) -> None:
         symbol = watch.symbol

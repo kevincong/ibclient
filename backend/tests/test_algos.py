@@ -2458,3 +2458,54 @@ def test_top_trade_rate_guards_a_new_position_at_once(broker, monkeypatch):
     _ttr_signal(algo, ["AAA"])
     assert "AAA" in algo.active_positions
     assert list(algo.guarding) == ["AAA"]
+
+
+def test_top_trade_rate_skips_tick_constrained_stocks(broker, monkeypatch):
+    """Under ~$25 a cent is 4+ bps: the book leans one way for minutes, so
+    such stocks are never watched."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "MAX_TICK_BPS", 4.0)
+    _ttr_market(broker, ["CHEAP", "DEAR"])
+    broker.history["CHEAP"] = [{**b, "close": b["close"] / 5} for b in broker.history["CHEAP"]]
+
+    async def run():
+        await algo.refresh_watch(["CHEAP", "DEAR"])
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert list(algo.watching) == ["DEAR"]
+    assert tt.tick_bps(10.0) == pytest.approx(10.0) and tt.tick_bps(50.0) == pytest.approx(2.0)
+
+
+def test_top_trade_rate_enters_only_on_a_new_lean(broker, monkeypatch):
+    """A book that already leans when its turn starts never fires; once it has
+    been seen calm, a lean that builds up does."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "FRESH_LEAN_BELOW", 0.25)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)  # leaning from the first read
+
+    async def polls(n):
+        for _ in range(n):
+            await algo.poll_depth()
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        await polls(3 * tt.IMBALANCE_WINDOW)
+        standing = dict(algo.active_positions)
+        _ttr_book(broker, "AAA", 0.0)  # the lean fades...
+        await polls(tt.IMBALANCE_WINDOW)
+        _ttr_book(broker, "AAA", 0.8)  # ...and builds up again
+        await polls(tt.IMBALANCE_WINDOW)
+        await algo.backend.aclose()
+        return standing
+
+    standing = asyncio.run(run())
+    assert standing == {}
+    assert "AAA" in algo.active_positions
+
+
+def test_top_trade_rate_cooldowns_are_short():
+    import top_trade_rate_algo as tt
+
+    assert tt.COOLDOWN_MINUTES == 10 and tt.WINNER_COOLDOWN_MINUTES == 5

@@ -273,6 +273,17 @@ def no_fill_wait(monkeypatch):
     monkeypatch.setattr(tt, "FILL_WAIT_SECONDS", 0.0)
 
 
+@pytest.fixture(autouse=True)
+def plain_entry_filters(monkeypatch):
+    """Top trade rate's entry filters that depend on price level and on the
+    book's history are off unless a test turns them on: most tests use round
+    prices and a book that leans from the first read."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "MAX_TICK_BPS", 0.0)
+    monkeypatch.setattr(tt, "FRESH_LEAN_BELOW", 0.0)
+
+
 @pytest.fixture
 def scale_out(monkeypatch):
     """Top trade rate with the mini-profit scale-out switched on (the default

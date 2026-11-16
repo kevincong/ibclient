@@ -110,6 +110,17 @@ subscription (ArcaBook / TotalView). Sizes and stops follow the "stocks in
 play" research (Zarattini, Barbon & Aziz, SSRN 4729284): stops off each
 symbol's own volatility, positions off dollar risk.
 
+Two filters keep a standing book from passing for a signal:
+
+- **Tick-constrained stocks are not watched** (`TTR_MAX_TICK_BPS`, 4): when a
+  cent is 4 bps of the price or more (under $25), the queues are thick and
+  one side of the book stays heavier for minutes. Recorded books show that
+  lean persisting; live, those names lost on every trade.
+- **The lean must be new** (`TTR_FRESH_LEAN_BELOW`, 0.25): a symbol fires only
+  after its 5-read mean has been seen inside ±0.25 during its turn. A book
+  that already leans when its turn starts is a state, not a fresh order-flow
+  push. After a signal the symbol has to calm down again before the next one.
+
 **Sessions.** Any of RTH, EXT (pre-market 4:00–9:30 and after-hours
 16:00–20:00) and OVERNIGHT (20:00–4:00, routed to IB's `OVERNIGHT` venue,
 needs overnight permission), chosen per run: `TTR_SESSIONS=RTH,EXT` or the
@@ -201,8 +212,9 @@ distance, capped at $1,500 notional:
   (`python -m backtest edge`). The lines it uses are taken from the scan.
 - Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are
   time-stopped.
-- Cooldowns are asymmetric: 30 min after a losing exit (regime likely
-  turned), 10 min after a winner (trends that paid once often continue).
+- Cooldowns are asymmetric: 10 min after a losing exit (regime likely
+  turned), 5 min after a winner (trends that paid once often continue).
+  They are kept in memory, so a restart clears them.
 
 Flat by 15:55 ET.
 
@@ -423,6 +435,8 @@ If you start/stop them manually:
 | `TTR_FLIP_LINES`      | `2` (depth lines for held positions) | top trade rate|
 | `TTR_FLIP_MIN_PROFIT` | `0` ($ kept after fees)     | top trade rate|
 | `TTR_RECORD_BOOKS`    | `0` (`1`: save every book read) | top trade rate|
+| `TTR_MAX_TICK_BPS`    | `4` (`0`: no limit)         | top trade rate|
+| `TTR_FRESH_LEAN_BELOW`| `0.25` (`0`: off)           | top trade rate|
 | `OPT_SYMBOLS`         | `SPY,QQQ,IWM,GLD,TLT`       | option regime |
 | `OPT_RISK_PER_TRADE`  | `300` (max loss per trade)  | option regime |
 | `OPT_MAX_TOTAL_RISK`  | `1200` (summed max loss)    | option regime |

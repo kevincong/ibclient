@@ -457,7 +457,11 @@ stop is live the instant the entry fills; the stop is priced off the limit
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
   stop's OCA group after the fill. The software ladder (breakeven at +0.5×stop,
   trail at +1×stop) is the fallback.
-  Stall time-stop 45 min; cooldown 30 min after losers, 10 min after winners.
+  Stall time-stop 45 min; cooldown 10 min after losers, 5 min after winners
+  (in memory: a restart clears them). Entry filters against a standing book:
+  no tick-constrained stocks (`TTR_MAX_TICK_BPS`, a cent ≥ 4 bps, i.e. under
+  $25), and the lean must be new (`TTR_FRESH_LEAN_BELOW`: the 5-read mean seen
+  inside ±0.25 during the symbol's turn before it crosses the threshold).
   Optional flip exit (`TTR_FLIP_EXIT=1`, off by default): up to `TTR_FLIP_LINES`
   depth lines read the books of held positions in profit, and a book leaning
   against one as hard as an entry needs closes it at once if that keeps more
