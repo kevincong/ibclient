@@ -39,3 +39,13 @@ export const shortDay = (day) => (day ? `${MONTHS[Number(day.slice(5, 7)) - 1]} 
 /** New York clock time "09:41" of an ISO time or epoch ms. */
 export const timeET = (t) =>
   t ? new Date(t).toLocaleTimeString('en-US', { timeZone: NY, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }) : '—'
+
+/** Chart intervals: the backend's bar size and how far back to load. */
+export const INTERVALS = [
+  { key: '1m', label: '1m', barSize: '1 min', duration: '1 D', seconds: 60 },
+  { key: '5m', label: '5m', barSize: '5 mins', duration: '3 D', seconds: 300 },
+  { key: '15m', label: '15m', barSize: '15 mins', duration: '1 W', seconds: 900 },
+  { key: '1h', label: '1h', barSize: '1 hour', duration: '1 M', seconds: 3600 },
+  { key: '1D', label: '1D', barSize: '1 day', duration: '1 Y', seconds: null },
+]
+

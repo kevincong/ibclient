@@ -19,8 +19,14 @@ standalone algos.
 - **Watchlist**: holdings first, then the Top Trade Rate scanner in rank
   order, plus a lookup for any symbol. A bot icon marks symbols an algo owns
   (from the algos' ownership ledgers).
-- **Chart**: one TradingView chart (1-min, VWAP + volume) for the selected
-  symbol, following the app theme.
+- **Chart**: live candles for the selected symbol from the backend's own IBKR
+  bars (`LiveChart.jsx`, TradingView's open-source Lightweight Charts): no
+  exchange delay. `GET /market/history` is reloaded every 20 s and the live
+  quote moves the last candle in between. Volume, session VWAP on intraday
+  intervals (1m / 5m / 15m / 1h / 1D, extended hours included), New York
+  time, and a dashed line at the open position's average cost. A switch in
+  the card header brings back the TradingView widget (drawing tools and
+  studies, but exchange-delayed data); the choice is remembered.
 - **Order ticket**: live bid/ask/spread (flags spreads wider than the algos'
   0.40% gate; click a side to use it as the price), market / limit / bracket /
   stop / trailing-stop orders, TIF and extended hours. Brackets have
@@ -94,7 +100,7 @@ standalone algos.
 - Tailwind CSS v4 (theme tokens in `src/index.css`, dark default + light)
 - TanStack Query for polling, caching, and mutations
 - lucide-react icons
-- TradingView widget library
+- Lightweight Charts (live chart) and the TradingView widget library
 
 ## Development
 
@@ -124,7 +130,7 @@ src/
 │   ├── chart.js             # axis ticks, measured width, New York date / time labels
 │   └── toast.js             # toast context hook
 └── components/
-    ├── TopBar.jsx  KpiStrip.jsx  Watchlist.jsx  TradingViewWidget.jsx
+    ├── TopBar.jsx  KpiStrip.jsx  Watchlist.jsx  LiveChart.jsx  TradingViewWidget.jsx
     ├── OrderTicket.jsx  PositionsTable.jsx  ExposureChart.jsx
     ├── OrdersPanel.jsx  AlgosPanel.jsx
     ├── OptionsPanel.jsx     # regime, strategy builder, chain legs, preview + order, positions
