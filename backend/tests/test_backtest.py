@@ -140,6 +140,18 @@ def test_book_levels_are_ordered_a_tick_apart(tmp_path):
     assert all(size >= 1 for _, size in bids + asks)
 
 
+def test_history_seconds_are_trading_time(tmp_path):
+    """IB counts "3600 S" in trading time: just after the open it reaches back
+    into the previous session instead of returning two bars."""
+    thursday = flat(60, 20.0, start=-1110)  # 15:00-15:59 the day before
+    market = MarketSim(make_store(tmp_path, {"XYZ": thursday + flat(30, 21.0)}), SimParams())
+    rows = market.history("XYZ", "1 min", "3600 S", True, OPEN + 90)  # 09:31:30
+    assert len(rows) == 60
+    assert rows[0]["date"].startswith("2026-11-12 15:02") and rows[0]["close"] == 20.0
+    assert rows[-1]["date"].startswith("2026-11-13 09:31") and rows[-1]["close"] == 21.0
+    assert len(market.history("XYZ", "1 min", "600 S", True, OPEN + 90)) == 10
+
+
 def test_history_never_shows_the_future(tmp_path):
     bars = [(m, 10 + m, 10.5 + m, 9.5 + m, 10.2 + m, 1000) for m in range(30)]
     market = MarketSim(make_store(tmp_path, {"XYZ": bars}), SimParams())

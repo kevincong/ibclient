@@ -355,6 +355,8 @@ time (about a second per trading day). `SimHTTP` replaces
   (`NAME=`), simulation parameters (`sim.NAME=`) or import-time env vars
   (`env.NAME=`). The algo's ledger / journal files go to a temp folder per
   run, never `backend/algo/logs/`.
+- `/market/history` durations in seconds count trading time, as IB's do
+  ("3600 S" just after the open reaches into the previous session).
 - Supported: top trade rate, ORB, VWAP reversion, order flow imbalance,
   SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
 
@@ -411,16 +413,19 @@ stop is live the instant the entry fills; the stop is priced off the limit
   width (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,
   ≤$1.5k). Exits are the same for both sides, mirrored (`ActivePosition.side`),
   and broker-managed by default (`TTR_NATIVE_EXITS`): an IB adjustable stop that
-  IB converts at +0.5×stop into a trail from entry (0.66×stop behind the best
-  price), plus a half-size take-profit at +0.5×stop joining the stop's OCA group
-  after the fill; software widens the trail in tiers. The software ladder (close
-  half at the touch + breakeven at +0.5×stop, trail at +1×stop) is the fallback.
+  IB converts at +0.5×stop into a trail from entry (1×stop behind the best
+  price); software widens the trail in tiers. The whole position rides it:
+  the mini-profit scale-out is off by default (`SCALE_OUT_FRACTION = 0`; it
+  lost more in backtests, its order fee being a third of its gain at this
+  size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
+  stop's OCA group after the fill. The software ladder (breakeven at +0.5×stop,
+  trail at +1×stop) is the fallback.
   Stall time-stop 45 min; cooldown 30 min after losers, 10 min after winners.
   Sessions are switchable per run (`TTR_SESSIONS`, any of RTH/EXT/OVERNIGHT,
   default RTH; dashboard Start dialog): positions carry across adjacent enabled
   sessions and are flattened before the enabled block ends. Outside RTH: half
-  risk, 0.3% spread gate, session-routed limits, software stop / half take-profit
-  / trail off the live touch; broker and software protection hand over at session
+  risk, 0.3% spread gate, session-routed limits, software stop / trail off
+  the live touch; broker and software protection hand over at session
   changes. Guards: price ≥ $5, exchange-listed stock/ADR only (no ETFs, no
   OTC/pink); at most 5 open (`TTR_MAX_OPEN`, 0 = no cap), daily loss limit read
   from today's fills (survives restarts), no entry when fees exceed 40% of its
