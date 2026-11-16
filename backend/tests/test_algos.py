@@ -224,6 +224,7 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
     """Mini-profit protection: at +0.5x stop width, half is sold at the bid and
     the remainder's stop ratchets to breakeven; plus the vol-scaled stall
@@ -621,6 +622,7 @@ def test_top_trade_rate_trail_widths_scale_with_stop():
     assert deep == tt.TRAIL_MAX_PCT
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_failed_trail_never_leaves_position_naked(broker, monkeypatch):
     """A rejected trailing stop (on graduation or on widening) must fall back to
     a live protective order — the old stop is already cancelled by then — and
@@ -1414,6 +1416,7 @@ def test_buy_with_stop_drops_broker_exits_when_stop_is_dead(broker):
     assert broker.orders_of("stop")[-1]["quantity"] == 10  # standalone replacement
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
     """Entry: bracket with a full-size adjustable stop (trail from entry at
     +0.5R), then a half take-profit at +0.5R placed into the stop's
@@ -1464,6 +1467,83 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
         assert stop["orderId"] in broker.cancelled
         widened = broker.orders_of("trailing-stop")[-1]
         assert widened["quantity"] == 5 and widened["trailing_percent"] > pos.stop_pct * 66
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_default_exits_ride_the_whole_position(broker, monkeypatch):
+    """By default nothing is scaled out: the bracket carries only the
+    adjustable stop, which IB turns at +0.5R into a trail from the entry one
+    stop width behind the high."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        limit = round(50.0 * (1 + tt.QUOTE_BUFFER_PCT), 2)
+        r = limit - round(limit * 0.98, 2)
+        stop = broker.orders_of("stop")[-1]
+        assert stop["stop_adjust_trigger_price"] == round(limit + 0.5 * r, 2)
+        assert stop["stop_adjust_stop_price"] == limit
+        assert stop["stop_adjust_trailing_amount"] == round(1.0 * r, 2)
+        assert not broker.orders_of("limit", "SELL")  # no take-profit
+        pos = algo.active_positions["ABC"]
+        assert pos.native and pos.tp_id is None and pos.tp_remaining == 0
+
+        broker.positions["ABC"]["marketPrice"] = round(limit + 0.6 * r, 2)
+        await algo.monitor_positions()
+        assert pos.trailing_placed and pos.shares == 10 and not pos.scaled_out
+        assert not broker.orders_of("limit", "SELL")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("scale_out")
+def test_top_trade_rate_take_profit_fill_means_the_stop_trails(broker, monkeypatch):
+    """The take-profit rests at the stop's adjust trigger, so its fill proves
+    IB has turned the stop into a trail — even when the polled portfolio
+    price (slow) never showed the trigger. The runner must not be treated as
+    a position that never got going and be stall-exited."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "NATIVE_EXITS", True)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        pos = algo.active_positions["ABC"]
+        stop_id = pos.hard_stop_id
+        # The take-profit filled between polls; the price seen is back at entry.
+        broker.positions["ABC"].update(position=5, marketPrice=50.0)
+        pos.entry_time = FAKE_NOW - timedelta(minutes=tt.STALL_EXIT_MINUTES + 1)
+        await algo.monitor_positions()
+        assert pos.shares == 5 and pos.scaled_out
+        assert pos.trailing_placed and pos.trailing_id == stop_id
+        assert pos.high_price >= pos.tp_price
+        await algo.monitor_positions()
+        assert "ABC" in algo.active_positions, "runner was stall-exited"
+        assert stop_id not in broker.cancelled
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -1660,6 +1740,7 @@ def test_top_trade_rate_pauses_when_fills_are_unreadable(broker, monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_scales_out_only_when_it_pays(broker, monkeypatch):
     import top_trade_rate_algo as tt
 
@@ -1751,6 +1832,7 @@ def test_top_trade_rate_goes_long_on_bid_pressure(broker, monkeypatch):
     assert "AAA" not in algo.watching
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     """The mirror image: sells at the bid, with the stop above and the broker
     exits below, and the take-profit buys back half."""
@@ -1996,6 +2078,7 @@ def _ttr_short(tt, **kw):
     )
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_short_native_exit_lifecycle(broker, monkeypatch):
     """Broker take-profit books a gain as price falls, the trigger is read from
     the low, and the trail is replaced with a BUY trail."""
@@ -2036,6 +2119,7 @@ def test_top_trade_rate_short_price_rise_does_not_trigger(broker, monkeypatch):
     assert not pos.trailing_placed and pos.hard_stop_id == 7 and not broker.orders
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
     """Without broker exits: buy back half at the ask, breakeven BUY stop, then a
     BUY trail; a stalled short is closed and re-protected above."""
@@ -2065,6 +2149,7 @@ def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
     assert pos.stop_level() == 51.0 and tt.TopTradeRateAlgo._protective_stop_price(pos) == 50.0
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_short_software_stop_outside_rth(broker, monkeypatch):
     """Outside RTH a short's stop watches the ask above, and ratchets down."""
     tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=17))

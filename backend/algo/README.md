@@ -122,7 +122,7 @@ Outside RTH, IB stops are unreliable and overnight is limit-only, so:
   behind a **0.3% spread gate**, and volatility includes extended hours (longs
   only: a short is never opened outside RTH, but one can be carried there);
 - protection is software-managed off the live bid (a short: the ask) every 5 s:
-  the stop, half sold at +0.5× stop, then a trail from the entry 0.66× stop behind the high
+  the stop, then from +0.5× stop a trail from the entry 1× stop behind the high
   (widening in tiers) — the same shape as the RTH broker exits, but it can
   slip on gaps;
 - at a session change into or out of RTH the protection hands over: broker
@@ -172,20 +172,20 @@ Per position, all brackets are multiples of a vol-scaled stop width
 (1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop
 distance, capped at $1,500 notional:
 
-- **+0.5× stop — bank the mini profit**: half the position is sold and the
-  rest is protected from breakeven. By default IB does this itself: the entry
-  bracket's stop is an IB *adjustable stop* and, once the entry fills, a
-  resting take-profit limit for half at +0.5× stop joins the stop's OCA group
-  (it can't be a bracket child: TWS resizes those to the full quantity). At
-  that same +0.5× price IB converts the stop into
-  a trailing stop starting at the entry and trailing 0.66× stop width behind
-  the high (equivalent to the old "breakeven, then trail at +1×" ladder). The
-  two exits share a reduce-on-fill OCA group, so the take-profit fill shrinks
-  the stop to the runner. No 5-second polling delay, no cancel/replace window
-  without a stop, and the half fills at the target instead of the bid.
+- **+0.5× stop — the trade can no longer lose**: the position is protected
+  from breakeven. By default IB does this itself: the entry bracket's stop is
+  an IB *adjustable stop* that IB converts at +0.5× stop into a trailing stop
+  starting at the entry and trailing 1× stop width behind the high. No
+  5-second polling delay and no cancel/replace window without a stop.
   `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
-  back to the software ladder: sell half at the bid, ratchet to breakeven,
-  graduate to a trail at +1× stop.
+  back to the software ladder: ratchet to breakeven, graduate to a trail at
+  +1× stop.
+- **Scale-out (off by default)**: `SCALE_OUT_FRACTION = 0.5` also banks half
+  at +0.5× stop — a resting take-profit limit joining the stop's
+  reduce-on-fill OCA group once the entry fills (it can't be a bracket child:
+  TWS resizes those to the full quantity), or sold at the bid by the software
+  ladder. Backtests lost less without it: it halves the winners and its $1
+  order fee is a third of its gain at $12 risk.
 - **Further out**: the software widens the trail in stop-width tiers as it
   runs (clamped 0.5%–4%), cancelling any still-resting take-profit first.
 - Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are

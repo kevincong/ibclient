@@ -27,18 +27,21 @@ position's favor, "high" its best price, "sell" its closing side.
 Exits are broker-managed by default (TTR_NATIVE_EXITS=0 falls back to the
 software ladder): the entry bracket's stop is an IB *adjustable stop* that
 IB itself converts, at +0.5x stop, into a trailing stop starting at the entry
-price and trailing 0.66x stop width behind the high. After the fill a
-take-profit limit for half the shares at that same +0.5x joins the stop's
-OCA group (reduce-on-fill, type 2), so its fill shrinks the stop to the
-runner. (It can't be a bracket child: TWS resizes attached orders to the
-parent's quantity.) If TWS reports no OCA group, no take-profit is placed. No
-polling delay, no cancel/replace window, and the take-profit rests at the
-target instead of selling into the bid. The software still widens the trail
-in tiers as a runner goes further and runs the time/end-of-day exits.
+price and trailing 1x stop width behind the high. No polling delay and no
+cancel/replace window. The software still widens the trail in tiers as a
+runner goes further and runs the time/end-of-day exits.
 
-Mini-profit protection ladder (per position, all widths = f(stop width)):
-  +0.5x stop  ->  SELL half at the bid (bank the mini profit) and ratchet the
-                  remainder's stop to breakeven — the trade can no longer lose
+Scale-out (SCALE_OUT_FRACTION, off by default: the whole position rides the
+trail): after the fill a take-profit limit for that fraction of the shares at
+the same +0.5x joins the stop's OCA group (reduce-on-fill, type 2), so its
+fill shrinks the stop to the runner. (It can't be a bracket child: TWS
+resizes attached orders to the parent's quantity.) If TWS reports no OCA
+group, no take-profit is placed.
+
+Software ladder (per position, all widths = f(stop width)):
+  +0.5x stop  ->  ratchet the stop to breakeven — the trade can no longer
+                  lose (with the scale-out on: first SELL that fraction at
+                  the bid, banking the mini profit)
   +1.0x stop  ->  graduate the runner to a trailing stop, widened in tiers as
                   it runs
 
@@ -59,8 +62,8 @@ limit-only, so there:
     venue, which needs IB overnight permission), sized at EXT_RISK_FACTOR of
     the normal risk, behind a tighter spread gate;
   * protection is software-managed off the live bid every MONITOR_INTERVAL:
-    stop, half take-profit at +0.5x stop, then a trail from the entry 0.66x
-    stop behind the high — the same shape as the broker-managed RTH exits;
+    stop, then from +0.5x stop a trail from the entry 1x stop behind the
+    high — the same shape as the broker-managed RTH exits;
   * crossing into/out of RTH swaps broker-held and software-held protection.
 
 This process does NOT open its own IBKR connection. It drives the always-running
@@ -143,14 +146,19 @@ MAX_STOP_PCT = 0.025  # clamp: never wider than 2.5% (risk ceiling)
 HARD_STOP_PCT = 0.015  # fallback width for adopted/unknown-vol positions
 BREAKEVEN_FRACTION = 0.5  # mini-profit trigger = 0.5 x stop width: bank half,
 # ratchet the rest to breakeven (trade can't lose)
-SCALE_OUT_FRACTION = 0.5  # fraction of the position sold at the mini-profit
+# Fraction of the position sold at the mini-profit. 0 = none: the whole
+# position rides the trail. Backtests (20 days, 88 names, $12 and $50 risk)
+# lost less without the scale-out: it halves the winners and adds an order fee
+# that is a third of its own gain at this size. Worth revisiting (0.5) only
+# with a much larger RISK_PER_TRADE.
+SCALE_OUT_FRACTION = 0.0
 TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop width
 # Dynamic trail tiers, in stop-width multiples: the further the runner goes,
 # the wider the (widen-only) trail. Thresholds/widths scale with the position's
 # stop width so quiet and wild symbols get equivalent treatment.
 TRAIL_TIERS = [
-    (1.0, 0.66),  # +1.0x stop: trail 0.66x stop width
-    (2.0, 1.00),  # +2.0x stop: trail 1.00x
+    (1.0, 1.00),  # up to +2.0x stop: trail 1.00x stop width (0.66x was shaken
+    (2.0, 1.00),  # out at breakeven too often in backtests)
     (3.3, 1.33),  # +3.3x stop: trail 1.33x
     (5.3, 2.00),  # +5.3x stop: trail 2.00x
     (8.0, 2.66),  # +8.0x stop: trail 2.66x
@@ -256,6 +264,16 @@ def scale_out_qty(shares: int, gain_per_share: float) -> int:
     if not 1 <= half < shares or half * gain_per_share < FEE_PER_ORDER:
         return 0
     return half
+
+
+def trail_width_mult(r_multiple: float) -> float:
+    """Trail width, in stop widths, for a runner ``r_multiple`` stop widths in
+    profit: the widest tier whose threshold it has reached."""
+    width = TRAIL_TIERS[0][1]
+    for threshold, mult in TRAIL_TIERS:
+        if r_multiple >= threshold:
+            width = mult
+    return width
 
 
 def realized_today(execs: list[dict]) -> float:
@@ -922,7 +940,7 @@ class TopTradeRateAlgo:
         soft_stop = round(fill_price * (1 - stop_pct), 2)
         log(
             f"[{symbol}] {session} filled {filled} @ {fill_price:.2f} | software stop @ "
-            f"{soft_stop:.2f} ({stop_pct * 100:.2f}%), take half / trail from entry at "
+            f"{soft_stop:.2f} ({stop_pct * 100:.2f}%), trail from entry at "
             f"{fill_price * (1 + BREAKEVEN_FRACTION * stop_pct):.2f}"
         )
         self.active_positions[symbol] = ActivePosition(
@@ -962,12 +980,7 @@ class TopTradeRateAlgo:
 
             # Cancel our protective stops first so the closing order doesn't
             # collide with a live stop (which would flip the position).
-            await self.backend.cancel(pos.tp_id)
-            await self.backend.cancel(pos.hard_stop_id)
-            await self.backend.cancel(pos.trailing_id)
-            pos.hard_stop_id = None
-            pos.trailing_id = None
-            pos.tp_id = None
+            await self._cancel_exits(pos)
 
             session = market_session(now_ny())
             reason = "flatten" if self._flatten_requested else None
@@ -988,6 +1001,14 @@ class TopTradeRateAlgo:
                 log(f"[{symbol}] end-of-day close failed; will retry next tick")
                 continue
             await self._handle_exit(symbol, pos, reason or "eod", wait_for_fills=True)
+
+    async def _cancel_exits(self, pos: ActivePosition) -> None:
+        """Cancel every broker exit order of a position (take-profit, stop,
+        trail), so a closing order can't collide with one and over-close."""
+        for order_id in (pos.tp_id, pos.hard_stop_id, pos.trailing_id):
+            await self.backend.cancel(order_id)
+        pos.tp_id = pos.hard_stop_id = pos.trailing_id = None
+        pos.tp_remaining = 0
 
     async def monitor_positions(self) -> None:
         self._reset_daily_pnl_if_needed()
@@ -1064,6 +1085,11 @@ class TopTradeRateAlgo:
             pos.booked_pnl += banked
             pos.shares = broker_qty
             pos.scaled_out = True
+            if pos.tp_remaining:
+                # The take-profit rests at the adjust trigger: its fill means
+                # the price got there, whatever the (slow) polled price showed.
+                pos.high_price = max(pos.high_price, pos.tp_price)
+                pos.low_price = min(pos.low_price, pos.tp_price)
             pos.tp_remaining = max(0, pos.tp_remaining - sold)
             if pos.tp_remaining == 0:
                 pos.tp_id = None  # filled: nothing left to cancel
@@ -1111,10 +1137,7 @@ class TopTradeRateAlgo:
         broker exit order and protect the position in software at the same
         level."""
         level = self._current_protection(pos)
-        for order_id in (pos.tp_id, pos.hard_stop_id, pos.trailing_id):
-            await self.backend.cancel(order_id)
-        pos.tp_id = pos.hard_stop_id = pos.trailing_id = None
-        pos.tp_remaining = 0
+        await self._cancel_exits(pos)
         pos.native = pos.trailing_placed = False
         pos.soft, pos.soft_stop = True, level
         log(f"[{pos.symbol}] {session}: broker exits cancelled; software stop @ {level:.2f}")
@@ -1167,7 +1190,7 @@ class TopTradeRateAlgo:
 
     async def _manage_soft(self, pos: ActivePosition, session: str, broker_qty: int) -> None:
         """Software protection off the live bid, mirroring the RTH broker
-        exits: stop; at +0.5x stop sell half and trail from the entry 0.66x
+        exits: stop; at +0.5x stop (scale out, if on, and) trail from the entry 1x
         stop (widening in tiers) behind the high; stall time-stop."""
         if 0 < broker_qty < pos.shares:
             pos.shares = broker_qty  # sold elsewhere (e.g. a fill that raced us)
@@ -1183,10 +1206,7 @@ class TopTradeRateAlgo:
         pos.low_price = min(pos.low_price, price)
         armed = pos.gain(pos.best_price) >= BREAKEVEN_FRACTION * r
         if armed:
-            width_mult = TRAIL_TIERS[0][1]
-            for threshold, mult in TRAIL_TIERS:
-                if pos.gain(pos.best_price) / r >= threshold:
-                    width_mult = mult
+            width_mult = trail_width_mult(pos.gain(pos.best_price) / r)
             trail_stop = pos.best_price - pos.side * width_mult * r
             trail_stop = (
                 max(pos.entry_price, trail_stop)
@@ -1329,10 +1349,7 @@ class TopTradeRateAlgo:
             f"({reason}) | dailyPnL={self.daily_pnl:+.2f} | cooldown {minutes}m"
         )
 
-        # Best-effort cleanup of any still-live exit orders.
-        await self.backend.cancel(pos.tp_id)
-        await self.backend.cancel(pos.hard_stop_id)
-        await self.backend.cancel(pos.trailing_id)
+        await self._cancel_exits(pos)  # best-effort cleanup of any still live
         self.active_positions.pop(symbol, None)
         await self._journal(pos, reason, exit_price, net, commission)
         self._save_open_trades()  # journaled: must not be journaled again after a restart
@@ -1558,11 +1575,7 @@ class TopTradeRateAlgo:
         stop-width multiples, so quiet and wild symbols scale equivalently;
         the placed width is clamped to sane absolute bounds."""
         r_multiple = pnl_pct / stop_pct if stop_pct else 0.0
-        width_mult = TRAIL_TIERS[0][1]
-        for threshold, mult in TRAIL_TIERS:
-            if r_multiple >= threshold:
-                width_mult = mult
-        trail = width_mult * stop_pct * 100.0  # percent of price
+        trail = trail_width_mult(r_multiple) * stop_pct * 100.0  # percent of price
         return round(min(max(trail, TRAIL_MIN_PCT), TRAIL_MAX_PCT), 2)
 
     async def _graduate_to_trailing(
@@ -1676,7 +1689,7 @@ class TopTradeRateAlgo:
             f"over {IMBALANCE_WINDOW} polls (last>={ENTER_LAST_MIN}) | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
-            f"bank-half@{BREAKEVEN_FRACTION}xStop trail@{TRAIL_TRIGGER_FRACTION}xStop"
+            f"breakeven@{BREAKEVEN_FRACTION}xStop scale-out={SCALE_OUT_FRACTION}"
         )
         # These run independently so a slow scan or entry never starves position
         # monitoring.

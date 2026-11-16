@@ -274,6 +274,17 @@ def no_fill_wait(monkeypatch):
 
 
 @pytest.fixture
+def scale_out(monkeypatch):
+    """Top trade rate with the mini-profit scale-out switched on (the default
+    is off): bank half at +0.5x stop, runner on a 0.66x-stop trail. Tests of
+    the take-profit / scale-out mechanics use these numbers."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "SCALE_OUT_FRACTION", 0.5)
+    monkeypatch.setattr(tt, "TRAIL_TIERS", [(1.0, 0.66), (2.0, 1.0), (3.3, 1.33), (5.3, 2.0)])
+
+
+@pytest.fixture
 def broker():
     return MockBroker()
 

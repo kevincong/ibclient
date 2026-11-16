@@ -312,7 +312,10 @@ class MarketSim:
             days = max(1, count // 86400) if unit == "S" else count * DURATION_DAYS[unit]
             return [bar_row(b, daily=True) for b in bars[-days:]]
         if unit == "S":
-            bars = self.minute_bars(symbol, t, use_rth, since=t - count)
+            # IB counts a duration in trading time: "3600 S" just after the
+            # open reaches back into the previous session's last bars.
+            bars = self.minute_bars(symbol, t, use_rth, since=t - count - 5 * 86400)
+            bars = bars[-max(1, count // 60) :]
         else:
             # The last N trading days with bars: look back far enough to
             # cover weekends and holidays, then keep the latest N dates.

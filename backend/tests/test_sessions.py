@@ -119,6 +119,7 @@ def _quote(broker, sym, bid, ask=None):
     }
 
 
+@pytest.mark.usefixtures("scale_out")
 def test_extended_hours_entry_and_software_exits(broker, monkeypatch):
     """Pre-market entry: session-routed marketable limit (outside_rth), no
     broker stop. Then software protection: half sold at +0.5R, trail from
