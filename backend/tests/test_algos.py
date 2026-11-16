@@ -2432,7 +2432,11 @@ def test_top_trade_rate_guard_takes_depth_lines_from_the_scan(broker, monkeypatc
     tt, algo = _ttr_algo(broker, monkeypatch)
     for symbol, price in (("AAA", 50.5), ("BBB", 49.0), ("CCC", 51.0)):
         algo.active_positions[symbol] = tt.ActivePosition(
-            symbol=symbol, shares=10, entry_price=50.0, entry_time=FAKE_NOW, last_market_price=price
+            symbol=symbol,
+            shares=10,
+            entry_price=50.0,
+            entry_time=FAKE_NOW - timedelta(minutes=10),
+            last_market_price=price,
         )
     algo.refresh_guard()
     assert algo.guarding == {}  # FLIP_EXIT is off by default
@@ -2441,3 +2445,16 @@ def test_top_trade_rate_guard_takes_depth_lines_from_the_scan(broker, monkeypatc
     algo.refresh_guard()
     assert set(algo.guarding) == {"AAA", "CCC"}  # the two in profit
     asyncio.run(algo.backend.aclose())
+
+
+def test_top_trade_rate_guards_a_new_position_at_once(broker, monkeypatch):
+    """With the flip exit on, a position is guarded from its entry fill, not
+    from the next scan up to a minute later (live, a trade peaked and
+    reversed in exactly that unwatched gap)."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "FLIP_EXIT", True)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)
+    _ttr_signal(algo, ["AAA"])
+    assert "AAA" in algo.active_positions
+    assert list(algo.guarding) == ["AAA"]

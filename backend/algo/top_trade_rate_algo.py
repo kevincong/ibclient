@@ -118,6 +118,7 @@ ENTER_LAST_MIN = float(os.environ.get("TTR_ENTER_LAST_MIN", "0.35"))
 FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") == "1"
 FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
 FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
+FLIP_FRESH_SECONDS = 90  # a new position is guarded at once, whatever its P&L
 # Save every book read to backtest/data/book/ (see book_recorder.py).
 RECORD_BOOKS = os.environ.get("TTR_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation causes a few)
@@ -698,14 +699,18 @@ class TopTradeRateAlgo:
 
     def refresh_guard(self) -> None:
         """Pick the held positions whose book is read for the flip exit: up to
-        FLIP_LINES of them, those in profit first, then least recently read."""
+        FLIP_LINES of them, those in profit (and fresh entries) first, then
+        least recently read."""
         if not FLIP_EXIT or market_session(now_ny()) != "RTH":
             self.guarding = {}
             return
         held = [p for p in self.active_positions.values() if not p.soft]
+        now = now_ny()
         held.sort(
             key=lambda p: (
-                p.gain(p.last_market_price or p.entry_price) <= 0,
+                # In profit, or just entered (its price isn't known yet), first.
+                (now - p.entry_time).total_seconds() > FLIP_FRESH_SECONDS
+                and p.gain(p.last_market_price or p.entry_price) <= 0,
                 self._last_guarded.get(p.symbol, 0.0),
             )
         )
@@ -853,6 +858,10 @@ class TopTradeRateAlgo:
         )
         if opened or self._in_cooldown(symbol):
             self.watching.pop(symbol, None)
+        if opened:
+            # Guard the new position from its first second, not from the next
+            # scan: a trade often peaks within a minute of its entry.
+            self.refresh_guard()
 
     @staticmethod
     def _native_exits(
