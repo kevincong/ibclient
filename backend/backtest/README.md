@@ -34,6 +34,12 @@ trade rate: R multiple, MFE/MAE, entry imbalance) and each day's `algo.log`.
 A sweep writes `sweep.csv` / `sweep.json`. Data lives in `backtest/data/`.
 Both folders are git-ignored.
 
+The dashboard's **Backtests** panel shows these folders (stats, equity curve,
+daily P&L, breakdowns, each trade on its bars; sweeps as a ranked table) and
+can start a run or a sweep itself: it launches this same command with
+`--out`, and adds `meta.json` (what was asked) and `console.log` to the
+folder. API: `/backtests/*` (`app/services/backtest_service.py`).
+
 ## What is real and what is modelled
 
 | Layer | Source |

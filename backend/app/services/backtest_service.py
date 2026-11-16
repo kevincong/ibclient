@@ -1,0 +1,362 @@
+"""Backtests for the dashboard: list and read result folders, launch runs.
+
+The backtester is a command line tool (``python -m backtest``, see
+``backtest/README.md``) that writes each run to ``backtest/results/<run>/``:
+``summary.json`` + ``trades.csv`` for a run, ``sweep.json`` for a sweep. This
+service reads those folders, serves the 1-minute bars behind a trade, and
+launches the same command as a detached process for runs started from the
+dashboard (console output in ``<run>/console.log``, what was asked for in
+``<run>/meta.json``). Runs made on the command line show up too.
+"""
+
+import contextlib
+import csv
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections import deque
+from datetime import date, datetime
+
+from backtest import BACKEND_DIR, DATA_DIR, RESULTS_DIR
+from backtest.data import DataStore
+from backtest.runner import ALGOS, MULTI_DAY
+
+from app.core.errors import BadRequestError, NotFoundError
+from app.core.market_calendar import NY
+from app.services.algo_service import _pid_alive
+
+START_CHECK_SECONDS = 2.5  # a bad argument / missing data ends the process this fast
+CLI_RUNNING_SECONDS = 120  # a command-line run without results yet, touched this recently
+MAX_BARS = 1500  # bars per chart; longer spans are merged into wider bars
+CONSOLE_LINES = 80
+
+_RUN_ID = re.compile(r"^[A-Za-z0-9][\w.\-]*$")
+_DIR_NAME = re.compile(r"^(?P<algo>.+)_(?P<kind>run|sweep)_(?P<ts>\d{8}_\d{6})$")
+_ASSIGNMENT = re.compile(r"^(sim\.|env\.)?[A-Za-z_]\w*=.+$", re.DOTALL)
+_HEADLINE = ("trades", "win_rate", "net_pnl", "profit_factor", "max_drawdown", "sharpe")
+_NUMERIC = ("shares", "entry_price", "exit_price", "pnl", "fees", "minutes")
+
+
+def _read_json(path: str):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except OSError, ValueError:
+        return None
+
+
+def _first_last_day(path: str) -> tuple[str, str] | None:
+    """Dates of a bar file's first and last rows, without reading it all."""
+    try:
+        with open(path, "rb") as f:
+            f.readline()  # header
+            first = f.readline().decode()
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 400))
+            tail = [ln for ln in f.read().decode(errors="replace").splitlines() if ln.strip()]
+    except OSError:
+        return None
+    if not first.strip() or not tail:
+        return None
+    return first[:10], tail[-1][:10]
+
+
+class BacktestService:
+    def __init__(self, results_dir: str = RESULTS_DIR, data_dir: str = DATA_DIR) -> None:
+        self.results_dir = results_dir
+        self.data_dir = data_dir
+        self._procs: dict[str, subprocess.Popen] = {}  # runs this backend launched
+        self._data_cache: tuple[tuple, dict] | None = None
+
+    # --- what can be run ---
+
+    def data_info(self) -> dict:
+        """Symbols and date range of the 1-minute bars a backtest can use."""
+        folder = os.path.join(self.data_dir, "1min")
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".csv"))
+            sig = (os.stat(folder).st_mtime, len(names))
+        except OSError:
+            return {"symbols": [], "first_day": None, "last_day": None}
+        if self._data_cache and self._data_cache[0] == sig:
+            return self._data_cache[1]
+        spans = [s for n in names if (s := _first_last_day(os.path.join(folder, n)))]
+        info = {
+            "symbols": [n[:-4] for n in names],
+            "first_day": min((s[0] for s in spans), default=None),
+            "last_day": max((s[1] for s in spans), default=None),
+        }
+        self._data_cache = (sig, info)
+        return info
+
+    def overview(self) -> dict:
+        return {
+            "runs": self.list_runs(),
+            "algos": [{"key": k, "multi_day": k in MULTI_DAY} for k in ALGOS],
+            "data": self.data_info(),
+        }
+
+    # --- result folders ---
+
+    def _dir(self, run_id: str) -> str:
+        path = os.path.join(self.results_dir, run_id)
+        if not _RUN_ID.match(run_id) or not os.path.isdir(path):
+            raise NotFoundError(f"No backtest '{run_id}'")
+        return path
+
+    def _alive(self, run_id: str, meta: dict | None) -> bool:
+        proc = self._procs.get(run_id)
+        if proc is not None:
+            if proc.poll() is None:  # also reaps it once it has exited
+                return True
+            del self._procs[run_id]
+            return False
+        pid = (meta or {}).get("pid")
+        return bool(pid) and _pid_alive(pid)
+
+    def _entry(self, run_id: str, path: str) -> dict:
+        meta = _read_json(os.path.join(path, "meta.json"))
+        summary = _read_json(os.path.join(path, "summary.json"))
+        sweep = _read_json(os.path.join(path, "sweep.json")) if summary is None else None
+        name = _DIR_NAME.match(run_id)
+        result = summary or sweep or {}
+        kind = "sweep" if sweep else "run" if summary else (meta or name or {"kind": "run"})["kind"]
+
+        if self._alive(run_id, meta):
+            status = "running"
+        elif summary or sweep:
+            status = "done"
+        elif meta:
+            status = "stopped" if meta.get("stopped") else "failed"
+        else:  # started on the command line: no pid to ask
+            recent = time.time() - os.stat(path).st_mtime < CLI_RUNNING_SECONDS
+            status = "running" if recent else "failed"
+
+        if meta:
+            started = meta["started"]
+        elif name:
+            started = datetime.strptime(name["ts"], "%Y%m%d_%H%M%S").isoformat()
+        else:
+            started = datetime.fromtimestamp(os.stat(path).st_mtime).isoformat(timespec="seconds")
+
+        days = sorted((summary or {}).get("daily_pnl") or {})
+        entry = {
+            "id": run_id,
+            "kind": kind,
+            "algo": result.get("algo") or (meta or {}).get("algo") or (name and name["algo"]),
+            "status": status,
+            "started": started,
+            "source": "dashboard" if meta else "cli",
+            "overrides": result.get("overrides") or result.get("fixed") or {},
+            "set": (meta or {}).get("set") or [],
+            "grid": (meta or {}).get("grid") or [],
+            "from": (meta or {}).get("from") or (days[0] if days else None),
+            "to": (meta or {}).get("to") or (days[-1] if days else None),
+            "headline": None,
+            "combos": None,
+        }
+        if summary:
+            entry["headline"] = {k: summary.get(k) for k in _HEADLINE}
+        elif sweep and sweep.get("rows"):
+            entry["combos"] = len(sweep["rows"])
+            entry["headline"] = {k: sweep["rows"][0]["summary"].get(k) for k in _HEADLINE}
+        return entry
+
+    def list_runs(self) -> list[dict]:
+        try:
+            names = os.listdir(self.results_dir)
+        except OSError:
+            return []
+        runs = [
+            self._entry(n, os.path.join(self.results_dir, n))
+            for n in names
+            if _RUN_ID.match(n) and os.path.isdir(os.path.join(self.results_dir, n))
+        ]
+        return sorted(runs, key=lambda r: r["started"], reverse=True)
+
+    @staticmethod
+    def _console(path: str) -> list[str]:
+        try:
+            with open(os.path.join(path, "console.log"), errors="replace") as f:
+                return list(deque((ln.rstrip() for ln in f if ln.strip()), maxlen=CONSOLE_LINES))
+        except OSError:
+            return []
+
+    @staticmethod
+    def _trades(path: str) -> list[dict]:
+        try:
+            with open(os.path.join(path, "trades.csv"), newline="") as f:
+                rows = list(csv.DictReader(f))
+        except OSError:
+            return []
+        for row in rows:
+            for name in _NUMERIC:
+                try:
+                    row[name] = float(row.get(name) or 0)
+                except ValueError:
+                    row[name] = 0.0
+        return rows
+
+    def get_run(self, run_id: str) -> dict:
+        """One backtest: its list entry plus the summary and round trips (a
+        run; positions still open have ``exit_type`` OPEN) or the ranked
+        parameter combinations (a sweep), and the console tail."""
+        path = self._dir(run_id)
+        detail = self._entry(run_id, path)
+        console = self._console(path)
+        detail["console"] = console
+        detail["errors"] = [ln.strip() for ln in console if ln.lstrip().startswith("ERROR")]
+        if detail["kind"] == "sweep":
+            sweep = _read_json(os.path.join(path, "sweep.json")) or {}
+            rows = sweep.get("rows") or []
+            detail["params"] = list(rows[0]["params"]) if rows else []
+            detail["rows"] = [
+                {
+                    "params": r["params"],
+                    "summary": {k: v for k, v in r["summary"].items() if k != "daily_pnl"},
+                    "errors": len(r.get("errors") or []),
+                }
+                for r in rows
+            ]
+        else:
+            detail["summary"] = _read_json(os.path.join(path, "summary.json"))
+            detail["trades"] = self._trades(path)
+        return detail
+
+    # --- bars behind a trade ---
+
+    def bars(self, symbol: str, start: datetime, end: datetime) -> dict:
+        """1-minute bars of the backtest data between two instants (naive =
+        New York), merged into wider bars when the span is long. Rows are
+        ``[epoch seconds, open, high, low, close, volume]``."""
+        if not re.fullmatch(r"[A-Z0-9.\-]{1,12}", symbol):
+            raise BadRequestError(f"Bad symbol '{symbol}'")
+        t0, t1 = (d.replace(tzinfo=NY) if d.tzinfo is None else d for d in (start, end))
+        if t1 <= t0:
+            raise BadRequestError("end must be after start")
+        bars = DataStore(self.data_dir).between(symbol, t0.timestamp(), t1.timestamp())
+        step = -(-len(bars) // MAX_BARS) if bars else 1
+        rows = []
+        for i in range(0, len(bars), step):
+            chunk = bars[i : i + step]
+            rows.append(
+                [
+                    chunk[0].ts,
+                    chunk[0].open,
+                    max(b.high for b in chunk),
+                    min(b.low for b in chunk),
+                    chunk[-1].close,
+                    sum(b.volume for b in chunk),
+                ]
+            )
+        return {"symbol": symbol, "minutes": step, "bars": rows}
+
+    # --- launching ---
+
+    def start(
+        self,
+        algo: str,
+        kind: str = "run",
+        start: date | None = None,
+        end: date | None = None,
+        hours: str | None = None,
+        overrides: list[str] | None = None,
+        grid: list[str] | None = None,
+    ) -> dict:
+        """Launch ``python -m backtest run|sweep`` detached. ``overrides`` /
+        ``grid`` are the command's ``NAME=value`` / ``NAME=v1,v2`` items."""
+        if algo not in ALGOS:
+            raise BadRequestError(f"'{algo}' can't be backtested (supported: {', '.join(ALGOS)})")
+        overrides = [s.strip() for s in overrides or [] if s.strip()]
+        grid = [s.strip() for s in grid or [] if s.strip()]
+        for item in (*overrides, *grid):
+            if not _ASSIGNMENT.match(item):
+                raise BadRequestError(f"Expected NAME=value, got '{item}'")
+        if kind == "sweep" and not grid:
+            raise BadRequestError("A sweep needs at least one grid line (NAME=v1,v2,...)")
+        if kind != "sweep":
+            grid = []
+        if start and end and end < start:
+            raise BadRequestError("'to' is before 'from'")
+        running = [r["id"] for r in self.list_runs() if r["status"] == "running"]
+        if running:
+            raise BadRequestError(f"A backtest is already running ({running[0]})")
+
+        now = datetime.now()
+        run_id = f"{algo}_{kind}_{now:%Y%m%d_%H%M%S}"
+        while os.path.exists(os.path.join(self.results_dir, run_id)):
+            run_id += "b"  # two within one second
+        out = os.path.join(self.results_dir, run_id)
+        os.makedirs(out)
+        cmd = [sys.executable, "-m", "backtest", kind, algo, "--out", out, "--data", self.data_dir]
+        if start:
+            cmd += ["--from", str(start)]
+        if end:
+            cmd += ["--to", str(end)]
+        if hours:
+            cmd += ["--hours", hours]
+        for item in overrides:
+            cmd += ["--set", item]
+        for item in grid:
+            cmd += ["--grid", item]
+        with open(os.path.join(out, "console.log"), "wb") as console:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=BACKEND_DIR,
+                stdin=subprocess.DEVNULL,
+                stdout=console,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # its own process group: stop kills the workers too
+                env=os.environ | {"PYTHONUNBUFFERED": "1"},
+            )
+        self._procs[run_id] = proc
+        meta = {
+            "algo": algo,
+            "kind": kind,
+            "pid": proc.pid,
+            "started": now.isoformat(timespec="seconds"),
+            "from": str(start) if start else None,
+            "to": str(end) if end else None,
+            "hours": hours,
+            "set": overrides,
+            "grid": grid,
+        }
+        with open(os.path.join(out, "meta.json"), "w") as f:
+            json.dump(meta, f, indent=1)
+
+        deadline = time.monotonic() + START_CHECK_SECONDS
+        while time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(0.1)
+        if proc.poll() not in (None, 0):
+            del self._procs[run_id]
+            tail = " | ".join(self._console(out)[-3:]) or f"exit code {proc.returncode}"
+            shutil.rmtree(out, ignore_errors=True)
+            raise BadRequestError(f"Backtest did not start: {tail}")
+        return {"id": run_id, "pid": proc.pid, "status": "started"}
+
+    def stop(self, run_id: str) -> dict:
+        path = self._dir(run_id)
+        meta = _read_json(os.path.join(path, "meta.json"))
+        if not meta or not self._alive(run_id, meta):
+            raise BadRequestError(f"{run_id} is not running (or wasn't started from the dashboard)")
+        meta["stopped"] = True
+        with open(os.path.join(path, "meta.json"), "w") as f:
+            json.dump(meta, f, indent=1)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(meta["pid"], signal.SIGTERM)
+        return {"id": run_id, "status": "stopped"}
+
+    def delete(self, run_id: str) -> dict:
+        path = self._dir(run_id)
+        if self._alive(run_id, _read_json(os.path.join(path, "meta.json"))):
+            raise BadRequestError(f"{run_id} is still running; stop it first")
+        shutil.rmtree(path)
+        return {"id": run_id, "status": "deleted"}
+
+
+backtest_service = BacktestService()

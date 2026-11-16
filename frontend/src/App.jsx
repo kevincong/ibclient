@@ -9,9 +9,10 @@ import PositionsTable from './components/PositionsTable'
 import ExposureChart from './components/ExposureChart'
 import OrdersPanel from './components/OrdersPanel'
 import AlgosPanel from './components/AlgosPanel'
+import BacktestPanel from './components/BacktestPanel'
 import OptionsPanel from './components/OptionsPanel'
 import { Badge, Card } from './components/ui'
-import { useAccount, useAlgos, useExecutions, useHealth, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
+import { useAccount, useAlgos, useBacktests, useExecutions, useHealth, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
 import { accountTotals, algoAttribution, holdings, optionHoldings, pnlTotals, protectionFor } from './lib/insights'
 import { money, price, tone } from './lib/format'
 
@@ -24,7 +25,10 @@ export default function App() {
   const executions = useExecutions()
   const scanner = useScanner()
   const algos = useAlgos()
+  const backtests = useBacktests()
   const [picked, setPicked] = useState(null)
+  // The new-backtest form's initial values (null = closed); an algo card opens it too.
+  const [backtestDraft, setBacktestDraft] = useState(null)
 
   const rows = useMemo(
     () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
@@ -32,6 +36,8 @@ export default function App() {
   )
   const optionRows = useMemo(() => optionHoldings(positions.data), [positions.data])
   const attribution = useMemo(() => algoAttribution(algos.data), [algos.data])
+  const algoTitles = useMemo(() => Object.fromEntries((algos.data ?? []).map((a) => [a.key, a.title])), [algos.data])
+  const backtestable = useMemo(() => new Set((backtests.data?.algos ?? []).map((a) => a.key)), [backtests.data])
 
   const stats = useMemo(() => {
     const { base, usdRate, totals: acct } = accountTotals(account.data)
@@ -106,7 +112,21 @@ export default function App() {
           <ExposureChart rows={rows} netLiq={stats.netLiqUsd} />
         </div>
 
-        <AlgosPanel query={algos} session={health.data?.session} live={live} onSelectSymbol={setPicked} />
+        <AlgosPanel
+          query={algos}
+          session={health.data?.session}
+          live={live}
+          onSelectSymbol={setPicked}
+          backtestable={backtestable}
+          onBacktest={(key) => {
+            setBacktestDraft({ algo: key })
+            document.getElementById('backtests')?.scrollIntoView({ behavior: 'smooth' })
+          }}
+        />
+
+        <div id="backtests" className="scroll-mt-4">
+          <BacktestPanel query={backtests} titles={algoTitles} draft={backtestDraft} onDraft={setBacktestDraft} />
+        </div>
       </main>
     </div>
   )

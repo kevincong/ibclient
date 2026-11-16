@@ -8,7 +8,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import account, algos, health, market, news, options, orders, positions, watchlist
+from app.api import (
+    account,
+    algos,
+    backtests,
+    health,
+    market,
+    news,
+    options,
+    orders,
+    positions,
+    watchlist,
+)
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 from app.core.order_tags import ORDER_REF, clean
@@ -111,3 +122,4 @@ app.include_router(watchlist.router)
 app.include_router(market.router)
 app.include_router(news.router)
 app.include_router(algos.router)
+app.include_router(backtests.router)
