@@ -130,6 +130,19 @@ ALGOS = [
         "sessions": ["RTH"],
         "horizon": "Multi-week",
     },
+    {
+        "key": "book_recorder",
+        "title": "Book Recorder",
+        "script": "book_recorder.py",
+        "style": "Research",
+        "summary": "Places no orders. Saves the live Level 2 book of the top-trade-rate "
+        "names once a second, to measure whether book imbalance predicts the next move "
+        "(python -m backtest edge). Uses the 3 depth lines: stop the order-book algos "
+        "while it records.",
+        "sessions": ["RTH"],
+        "horizon": "Data",
+        "trades": False,
+    },
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
 

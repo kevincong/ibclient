@@ -1,0 +1,210 @@
+"""The Level 2 recorder, its file format and the edge measurement."""
+
+import asyncio
+from datetime import date, datetime
+
+import httpx
+import pytest
+from backtest import book, edge, fetch
+from backtest.data import DataStore
+from backtest.synth import MarketSim, SimParams
+
+from app.core.market_calendar import NY
+
+DAY = date(2026, 11, 10)  # a Tuesday
+
+
+def test_levels_merge_exchanges_and_keep_the_best_prices():
+    rows = [
+        {"price": 10.00, "size": 100},
+        {"price": 10.00, "size": 50},  # same price on another exchange
+        {"price": 9.99, "size": 200},
+        {"price": 9.98, "size": 300},
+        {"price": 0, "size": 10},  # an empty row
+    ]
+    assert book.merge_levels(rows, True, 2) == [(10.00, 150), (9.99, 200)]
+    assert book.merge_levels(rows, False, 2) == [(9.98, 300), (9.99, 200)]
+    assert book.unpack(book.pack([(10.0, 150.0), (9.99, 200.0)])) == [(10.0, 150.0), (9.99, 200.0)]
+
+
+def test_recordings_round_trip_and_survive_a_torn_line(tmp_path):
+    writer = book.BookWriter(str(tmp_path))
+    writer.write(DAY, "ABC", 1000.5, 10.0, 10.02, 0.25, [(10.0, 100)], [(10.02, 60)])
+    writer.write(DAY, "ABC", 1005.0, 10.01, 10.03)  # quote-only row
+    writer.close()
+    with open(tmp_path / str(DAY) / "ABC.csv", "a") as f:
+        f.write("1006.0,10.0")  # the process died mid-line
+    # A later run appends to the same file without a second header.
+    again = book.BookWriter(str(tmp_path))
+    again.write(DAY, "ABC", 999.0, 9.99, 10.0, -0.1, [(9.99, 5)], [(10.0, 9)])
+    again.close()
+
+    assert book.recorded(str(tmp_path)) == [(DAY, "ABC")]
+    rows = book.read(DAY, "ABC", str(tmp_path))
+    assert [r.ts for r in rows] == [999.0, 1000.5, 1005.0]  # sorted, torn line dropped
+    assert rows[1].imbalance == 0.25 and rows[1].bids == [(10.0, 100.0)]
+    assert rows[2].imbalance is None and rows[2].bids == []
+    assert rows[1].mid == pytest.approx(10.01)
+
+
+@pytest.fixture
+def recorder(broker, tmp_path, monkeypatch):
+    import book_recorder as rec
+
+    monkeypatch.setattr(rec, "RECORD_DIR", str(tmp_path / "book"))
+    monkeypatch.setattr(rec, "SYMBOLS", [])
+    monkeypatch.setattr(rec, "DEPTH_LINES", 2)
+    now = {"t": datetime(2026, 11, 10, 10, 0, tzinfo=NY)}
+    monkeypatch.setattr(rec, "now_ny", lambda: now["t"])
+    scanner = {"symbols": ["AAA", "BBB", "ETF", "PENNY", "CCC"]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/watchlist/top-trade-rate":
+            return httpx.Response(200, json={"success": True, "data": scanner})
+        return broker.handler(request)
+
+    for symbol, price in (
+        ("AAA", 50.0),
+        ("BBB", 20.0),
+        ("ETF", 400.0),
+        ("PENNY", 2.0),
+        ("CCC", 9.0),
+    ):
+        broker.quotes[symbol] = {
+            "bid": price - 0.01,
+            "ask": price + 0.01,
+            "last": price,
+            "live": True,
+        }
+        broker.depth[symbol] = {
+            "bids": [{"price": price - 0.01, "size": 300}, {"price": price - 0.01, "size": 100}],
+            "asks": [{"price": price + 0.01, "size": 100}],
+        }
+    broker.contracts["ETF"] = {"symbol": "ETF", "stockType": "ETF"}
+    algo = rec.BookRecorder()
+    algo.backend.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://test"
+    )
+    algo.now, algo.scanner, algo.dir = now, scanner, str(tmp_path / "book")
+    return algo
+
+
+def test_recorder_saves_the_book_and_never_trades(recorder, broker):
+    async def go():
+        await recorder.refresh_watch()
+        await recorder.poll_depth()
+        await recorder.close()
+
+    asyncio.run(go())
+    assert recorder.watching == ["AAA", "BBB"]  # scanner order, two depth lines
+    rows = book.read(DAY, "AAA", recorder.dir)
+    assert len(rows) == 1
+    assert (rows[0].bid, rows[0].ask) == (49.99, 50.01)
+    assert rows[0].bids == [(49.99, 400.0)] and rows[0].asks == [(50.01, 100.0)]
+    assert rows[0].imbalance == pytest.approx(0.6)  # (400 - 100) / 500
+    assert broker.orders == []
+    assert not any(r.method == "POST" for r in broker.requests)
+
+
+def test_recorder_rotates_skips_ineligible_and_follows_with_quotes(recorder, broker):
+    async def go():
+        await recorder.refresh_watch()  # AAA, BBB
+        await recorder.refresh_watch()  # ETF and PENNY are not eligible: CCC, then AAA again
+        second = list(recorder.watching)
+        await recorder.poll_followed()
+        await recorder.close()
+        return second
+
+    second = asyncio.run(go())
+    assert second == ["CCC", "AAA"]
+    assert set(recorder.following) == {"BBB"}  # left its depth turn: quote track
+    rows = book.read(DAY, "BBB", recorder.dir)
+    assert len(rows) == 1 and rows[0].imbalance is None and rows[0].bid == 19.99
+
+
+def test_recorder_pauses_outside_rth_and_without_live_data(recorder, broker):
+    async def go():
+        await recorder.refresh_watch()
+        assert recorder.watching
+        broker.data_live = False
+        recorder.backend._data_checked_at = float("-inf")
+        await recorder.refresh_watch()
+        assert recorder.watching == [] and "not live" in recorder._paused
+        broker.data_live = True
+        recorder.backend._data_checked_at = float("-inf")
+        recorder.now["t"] = datetime(2026, 11, 10, 17, 0, tzinfo=NY)
+        await recorder.refresh_watch()
+        assert recorder.watching == [] and "regular session" in recorder._paused
+        await recorder.poll_depth()
+        await recorder.close()
+
+    asyncio.run(go())
+
+
+def test_recorder_skips_an_unusable_book(recorder, broker):
+    broker.depth["AAA"] = {"bids": [{"price": 50.0, "size": 10}], "asks": []}  # one-sided
+
+    async def go():
+        await recorder.refresh_watch()
+        await recorder.poll_depth()
+        await recorder.close()
+
+    asyncio.run(go())
+    assert book.read(DAY, "AAA", recorder.dir) == []
+    assert len(book.read(DAY, "BBB", recorder.dir)) == 1
+
+
+def test_book_recorder_is_registered_as_a_non_trading_algo():
+    from app.services.algo_service import ALGOS
+
+    entry = next(a for a in ALGOS if a["key"] == "book_recorder")
+    assert entry["trades"] is False and entry["script"] == "book_recorder.py"
+
+
+def _row(ts, mid, imbalance=None):
+    return book.BookRow(ts, mid - 0.01, mid + 0.01, imbalance, [], [])
+
+
+def test_measure_series_needs_a_price_after_the_read_and_dedupes_signals():
+    # 20 reads leaning hard to the bid while the mid climbs a cent a second,
+    # then a quote track 5 s apart, then nothing.
+    rows = [_row(float(t), 100 + 0.01 * t, 0.8) for t in range(20)]
+    rows += [_row(float(t), 100 + 0.01 * t) for t in range(20, 60, 5)]
+    out = edge.measure_series(rows, (5, 30, 600), 0.5, 0.35)
+    assert out["reads"] == 20
+    assert out["single"][5].n == 20 and out["mean"][5].n == 16  # the mean needs 5 reads
+    assert out["single"][30].n == 20  # served by the quote track
+    assert out["single"][600].n == 0  # nothing recorded 10 minutes later
+    assert len(out["signals"][30]) == 1  # one signal, not one per read
+    move, half_spread = out["signals"][30][0]
+    assert move > 0 and half_spread == pytest.approx(1.0, rel=0.01)
+
+
+def test_a_gap_restarts_the_entry_window():
+    rows = [_row(float(t), 100.0, 0.9) for t in (0, 1, 2, 3, 20, 21, 22, 23, 24, 29)]
+    out = edge.measure_series(rows, (5,), 0.5, 0.35)
+    assert out["mean"][5].n == 1  # only the read at t=24 closes a 5-read window
+
+
+def test_edge_measurement_recovers_the_simulators_edge(tmp_path):
+    store = DataStore(str(tmp_path / "data"))
+    fetch.generate(store, ["AAA", "BBB"], 1, DAY, 3)
+    day = store.days()[0]
+    sim = MarketSim(store, SimParams(edge=0.3, seed=9))
+    writer = book.BookWriter(str(tmp_path / "book"))
+    for symbol in ("AAA", "BBB"):
+        for r in edge.simulated_rows(sim, symbol, day):
+            writer.write(day, symbol, r.ts, r.bid, r.ask, r.imbalance)
+    writer.close()
+
+    result = edge.measure(str(tmp_path / "book"), str(tmp_path / "data"), horizons=(60,))
+    assert result["symbol_days"] == 2 and result["reads"] > 40_000
+    assert [row["edge"] for row in result["calibration"]] == [0.0, 0.1, 0.2, 0.3]
+    assert 0.2 < result["sim_edge"] < 0.4
+    text = edge.format_report(result)
+    assert "sim.edge 0." in text and "Too little data" in text
+
+
+def test_edge_report_without_recordings(tmp_path):
+    result = edge.measure(str(tmp_path / "nothing"))
+    assert "no book recordings" in edge.format_report(result)

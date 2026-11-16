@@ -119,9 +119,11 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
             <Button size="sm" variant="outline" className="flex-1" disabled={busy || !!pending} onClick={() => onAction(algo, 'stop')}>
               <Square size={12} /> Stop
             </Button>
-            <Button size="sm" variant="danger" className="flex-1" disabled={busy || !!pending} onClick={() => onAction(algo, 'flatten')}>
-              <OctagonX size={13} /> Stop &amp; flatten
-            </Button>
+            {algo.trades !== false && (
+              <Button size="sm" variant="danger" className="flex-1" disabled={busy || !!pending} onClick={() => onAction(algo, 'flatten')}>
+                <OctagonX size={13} /> Stop &amp; flatten
+              </Button>
+            )}
           </>
         ) : (
           <>
@@ -265,8 +267,13 @@ const CONFIRM = {
   start: (a, live) => ({
     title: `Start ${a.title}?`,
     label: 'Start',
-    tone: live ? 'danger' : 'primary',
-    body: (
+    tone: live && a.trades !== false ? 'danger' : 'primary',
+    body: a.trades === false ? (
+      <>
+        Launches <code className="num">{a.script}</code> as a background process on this machine. It places <b>no orders</b>: it only
+        records market data during {a.sessions.join(' / ')}, and keeps running until you stop it, even if the backend restarts.
+      </>
+    ) : (
       <>
         Launches <code className="num">{a.script}</code> as a background process on this machine. It trades the{' '}
         <b className={live ? 'text-loss' : undefined}>{live ? 'LIVE' : 'paper'}</b> account
@@ -279,7 +286,9 @@ const CONFIRM = {
     title: `Stop ${a.title}?`,
     label: 'Stop',
     tone: 'primary',
-    body: (
+    body: a.trades === false ? (
+      <>The recorder exits cleanly. What it saved so far is kept.</>
+    ) : (
       <>
         The algo exits cleanly. Any positions it holds <b>stay open with their broker stops</b>; starting it again adopts them.
       </>

@@ -140,13 +140,53 @@ chains) are not supported. `--hours` sets the simulated clock per day (default
 - `runner.py` — runs an algo for a window; workers are fresh processes.
   The algo's ledger / journal / open-trade files go to a temp folder per run,
   never `backend/algo/logs/`.
-- `report.py` — statistics. Tests: `tests/test_backtest.py`.
+- `report.py` — statistics. `book.py` / `edge.py` — recorded books and the
+  edge measurement. Tests: `tests/test_backtest.py`, `tests/test_book_recorder.py`.
+
+## Measuring the real edge
+
+`sim.edge` does not have to be guessed. `algo/book_recorder.py` (the **Book
+Recorder** card on the dashboard; it places no orders) saves the live Level 2
+book of the top-trade-rate names during the regular session:
+
+```bash
+python backend/algo/book_recorder.py      # or Start on its dashboard card
+cd backend && python -m backtest edge     # what the recordings say
+```
+
+- Every 5 minutes (`REC_WATCH_SECONDS`) it takes the next 3 scanner symbols
+  (`REC_DEPTH_LINES`; same eligibility as the algo; `REC_SYMBOLS=A,B` records
+  a fixed list instead) and reads each book once a second. A symbol leaving
+  its turn keeps a plain quote track for 3 minutes (`REC_FOLLOW_SECONDS`), so
+  its last reads still have a price to be compared with.
+- Files: `data/book/<date>/<SYMBOL>.csv` (`book.py`): time, touch, the algo's
+  imbalance and the five best prices per side. About 10 MB a day.
+- IB allows 3 depth requests at once. Stop top trade rate and order flow
+  imbalance while recording, or split the lines (`TTR_DEPTH_LINES=2` with
+  `REC_DEPTH_LINES=1`); otherwise both get holes (error 309).
+
+`python -m backtest edge` (`edge.py`) reports:
+
+1. the correlation between the imbalance and the move over the next 5 to
+   120 s, in the simulator's units (the move divided by the symbol's
+   per-second volatility x sqrt(seconds), clipped at 3), for a single read
+   and for the 5-read mean, with a 90% interval from resampling symbol-days;
+2. what followed the entry signal: how often the mid went its way, by how
+   many basis points, next to the half-spread an entry pays;
+3. the same measurement on the simulator's own book at `sim.edge` 0, 0.1,
+   0.2 and 0.3, and from that the `sim.edge` the recordings correspond to.
+   Backtest with that value (and the ends of its interval).
+
+It says so when there is too little data (under 20 symbol-days or 50,000
+reads). `--from` / `--to` pick days, `--enter` / `--last-min` the signal
+thresholds, `--horizon` the `sim.edge_horizon` to calibrate at, `--json FILE`
+saves the numbers.
 
 ## Getting closer to reality
 
-The model's knobs can be calibrated instead of guessed: compare a backtest of
+Beyond the edge, the model's other knobs can be calibrated too: compare a backtest of
 a day the live algo traded with that day's `top_trade_rate_journal.csv`
 (trade count, fill prices, R multiples) and adjust `sim.*` until they agree.
-Real historical depth (e.g. Databento MBP-10) or a recorder of the live IB
-depth feed could later replace the modelled book behind the same
-`MarketSim.book()` call.
+Real historical depth (e.g. Databento MBP-10) or the recorder's files (they
+hold the book itself, not only its imbalance) could later replace the
+modelled book behind the same `MarketSim.book()` call.
