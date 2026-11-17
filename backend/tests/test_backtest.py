@@ -101,6 +101,25 @@ def test_second_path_honours_each_bar(tmp_path):
     assert market.quote("XYZ", OPEN - 1) is None
 
 
+def test_thin_names_quote_wider_spreads(tmp_path):
+    """The quoted spread grows with 1/sqrt(dollar volume): a $20k-a-minute name
+    is quoted far wider than a $20M-a-minute one at the same price, and with
+    spread_liq_k=0 the two quote alike (the old model)."""
+
+    def spread(volume, **params):
+        market = MarketSim(
+            make_store(tmp_path / str(volume), {"XYZ": flat(5, 200.0, volume=volume)}),
+            SimParams(**params),
+        )
+        bid, ask, _ = market.quote("XYZ", OPEN + 30)
+        return (ask - bid) / 200.0 * 1e4
+
+    liquid, thin = spread(100_000), spread(100)
+    assert liquid < 2.0  # a tick or two (0.5 bps ticks)
+    assert 15.0 < thin < 25.0  # 3 x sqrt(1e6 / 20_000) = 21 bps
+    assert spread(100, spread_liq_k=0.0) < 2.0
+
+
 def test_simulation_is_deterministic_per_seed(tmp_path):
     bars = [(m, 50 + m * 0.01, 50.2 + m * 0.01, 49.9, 50.05 + m * 0.01, 9000) for m in range(5)]
     store = make_store(tmp_path, {"XYZ": bars})

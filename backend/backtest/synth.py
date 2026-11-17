@@ -56,9 +56,14 @@ class SimParams:
     level_noise: float = 0.25  # log-normal noise on each level's size
     level_noise_tick: float = 0.15
     depth_scale: float = 1.0  # multiplies every level's size
-    # Quoted spread in basis points: spread_bps + spread_vol_k x the bar's range (bps).
-    spread_bps: float = 1.5
-    spread_vol_k: float = 0.05
+    # Quoted spread in basis points: spread_bps + spread_vol_k x the bar's range (bps)
+    # + spread_liq_k x sqrt($1M / the day's average dollar volume per minute),
+    # rounded to whole ticks. Fitted to 10,578 real NBBO quotes on 296 symbols
+    # (2026-11-17): median 6.6 bps vs 7.2 real (the old 1.5 + 0.05 x range,
+    # without the liquidity term, gave 3.9 and half the real width on thin names).
+    spread_bps: float = 0.0
+    spread_vol_k: float = 0.10
+    spread_liq_k: float = 3.0
     # Broker model (broker.SimBroker).
     latency: float = 0.3  # seconds between an order request and its arrival
     passive_fill: str = "through"  # resting limits fill when the touch crosses them
@@ -71,6 +76,9 @@ class SimParams:
     @classmethod
     def names(cls) -> set[str]:
         return {f.name for f in fields(cls)}
+
+
+LIQ_BPS_CAP = 100.0  # liquidity part of the spread, at most 1%
 
 
 def tick_size(price: float) -> float:
@@ -103,6 +111,10 @@ class DaySeries:
         tick = tick_size(bars[0].close)
         self.tick = tick
         self._quote_bid, self._quote_ticks = 0.0, 0  # the standing quote (see _extend)
+        dollars_per_min = sum(b.volume * b.close for b in bars) / len(bars)
+        self._liq_bps = min(
+            LIQ_BPS_CAP, params.spread_liq_k * math.sqrt(1e6 / max(dollars_per_min, 1.0))
+        )
         for bar in bars:
             gap = int(bar.ts) - (self.t0 + len(self.px))
             if gap > 0:  # minutes without a trade: the quote just sits there
@@ -134,7 +146,7 @@ class DaySeries:
     ) -> None:
         tick = self.tick
         for price in path:
-            bps = params.spread_bps + params.spread_vol_k * range_pct * 1e4
+            bps = params.spread_bps + params.spread_vol_k * range_pct * 1e4 + self._liq_bps
             ticks = max(1, round(price * bps / 1e4 / tick))
             # The quote stays put while trades print inside it and is only
             # re-centred when the last price leaves the middle of it (by more
