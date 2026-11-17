@@ -214,7 +214,9 @@ positions on restart.
 - Market data: current price (`GET /market/price/{symbol}`, falls back to the
   latest bar close), live bid/ask quote (`GET /market/quote/{symbol}`:
   `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
-  when IB sent no prices, though `last` may still be a bar close), historical bars
+  when IB sent no prices, though `last` may still be a bar close; that
+  fallback close is cached 60 s per contract so polling stays within IB's
+  history pacing), historical bars
   (`GET /market/history/{symbol}`; optional `end` = ISO date / datetime, New
   York time, to page back), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
