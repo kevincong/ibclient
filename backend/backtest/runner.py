@@ -39,6 +39,7 @@ ALGOS = {
     "top_trade_rate": ("top_trade_rate_algo", "TopTradeRateAlgo"),
     "orb": ("opening_range_breakout_algo", "OpeningRangeBreakoutAlgo"),
     "vwap_reversion": ("vwap_reversion_algo", "VwapReversionAlgo"),
+    "gap_continuation": ("gap_continuation_algo", "GapContinuationAlgo"),
     "order_flow_imbalance": ("order_flow_imbalance_algo", "OrderFlowImbalanceAlgo"),
     "soxl_soxs": ("soxl_soxs_momentum_algo", "SoxlSoxsMomentumAlgo"),
     "etf_dual_momentum": ("etf_dual_momentum_algo", "EtfDualMomentumAlgo"),

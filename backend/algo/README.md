@@ -11,6 +11,7 @@ top_trade_rate ────────┐
 soxl_soxs ─────────────┤
 orb ───────────────────┤     ┌──────────────┐        ┌─────────────┐
 vwap_reversion ────────┼─────│ FastAPI      │── IB ──│ TWS/Gateway │
+gap_continuation ──────┤     │              │        │             │
 news_sentiment ────────┤HTTP │ backend      │  API   └─────────────┘
 etf_dual_momentum ─────┤     │ (1 session)  │
 pairs_stat_arb ────────┤     └──────────────┘
@@ -60,6 +61,7 @@ python backend/algo/top_trade_rate_algo.py
 python backend/algo/soxl_soxs_momentum_algo.py
 python backend/algo/opening_range_breakout_algo.py
 python backend/algo/vwap_reversion_algo.py
+python backend/algo/gap_continuation_algo.py
 python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
@@ -285,6 +287,36 @@ stop, 20-minute cooldown per symbol. Entries 10:00–15:00 only (skips the
 trendy open and close); flat by 15:55. A sigma floor skips sessions too quiet
 to pay the round-trip cost.
 
+### `gap_continuation_algo.py` — overnight-gap continuation (RTH, one pass a day)
+
+At 10:00 it reads the overnight gap (today's open vs the previous close, daily
+bars) of the TOP_TRADE_RATE scanner names (up to 50; or `GAP_SYMBOLS`) and
+enters the 5 largest (`GAP_TOP_N`) of at least 1% **in the gap's direction**:
+long the gap-ups, short the gap-downs (`GAP_SHORTS=0` for longs only). Names
+it cannot trade (spread above 0.3%, price under $5, no fill) are replaced by
+the next in the ranking, up to twice the target count. Each position is a
+fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
+and everything is closed at 15:55. One entry pass a day: started after 10:30
+it does nothing until tomorrow.
+
+The stop is a disaster stop, not trade management. Tighter stops and trails
+lost most of the edge in testing, and risk-based sizing made positions so
+small that the $1-per-order minimum commission ate it. So the loss on a
+stopped trade is about one ATR on $1,500 (roughly $40-$90 on these names),
+and a bad day is several of those at once: size `GAP_NOTIONAL` with that in
+mind.
+
+Evidence (20 sessions of 1-minute bars, 88 symbols, 2026-10-19..11-13, of
+which 17 are tradable after the ATR warm-up): the gap was the strongest of
+about 30 intraday signals scanned, and the backtest made +$905 after fees on
+85 trades (64% winners, profit factor 1.69, 12 of 17 days up, worst day
+-$308, max drawdown $500). It was positive in both halves of the sample and
+in 35 of 36 cells of a top-N x stop-width x shorts grid run on each half.
+That is still only 17 days from one market regime, on symbols picked because
+they are active *now*; treat it as a lead to verify on paper, not a proven
+edge. Shorts earned much less than longs here (+$145 vs +$760) and caused the
+worst day.
+
 ### `etf_dual_momentum_algo.py` — dual-momentum rotation (position trading)
 
 Gary Antonacci's dual momentum (GEM) on the time-series momentum evidence of
@@ -450,6 +482,10 @@ If you start/stop them manually:
 | `BACKEND_URL`         | `http://localhost:8000`     | all           |
 | `ORB_SYMBOLS`         | `TSLA,NVDA,AMD,META,QQQ,SPY`| ORB           |
 | `VWAP_SYMBOLS`        | `SPY,QQQ`                   | VWAP          |
+| `GAP_SYMBOLS`         | empty (the scanner's names) | gap continuation |
+| `GAP_TOP_N`           | `5` (positions a day)       | gap continuation |
+| `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
+| `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |

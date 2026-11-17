@@ -1,0 +1,414 @@
+"""Gap continuation algo ("gap and go").
+
+Once a day, half an hour after the open, rank the active names by the size of
+their overnight gap (today's open vs yesterday's close) and trade the biggest
+ones *in the direction of the gap*: long the gap-ups, short the gap-downs.
+Hold to the close.
+
+Why: a large gap on an active stock is news being priced, and the pricing
+rarely finishes at the open (the intraday-momentum evidence of Gao/Han/Li/Zhou
+and the "stocks in play" work of Zarattini/Barbon/Aziz). On this repo's bars
+the overnight gap was the strongest of ~30 intraday signals tested: it
+predicted the 10:00-to-close move both across stocks and by sign, while the
+first minutes after the open predicted nothing.
+
+Rules:
+  * Universe: the TOP_TRADE_RATE scanner names at decision time (or
+    ``GAP_SYMBOLS``), price >= MIN_PRICE.
+  * Signal: |gap| >= MIN_GAP_PCT; the TOP_N largest are entered at
+    DECISION_TIME with a marketable limit, one attempt each. Skipped names
+    (spread too wide, no fill) are replaced by the next in the ranking.
+  * Size: a fixed notional per position. The edge is a fraction of a percent
+    per trade, so commissions have to stay small against the position: at
+    IBKR's $1 minimum per order, $1,500 costs 0.13% a round trip.
+  * Stop: a broker stop STOP_ATR_MULT daily ATRs from entry. It is a disaster
+    stop, not a trade-management tool: tighter stops lost money in testing,
+    because a gap name's noise is wide and the edge is in holding to the close.
+  * Exit: flatten 5 minutes before the (real) close. Nothing is held overnight.
+
+This process does NOT open its own IBKR connection. It drives the always-running
+FastAPI backend (which holds the single IB session) over HTTP.
+
+Run (backend must be up):
+    python backend/algo/gap_continuation_algo.py
+"""
+
+import asyncio
+import itertools
+import os
+from dataclasses import dataclass
+from datetime import date, datetime, time
+
+from algo_common import (
+    BACKEND_URL,
+    BackendClient,
+    close_shifted,
+    is_rth,
+    make_logger,
+    now_ny,
+    run_algo,
+)
+
+# Fixed universe instead of the scanner (comma-separated), e.g. for testing.
+SYMBOLS = [s.strip().upper() for s in os.environ.get("GAP_SYMBOLS", "").split(",") if s.strip()]
+SCAN_LIMIT = 50  # scanner names considered when no fixed universe is set
+
+# Cadence
+CYCLE_SECONDS = 15
+
+# Session times (US Eastern)
+RTH_CLOSE = time(16, 0)
+DECISION_TIME = time(10, 0)  # the open's noise is over; the gap's drift is not
+ENTRY_END = time(10, 30)  # started later than this: no trades today
+FLATTEN_AT = time(15, 55)
+
+# Signal
+MIN_GAP_PCT = 0.01  # |open / previous close - 1| must be at least this
+MAX_GAP_PCT = 0.5  # beyond this it is a split, a symbol change or bad data
+MIN_PRICE = 5.0
+TOP_N = int(os.environ.get("GAP_TOP_N", "5"))  # positions opened per day
+MAX_ATTEMPTS = 2 * TOP_N  # ranked candidates tried before giving up
+ALLOW_SHORT = os.environ.get("GAP_SHORTS", "1") != "0"  # gap-downs are shorted
+
+# Sizing / risk
+NOTIONAL = float(os.environ.get("GAP_NOTIONAL", "1500"))  # $ per position
+STOP_ATR_MULT = 1.0  # disaster stop: this many daily ATRs from entry
+ATR_DAYS = 14
+MIN_ATR_DAYS = 3  # fewer prior daily bars than this: no stop width, no trade
+DAILY_BARS = "30 D"
+
+# Execution
+QUOTE_BUFFER_PCT = 0.001  # cross the touch by 0.1% (marketable limit)
+MAX_SPREAD_PCT = 0.003  # skip entries when spread/mid > 0.3%
+
+ENTRY_SETTLE_SECONDS = 15  # grace before treating a fresh fill as "gone"
+
+log = make_logger("gap_continuation")
+
+
+@dataclass
+class GapCandidate:
+    symbol: str
+    gap: float  # today's open / previous close - 1
+    atr: float  # average daily true range, $ (prior sessions)
+
+    @property
+    def side(self) -> int:
+        return 1 if self.gap > 0 else -1
+
+
+@dataclass
+class ActivePosition:
+    symbol: str
+    side: int  # +1 long, -1 short
+    shares: int
+    entry_price: float
+    stop_price: float
+    entry_time: datetime
+    last_market_price: float = 0.0
+    stop_id: int | None = None
+
+
+def gap_and_atr(daily: list[dict], today: str) -> tuple[float, float] | None:
+    """(gap, ATR) from daily bars whose last bar is today's (partial) session.
+
+    ``today`` is YYYYMMDD. None when today's bar or enough history is missing.
+    """
+    bars = [b for b in daily if b.get("close") and b.get("open")]
+    if len(bars) < MIN_ATR_DAYS + 1:
+        return None
+    if str(bars[-1].get("date", "")).replace("-", "")[:8] != today:
+        return None  # no bar for today yet (halted, or data behind)
+    prior = bars[:-1][-(ATR_DAYS + 1) :]
+    ranges = []
+    for prev, bar in itertools.pairwise(prior):
+        ranges.append(
+            max(
+                bar["high"] - bar["low"],
+                abs(bar["high"] - prev["close"]),
+                abs(bar["low"] - prev["close"]),
+            )
+        )
+    if not ranges:
+        ranges = [prior[-1]["high"] - prior[-1]["low"]]
+    atr = sum(ranges) / len(ranges)
+    prev_close = prior[-1]["close"]
+    if atr <= 0 or prev_close <= 0:
+        return None
+    return bars[-1]["open"] / prev_close - 1, atr
+
+
+class GapContinuationAlgo:
+    def __init__(self) -> None:
+        self.backend = BackendClient(log=log, owner="gap_continuation")
+        self.active: dict[str, ActivePosition] = {}
+        self.entered_today = False  # the day's one entry pass has run
+        self.daily_pnl: float = 0.0
+        self._day: date | None = None
+        self._running = False
+
+    async def close(self) -> None:
+        await self.backend.aclose()
+
+    # --- gating ---
+
+    def _entry_window(self) -> bool:
+        return DECISION_TIME <= now_ny().time() < ENTRY_END
+
+    def _time_to_flatten(self) -> bool:
+        # Anchored to today's real close: 12:55 on a 13:00 early-close day.
+        now = now_ny()
+        return close_shifted(FLATTEN_AT, now) <= now.time() < close_shifted(RTH_CLOSE, now)
+
+    def _reset_day_if_needed(self) -> None:
+        today = now_ny().date()
+        if self._day != today:
+            self._day = today
+            self.entered_today = False
+            self.daily_pnl = 0.0
+            log("new session: entry pass / daily P&L reset")
+
+    # --- signal ---
+
+    async def _universe(self) -> list[str]:
+        if SYMBOLS:
+            return SYMBOLS
+        data = await self.backend.get("/watchlist/top-trade-rate", params={"limit": SCAN_LIMIT})
+        if not data or not data.get("success"):
+            return []
+        return list(dict.fromkeys(data["data"].get("symbols", [])))
+
+    async def _candidates(self) -> list[GapCandidate]:
+        """Today's gappers, largest |gap| first."""
+        today = now_ny().strftime("%Y%m%d")
+        out = []
+        for symbol in await self._universe():
+            daily = await self.backend.history(symbol, "1 day", DAILY_BARS, use_rth=True)
+            read = gap_and_atr(daily, today)
+            if read is None:
+                continue
+            gap, atr = read
+            if not MIN_GAP_PCT <= abs(gap) <= MAX_GAP_PCT:
+                continue
+            if gap < 0 and not ALLOW_SHORT:
+                continue
+            out.append(GapCandidate(symbol, gap, atr))
+        out.sort(key=lambda c: -abs(c.gap))
+        return out
+
+    # --- entries ---
+
+    async def _enter_gappers(self, held: set[str]) -> None:
+        """The day's one entry pass."""
+        if not await self.backend.market_data_live():
+            return  # delayed/frozen prices: wait (the window is 30 minutes)
+        candidates = await self._candidates()
+        if not candidates and not await self._universe():
+            return  # scanner unreachable: try again next cycle
+        self.entered_today = True
+        log(
+            f"{len(candidates)} gapper(s) >= {MIN_GAP_PCT * 100:.1f}%: "
+            + ", ".join(f"{c.symbol} {c.gap * 100:+.1f}%" for c in candidates[:MAX_ATTEMPTS])
+        )
+        opened = 0
+        for cand in candidates[:MAX_ATTEMPTS]:
+            if opened >= TOP_N:
+                break
+            if cand.symbol in self.active or cand.symbol in held:
+                continue  # never stack on a position someone else holds
+            try:
+                if await self._open_position(cand):
+                    opened += 1
+            except Exception as e:
+                log(f"[{cand.symbol}] entry error: {e}")
+
+    async def _open_position(self, cand: GapCandidate) -> bool:
+        symbol, side = cand.symbol, cand.side
+        quote = await self.backend.quote(symbol)
+        bid = quote.get("bid") if quote else None
+        ask = quote.get("ask") if quote else None
+        if not bid or not ask:
+            log(f"[{symbol}] entry skipped: no live bid/ask")
+            return False
+        spread = quote.get("spread_pct")
+        if spread is not None and spread > MAX_SPREAD_PCT:
+            log(
+                f"[{symbol}] entry skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%"
+            )
+            return False
+        if ask < MIN_PRICE:
+            log(f"[{symbol}] entry skipped: price {ask:.2f} < {MIN_PRICE:.2f}")
+            return False
+
+        touch = ask if side > 0 else bid
+        limit_price = round(touch * (1 + side * QUOTE_BUFFER_PCT), 2)
+        shares = int(NOTIONAL // limit_price)
+        if shares < 1:
+            return False
+        stop_price = round(limit_price - side * STOP_ATR_MULT * cand.atr, 2)
+        if stop_price <= 0:
+            return False
+
+        action = "BUY" if side > 0 else "SELL"
+        log(
+            f"[{symbol}] gap {cand.gap * 100:+.2f}% -> {action} {shares} @ {limit_price:.2f} "
+            f"(stop {stop_price:.2f}, {STOP_ATR_MULT:g} ATR = {cand.atr:.2f})"
+        )
+        # Entry and disaster stop go out as one bracket: the stop is live at
+        # IB the instant the entry fills.
+        result = await self.backend.enter_with_stop(symbol, action, shares, limit_price, stop_price)
+        if result is None:
+            return False
+        filled = result["filled"]
+        if filled <= 0:
+            log(f"[{symbol}] entry did not fill ({result.get('status')})")
+            return False
+
+        fill_price = float(result.get("avgFillPrice") or limit_price)
+        log(f"[{symbol}] filled {filled} @ {fill_price:.2f} | stop @ {stop_price:.2f}")
+        self.active[symbol] = ActivePosition(
+            symbol=symbol,
+            side=side,
+            shares=filled,
+            entry_price=fill_price,
+            stop_price=stop_price,
+            entry_time=now_ny(),
+            last_market_price=fill_price,
+            stop_id=result["stopOrderId"],
+        )
+        return True
+
+    # --- position management ---
+
+    async def _monitor(self, positions: dict[str, dict]) -> None:
+        for symbol, pos in list(self.active.items()):
+            port = positions.get(symbol)
+            if port is None or (port.get("position") or 0) == 0:
+                # Broker says flat: the stop (or a manual close) took us out.
+                if (now_ny() - pos.entry_time).total_seconds() < ENTRY_SETTLE_SECONDS:
+                    continue
+                await self._handle_exit(pos, "stop")
+                continue
+            market_price = float(port.get("marketPrice") or 0.0)
+            if market_price > 0:
+                pos.last_market_price = market_price
+
+    async def _handle_exit(self, pos: ActivePosition, reason: str) -> None:
+        exit_price = pos.stop_price if reason == "stop" else pos.last_market_price
+        exit_price = exit_price or pos.entry_price
+        realized = pos.side * (exit_price - pos.entry_price) * pos.shares
+        self.daily_pnl += realized
+        log(
+            f"[{pos.symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} "
+            f"({reason}) | dailyPnL={self.daily_pnl:+.2f}"
+        )
+        await self.backend.cancel(pos.stop_id)
+        self.active.pop(pos.symbol, None)
+
+    async def _flatten_all(self) -> None:
+        if not self.active:
+            return
+        log(f"end-of-day flatten: closing {len(self.active)} position(s)")
+        for symbol, pos in list(self.active.items()):
+            # Cancel-then-close: a live stop next to the closing order could
+            # trade twice and flip the position.
+            await self.backend.cancel(pos.stop_id)
+            pos.stop_id = None
+            if await self.backend.close_symbol(symbol):
+                await self._handle_exit(pos, "eod-flatten")
+            else:
+                log(f"[{symbol}] EOD close failed; will retry next tick")
+
+    # --- startup reconciliation ---
+
+    async def _reconcile(self) -> None:
+        """Adopt this algo's own positions after a restart, keeping the stop
+        already working at the broker (never a second one)."""
+        positions = await self.backend.owned_positions()
+        if not positions:
+            return
+        self.entered_today = True  # today's entry pass already ran
+        orders = await self.backend.open_orders()
+        for symbol, item in positions.items():
+            size = int(item.get("position") or 0)
+            entry = float(item.get("avgCost") or item.get("marketPrice") or 0.0)
+            if size == 0 or entry <= 0:
+                continue
+            side = 1 if size > 0 else -1
+            exit_action = "SELL" if side > 0 else "BUY"
+            stop = next(
+                (
+                    o
+                    for o in orders
+                    if o.get("symbol") == symbol
+                    and str(o.get("action", "")).upper() == exit_action
+                    and str(o.get("orderType", "")).upper().startswith("STP")
+                ),
+                None,
+            )
+            if stop:
+                stop_id = stop.get("orderId")
+                stop_price = float(stop.get("auxPrice") or stop.get("stopPrice") or 0.0)
+            else:
+                daily = await self.backend.history(symbol, "1 day", DAILY_BARS, use_rth=True)
+                read = gap_and_atr(daily, now_ny().strftime("%Y%m%d"))
+                width = STOP_ATR_MULT * read[1] if read else entry * 0.03
+                stop_price = round(entry - side * width, 2)
+                stop_id = await self.backend.place_stop(symbol, abs(size), stop_price, exit_action)
+            self.active[symbol] = ActivePosition(
+                symbol=symbol,
+                side=side,
+                shares=abs(size),
+                entry_price=entry,
+                stop_price=stop_price,
+                entry_time=now_ny(),
+                last_market_price=float(item.get("marketPrice") or entry),
+                stop_id=stop_id,
+            )
+            log(f"[{symbol}] adopted {size:+d} @ {entry:.2f}; stop @ {stop_price:.2f}")
+
+    # --- main loop ---
+
+    async def _cycle(self) -> None:
+        self._reset_day_if_needed()
+        if not is_rth(now_ny()):
+            return
+        if self._time_to_flatten():
+            await self._flatten_all()
+            return
+
+        enter = self._entry_window() and not self.entered_today
+        positions = await self.backend.positions() if self.active or enter else {}
+        await self._monitor(positions)
+        if enter:
+            held = {s for s, p in positions.items() if (p.get("position") or 0) != 0}
+            await self._enter_gappers(held)
+
+    async def flatten_owned(self) -> None:
+        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        await self._flatten_all()
+
+    async def run(self) -> None:
+        await self._reconcile()
+        self._running = True
+        log(
+            f"algo running via {BACKEND_URL} | universe="
+            f"{','.join(SYMBOLS) if SYMBOLS else f'scanner top {SCAN_LIMIT}'} "
+            f"top {TOP_N} gaps >= {MIN_GAP_PCT * 100:.1f}% at {DECISION_TIME:%H:%M} "
+            f"notional=${NOTIONAL:.0f} stop={STOP_ATR_MULT:g} ATR "
+            f"shorts={'on' if ALLOW_SHORT else 'off'}"
+        )
+        while self._running:
+            try:
+                await self._cycle()
+            except Exception as e:
+                log(f"cycle error: {e}")
+            await asyncio.sleep(CYCLE_SECONDS)
+
+
+def main() -> None:
+    run_algo(GapContinuationAlgo(), log)
+
+
+if __name__ == "__main__":
+    main()
