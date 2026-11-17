@@ -55,6 +55,7 @@ backend/
   │   ├── run_logger.py   # per-run logs, pid markers, trade journal CSV
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
+  │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
   │   │                   #   top_trade_rate.open.json (open trades, for the journal),
   │   │                   #   option_regime.trades.json (the options algo's trade book)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
@@ -439,8 +440,14 @@ stop is live the instant the entry fills; the stop is priced off the limit
 
 - `top_trade_rate_algo.py` — enters on the order book alone. The
   TOP_TRADE_RATE scanner names the active stocks; IB allows only 3 concurrent
-  depth requests, so 3 are watched at a time (`TTR_DEPTH_LINES`), rotating each
-  minute. Each is read every second for its depth-weighted imbalance
+  depth requests, so 3 are watched at a time (`TTR_DEPTH_LINES`). Which ones:
+  the algo scores every eligible name each scan (`rank_score`) from its quote
+  (sampled every 10 s) and 1-minute bars — spread, range vs spread, a fast
+  move either way (5-bar and 60-s mid move vs its volatility), a volume surge
+  against its own normal, recent dollar volume and scanner rank — and only the
+  top 6 (`TTR_RANK_TOP`) get depth, in 3-minute turns (`TTR_TURN_SECONDS`);
+  scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
+  rotation. Each is read every second for its depth-weighted imbalance
   (`algo_common.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
   price merged across exchanges). A 5-read mean ≥ 0.5 with the latest ≥ 0.35
   (`TTR_ENTER_IMBALANCE`, `TTR_ENTER_LAST_MIN`) enters at once: long on bid

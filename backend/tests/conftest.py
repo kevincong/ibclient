@@ -254,6 +254,7 @@ def no_run_log_files(monkeypatch):
 
     monkeypatch.setattr(run_logger, "write_line", lambda prefix, line: None)
     monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: None)
+    monkeypatch.setattr(run_logger, "append_csv", lambda name, row: None)
 
 
 @pytest.fixture(autouse=True)
@@ -275,11 +276,13 @@ def no_fill_wait(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def plain_entry_filters(monkeypatch):
-    """Top trade rate's new-lean filter is off unless a test turns it on:
-    most tests use a book that leans from the first read."""
+    """Top trade rate's new-lean filter and symbol ranking are off unless a
+    test turns them on: most tests use a book that leans from the first read
+    and the plain rotation through the scanner."""
     import top_trade_rate_algo as tt
 
     monkeypatch.setattr(tt, "FRESH_LEAN_BELOW", 0.0)
+    monkeypatch.setattr(tt, "RANK_DEPTH", False)
 
 
 @pytest.fixture
