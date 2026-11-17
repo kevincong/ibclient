@@ -450,7 +450,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance
   (`algo_common.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
-  price merged across exchanges). A 5-read mean ≥ 0.5 with the latest ≥ 0.35
+  price merged across exchanges). A 5-read mean ≥ 0.6 with the latest ≥ 0.45
   (`TTR_ENTER_IMBALANCE`, `TTR_ENTER_LAST_MIN`) enters at once: long on bid
   pressure, short on ask pressure (shorts RTH only). No trend, momentum, RVOL,
   tape or index filter. Size and stop are computed when a symbol's turn starts,
@@ -465,19 +465,19 @@ stop is live the instant the entry fills; the stop is priced off the limit
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
   stop's OCA group after the fill. The software ladder (breakeven at +0.5×stop,
   trail at +1×stop) is the fallback.
-  Stall time-stop 45 min; cooldown 10 min after losers, 5 min after winners
+  No time stop; cooldown 10 min after losers, 5 min after winners
   (in memory: a restart clears them). The lean must be new
   (`TTR_FRESH_LEAN_BELOW`: the 5-read mean seen inside ±0.25 during the
   symbol's turn before it crosses the threshold), so a book that has been
   standing on one side doesn't pass for a signal.
-  Optional flip exit (`TTR_FLIP_EXIT=1`, off by default): up to `TTR_FLIP_LINES`
+  Flip exit (on by default, `TTR_FLIP_EXIT=0` off): up to `TTR_FLIP_LINES`
   depth lines read the books of held positions in profit, and a book leaning
-  against one as hard as an entry needs closes it at once if that keeps more
-  than `TTR_FLIP_MIN_PROFIT` after fees; backtests show it pays only when the
-  book's edge is about 0.2 or more. `TTR_RECORD_BOOKS=1` saves every book the
-  algo reads in the recorder's format. Size, loss limit and stall time are
-  settable per run (`TTR_RISK_PER_TRADE`, `TTR_MAX_NOTIONAL`,
-  `TTR_DAILY_LOSS_LIMIT`, `TTR_STALL_EXIT_MINUTES`). On restart an IB
+  against one (3-read mean ≥ 0.5, latest ≥ 0.35: strong, but short) closes
+  it at once if that keeps more than `TTR_FLIP_MIN_PROFIT` after fees;
+  backtests show it pays only when the book's edge is about 0.2 or more.
+  `TTR_RECORD_BOOKS=1` saves every book the algo reads in the recorder's
+  format. Size and loss limit are settable per run (`TTR_RISK_PER_TRADE`,
+  `TTR_MAX_NOTIONAL`, `TTR_DAILY_LOSS_LIMIT`). On restart an IB
   adjustable stop already converted to a trail (reported as `FIX PEGGED`) is
   adopted as the position's trail.
   Sessions are switchable per run (`TTR_SESSIONS`, any of RTH/EXT/OVERNIGHT,
@@ -485,11 +485,12 @@ stop is live the instant the entry fills; the stop is priced off the limit
   sessions and are flattened before the enabled block ends. Outside RTH: half
   risk, 0.3% spread gate, session-routed limits, software stop / trail off
   the live touch; broker and software protection hand over at session
-  changes. Guards: price ≥ $2 (`TTR_MIN_PRICE`), exchange-listed stock/ADR only (no ETFs, no
-  OTC/pink); at most 5 open (`TTR_MAX_OPEN`, 0 = no cap), daily loss limit read
-  from today's fills (survives restarts), no entry when fees exceed 40% of its
-  risk (`TTR_MAX_FEE_RISK`) or within 5 min of a session change, 15-min back-off
-  after an unfilled entry; re-checked when a signal fires. Each closed trade is
+  changes. Guards: price ≥ $2 (`TTR_MIN_PRICE`), exchange-listed stock/ADR/ETF
+  only (no OTC/pink; leveraged and inverse ETFs trade like any stock); no cap
+  on open positions; daily loss limit read from today's fills (survives
+  restarts; live accounts only, none when `/health` reports `paper_trading`),
+  no entry when fees exceed 40% of its risk (`TTR_MAX_FEE_RISK`) or within
+  5 min of a session change, 15-min back-off after an unfilled entry; re-checked when a signal fires. Each closed trade is
   journaled (`logs/top_trade_rate_journal.csv`, old file kept as `.bak-*` when the
   columns change) with side, entry imbalance, real fills + commissions, R multiple
   and MFE/MAE (from 1-min bars), including trades that closed while the algo was

@@ -6,7 +6,7 @@ import asyncio
 import pytest
 import top_trade_rate_algo as sr
 
-from tests.test_algos import _ttr_algo, _ttr_market
+from tests.test_algos import _ttr_algo, _ttr_market, _zigzag
 
 
 def _c(symbol, rank=0, size=4, **kw):
@@ -120,6 +120,23 @@ def test_depth_goes_to_the_top_ranked_and_turns_last(ranked_algo, monkeypatch):
     assert same == first
     assert set(top3) - set(first) <= set(after)
     assert not set(after) & {"S0", "S1", "S2"}  # the bottom never gets depth
+
+
+def test_untradeable_names_never_take_a_top_place(ranked_algo, broker):
+    """The universe guard runs before the ranking: an OTC listing or a name
+    under the price floor, however well it scores, leaves no slot empty."""
+    _tt, algo, names = ranked_algo
+    broker.contracts["S5"] = {"symbol": "S5", "stockType": "COMMON", "primaryExchange": "PINK"}
+    broker.history["S4"] = _zigzag(1.5)
+
+    async def run():
+        await algo.refresh_watch(names)
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    ranked = [c.symbol for c in algo.ranked]
+    assert "S5" not in ranked and "S4" not in ranked
+    assert len(algo.watching) == 2
 
 
 def test_ranking_reuses_its_bars_for_the_stop_width(ranked_algo, broker):

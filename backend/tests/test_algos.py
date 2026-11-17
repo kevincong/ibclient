@@ -225,10 +225,10 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
 
 
 @pytest.mark.usefixtures("scale_out")
-def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
+def test_top_trade_rate_mini_profit_ladder_and_no_time_stop(broker, monkeypatch):
     """Mini-profit protection: at +0.5x stop width, half is sold at the bid and
-    the remainder's stop ratchets to breakeven; plus the vol-scaled stall
-    time-stop and the spread-gated / ask-priced entry path."""
+    the remainder's stop ratchets to breakeven; no time stop; and the
+    spread-gated / ask-priced entry path."""
     import top_trade_rate_algo as tt
 
     # Pin the clock mid-session: at real 15:55-16:00 ET the monitor would be
@@ -277,7 +277,7 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
         assert be_stop["stop_price"] == 100.0 and be_stop["quantity"] == 4
         banked = algo.daily_pnl
 
-        # 50 min old at +0.2% (< 0.4x stop width) and not trailing -> stall exit.
+        # No time stop: 50 min old and barely up, it keeps riding its stop.
         pos2 = tt.ActivePosition(
             symbol="XYZ",
             shares=5,
@@ -294,13 +294,8 @@ def test_top_trade_rate_mini_profit_ladder_and_stall_exit(broker, monkeypatch):
             "marketPrice": 50.1,
         }
         await algo.monitor_positions()
-        assert "XYZ" not in algo.active_positions
-        assert "XYZ" not in broker.positions
-        assert abs(algo.daily_pnl - banked - 0.5) < 1e-6
-        # Profitable exit -> short cooldown (re-entry into a continuing trend).
-        assert algo._in_cooldown("XYZ")
-        expiry = algo.cooldowns["XYZ"]
-        assert expiry <= FAKE_NOW + timedelta(minutes=tt.WINNER_COOLDOWN_MINUTES)
+        assert "XYZ" in algo.active_positions and 60 not in broker.cancelled
+        assert algo.daily_pnl == banked
 
         # Entry: wide spread blocks; tight spread buys at the ask with the
         # vol-scaled stop width recorded on the position.
@@ -1514,8 +1509,7 @@ def test_top_trade_rate_default_exits_ride_the_whole_position(broker, monkeypatc
 def test_top_trade_rate_take_profit_fill_means_the_stop_trails(broker, monkeypatch):
     """The take-profit rests at the stop's adjust trigger, so its fill proves
     IB has turned the stop into a trail — even when the polled portfolio
-    price (slow) never showed the trigger. The runner must not be treated as
-    a position that never got going and be stall-exited."""
+    price (slow) never showed the trigger."""
     import top_trade_rate_algo as tt
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
@@ -1536,13 +1530,12 @@ def test_top_trade_rate_take_profit_fill_means_the_stop_trails(broker, monkeypat
         stop_id = pos.hard_stop_id
         # The take-profit filled between polls; the price seen is back at entry.
         broker.positions["ABC"].update(position=5, marketPrice=50.0)
-        pos.entry_time = FAKE_NOW - timedelta(minutes=tt.STALL_EXIT_MINUTES + 1)
         await algo.monitor_positions()
         assert pos.shares == 5 and pos.scaled_out
         assert pos.trailing_placed and pos.trailing_id == stop_id
         assert pos.high_price >= pos.tp_price
         await algo.monitor_positions()
-        assert "ABC" in algo.active_positions, "runner was stall-exited"
+        assert "ABC" in algo.active_positions, "runner was closed"
         assert stop_id not in broker.cancelled
         await algo.backend.aclose()
 
@@ -1583,8 +1576,9 @@ async def _noop():
 
 
 def test_top_trade_rate_native_cleanup_cancels_take_profit(broker, monkeypatch):
-    """Anything the software does itself (widening early, the stall exit)
-    first cancels a still-resting take-profit, so it can never over-sell."""
+    """Anything the software does itself (widening early, a close such as the
+    flip exit) first cancels a still-resting take-profit, so it can never
+    over-sell."""
     import top_trade_rate_algo as tt
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
@@ -1592,7 +1586,7 @@ def test_top_trade_rate_native_cleanup_cancels_take_profit(broker, monkeypatch):
     algo.backend.http = broker.client()
 
     async def run():
-        # Stall: 50 min old, below the trigger, take-profit still resting.
+        # A flip close below the trigger, with the take-profit still resting.
         stale = tt.ActivePosition(
             "OLD",
             10,
@@ -1608,7 +1602,7 @@ def test_top_trade_rate_native_cleanup_cancels_take_profit(broker, monkeypatch):
         )
         algo.active_positions["OLD"] = stale
         broker.positions["OLD"] = {"symbol": "OLD", "position": 10, "marketPrice": 50.05}
-        await algo.monitor_positions()
+        await algo._exit_on_flip("OLD", -0.6, 1.0)
         assert {70, 71} <= set(broker.cancelled)
         assert "OLD" not in algo.active_positions and "OLD" not in broker.positions
 
@@ -1950,8 +1944,8 @@ def test_top_trade_rate_keeps_the_window_of_a_symbol_still_watched(broker, monke
 
 
 def test_top_trade_rate_universe_guards(broker, monkeypatch):
-    """ETFs, OTC listings and sub-$2 names are never watched; held and
-    cooling-down symbols wait."""
+    """OTC listings and sub-$2 names are never watched; ETFs are watched like
+    any stock; held and cooling-down symbols wait."""
     tt, algo = _ttr_algo(broker, monkeypatch)
     monkeypatch.setattr(tt, "DEPTH_LINES", 10)
     scan = ["ETF", "OTCY", "PENY", "COOL", "HELD", "GOOD"]
@@ -1971,7 +1965,7 @@ def test_top_trade_rate_universe_guards(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
-    assert list(algo.watching) == ["GOOD"]
+    assert set(algo.watching) == {"ETF", "GOOD"}
 
 
 def test_top_trade_rate_short_only_in_rth(broker, monkeypatch):
@@ -2010,18 +2004,29 @@ def test_top_trade_rate_signal_rechecks_the_guards(broker, monkeypatch):
         assert not broker.orders, "entered past the daily loss limit"
 
         algo.daily_pnl = 0.0
-        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 1)
-        algo.active_positions["X"] = tt.ActivePosition("X", 1, 10.0, FAKE_NOW)
-        for _ in range(tt.IMBALANCE_WINDOW):
-            await algo.poll_depth()
-        assert not broker.orders, "entered past the position cap"
-
-        monkeypatch.setattr(tt, "MAX_OPEN_POSITIONS", 0)  # 0: no cap
         broker.positions["AAA"] = {"symbol": "AAA", "position": 5, "marketPrice": 50.0}
         for _ in range(tt.IMBALANCE_WINDOW):
             await algo.poll_depth()
         assert not broker.orders, "added to a position held elsewhere"
         assert "AAA" not in algo.watching
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_loss_limit_is_for_live_accounts_only(broker, monkeypatch):
+    """Past the daily loss limit a live (or unknown) account stops entering; a
+    paper account keeps going. There is no cap on open positions."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    for i in range(8):
+        algo.active_positions[f"H{i}"] = tt.ActivePosition(f"H{i}", 1, 10.0, FAKE_NOW)
+
+    async def run():
+        broker.mode = "live_trading"
+        algo.daily_pnl = tt.DAILY_LOSS_LIMIT - 1
+        assert await algo._entry_blocker()
+        broker.mode, algo._paper = "paper_trading", None
+        assert await algo._entry_blocker() is None
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -2122,7 +2127,7 @@ def test_top_trade_rate_short_price_rise_does_not_trigger(broker, monkeypatch):
 @pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
     """Without broker exits: buy back half at the ask, breakeven BUY stop, then a
-    BUY trail; a stalled short is closed and re-protected above."""
+    BUY trail."""
     tt, algo = _ttr_algo(broker, monkeypatch)
     pos = _ttr_short(tt, hard_stop_id=7)
     algo.active_positions["ABC"] = pos
@@ -2414,6 +2419,21 @@ def test_top_trade_rate_flip_exit_closes_a_winner_when_the_book_turns(broker, mo
     assert 7 in broker.cancelled
 
 
+def test_top_trade_rate_flip_exit_on_a_strong_lean(broker, monkeypatch):
+    """A lean of -0.56 (over the flip's 0.5, under an entry's 0.6) closes a winner."""
+    strong = {"bids": [{"price": 50.40, "size": 100}], "asks": [{"price": 50.42, "size": 350}]}
+    tt, algo = _flip_setup(broker, monkeypatch, strong)
+    assert tt.FLIP_IMBALANCE < 0.55 < tt.ENTER_IMBALANCE
+    assert "ABC" not in algo.active_positions
+
+
+def test_top_trade_rate_flip_exit_ignores_a_moderate_lean(broker, monkeypatch):
+    """-0.33 is noise for the flip exit: the winner keeps riding."""
+    slight = {"bids": [{"price": 50.40, "size": 100}], "asks": [{"price": 50.42, "size": 200}]}
+    _tt, algo = _flip_setup(broker, monkeypatch, slight)
+    assert "ABC" in algo.active_positions and broker.cancelled == []
+
+
 def test_top_trade_rate_flip_exit_leaves_losers_and_friendly_books_alone(broker, monkeypatch):
     # The book turns, but closing at the 49.90 bid would lock in a loss: the stop decides.
     losing = {"bids": [{"price": 49.90, "size": 100}], "asks": [{"price": 49.92, "size": 900}]}
@@ -2438,8 +2458,9 @@ def test_top_trade_rate_guard_takes_depth_lines_from_the_scan(broker, monkeypatc
             entry_time=FAKE_NOW - timedelta(minutes=10),
             last_market_price=price,
         )
+    monkeypatch.setattr(tt, "FLIP_EXIT", False)
     algo.refresh_guard()
-    assert algo.guarding == {}  # FLIP_EXIT is off by default
+    assert algo.guarding == {}  # with the flip exit off, none
     monkeypatch.setattr(tt, "FLIP_EXIT", True)
     monkeypatch.setattr(tt, "FLIP_LINES", 2)
     algo.refresh_guard()

@@ -484,17 +484,16 @@ def test_top_trade_rate_runs_a_day_and_is_reproducible(generated, monkeypatch):
 def test_overrides_change_the_run_and_are_restored(generated):
     import top_trade_rate_algo as tt
 
-    before = tt.MAX_OPEN_POSITIONS
-    capped = runner.run_window(
-        day_task(generated, overrides={"MAX_OPEN_POSITIONS": 1, "sim.edge": 0.3})
+    before = tt.ENTER_IMBALANCE
+    never = runner.run_window(
+        day_task(generated, overrides={"ENTER_IMBALANCE": 2.0, "sim.edge": 0.3})
     )
-    assert before == tt.MAX_OPEN_POSITIONS
-    assert capped["error"] is None
-    held = sorted((t["entry_time"], t["exit_time"]) for t in capped["trades"])
-    assert all(a[1] <= b[0] for a, b in itertools.pairwise(held))  # one at a time
+    assert before == tt.ENTER_IMBALANCE
+    assert never["error"] is None
+    assert never["trades"] == []  # an imbalance can't reach 2
 
-    with pytest.raises(ValueError, match="did you mean MAX_OPEN_POSITIONS"):
-        runner.run_window(day_task(generated, overrides={"MAX_OPEN_POSITION": 1}))
+    with pytest.raises(ValueError, match="did you mean ENTER_IMBALANCE"):
+        runner.run_window(day_task(generated, overrides={"ENTER_IMBALANC": 1}))
     with pytest.raises(ValueError, match="unknown simulation parameter"):
         runner.run_window(day_task(generated, overrides={"sim.egde": 1}))
 

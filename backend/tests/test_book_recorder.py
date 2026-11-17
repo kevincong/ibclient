@@ -56,7 +56,7 @@ def recorder(broker, tmp_path, monkeypatch):
     monkeypatch.setattr(rec, "DEPTH_LINES", 2)
     now = {"t": datetime(2026, 11, 10, 10, 0, tzinfo=NY)}
     monkeypatch.setattr(rec, "now_ny", lambda: now["t"])
-    scanner = {"symbols": ["AAA", "BBB", "ETF", "PENNY", "CCC"]}
+    scanner = {"symbols": ["AAA", "BBB", "OTCX", "PENNY", "CCC"]}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/watchlist/top-trade-rate":
@@ -66,8 +66,8 @@ def recorder(broker, tmp_path, monkeypatch):
     for symbol, price in (
         ("AAA", 50.0),
         ("BBB", 20.0),
-        ("ETF", 400.0),
-        ("PENNY", 2.0),
+        ("OTCX", 40.0),
+        ("PENNY", 1.5),
         ("CCC", 9.0),
     ):
         broker.quotes[symbol] = {
@@ -80,7 +80,7 @@ def recorder(broker, tmp_path, monkeypatch):
             "bids": [{"price": price - 0.01, "size": 300}, {"price": price - 0.01, "size": 100}],
             "asks": [{"price": price + 0.01, "size": 100}],
         }
-    broker.contracts["ETF"] = {"symbol": "ETF", "stockType": "ETF"}
+    broker.contracts["OTCX"] = {"symbol": "OTCX", "stockType": "COMMON", "primaryExchange": "PINK"}
     algo = rec.BookRecorder()
     algo.backend.http = httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="http://test"
@@ -109,7 +109,7 @@ def test_recorder_saves_the_book_and_never_trades(recorder, broker):
 def test_recorder_rotates_skips_ineligible_and_follows_with_quotes(recorder, broker):
     async def go():
         await recorder.refresh_watch()  # AAA, BBB
-        await recorder.refresh_watch()  # ETF and PENNY are not eligible: CCC, then AAA again
+        await recorder.refresh_watch()  # OTCX and PENNY are not eligible: CCC, then AAA again
         second = list(recorder.watching)
         await recorder.poll_followed()
         await recorder.close()
