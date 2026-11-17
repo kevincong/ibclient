@@ -27,6 +27,11 @@ DATA_TYPES = {1: "live", 2: "frozen", 3: "delayed", 4: "delayed-frozen"}
 FLOW_MAX_TICKS = 1000
 FLOW_CACHE_SECONDS = 5.0
 RVOL_CACHE_SECONDS = 60.0
+# A quote with no last price and no book (market closed, data not live) falls
+# back to the latest 1-min bar close. Dashboard and algos poll quotes every few
+# seconds, and IB refuses identical history requests within 15 s (pacing,
+# error 162), so the fallback is cached per contract, a "no bars" answer too.
+LAST_CLOSE_CACHE_SECONDS = 60.0
 
 
 def valid_price(value) -> bool:
@@ -65,6 +70,7 @@ class MarketService:
         self._info_cache: dict[str, dict] = {}
         self._flow_cache: dict[tuple, tuple[float, dict]] = {}
         self._rvol_cache: dict[tuple, tuple[float, dict]] = {}
+        self._last_close: dict[object, tuple[float, asyncio.Future]] = {}
 
     async def get_order_flow(self, symbol: str, seconds: float = 60.0, anchor: str = "now") -> dict:
         """Who is initiating trades: buy- vs sell-initiated volume over the
@@ -352,7 +358,25 @@ class MarketService:
         ]
 
     async def _last_bar_close(self, contract):
-        """Most recent valid 1-min bar close (incl. extended hours), or None."""
+        """Most recent valid 1-min bar close (incl. extended hours), or None.
+        Cached LAST_CLOSE_CACHE_SECONDS per contract; callers asking at the
+        same time share one request. A failed request isn't cached."""
+        key = getattr(contract, "conId", None) or contract.symbol
+        cached = self._last_close.get(key)
+        if cached and time.monotonic() - cached[0] < LAST_CLOSE_CACHE_SECONDS:
+            pending = cached[1]
+        else:
+            pending = asyncio.ensure_future(self._read_last_bar_close(contract))
+            self._last_close[key] = (time.monotonic(), pending)
+        try:
+            # Shielded: one caller giving up mustn't cancel the others' request.
+            return await asyncio.shield(pending)
+        except Exception:
+            if self._last_close.get(key, (0.0, None))[1] is pending:
+                del self._last_close[key]
+            raise
+
+    async def _read_last_bar_close(self, contract):
         bars = await self.get_contract_history(contract, "1 min", "1 D", use_rth=False)
         return next((float(b["close"]) for b in reversed(bars) if valid_price(b["close"])), None)
 

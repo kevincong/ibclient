@@ -358,3 +358,55 @@ def test_empty_delayed_quote_between_sessions_is_not_competition(monkeypatch):
         "live": False,
     }
     assert _probe_with(monkeypatch, empty_delayed).market_data_live
+
+
+def test_quote_fallback_close_is_cached(monkeypatch):
+    """The bar-close fallback asks IB once per contract a minute, however
+    often quotes are polled, and concurrent callers share one request."""
+    service = market_mod.MarketService()
+    calls = []
+    now = {"t": 1000.0}
+    monkeypatch.setattr(market_mod.time, "monotonic", lambda: now["t"])
+
+    async def history(contract, *args, **kwargs):
+        calls.append(contract.symbol)
+        await asyncio.sleep(0)
+        return [{"close": 10.0}, {"close": float("nan")}] if contract.symbol == "AAA" else []
+
+    monkeypatch.setattr(service, "get_contract_history", history)
+    aaa, bbb = SimpleNamespace(symbol="AAA", conId=1), SimpleNamespace(symbol="BBB", conId=2)
+
+    async def run():
+        assert await asyncio.gather(*(service._last_bar_close(aaa) for _ in range(3))) == [10.0] * 3
+        assert await service._last_bar_close(bbb) is None
+        now["t"] += 30
+        assert await service._last_bar_close(aaa) == 10.0
+        assert await service._last_bar_close(bbb) is None  # no bars: cached too
+        assert calls == ["AAA", "BBB"]
+        now["t"] += market_mod.LAST_CLOSE_CACHE_SECONDS
+        await service._last_bar_close(aaa)
+        assert calls == ["AAA", "BBB", "AAA"]
+
+    asyncio.run(run())
+
+
+def test_quote_fallback_failure_is_not_cached(monkeypatch):
+    service = market_mod.MarketService()
+    calls = []
+
+    async def history(contract, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TimeoutError("IB timed out")
+        return [{"close": 5.0}]
+
+    monkeypatch.setattr(service, "get_contract_history", history)
+    contract = SimpleNamespace(symbol="AAA", conId=1)
+
+    async def run():
+        with contextlib.suppress(TimeoutError):
+            await service._last_bar_close(contract)
+        assert await service._last_bar_close(contract) == 5.0
+        assert len(calls) == 2
+
+    asyncio.run(run())
