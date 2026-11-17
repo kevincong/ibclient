@@ -93,10 +93,45 @@ until the next session.
 
 Entries depend only on the order book. IBKR's TOP_TRADE_RATE scanner names the
 active stocks every minute, and IB allows only 3 concurrent Level 2 requests,
-so 3 of them are watched at a time (`TTR_DEPTH_LINES`): least recently watched
-first, scanner rank breaking ties, so the whole list gets a turn. Other depth
-users, such as the order-flow algo, share those 3 lines. Each watched book is
-read every second:
+so 3 of them are watched at a time (`TTR_DEPTH_LINES`; held positions guarded
+by the flip exit take some of them). Other depth users, such as the
+order-flow algo, share those 3 lines.
+
+**Which names get depth** (`TTR_RANK=1` by default; `rank_score` in the algo): every
+scan, each eligible scanner name is scored from data that isn't limited the
+way depth is — its quote (sampled every 10 s) and its 1-minute bars (read once
+per scan and reused for the stop width):
+
+| Part | Weight | |
+|---|---|---|
+| cost | 0.20 | tight spread (0 at 20 bps or wider) |
+| move | 0.15 | median 1-min range against the spread (1 at 20×) |
+| trend | 0.20 | a fast move **either way**: the larger of the last 5 bars' move and the mid's 60-s move, each in units of the stock's 1-min volatility |
+| surge | 0.20 | volume of the last 3 finished bars against the 30 before (1 at 4×) |
+| activity | 0.10 | dollar volume of the last 5 bars, ranked among the candidates |
+| scanner | 0.15 | IB's trade-rate rank |
+
+A part that can't be computed yet (no bars, no quote history) counts 0.5.
+
+Only the top 6 (`TTR_RANK_TOP`) get depth, in turns of 3 minutes
+(`TTR_TURN_SECONDS`); a watched name keeps its turn while it stays within the
+top 8. The top 6 are logged every scan (`rank: ...`), and every ranked name's
+parts, score and mid go to `logs/top_trade_rate_rank.csv` so the ranking can
+be checked against what the stocks did next.
+
+Trend is unsigned on purpose: the algo trades both sides, and nothing tested
+predicts the *direction* of the next 30-60 s. On 20 days of 1-minute bars,
+every apparent "next minute" signal from trade prices (the last bar's return,
+where it closed in its range, recent gains) vanished once a one-bar gap
+removed the bid/ask bounce; recorded mid momentum gave +0.02 to +0.05 with
+intervals spanning zero; and a signed "rising" part made backtests worse
+(−$2,279 vs −$1,473 for the rotation, 20 days). With trend + surge the
+ranking backtested at −$1,128 (better in 4 of 6 seeds/edges) — within the
+noise. The rank log is how to find out live.
+`TTR_RANK=0` brings back the plain rotation (least recently watched first, a
+minute each).
+
+Each watched book is read every second:
 
     imbalance = (B - A) / (B + A), level i weighted 0.6^i, top 5 prices per side
 
@@ -109,6 +144,12 @@ turn starts, so the signal only needs a quote and the order. Requires a Level 2
 subscription (ArcaBook / TotalView). Sizes and stops follow the "stocks in
 play" research (Zarattini, Barbon & Aziz, SSRN 4729284): stops off each
 symbol's own volatility, positions off dollar risk.
+
+**The lean must be new** (`TTR_FRESH_LEAN_BELOW`, 0.25): a symbol fires only
+after its 5-read mean has been seen inside ±0.25 during its turn. A book that
+already leans when its turn starts is a state, not a fresh order-flow push:
+low-priced stocks in particular keep one side heavier for minutes. After a
+signal the symbol has to calm down again before the next one.
 
 **Sessions.** Any of RTH, EXT (pre-market 4:00–9:30 and after-hours
 16:00–20:00) and OVERNIGHT (20:00–4:00, routed to IB's `OVERNIGHT` venue,
@@ -133,7 +174,7 @@ Outside RTH, IB stops are unreliable and overnight is limit-only, so:
 The signal has no trend, momentum, relative-volume, tape or index filter. What
 remains around it is risk control:
 
-- **Universe**: price ≥ $5; exchange-listed common stock / ADR / REIT only
+- **Universe**: price ≥ $2 (`TTR_MIN_PRICE`); exchange-listed common stock / ADR / REIT only
   (`GET /market/contract/{symbol}`): no ETFs, which are index bets, and no
   OTC/pink listings, whose thin books gap through stops.
 - **Open positions**: at most 5 (`TTR_MAX_OPEN`, 0 for no cap). The $30 daily
@@ -201,8 +242,9 @@ distance, capped at $1,500 notional:
   (`python -m backtest edge`). The lines it uses are taken from the scan.
 - Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are
   time-stopped.
-- Cooldowns are asymmetric: 30 min after a losing exit (regime likely
-  turned), 10 min after a winner (trends that paid once often continue).
+- Cooldowns are asymmetric: 10 min after a losing exit (regime likely
+  turned), 5 min after a winner (trends that paid once often continue).
+  They are kept in memory, so a restart clears them.
 
 Flat by 15:55 ET.
 
@@ -423,6 +465,11 @@ If you start/stop them manually:
 | `TTR_FLIP_LINES`      | `2` (depth lines for held positions) | top trade rate|
 | `TTR_FLIP_MIN_PROFIT` | `0` ($ kept after fees)     | top trade rate|
 | `TTR_RECORD_BOOKS`    | `0` (`1`: save every book read) | top trade rate|
+| `TTR_MIN_PRICE`       | `2`                         | top trade rate|
+| `TTR_RANK`            | `1` (`0`: plain rotation)   | top trade rate|
+| `TTR_RANK_TOP`        | `6` (names that get depth)  | top trade rate|
+| `TTR_TURN_SECONDS`    | `180` (depth turn)          | top trade rate|
+| `TTR_FRESH_LEAN_BELOW`| `0.25` (`0`: off)           | top trade rate|
 | `OPT_SYMBOLS`         | `SPY,QQQ,IWM,GLD,TLT`       | option regime |
 | `OPT_RISK_PER_TRADE`  | `300` (max loss per trade)  | option regime |
 | `OPT_MAX_TOTAL_RISK`  | `1200` (summed max loss)    | option regime |

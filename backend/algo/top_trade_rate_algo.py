@@ -76,6 +76,7 @@ Run (backend must be up):
 
 import asyncio
 import json
+import math
 import os
 from collections import deque
 from dataclasses import dataclass, field
@@ -96,7 +97,18 @@ from algo_common import session as market_session
 from app.core import clock
 
 # Cadence
-POLL_INTERVAL_SECONDS = 60  # scanner refresh, and how long a group of symbols is watched
+POLL_INTERVAL_SECONDS = 60  # scanner refresh (and the depth turn when ranking is off)
+# Depth goes to the best-ranked scanner names (see the ranking section below) instead of a
+# rotation through all of them: the top RANK_TOP share the scan's depth lines
+# in turns of TURN_SECONDS. Quotes of the scanner names are sampled every
+# RANK_QUOTE_SECONDS for the ranking's spread and mid momentum.
+RANK_DEPTH = os.environ.get("TTR_RANK", "1") != "0"
+RANK_TOP = int(os.environ.get("TTR_RANK_TOP", "6"))
+TURN_SECONDS = int(os.environ.get("TTR_TURN_SECONDS", "180"))
+RANK_KEEP_EXTRA = 2  # a watched name keeps its turn while it ranks within top + this
+RANK_QUOTE_SECONDS = 10
+RANK_QUOTE_MAX = 25  # scanner names whose quotes are sampled
+RANK_HISTORY_CONCURRENCY = 4  # bar requests in flight while ranking
 MONITOR_INTERVAL_SECONDS = 5  # P&L / exit monitor
 ENTRY_SETTLE_SECONDS = 15  # grace after a fill before the monitor may treat a position as
 # "gone" — the backend's /positions/ can lag a just-filled order
@@ -124,7 +136,14 @@ RECORD_BOOKS = os.environ.get("TTR_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation causes a few)
 
 # Entry guards
-MIN_PRICE = 5.0  # sub-$5 names: a 1-2% stop sits inside their tick noise
+# Price floor. Below about $2 a cent is 50+ bps, so the 0.8% minimum stop is
+# only a cent or two away from the entry.
+MIN_PRICE = float(os.environ.get("TTR_MIN_PRICE", "2"))
+# The lean must be new: an entry needs the 5-read mean to have been inside
+# +/- this (no lean) at some point while the symbol was watched, before it
+# crossed the entry threshold. A book already leaning when its turn starts
+# is a standing state, not a signal. 0: off.
+FRESH_LEAN_BELOW = float(os.environ.get("TTR_FRESH_LEAN_BELOW", "0.25"))
 # Contract types allowed (IB ContractDetails.stockType). ETFs/ETNs are out:
 # leveraged/inverse products dominate the trade-rate scanner and behave like
 # index bets. Unknown type (lookup failed) is allowed rather than blocking.
@@ -197,8 +216,8 @@ DAILY_LOSS_LIMIT = float(
 FEE_PER_ORDER = float(os.environ.get("TTR_FEE_PER_ORDER", "1.0"))
 # Skip an entry whose round-trip fees (2 orders) exceed this share of its risk.
 MAX_FEE_RISK = float(os.environ.get("TTR_MAX_FEE_RISK", "0.4"))
-COOLDOWN_MINUTES = 30  # after a losing exit (stop-out: regime likely turned)
-WINNER_COOLDOWN_MINUTES = 10  # after a profitable exit — trends that paid once
+COOLDOWN_MINUTES = 10  # after a losing exit (stop-out: regime likely turned)
+WINNER_COOLDOWN_MINUTES = 5  # after a profitable exit — trends that paid once
 # often continue; allow earlier re-entry
 # Time stop: momentum that hasn't shown up within the window is dead capital —
 # it pays opportunity cost all day and tends to get dumped flat (or worse) at
@@ -314,6 +333,10 @@ def realized_today(execs: list[dict]) -> float:
     return total
 
 
+def _round(value: float | None, digits: int):
+    return "" if value is None else round(value, digits)
+
+
 @dataclass
 class ActivePosition:
     symbol: str
@@ -389,6 +412,195 @@ class Watch:
     category: str | None = None
     samples: deque = field(default_factory=lambda: deque(maxlen=IMBALANCE_WINDOW))
     failures: int = 0  # consecutive polls without a usable book
+    calm: bool = False  # the book has been seen without a lean (see FRESH_LEAN_BELOW)
+
+
+# --- Which scanner names get the depth lines (RANK_DEPTH) ---
+#
+# IB allows 3 depth books at once, and the TOP_TRADE_RATE scanner names 20 or
+# more stocks. Rotating through all of them gives each a minute of depth every
+# quarter of an hour. Instead every candidate is scored from data that is not
+# limited the way depth is (quotes and 1-minute bars), and depth goes to the
+# best few.
+#
+# The score is a weighted sum of parts, each in [0, 1]:
+#
+# * ``cost``      — a tight spread: an entry pays half of it and the exit the
+#                   other half, against moves that are often only a few bps.
+# * ``move``      — the typical 1-minute range against the spread: a stock has
+#                   to move enough to pay its own spread.
+# * ``trend``     — how fast it is moving right now, up or down (the algo
+#                   trades both sides): the larger of the 5-minute move and
+#                   the mid-price move over the last 60 s, each in units of
+#                   the stock's own 1-minute volatility. Mid prices for the
+#                   short window because trade prices bounce between bid and
+#                   ask. (A signed "likely to rise" tilt was tried first: on
+#                   20 days of bars nothing predicted the next minute's
+#                   direction once the bounce was removed, and in backtests
+#                   the tilt made results worse.)
+# * ``surge``     — volume of the last 3 completed minutes against the
+#                   stock's own average of the 30 before: a stock trading far
+#                   more than usual for itself.
+# * ``activity``  — recent dollar volume, ranked among the candidates.
+# * ``scanner``   — IB's own trade-rate rank.
+
+# Weights of the parts (they need not sum to 1; the score is relative).
+RANK_WEIGHTS = {
+    "cost": 0.20,
+    "move": 0.15,
+    "trend": 0.20,
+    "surge": 0.20,
+    "activity": 0.10,
+    "scanner": 0.15,
+}
+RANK_SPREAD_CEILING_BPS = 20.0  # cost part is 0 at or beyond this spread
+RANK_MOVE_FULL_RATIO = 20.0  # move part is 1 when the 1-min range is 20x the spread
+RANK_RANGE_BARS = 15  # 1-minute bars the typical range is the median of
+RANK_ACTIVITY_BARS = 5  # recent bars whose dollar volume counts
+RANK_TREND_BARS = 5  # minutes of the trend part's bar move
+RANK_TREND_SCALE = 1.5  # trend in sigmas giving tanh(1) ~ 0.76 of the way
+RANK_SURGE_BARS = 3  # recent completed minutes...
+RANK_SURGE_BASE_BARS = 30  # ...against the average of this many before them
+RANK_SURGE_FULL = 4.0  # surge part is 1 at 4x the stock's own volume
+RANK_UP_LOOKBACK_SECONDS = 60  # mid momentum window
+RANK_UP_MIN_SECONDS = 20  # shorter histories don't count
+
+
+@dataclass
+class RankCandidate:
+    """What is known about a scanner symbol right now."""
+
+    symbol: str
+    scan_rank: int  # 0 = top of the scanner
+    scan_size: int
+    spread_bps: float | None = None
+    range_bps: float | None = None  # median 1-min high-low, bps of price
+    sigma_bps: float | None = None  # sd of 1-min returns, bps
+    dollar_volume: float | None = None  # over the last RANK_ACTIVITY_BARS bars
+    trend_bps: float | None = None  # move over the last RANK_TREND_BARS bars, bps
+    surge: float | None = None  # recent volume / the stock's own average
+    mid_move_bps: float | None = None  # mid change over RANK_UP_LOOKBACK_SECONDS
+    parts: dict = field(default_factory=dict)
+    score: float = 0.0
+
+
+def _unit(x: float) -> float:
+    return min(1.0, max(0.0, x))
+
+
+def rank_bar_stats(bars: list[dict]) -> dict:
+    """From 1-minute bars (oldest first; the last may still be forming):
+    ``range_bps`` (median high-low), ``sigma_bps`` (sd of returns),
+    ``dollar_volume`` (last few bars), ``trend_bps`` (move over the last
+    RANK_TREND_BARS) and ``surge`` (volume of the last completed minutes
+    against the stock's own average before them). Missing ones are None."""
+    out = dict.fromkeys(("range_bps", "sigma_bps", "dollar_volume", "trend_bps", "surge"))
+    good = [b for b in bars if b.get("close") and b.get("high") and b.get("low")]
+    if len(good) < 5:
+        return out
+    ranges = sorted((b["high"] - b["low"]) / b["close"] * 1e4 for b in good[-RANK_RANGE_BARS:])
+    out["range_bps"] = ranges[len(ranges) // 2]
+    closes = [b["close"] for b in good[-31:]]
+    rets = [(closes[i] / closes[i - 1] - 1) * 1e4 for i in range(1, len(closes))]
+    out["sigma_bps"] = math.sqrt(sum(r * r for r in rets) / len(rets)) if rets else None
+    out["dollar_volume"] = sum(
+        (b.get("volume") or 0) * b["close"] for b in good[-RANK_ACTIVITY_BARS:]
+    )
+    if len(good) > RANK_TREND_BARS:
+        out["trend_bps"] = (good[-1]["close"] / good[-1 - RANK_TREND_BARS]["close"] - 1) * 1e4
+    done = good[:-1]  # the last bar may still be forming: its volume is partial
+    if len(done) >= RANK_SURGE_BARS + 10:
+        recent = done[-RANK_SURGE_BARS:]
+        base = done[-RANK_SURGE_BARS - RANK_SURGE_BASE_BARS : -RANK_SURGE_BARS]
+        base_avg = sum(b.get("volume") or 0 for b in base) / len(base)
+        if base_avg > 0:
+            out["surge"] = sum(b.get("volume") or 0 for b in recent) / len(recent) / base_avg
+    return out
+
+
+class MidTracker:
+    """Recent mid prices per symbol, from quote samples."""
+
+    def __init__(self, keep_seconds: float = 3 * RANK_UP_LOOKBACK_SECONDS) -> None:
+        self.keep = keep_seconds
+        self._mids: dict[str, deque] = {}
+
+    def add(self, symbol: str, t: float, bid: float | None, ask: float | None) -> None:
+        if not bid or not ask or bid <= 0 or ask <= bid:
+            return
+        series = self._mids.setdefault(symbol, deque())
+        series.append((t, (bid + ask) / 2))
+        while series and series[0][0] < t - self.keep:
+            series.popleft()
+
+    def move_bps(self, symbol: str, now: float) -> float | None:
+        """Mid change over the last RANK_UP_LOOKBACK_SECONDS (from the oldest
+        sample inside it), bps; None with too short a history."""
+        series = self._mids.get(symbol)
+        if not series:
+            return None
+        start = next((s for s in series if s[0] >= now - RANK_UP_LOOKBACK_SECONDS), None)
+        end = series[-1]
+        if start is None or end[0] - start[0] < RANK_UP_MIN_SECONDS:
+            return None
+        return (end[1] / start[1] - 1) * 1e4
+
+    def forget(self, keep: set[str]) -> None:
+        for symbol in [s for s in self._mids if s not in keep]:
+            del self._mids[symbol]
+
+
+def rank_score(candidates: list[RankCandidate], weights: dict | None = None) -> list[RankCandidate]:
+    """Fill in each candidate's parts and score; best first. A part that
+    can't be computed counts as 0.5 (neither for nor against)."""
+    w = weights or RANK_WEIGHTS
+    volumes = sorted(c.dollar_volume for c in candidates if c.dollar_volume is not None)
+    for c in candidates:
+        parts = {}
+        parts["cost"] = (
+            _unit(1 - c.spread_bps / RANK_SPREAD_CEILING_BPS) if c.spread_bps is not None else 0.5
+        )
+        if c.range_bps is not None and c.spread_bps:
+            ratio = max(c.range_bps / c.spread_bps, 1.0)
+            parts["move"] = _unit(math.log(ratio) / math.log(RANK_MOVE_FULL_RATIO))
+        else:
+            parts["move"] = 0.5
+        trends = []
+        if c.sigma_bps:
+            if c.trend_bps is not None:
+                trends.append(abs(c.trend_bps) / (c.sigma_bps * math.sqrt(RANK_TREND_BARS)))
+            if c.mid_move_bps is not None:
+                trends.append(abs(c.mid_move_bps) / c.sigma_bps)
+        parts["trend"] = math.tanh(max(trends) / RANK_TREND_SCALE) if trends else 0.5
+        if c.surge is not None:
+            parts["surge"] = _unit(math.log(max(c.surge, 1.0)) / math.log(RANK_SURGE_FULL))
+        else:
+            parts["surge"] = 0.5
+        if c.dollar_volume is not None and len(volumes) > 1:
+            below = sum(1 for v in volumes if v < c.dollar_volume)
+            parts["activity"] = below / (len(volumes) - 1)
+        else:
+            parts["activity"] = 0.5
+        parts["scanner"] = 1 - c.scan_rank / max(1, c.scan_size - 1) if c.scan_size > 1 else 1.0
+        c.parts = parts
+        c.score = sum(w.get(k, 0.0) * v for k, v in parts.items())
+    return sorted(candidates, key=lambda c: (-c.score, c.scan_rank))
+
+
+def describe_rank(c: RankCandidate) -> str:
+    """One candidate for the log: score, spread, range/spread, trend, surge."""
+    bits = [f"{c.symbol} {c.score:.2f}"]
+    if c.spread_bps is not None:
+        bits.append(f"spr {c.spread_bps:.1f}bp")
+    if c.range_bps is not None and c.spread_bps:
+        bits.append(f"rng {c.range_bps / c.spread_bps:.1f}x")
+    if c.trend_bps is not None:
+        bits.append(f"5m {c.trend_bps:+.0f}bp")
+    if c.mid_move_bps is not None:
+        bits.append(f"60s {c.mid_move_bps:+.1f}bp")
+    if c.surge is not None:
+        bits.append(f"vol {c.surge:.1f}x")
+    return " ".join(bits)
 
 
 def imbalance_side(samples: deque) -> int:
@@ -427,6 +639,14 @@ class TopTradeRateAlgo:
         # monitor loop both cancel and place a position's exit orders.
         self._manage_lock = asyncio.Lock()
         self._book_writer = None
+        # Ranking (RANK_DEPTH): the scanner's names, their sampled quotes, the
+        # bars read for them this scan, and when each one's depth turn began.
+        self.scan_symbols: list[str] = []
+        self.mids = MidTracker()
+        self._quotes: dict[str, tuple[float, float]] = {}
+        self._bars: dict[str, list[dict]] = {}
+        self._turn_started: dict[str, float] = {}
+        self.ranked: list[RankCandidate] = []
 
     async def close(self) -> None:
         if self._book_writer:
@@ -602,11 +822,17 @@ class TopTradeRateAlgo:
 
     # --- entry flow ---
 
+    async def _minute_bars(self, symbol: str) -> list[dict]:
+        rth = market_session(now_ny()) == "RTH"
+        return await self.backend.history(symbol, VOL_BAR_SIZE, VOL_DURATION, use_rth=rth)
+
     async def _vol30(self, symbol: str) -> tuple[float, float] | None:
         """(realized 30-min volatility, last close): stdev of 1-min returns over
-        the window, scaled by sqrt(30). None without enough bars."""
-        rth = market_session(now_ny()) == "RTH"
-        bars = await self.backend.history(symbol, VOL_BAR_SIZE, VOL_DURATION, use_rth=rth)
+        the window, scaled by sqrt(30). None without enough bars. Reuses the
+        bars the ranking read this scan."""
+        bars = self._bars.pop(symbol, None)
+        if bars is None:
+            bars = await self._minute_bars(symbol)
         closes = [b["close"] for b in bars[-VOL_WINDOW_BARS:] if b.get("close")]
         if len(closes) < VOL_MIN_BARS:
             return None
@@ -679,23 +905,146 @@ class TopTradeRateAlgo:
             for s in symbols
             if s not in self.active_positions and s not in held and not self._in_cooldown(s)
         ]
-        eligible.sort(key=lambda s: self._last_watched.get(s, 0.0))  # stable: keeps rank
+        lines = DEPTH_LINES - len(self.guarding)
+        if RANK_DEPTH and lines > 0:
+            order = await self._ranked_order(eligible, symbols)
+        else:
+            order = sorted(eligible, key=lambda s: self._last_watched.get(s, 0.0))  # keeps rank
         watching: dict[str, Watch] = {}
-        for symbol in eligible:
-            if len(watching) >= DEPTH_LINES - len(self.guarding):
+        for symbol in order:
+            if len(watching) >= lines:
                 break
-            self._last_watched[symbol] = clock.monotonic()
+            if symbol not in self.watching:  # a new turn starts
+                self._last_watched[symbol] = clock.monotonic()
+                self._turn_started[symbol] = clock.monotonic()
             watch = await self._prepare_watch(symbol)
             if watch:
                 if symbol in self.watching:  # still watched: its window stays valid
                     watch.samples = self.watching[symbol].samples
+                    watch.calm = self.watching[symbol].calm
                 watching[symbol] = watch
         self.watching = watching
+        self._bars.clear()  # only this scan's bars may stand in for a fresh read
         log(
             f"scanner {len(symbols)}, eligible {len(eligible)} | watching depth: "
             f"{', '.join(watching) or '(none)'} | active={len(self.active_positions)}"
             + (f" | guarding: {', '.join(self.guarding)}" if self.guarding else "")
         )
+
+    async def _ranked_order(self, eligible: list[str], symbols: list[str]) -> list[str]:
+        """Eligible symbols in the order they should get depth: the ones
+        whose turn is still running (while they rank near the top), then the
+        top RANK_TOP by score, least recently watched first."""
+        ranked = await self._rank(eligible, symbols)
+        names = [c.symbol for c in ranked]
+        focus = names[:RANK_TOP]
+        near_top = set(names[: RANK_TOP + RANK_KEEP_EXTRA])
+        now = clock.monotonic()
+        running = [
+            s
+            for s in self.watching
+            if s in near_top and now - self._turn_started.get(s, now) < TURN_SECONDS
+        ]
+        waiting = sorted(
+            (s for s in focus if s not in running), key=lambda s: self._last_watched.get(s, 0.0)
+        )
+        if ranked:
+            log("rank: " + " | ".join(describe_rank(c) for c in ranked[:RANK_TOP]))
+        return running + waiting
+
+    async def _rank(self, eligible: list[str], symbols: list[str]) -> list[RankCandidate]:
+        """Score the eligible scanner names (see the ranking section below) from their bars
+        and sampled quotes, best first; the bars are kept for _vol30."""
+        if not eligible:
+            self.ranked = []
+            return []
+        limit = asyncio.Semaphore(RANK_HISTORY_CONCURRENCY)
+
+        async def bars_of(symbol: str) -> list[dict]:
+            async with limit:
+                return await self._minute_bars(symbol)
+
+        missing = [s for s in eligible if s not in self._quotes]
+        if missing:  # first scan: no samples yet
+            await self._sample_quotes(missing)
+        all_bars = await asyncio.gather(*(bars_of(s) for s in eligible))
+        now = now_ny().timestamp()
+        candidates = []
+        for symbol, bars in zip(eligible, all_bars, strict=True):
+            self._bars[symbol] = bars
+            stats = rank_bar_stats(bars)
+            quote = self._quotes.get(symbol)
+            spread = None
+            if quote:
+                bid, ask = quote
+                spread = (ask - bid) / ((ask + bid) / 2) * 1e4
+            candidates.append(
+                RankCandidate(
+                    symbol=symbol,
+                    scan_rank=symbols.index(symbol) if symbol in symbols else len(symbols),
+                    scan_size=len(symbols),
+                    spread_bps=spread,
+                    **stats,
+                    mid_move_bps=self.mids.move_bps(symbol, now),
+                )
+            )
+        self.ranked = rank_score(candidates)
+        self._log_rank(now)
+        return self.ranked
+
+    def _log_rank(self, now: float) -> None:
+        """One row per ranked name and scan (logs/top_trade_rate_rank.csv), so
+        whether high-ranked names really moved, and rose, can be measured."""
+        stamp = datetime.fromtimestamp(now, UTC).isoformat()
+        for position, c in enumerate(self.ranked):
+            quote = self._quotes.get(c.symbol)
+            run_logger.append_csv(
+                "top_trade_rate_rank",
+                {
+                    "time": stamp,
+                    "symbol": c.symbol,
+                    "position": position,
+                    "score": round(c.score, 4),
+                    **{f"p_{k}": round(v, 4) for k, v in c.parts.items()},
+                    "scan_rank": c.scan_rank,
+                    "spread_bps": _round(c.spread_bps, 2),
+                    "range_bps": _round(c.range_bps, 2),
+                    "sigma_bps": _round(c.sigma_bps, 2),
+                    "dollar_volume": _round(c.dollar_volume, 0),
+                    "trend_bps": _round(c.trend_bps, 2),
+                    "surge": _round(c.surge, 3),
+                    "mid_move_bps": _round(c.mid_move_bps, 2),
+                    "mid": round((quote[0] + quote[1]) / 2, 4) if quote else "",
+                    "watched": int(position < RANK_TOP),
+                },
+            )
+
+    async def _sample_quotes(self, symbols: list[str]) -> None:
+        """One quote per symbol: the ranking's spread and mid history."""
+        datas = await asyncio.gather(
+            *(self.backend.get(f"/market/quote/{s}", quiet=True) for s in symbols)
+        )
+        now = now_ny().timestamp()
+        for symbol, data in zip(symbols, datas, strict=True):
+            quote = (data or {}).get("data") if (data or {}).get("success") else None
+            bid, ask = (quote or {}).get("bid"), (quote or {}).get("ask")
+            if quote and quote.get("live", True) and bid and ask and 0 < bid < ask:
+                self._quotes[symbol] = (bid, ask)
+                self.mids.add(symbol, now, bid, ask)
+
+    async def _quote_loop(self) -> None:
+        while self._running:
+            try:
+                if RANK_DEPTH and market_session(now_ny()) in SESSIONS and self.scan_symbols:
+                    held = set(self.active_positions)
+                    names = [s for s in self.scan_symbols if s not in held][:RANK_QUOTE_MAX]
+                    await self._sample_quotes(names)
+                    keep = set(names)
+                    self.mids.forget(keep)
+                    self._quotes = {s: q for s, q in self._quotes.items() if s in keep}
+            except Exception as e:
+                log(f"quote loop error: {e}")
+            await asyncio.sleep(RANK_QUOTE_SECONDS)
 
     def refresh_guard(self) -> None:
         """Pick the held positions whose book is read for the flip exit: up to
@@ -818,6 +1167,12 @@ class TopTradeRateAlgo:
             self._record_book(watch.symbol, book, imbalance)
             watch.samples.append(imbalance)
             side = imbalance_side(watch.samples)
+            if FRESH_LEAN_BELOW > 0:
+                full = len(watch.samples) == IMBALANCE_WINDOW
+                if full and abs(sum(watch.samples) / IMBALANCE_WINDOW) < FRESH_LEAN_BELOW:
+                    watch.calm = True
+                if not watch.calm:
+                    side = 0  # leaning since before we looked: not a new lean
             if side > 0 or (side < 0 and shorts_ok):
                 signals.append((watch, side))
         if signals:
@@ -825,6 +1180,7 @@ class TopTradeRateAlgo:
             await self._enter_on_signal(watch, side)
             for other in self.watching.values():
                 other.samples.clear()  # stale: the entry took a while
+            watch.calm = False  # this lean is spent, whether or not it filled
 
     async def _enter_on_signal(self, watch: Watch, side: int) -> None:
         symbol = watch.symbol
@@ -1779,7 +2135,8 @@ class TopTradeRateAlgo:
             try:
                 self.refresh_guard()
                 if market_session(now_ny()) in SESSIONS:
-                    await self.refresh_watch(await self.fetch_top_trade_rate())
+                    self.scan_symbols = await self.fetch_top_trade_rate()
+                    await self.refresh_watch(self.scan_symbols)
                 else:
                     self.watching = {}
             except Exception as e:
@@ -1821,7 +2178,9 @@ class TopTradeRateAlgo:
         log(
             f"algo running via {BACKEND_URL} | sessions={','.join(s for s in ALL_SESSIONS if s in SESSIONS)} "
             f"max_open={MAX_OPEN_POSITIONS or 'none'} native_exits={NATIVE_EXITS} "
-            f"depth_lines={DEPTH_LINES} flip_exit={FLIP_EXIT} imbalance>={ENTER_IMBALANCE} "
+            f"depth_lines={DEPTH_LINES} flip_exit={FLIP_EXIT} "
+            f"rank={'top ' + str(RANK_TOP) + f' / {TURN_SECONDS}s turns' if RANK_DEPTH else 'off'} "
+            f"imbalance>={ENTER_IMBALANCE} "
             f"over {IMBALANCE_WINDOW} polls (last>={ENTER_LAST_MIN}) | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
@@ -1830,7 +2189,9 @@ class TopTradeRateAlgo:
         # These run independently so a slow scan or entry never starves position
         # monitoring.
         try:
-            await asyncio.gather(self._scan_loop(), self._depth_loop(), self._monitor_loop())
+            await asyncio.gather(
+                self._scan_loop(), self._depth_loop(), self._monitor_loop(), self._quote_loop()
+            )
         finally:
             self._save_open_trades()
 

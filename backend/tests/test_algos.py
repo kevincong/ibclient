@@ -1950,7 +1950,7 @@ def test_top_trade_rate_keeps_the_window_of_a_symbol_still_watched(broker, monke
 
 
 def test_top_trade_rate_universe_guards(broker, monkeypatch):
-    """ETFs, OTC listings and sub-$5 names are never watched; held and
+    """ETFs, OTC listings and sub-$2 names are never watched; held and
     cooling-down symbols wait."""
     tt, algo = _ttr_algo(broker, monkeypatch)
     monkeypatch.setattr(tt, "DEPTH_LINES", 10)
@@ -1962,7 +1962,7 @@ def test_top_trade_rate_universe_guards(broker, monkeypatch):
             "OTCY": {"symbol": "OTCY", "stockType": "ADR", "primaryExchange": "PINK"},
         }
     )
-    broker.history["PENY"] = _zigzag(3.0)
+    broker.history["PENY"] = _zigzag(1.5)
     broker.positions["HELD"] = {"symbol": "HELD", "position": 5, "marketPrice": 50.0}
     algo._back_off("COOL", 10)
 
@@ -2458,3 +2458,57 @@ def test_top_trade_rate_guards_a_new_position_at_once(broker, monkeypatch):
     _ttr_signal(algo, ["AAA"])
     assert "AAA" in algo.active_positions
     assert list(algo.guarding) == ["AAA"]
+
+
+def test_top_trade_rate_price_floor_is_two_dollars(broker, monkeypatch):
+    """Stocks from $2 up are watched; below $2 they are not."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    assert tt.MIN_PRICE == 2.0
+    _ttr_market(broker, ["PENNY", "THREE", "DEAR"])
+    for symbol, scale in (("PENNY", 50 / 1.5), ("THREE", 50 / 3)):
+        broker.history[symbol] = [
+            b | {k: b[k] / scale for k in ("open", "high", "low", "close")}
+            for b in broker.history[symbol]
+        ]
+
+    async def run():
+        await algo.refresh_watch(["PENNY", "THREE", "DEAR"])
+        await algo.backend.aclose()
+
+    monkeypatch.setattr(tt, "DEPTH_LINES", 3)
+    asyncio.run(run())
+    assert set(algo.watching) == {"THREE", "DEAR"}
+
+
+def test_top_trade_rate_enters_only_on_a_new_lean(broker, monkeypatch):
+    """A book that already leans when its turn starts never fires; once it has
+    been seen calm, a lean that builds up does."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "FRESH_LEAN_BELOW", 0.25)
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", 0.8)  # leaning from the first read
+
+    async def polls(n):
+        for _ in range(n):
+            await algo.poll_depth()
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        await polls(3 * tt.IMBALANCE_WINDOW)
+        standing = dict(algo.active_positions)
+        _ttr_book(broker, "AAA", 0.0)  # the lean fades...
+        await polls(tt.IMBALANCE_WINDOW)
+        _ttr_book(broker, "AAA", 0.8)  # ...and builds up again
+        await polls(tt.IMBALANCE_WINDOW)
+        await algo.backend.aclose()
+        return standing
+
+    standing = asyncio.run(run())
+    assert standing == {}
+    assert "AAA" in algo.active_positions
+
+
+def test_top_trade_rate_cooldowns_are_short():
+    import top_trade_rate_algo as tt
+
+    assert tt.COOLDOWN_MINUTES == 10 and tt.WINNER_COOLDOWN_MINUTES == 5

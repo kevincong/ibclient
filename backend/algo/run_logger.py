@@ -54,8 +54,13 @@ def append_journal(prefix: str, row: dict) -> None:
     Unlike the per-run logs this file spans runs, so trades accumulate into a
     dataset for tuning the algo. When the columns change, the old file is kept
     as ``.bak-<timestamp>`` so rows never land under the wrong header."""
+    append_csv(f"{prefix}_journal", row)
+
+
+def append_csv(name: str, row: dict) -> None:
+    """Append one row to ``logs/<name>.csv``, the way append_journal does."""
     os.makedirs(LOG_DIR, exist_ok=True)
-    path = os.path.join(LOG_DIR, f"{prefix}_journal.csv")
+    path = os.path.join(LOG_DIR, f"{name}.csv")
     if os.path.exists(path):
         with open(path, newline="") as f:
             header = next(csv.reader(f), None)
