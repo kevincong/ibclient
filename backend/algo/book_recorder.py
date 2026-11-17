@@ -54,8 +54,8 @@ STATUS_SECONDS = 600  # how often a progress line is logged while nothing change
 DEPTH_ROWS = 10  # rows per side; SMART depth repeats a price per exchange
 DEPTH_LEVELS = 5  # distinct prices per side that count
 LEVEL_DECAY = 0.6
-MIN_PRICE = 5.0
-ALLOWED_STOCK_TYPES = {"COMMON", "ADR", "REIT"}
+MIN_PRICE = 2.0
+ALLOWED_STOCK_TYPES = {"COMMON", "ADR", "REIT", "ETF"}
 EXCLUDED_EXCHANGES = {"PINK", "OTC", "OTCBB", "GREY"}
 DEPTH_USERS = ("top_trade_rate", "order_flow_imbalance")  # algos that also hold depth lines
 

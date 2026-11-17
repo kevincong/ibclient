@@ -49,6 +49,7 @@ class MockBroker:
         self.flow = {}  # symbol -> /market/flow data (absent: endpoint fails)
         self.rvol = {}  # symbol -> rvol value (absent: endpoint fails)
         self.data_live = True  # /health market_data.live
+        self.mode = None  # /health mode (paper_trading | live_trading); None: not reported
         self.requests = []  # every request received (headers, paths)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -69,9 +70,10 @@ class MockBroker:
             book = self.depth.get(sym)
             return ok({"symbol": sym, **book}) if book else httpx.Response(500)
         if path == "/health":
-            return httpx.Response(
-                200, json={"status": "healthy", "market_data": {"live": self.data_live}}
-            )
+            body = {"status": "healthy", "market_data": {"live": self.data_live}}
+            if self.mode:
+                body["mode"] = self.mode
+            return httpx.Response(200, json=body)
         if path.startswith("/market/flow/"):
             data = self.flow.get(path.rsplit("/", 1)[1])
             return ok(data) if data else httpx.Response(500)

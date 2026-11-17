@@ -284,8 +284,8 @@ def measure(
     end: date = date.max,
     horizons: tuple[int, ...] = HORIZONS,
     sim_horizon: int = 60,
-    enter: float = 0.5,
-    last_min: float = 0.35,
+    enter: float = 0.6,
+    last_min: float = 0.45,
 ) -> dict:
     """Everything the report shows, as a dict."""
     pairs = [(d, s) for d, s in recorded(book_dir) if start <= d <= end]

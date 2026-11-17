@@ -200,8 +200,7 @@ def test_protection_hands_over_at_session_changes(broker, monkeypatch):
         assert pos.soft and not pos.native and pos.soft_stop == 50.0  # breakeven kept
 
         clock["now"] = ny(11, 3, 9, 31)  # next morning's RTH
-        # +1.2%: past the stall threshold, so only the hand-over happens here
-        # (a flat overnight carry would be stall-exited at the open).
+        # Only the hand-over back to broker protection happens here.
         _quote(broker, "ABC", 50.6)
         broker.positions["ABC"]["marketPrice"] = 50.6
         await algo.monitor_positions()

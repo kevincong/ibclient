@@ -135,8 +135,8 @@ Each watched book is read every second:
 
     imbalance = (B - A) / (B + A), level i weighted 0.6^i, top 5 prices per side
 
-When the mean of the last 5 reads is at least 0.5 (`TTR_ENTER_IMBALANCE`) and
-the latest is at least 0.35 (`TTR_ENTER_LAST_MIN`) on the same side, it enters
+When the mean of the last 5 reads is at least 0.6 (`TTR_ENTER_IMBALANCE`) and
+the latest is at least 0.45 (`TTR_ENTER_LAST_MIN`) on the same side, it enters
 at once: **long on bid pressure, short on ask pressure**, strongest signal
 first. Shorts are RTH only; a short IB can't locate shares for doesn't fill and
 backs off like any unfilled entry. Size and stop are worked out when a symbol's
@@ -174,13 +174,18 @@ Outside RTH, IB stops are unreliable and overnight is limit-only, so:
 The signal has no trend, momentum, relative-volume, tape or index filter. What
 remains around it is risk control:
 
-- **Universe**: price ≥ $2 (`TTR_MIN_PRICE`); exchange-listed common stock / ADR / REIT only
-  (`GET /market/contract/{symbol}`): no ETFs, which are index bets, and no
-  OTC/pink listings, whose thin books gap through stops.
-- **Open positions**: at most 5 (`TTR_MAX_OPEN`, 0 for no cap). The $30 daily
-  loss limit counts realized P&L only, so it doesn't limit open risk. It's read
-  from today's fills before each scan, so a restart can't reset it, and it
-  includes manual closes of the symbols this algo traded.
+- **Universe**: price ≥ $2 (`TTR_MIN_PRICE`); exchange-listed common stock /
+  ADR / REIT / ETF (`GET /market/contract/{symbol}`). ETFs, leveraged and inverse ones
+  included, are treated like any stock: the algo trades both sides, so an
+  inverse ETF is just another book. No OTC/pink listings, whose thin books gap
+  through stops. The guard runs before the ranking, so a name that can't be
+  traded never takes a top place.
+- **Open positions**: no cap. The $30 daily loss limit applies to live
+  accounts only: when the backend's `/health` reports `paper_trading` there is
+  none (an account whose mode can't be read counts as live). It counts
+  realized P&L only, so it doesn't limit open risk. It's read from today's
+  fills before each scan, so a restart can't reset it, and it includes manual
+  closes of the symbols this algo traded.
 - **Costs**: an entry is skipped when its round-trip fees exceed 40% of its risk
   (`TTR_MAX_FEE_RISK`, at `TTR_FEE_PER_ORDER`, default $1), and half isn't sold
   at the mini profit unless that sale earns back its own fee.
@@ -196,7 +201,7 @@ across runs; when the columns change the old file is kept as `.bak-<timestamp>`)
 category), real exit price and commissions from
 `/orders/executions`, net P&L, the result in R, max favorable / adverse
 excursion in R (from 1-min bars plus the exit price, skipping the entry and
-exit minutes), hold time and exit reason (stop / breakeven-stop / trail / stall
+exit minutes), hold time and exit reason (stop / breakeven-stop / trail / flip
 / eod / session-end / flatten for Stop & flatten / manual when the last exit fill
 wasn't this algo's order). Daily P&L and the loss limit use these real, after-fee numbers. Use the
 journal to tune thresholds from data. Exits the algo makes itself wait up to
@@ -230,18 +235,20 @@ distance, capped at $1,500 notional:
   order fee is a third of its gain at $12 risk.
 - **Further out**: the software widens the trail in stop-width tiers as it
   runs (clamped 0.5%–4%), cancelling any still-resting take-profit first.
-- **Flip exit** (off by default, `TTR_FLIP_EXIT=1`): up to `TTR_FLIP_LINES`
-  (2) of the depth lines read the books of held positions, those in profit
-  first. When a position's book leans against it as hard as an entry needs
-  (the same 5-read test, mirrored) and closing at the far touch would keep
-  more than `TTR_FLIP_MIN_PROFIT` after both commissions, its exit orders are
-  cancelled and it is closed at once (journal reason `flip`). Losing
-  positions are left to their stops. It trades far more often for small
-  wins: in backtests it gains a lot if the book's edge is 0.2 or more and
-  loses heavily below about 0.1, so measure the edge first
-  (`python -m backtest edge`). The lines it uses are taken from the scan.
-- Stalled positions (< 0.4× stop width after 45 min, not yet trailing) are
-  time-stopped.
+- **Flip exit** (on by default; `TTR_FLIP_EXIT=0` turns it off): up to
+  `TTR_FLIP_LINES` (2) of the depth lines read the books of held positions,
+  those in profit first. The lean must be strong but needn't last as long as
+  an entry's: a 3-read mean against the position of at least 0.5
+  (`TTR_FLIP_IMBALANCE`) with the latest read at least 0.35
+  (`TTR_FLIP_LAST_MIN`). When it fires and closing at the far touch would
+  keep more than `TTR_FLIP_MIN_PROFIT` after both commissions, its exit orders
+  are cancelled and it is closed at once (journal reason `flip`).
+  Losing positions are left to their stops. It trades far more often for
+  small wins: in backtests it gains a lot if the book's edge is 0.2 or more
+  and loses heavily below about 0.1 (`python -m backtest edge` measures it).
+  The lines it uses are taken from the scan.
+- **No time stop**: a position rides its stop / trail however long it takes,
+  until the end-of-day flatten.
 - Cooldowns are asymmetric: 10 min after a losing exit (regime likely
   turned), 5 min after a winner (trends that paid once often continue).
   They are kept in memory, so a restart clears them.
@@ -452,16 +459,16 @@ If you start/stop them manually:
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
-| `TTR_MAX_OPEN`        | `5` (`0`: no cap)           | top trade rate|
-| `TTR_ENTER_IMBALANCE` | `0.5`                       | top trade rate|
-| `TTR_ENTER_LAST_MIN`  | `0.35`                      | top trade rate|
+| `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
+| `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
 | `TTR_SESSIONS`        | `RTH` (any of `RTH,EXT,OVERNIGHT`) | top trade rate|
 | `TTR_RISK_PER_TRADE`  | `12` ($ lost at the stop)   | top trade rate|
 | `TTR_MAX_NOTIONAL`    | `1500`                      | top trade rate|
-| `TTR_DAILY_LOSS_LIMIT`| `-30`                       | top trade rate|
-| `TTR_STALL_EXIT_MINUTES` | `45` (a huge value: off) | top trade rate|
-| `TTR_FLIP_EXIT`       | `0` (`1`: on)               | top trade rate|
+| `TTR_DAILY_LOSS_LIMIT`| `-30` (live accounts only)  | top trade rate|
+| `TTR_FLIP_EXIT`       | `1` (`0`: off)              | top trade rate|
+| `TTR_FLIP_IMBALANCE`  | `0.5` (3-read mean against) | top trade rate|
+| `TTR_FLIP_LAST_MIN`   | `0.35`                      | top trade rate|
 | `TTR_FLIP_LINES`      | `2` (depth lines for held positions) | top trade rate|
 | `TTR_FLIP_MIN_PROFIT` | `0` ($ kept after fees)     | top trade rate|
 | `TTR_RECORD_BOOKS`    | `0` (`1`: save every book read) | top trade rate|

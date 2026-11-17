@@ -307,8 +307,8 @@ def main() -> None:
     p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD")
     p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
     p.add_argument("--horizon", type=int, default=60, help="sim.edge_horizon to calibrate at")
-    p.add_argument("--enter", type=float, default=0.5, help="ENTER_IMBALANCE of the signal")
-    p.add_argument("--last-min", type=float, default=0.35, help="ENTER_LAST_MIN of the signal")
+    p.add_argument("--enter", type=float, default=0.6, help="ENTER_IMBALANCE of the signal")
+    p.add_argument("--last-min", type=float, default=0.45, help="ENTER_LAST_MIN of the signal")
     p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
     p.set_defaults(func=cmd_edge)
 
