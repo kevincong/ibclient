@@ -29,9 +29,9 @@ software ladder): the entry bracket's stop is an IB *adjustable stop* that
 IB itself converts, at +0.5x stop, into a trailing stop starting at the entry
 price and trailing 1x stop width behind the high. No polling delay and no
 cancel/replace window. The software still widens the trail in tiers as a
-runner goes further, runs the end-of-day exit, and closes a position in
-profit at once when its book turns against it (the flip exit). There is no
-time stop.
+runner goes further and runs the end-of-day exit. With TTR_FLIP_EXIT=1 it
+also closes a position in profit at once when its book turns against it (the
+flip exit, off by default). There is no time stop.
 
 Scale-out (SCALE_OUT_FRACTION, off by default: the whole position rides the
 trail): after the fill a take-profit limit for that fraction of the shares at
@@ -124,14 +124,18 @@ LEVEL_DECAY = 0.6  # weight of level i is LEVEL_DECAY ** i: the touch dominates
 IMBALANCE_WINDOW = 5  # polls (~5 s): a lean that lasts, not one flickering quote
 ENTER_IMBALANCE = float(os.environ.get("TTR_ENTER_IMBALANCE", "0.6"))
 ENTER_LAST_MIN = float(os.environ.get("TTR_ENTER_LAST_MIN", "0.45"))
-# Flip exit: keep reading the book of positions that are in profit, and close
+# Flip exit (off by default; TTR_FLIP_EXIT=1 turns it on): it roughly doubled
+# the simulated loss at every book edge from 0 to 0.2, in both halves of the
+# 20 days tested: it turns a few large trail wins into many $2 ones, each
+# paying two more commissions.
+# When on: keep reading the book of positions that are in profit, and close
 # one at once when its book leans against it while the close would still net
 # a gain after fees. The lean must be strong (a 3-read mean of 0.5, the
 # latest 0.35), so noise doesn't close a winner, but only 3 reads (~3 s)
 # long, so a real turn closes it quickly. Up to FLIP_LINES of the depth lines
 # go to held positions (those in profit first, least recently read first);
 # the rest scan for entries.
-FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "1") != "0"
+FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") != "0"
 FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
 FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
 FLIP_IMBALANCE = float(os.environ.get("TTR_FLIP_IMBALANCE", "0.5"))
