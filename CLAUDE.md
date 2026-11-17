@@ -472,11 +472,12 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`TTR_FRESH_LEAN_BELOW`: the 5-read mean seen inside ±0.25 during the
   symbol's turn before it crosses the threshold), so a book that has been
   standing on one side doesn't pass for a signal.
-  Flip exit (on by default, `TTR_FLIP_EXIT=0` off): up to `TTR_FLIP_LINES`
+  Flip exit (off by default, `TTR_FLIP_EXIT=1` on): up to `TTR_FLIP_LINES`
   depth lines read the books of held positions in profit, and a book leaning
   against one (3-read mean ≥ 0.5, latest ≥ 0.35: strong, but short) closes
-  it at once if that keeps more than `TTR_FLIP_MIN_PROFIT` after fees;
-  backtests show it pays only when the book's edge is about 0.2 or more.
+  it at once if that keeps more than `TTR_FLIP_MIN_PROFIT` after fees. In
+  backtests it about doubled the loss at book edges from 0 to 0.2 (many $2
+  wins, twice the commissions).
   `TTR_RECORD_BOOKS=1` saves every book the algo reads in the recorder's
   format. Size and loss limit are settable per run (`TTR_RISK_PER_TRADE`,
   `TTR_MAX_NOTIONAL`, `TTR_DAILY_LOSS_LIMIT`). On restart an IB

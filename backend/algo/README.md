@@ -95,8 +95,8 @@ until the next session.
 
 Entries depend only on the order book. IBKR's TOP_TRADE_RATE scanner names the
 active stocks every minute, and IB allows only 3 concurrent Level 2 requests,
-so 3 of them are watched at a time (`TTR_DEPTH_LINES`; held positions guarded
-by the flip exit take some of them). Other depth users, such as the
+so 3 of them are watched at a time (`TTR_DEPTH_LINES`; with the flip exit on,
+held positions it guards take some of them). Other depth users, such as the
 order-flow algo, share those 3 lines.
 
 **Which names get depth** (`TTR_RANK=1` by default; `rank_score` in the algo): every
@@ -237,7 +237,7 @@ distance, capped at $1,500 notional:
   order fee is a third of its gain at $12 risk.
 - **Further out**: the software widens the trail in stop-width tiers as it
   runs (clamped 0.5%–4%), cancelling any still-resting take-profit first.
-- **Flip exit** (on by default; `TTR_FLIP_EXIT=0` turns it off): up to
+- **Flip exit** (off by default; `TTR_FLIP_EXIT=1` turns it on): up to
   `TTR_FLIP_LINES` (2) of the depth lines read the books of held positions,
   those in profit first. The lean must be strong but needn't last as long as
   an entry's: a 3-read mean against the position of at least 0.5
@@ -246,8 +246,13 @@ distance, capped at $1,500 notional:
   keep more than `TTR_FLIP_MIN_PROFIT` after both commissions, its exit orders
   are cancelled and it is closed at once (journal reason `flip`).
   Losing positions are left to their stops. It trades far more often for
-  small wins: in backtests it gains a lot if the book's edge is 0.2 or more
-  and loses heavily below about 0.1 (`python -m backtest edge` measures it).
+  small wins (average win about $2 against $8 without it), and each early
+  close frees the symbol for another entry and two more commissions. Over the
+  20 days of bars it roughly doubled the simulated loss at book edges of 0,
+  0.1 and 0.2, in both halves of the dates (-$1,764 vs -$1,021 at edge 0;
+  -$1,621 vs -$742 at 0.2), and requiring a $5 or $15 profit only got part of
+  that back. The one day of recorded books measures an edge near 0
+  (`python -m backtest edge`), so it is off until recordings show otherwise.
   The lines it uses are taken from the scan.
 - **No time stop**: a position rides its stop / trail however long it takes,
   until the end-of-day flatten.
@@ -502,7 +507,7 @@ If you start/stop them manually:
 | `TTR_RISK_PER_TRADE`  | `12` ($ lost at the stop)   | top trade rate|
 | `TTR_MAX_NOTIONAL`    | `1500`                      | top trade rate|
 | `TTR_DAILY_LOSS_LIMIT`| `-30` (live accounts only)  | top trade rate|
-| `TTR_FLIP_EXIT`       | `1` (`0`: off)              | top trade rate|
+| `TTR_FLIP_EXIT`       | `0` (`1`: on)               | top trade rate|
 | `TTR_FLIP_IMBALANCE`  | `0.5` (3-read mean against) | top trade rate|
 | `TTR_FLIP_LAST_MIN`   | `0.35`                      | top trade rate|
 | `TTR_FLIP_LINES`      | `2` (depth lines for held positions) | top trade rate|
