@@ -69,6 +69,17 @@ ALGOS = [
         "horizon": "Intraday",
     },
     {
+        "key": "gap_continuation",
+        "title": "Gap Continuation",
+        "script": "gap_continuation_algo.py",
+        "style": "Momentum",
+        "summary": "At 10:00 goes long the biggest gap-ups and short the biggest "
+        "gap-downs among the active names, a fixed notional each with a 1-ATR "
+        "disaster stop; flat before the close.",
+        "sessions": ["RTH"],
+        "horizon": "Intraday",
+    },
+    {
         "key": "order_flow_imbalance",
         "title": "Order Flow Imbalance",
         "script": "order_flow_imbalance_algo.py",

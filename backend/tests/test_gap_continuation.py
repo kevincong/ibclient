@@ -1,0 +1,167 @@
+"""Gap continuation algo: the gap / ATR read, the day's entry pass (long the
+gap-ups, short the gap-downs, ranked by gap size), the disaster stop, the
+end-of-day flatten, restart adoption, and a simulated day end to end."""
+
+import asyncio
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import gap_continuation_algo as gap
+from backtest import fetch, runner
+from backtest.data import DataStore
+
+NY = ZoneInfo("America/New_York")
+NOW = datetime(2026, 7, 2, 10, 0, 5, tzinfo=NY)  # Thursday, just after 10:00
+
+
+def daily(prev_close: float, today_open: float, day: str = "2026-07-02") -> list[dict]:
+    """Five quiet sessions with a $2 range, then today's bar."""
+    bars = [
+        {
+            "date": f"2026-06-{24 + i}",
+            "open": prev_close,
+            "high": prev_close + 1,
+            "low": prev_close - 1,
+            "close": prev_close,
+            "volume": 1e6,
+        }
+        for i in range(5)
+    ]
+    today = {"date": day, "open": today_open, "volume": 1e5}
+    return [*bars, today | {"high": today_open + 0.5, "low": today_open - 0.5, "close": today_open}]
+
+
+def quote(symbol: str, mid: float, spread_pct: float = 0.0004) -> dict:
+    half = mid * spread_pct / 2
+    return {
+        "symbol": symbol,
+        "bid": round(mid - half, 2),
+        "ask": round(mid + half, 2),
+        "last": mid,
+        "spread_pct": spread_pct,
+    }
+
+
+def test_gap_and_atr():
+    assert gap.gap_and_atr(daily(100.0, 103.0), "20260702") == (103.0 / 100.0 - 1, 2.0)
+    assert gap.gap_and_atr(daily(100.0, 103.0), "20260703") is None  # no bar for today yet
+    assert gap.gap_and_atr(daily(100.0, 103.0)[-3:], "20260702") is None  # too little history
+
+
+def make_algo(broker, monkeypatch, symbols, now=NOW):
+    monkeypatch.setattr(gap, "now_ny", lambda: now)
+    monkeypatch.setattr(gap, "SYMBOLS", symbols)
+    algo = gap.GapContinuationAlgo()
+    algo.backend.http = broker.client()
+    return algo
+
+
+def test_enters_the_biggest_gaps_in_their_direction_and_flattens(broker, monkeypatch):
+    monkeypatch.setattr(gap, "TOP_N", 2)
+    monkeypatch.setattr(gap, "MAX_ATTEMPTS", 4)
+    gaps = {"UP": 104.0, "DOWN": 95.0, "WIDE": 108.0, "SMALL": 102.0, "FLAT": 100.2}
+    for symbol, opened in gaps.items():
+        broker.history[symbol] = daily(100.0, opened)
+        broker.quotes[symbol] = quote(symbol, opened)
+    broker.quotes["WIDE"] = quote("WIDE", 108.0, spread_pct=0.01)  # biggest gap, untradable
+    algo = make_algo(broker, monkeypatch, list(gaps))
+
+    async def run():
+        await algo._cycle()
+        # WIDE is skipped for its spread; the next two by |gap| are DOWN and UP.
+        assert set(algo.active) == {"DOWN", "UP"}
+        up, down = algo.active["UP"], algo.active["DOWN"]
+        assert (up.side, down.side) == (1, -1)
+        assert up.shares == int(gap.NOTIONAL // up.entry_price)
+        assert up.stop_price == round(up.entry_price - 2.0, 2)  # 1 ATR ($2) below
+        assert down.stop_price == round(down.entry_price + 2.0, 2)  # 1 ATR above the short
+        assert broker.positions["DOWN"]["position"] == -down.shares
+        assert {o["symbol"]: o["action"] for o in broker.orders_of("stop")} == {
+            "UP": "SELL",
+            "DOWN": "BUY",
+        }
+
+        # One entry pass a day: nothing more is opened on later cycles.
+        await algo._cycle()
+        assert len(broker.orders_of("limit")) == 2
+
+        # The short's stop fires at the broker: booked at the stop price.
+        down.entry_time = NOW - timedelta(minutes=5)
+        broker.positions.pop("DOWN")
+        await algo._cycle()
+        assert "DOWN" not in algo.active
+        assert abs(algo.daily_pnl - (-2.0 * down.shares)) < 0.01
+
+        # 15:55: the stop is cancelled, then the position closed.
+        monkeypatch.setattr(gap, "now_ny", lambda: NOW.replace(hour=15, minute=56))
+        await algo._cycle()
+        assert not algo.active and "UP" not in broker.positions
+        assert up.stop_id is None and broker.cancelled
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_no_entries_on_stale_data_or_after_the_window(broker, monkeypatch):
+    broker.history["UP"] = daily(100.0, 104.0)
+    broker.quotes["UP"] = quote("UP", 104.0)
+
+    async def run():
+        broker.data_live = False
+        algo = make_algo(broker, monkeypatch, ["UP"])
+        await algo._cycle()
+        assert not algo.active and not algo.entered_today  # waits for live data
+        broker.data_live = True
+
+        late = make_algo(broker, monkeypatch, ["UP"], now=NOW.replace(hour=11))
+        await late._cycle()
+        assert not late.active and not broker.orders
+        await algo.backend.aclose()
+        await late.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_restart_keeps_the_working_stop(broker, monkeypatch):
+    algo = make_algo(broker, monkeypatch, ["UP"])
+    algo.backend.ledger.add("UP", 14)
+    broker.positions["UP"] = {"symbol": "UP", "position": 14, "avgCost": 104.0, "marketPrice": 105}
+    broker.positions["HAND"] = {"symbol": "HAND", "position": 5, "avgCost": 50.0}
+    broker.open_orders = [
+        {"orderId": 7, "symbol": "UP", "action": "SELL", "orderType": "STP", "auxPrice": 102.0}
+    ]
+
+    async def run():
+        await algo._reconcile()
+        assert set(algo.active) == {"UP"}  # the manual position is not adopted
+        assert algo.active["UP"].stop_id == 7 and algo.active["UP"].stop_price == 102.0
+        assert not broker.orders_of("stop")  # no second stop
+        assert algo.entered_today
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_runs_in_the_backtester(tmp_path):
+    day = date(2026, 11, 13)
+    store = DataStore(str(tmp_path / "gen"))
+    fetch.generate(store, ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"], 6, day, seed=5, say=str)
+    (label, start, end) = runner.windows(
+        store, day, day, (datetime.min.time().replace(hour=9, minute=25), _t(16, 5)), False
+    )[0]
+    result = runner.run_window(
+        {
+            "algo": "gap_continuation",
+            "data_dir": store.root,
+            "label": label,
+            "start": start,
+            "end": end,
+            "overrides": {"MIN_GAP_PCT": 0.0, "MIN_PRICE": 0.0},
+        }
+    )
+    assert result["error"] is None and result["open"] == []
+    assert result["trades"], "no gap trade was taken"
+
+
+def _t(hour: int, minute: int):
+    return datetime.min.time().replace(hour=hour, minute=minute)

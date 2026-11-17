@@ -398,8 +398,8 @@ time (about a second per trading day). `SimHTTP` replaces
   book model's `sim.imb_*` defaults and the quote that holds still between
   trade-throughs come from it. Depth is not fitted: the depth feed shows
   only part of the market.
-- Supported: top trade rate, ORB, VWAP reversion, order flow imbalance,
-  SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
+- Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
+  flow imbalance, SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
 
 ## Trading Algos (`backend/algo/`)
 
@@ -436,7 +436,7 @@ entries when the spread is too wide to pay for, pause entries (and software
 stops) while market data isn't live, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position).
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
-`close_shifted`. The RTH entry algos (ORB, VWAP, top trade rate, order flow)
+`close_shifted`. The RTH entry algos (ORB, VWAP, gap continuation, top trade rate, order flow)
 enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective
 stop is live the instant the entry fills; the stop is priced off the limit
 (worst-case fill), resized on partial fills, and replaced if IB rejected it.
@@ -515,6 +515,16 @@ stop is live the instant the entry fills; the stop is priced off the limit
   running session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker
   stop 2.5σ below entry, 60-min time stop. Entries from 10:00 until an hour
   before the close; flat 5 min before the close.
+- `gap_continuation_algo.py` — overnight-gap continuation. At 10:00 it ranks
+  the TOP_TRADE_RATE scanner names (or `GAP_SYMBOLS`) by overnight gap (open
+  vs previous close, daily bars) and enters the 5 largest of ≥ 1%
+  (`GAP_TOP_N`) in the gap's direction: long gap-ups, short gap-downs
+  (`GAP_SHORTS=0` = longs only). Fixed $1,500 per position (`GAP_NOTIONAL`;
+  risk-based sizing made positions too small for the $1 minimum commission),
+  broker disaster stop one 14-day ATR away (tighter stops and trails lost the
+  edge in backtests), flat 5 min before the close, one entry pass a day (none
+  if started after 10:30). On restart it adopts its positions with the stop
+  already working. Backtest evidence is 17 days only (see the runbook).
 - `news_sentiment_algo.py` — trades fresh, materially bullish news
   (`NEWS_SYMBOLS`, default AAPL/MSFT/NVDA/AMZN/META/TSLA/GOOGL/AMD) off the IBKR
   news feed. Polls `/news/headlines`, scores each with an earnings-aware
@@ -586,6 +596,7 @@ python backend/algo/top_trade_rate_algo.py
 python backend/algo/soxl_soxs_momentum_algo.py
 python backend/algo/opening_range_breakout_algo.py
 python backend/algo/vwap_reversion_algo.py
+python backend/algo/gap_continuation_algo.py
 python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
