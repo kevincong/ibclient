@@ -69,7 +69,7 @@ def run_window(task: dict) -> dict:
     """One backtest. ``task``: ``algo``, ``data_dir``, ``start`` / ``end``
     (epoch seconds), ``overrides`` and optionally ``out_dir`` (keeps the
     algo's log there) and ``verbose`` (echo the algo's log)."""
-    import run_logger  # the algos' own logging module (backend/algo)
+    from utils import run_logger  # the algos' own logging module (backend/algo)
 
     module_name, class_name = ALGOS[task["algo"]]
     constants, sim, env = split_overrides(task.get("overrides") or {})

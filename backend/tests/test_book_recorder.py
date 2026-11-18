@@ -49,7 +49,7 @@ def test_recordings_round_trip_and_survive_a_torn_line(tmp_path):
 
 @pytest.fixture
 def recorder(broker, tmp_path, monkeypatch):
-    import book_recorder as rec
+    from utils import book_recorder as rec
 
     monkeypatch.setattr(rec, "RECORD_DIR", str(tmp_path / "book"))
     monkeypatch.setattr(rec, "SYMBOLS", [])
@@ -158,7 +158,7 @@ def test_book_recorder_is_registered_as_a_non_trading_algo():
     from app.services.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "book_recorder")
-    assert entry["trades"] is False and entry["script"] == "book_recorder.py"
+    assert entry["trades"] is False and entry["script"] == "utils/book_recorder.py"
 
 
 def _row(ts, mid, imbalance=None):

@@ -836,12 +836,12 @@ def test_news_sentiment_partial_exit_keeps_and_retries_remainder(broker, monkeyp
 def test_fill_limit_counts_shares_filled_while_cancelling(broker):
     """fill_limit cancels an unfilled remainder and re-reads the order, so
     shares that fill while the cancel is in flight are counted."""
-    import algo_common
+    import utils
 
     async def run(**setup):
         for k, v in setup.items():
             setattr(broker, k, v)
-        client = algo_common.BackendClient(log=lambda m: None)
+        client = utils.BackendClient(log=lambda m: None)
         client.http = broker.client()
         result = await client.fill_limit("ABC", "BUY", 10, 50.0)
         await client.aclose()
@@ -865,11 +865,11 @@ def test_fill_limit_counts_shares_filled_while_cancelling(broker):
 
 
 def _bws(broker, shares=10, exits=None, **setup):
-    import algo_common
+    import utils
 
     for k, v in setup.items():
         setattr(broker, k, v)
-    client = algo_common.BackendClient(lambda msg: None)
+    client = utils.BackendClient(lambda msg: None)
     client.http = broker.client()
 
     async def run():
@@ -991,7 +991,7 @@ def _utc(dt):
 
 
 def _ttr_journal_algo(broker, monkeypatch):
-    import run_logger
+    from utils import run_logger
 
     tt, algo = _ttr_algo(broker, monkeypatch)
     rows = []
@@ -1305,7 +1305,7 @@ def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
     reason and the entry features."""
     import top_trade_rate_algo as tt
 
-    import run_logger
+    from utils import run_logger
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
     rows = []
@@ -1783,7 +1783,7 @@ def test_top_trade_rate_journal_flags_match_what_happened(broker, monkeypatch):
 
 
 def test_book_imbalance_weights_levels_and_merges_prices():
-    from algo_common import book_imbalance
+    from utils.indicators import book_imbalance
 
     def side(*rows):
         return [{"price": p, "size": q} for p, q in rows]
@@ -2305,7 +2305,7 @@ def test_top_trade_rate_flattens_shorts(broker, monkeypatch):
 
 def test_top_trade_rate_saved_trade_without_a_side_is_a_long(broker, monkeypatch):
     """Open-trades file from before shorts existed."""
-    import run_logger
+    from utils import run_logger
 
     tt, algo = _ttr_algo(broker, monkeypatch)
     algo.active_positions["ABC"] = _ttr_saved_trade(tt)
@@ -2319,7 +2319,7 @@ def test_top_trade_rate_saved_trade_without_a_side_is_a_long(broker, monkeypatch
 
 
 def test_enter_with_stop_short_partial_fill_buys_back_only_the_filled(broker):
-    from algo_common import BackendClient
+    from utils import BackendClient
 
     broker.fill_qty = 4
     client = BackendClient(log=lambda m: None, owner="t")
@@ -2341,7 +2341,7 @@ def test_journal_keeps_the_old_file_when_columns_change(tmp_path):
     # A fresh copy: conftest stubs out the journal so tests can't write to it.
     import importlib.util
 
-    import run_logger
+    from utils import run_logger
 
     spec = importlib.util.spec_from_file_location("run_logger_copy", run_logger.__file__)
     journal = importlib.util.module_from_spec(spec)

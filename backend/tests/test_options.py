@@ -539,7 +539,7 @@ def test_option_catalog_and_validation():
 def test_algo_client_ignores_option_rows(broker):
     """An AAPL option row must not overwrite the AAPL stock position, and a
     combo order on AAPL must not look like one of the algo's stock orders."""
-    from algo_common import BackendClient
+    from utils import BackendClient
 
     broker.positions = {
         "AAPL": {"symbol": "AAPL", "secType": "STK", "position": 10},

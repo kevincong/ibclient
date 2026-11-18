@@ -1,6 +1,6 @@
-"""Unit tests for the shared indicator math in algo_common."""
+"""Unit tests for the shared indicator math in utils.indicators."""
 
-from algo_common import ema, rsi
+from utils.indicators import ema, rsi
 
 
 def test_ema_constant_series_is_identity():

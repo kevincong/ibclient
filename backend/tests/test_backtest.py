@@ -336,7 +336,7 @@ def test_fills_flip_through_flat_and_book_two_trips(tmp_path):
 
 def simulate(tmp_path, bars, body, start=OPEN, **params):
     """Run ``body(client, broker)`` on simulated time against the simulated backend."""
-    from algo_common import BackendClient
+    from utils import BackendClient
 
     market, broker = make_broker(tmp_path, bars, **params)
     backend = SimBackend(market, broker)
@@ -468,7 +468,7 @@ def _hours():
 def test_top_trade_rate_runs_a_day_and_is_reproducible(generated, monkeypatch):
     import top_trade_rate_algo as tt
 
-    import run_logger
+    from utils import run_logger
 
     # Drop conftest's stubs: the run keeps the algo's files in its own folder
     # and its journal is part of the result.

@@ -14,7 +14,8 @@ import csv
 import os
 from datetime import datetime
 
-LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
+# backend/algo/logs (this module lives in backend/algo/utils/).
+LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
 
 _sinks: dict[str, object] = {}
 

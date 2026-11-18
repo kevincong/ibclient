@@ -252,7 +252,7 @@ class MockBroker:
 @pytest.fixture(autouse=True)
 def no_run_log_files(monkeypatch):
     """Keep tests from creating per-run log files under backend/algo/logs/."""
-    import run_logger
+    from utils import run_logger
 
     monkeypatch.setattr(run_logger, "write_line", lambda prefix, line: None)
     monkeypatch.setattr(run_logger, "append_journal", lambda prefix, row: None)
@@ -263,7 +263,7 @@ def no_run_log_files(monkeypatch):
 def isolated_ownership_ledgers(tmp_path, monkeypatch):
     """Algos' ownership ledgers (logs/<key>.owned.json) live in a per-test
     temp dir: a test's fake fills must never be adopted by a real algo."""
-    import run_logger
+    from utils import run_logger
 
     monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path / "algo-logs"))
 

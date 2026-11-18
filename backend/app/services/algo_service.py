@@ -3,14 +3,14 @@
 The algos run as separate processes and talk to this backend over HTTP, so
 the backend has no in-memory state about them. What it can see is on disk:
 each run writes ``backend/algo/logs/<key>_<YYYYmmdd_HHMMSS>.log`` and a
-``<key>.pid`` marker (see ``algo/run_logger.py``). From those this service
+``<key>.pid`` marker (see ``algo/utils/run_logger.py``). From those this service
 reports whether each algo is running, and summarizes its latest run by
 classifying log lines into events (orders, fills, exits, risk, errors).
 
 It can also start and stop them. A started algo is a detached child process
 (its own session, so backend reloads don't take it down) whose console
 output goes to ``logs/<key>.console.log``. Stopping sends a signal the
-algo's shared runner understands (see ``algo_common.run_algo``): SIGINT to
+algo's shared runner understands (see ``utils.runtime.run_algo``): SIGINT to
 stop — positions keep their broker stops — or SIGUSR1 to close the algo's
 own positions first.
 """
@@ -144,7 +144,7 @@ ALGOS = [
     {
         "key": "book_recorder",
         "title": "Book Recorder",
-        "script": "book_recorder.py",
+        "script": "utils/book_recorder.py",
         "style": "Research",
         "summary": "Places no orders. Saves the live Level 2 book of the top-trade-rate "
         "names once a second, to measure whether book imbalance predicts the next move "
@@ -234,7 +234,7 @@ class AlgoService:
 
     def owned(self, key: str) -> dict[str, float]:
         """Symbols -> shares the algo opened and still holds (its ownership
-        ledger, logs/<key>.owned.json, kept by algo_common)."""
+        ledger, logs/<key>.owned.json, kept by algo/utils/ledger.py)."""
         try:
             with open(os.path.join(self.log_dir, f"{key}.owned.json")) as f:
                 data = json.load(f)
