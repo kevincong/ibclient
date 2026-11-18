@@ -4,7 +4,7 @@ description: One strategy-research iteration for the ibclient trading platform (
 
 Strategy-research iteration for the ibclient trading platform.
 
-Goal: test one well-founded idea for improving the platform's net profitability, and report what you measured. "Nothing passed" and "nothing left to test on this data" are valid outcomes. Don't force a PR.
+Goal: test one well-founded idea for improving the platform's net profitability, and report what you measured. "Nothing passed" is a valid outcome. Don't force a PR, but don't waste the hour either: when no new idea is worth testing on the data we have, do the work that makes the next test possible or more trustworthy, such as collecting more data, checking the simulator against real fills or recorded books, re-validating what the algos run today, or forward-testing a candidate on paper.
 
 How to work:
 - **Start from what's known.** Read the strategy research log in memory and earlier results so nothing is retested. If an earlier backtest has finished since the last report, record it first. If the previous iteration is still running, or the token budget is low, skip.
@@ -16,7 +16,7 @@ How to work:
   - Count fees, and sweep sim.edge for book-driven entries.
   - Watch for look-ahead, such as a universe picked from a later scanner list.
   - Keep runs a reasonable size, and save full output to a file.
-- **Decide with judgment, and say why.** Ship only what is profitable out of sample after fees, beats the baseline, holds across neighbouring parameter values and rests on enough trades. A change that only loses less must be labelled that way. If several iterations in a row find nothing, say so and suggest pausing rather than keep searching.
+- **Decide with judgment, and say why.** Ship only what is profitable out of sample after fees, beats the baseline, holds across neighbouring parameter values and rests on enough trades. A change that only loses less must be labelled that way. If several iterations in a row find nothing on the same data, say so and switch to that groundwork instead of mining the data further.
 - **Ship:** branch from main, update the algo, its tests and docs, run pytest and ruff, and open a PR with the evidence and its limitations. Use measured numbers only. Record the outcome in the research log either way.
 
 Paper trading is allowed when it helps, e.g. forward-testing a candidate or checking the simulator against real fills:
