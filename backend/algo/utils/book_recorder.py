@@ -16,7 +16,11 @@ What it does, in the regular session only:
     the five best prices per side, see ``backtest/book.py``);
   * after a symbol's turn it keeps recording its plain quote every 5 s for
     REC_FOLLOW_SECONDS (default 180), so the last reads of the turn still have
-    a price to be compared with.
+    a price to be compared with;
+  * every name the scanner lists during the session is added (first seen
+    first) to ``backend/backtest/data/scanner/<date>.json``, the day's
+    universe for backtests of that day (merged with a list ``fetch --scanner``
+    saved; not written with REC_SYMBOLS).
 
 IB allows 3 concurrent depth requests per account, shared with everything
 else that reads depth. Run this *instead of* the top trade rate and order
@@ -29,6 +33,7 @@ Run (backend must be up):
 """
 
 import asyncio
+import json
 import os
 import sys
 
@@ -51,6 +56,7 @@ from utils import session as market_session
 
 # isort: split
 # Importable only after utils has put backend/ on the path.
+from backtest import DATA_DIR
 from backtest.book import BOOK_DIR, BookWriter, merge_levels
 
 WATCH_SECONDS = int(os.environ.get("REC_WATCH_SECONDS", "300"))  # a group's depth turn
@@ -58,6 +64,7 @@ FOLLOW_SECONDS = int(os.environ.get("REC_FOLLOW_SECONDS", "180"))  # quote track
 DEPTH_LINES = int(os.environ.get("REC_DEPTH_LINES", "3"))  # IB allows 3 concurrent depth requests
 SYMBOLS = [s.strip().upper() for s in os.environ.get("REC_SYMBOLS", "").split(",") if s.strip()]
 RECORD_DIR = os.environ.get("REC_DIR", BOOK_DIR)
+SCANNER_DIR = os.environ.get("REC_SCANNER_DIR", os.path.join(DATA_DIR, "scanner"))
 DEPTH_POLL_SECONDS = 1.0
 FOLLOW_POLL_SECONDS = 5.0
 PAUSED_RETRY_SECONDS = 30
@@ -87,6 +94,8 @@ class BookRecorder:
         self._running = False
         self._paused: str | None = None
         self._status_at = 0.0
+        self._scanner_day = None
+        self._scanner_seen: list[str] = []  # the day's scanner names, first seen first
 
     async def close(self) -> None:
         self.writer.close()
@@ -103,7 +112,36 @@ class BookRecorder:
         data = await self.backend.get("/watchlist/top-trade-rate", params={"limit": 20})
         if not data or not data.get("success"):
             return []
-        return list(dict.fromkeys(data["data"].get("symbols", [])))
+        symbols = list(dict.fromkeys(data["data"].get("symbols", [])))
+        try:
+            self._save_scanner(symbols)
+        except OSError as e:
+            log(f"could not save the scanner list: {e}")
+        return symbols
+
+    def _save_scanner(self, symbols: list[str]) -> None:
+        """Add the names not saved yet to today's scanner file (the backtester's
+        universe for this day). Names already there, e.g. from ``fetch
+        --scanner``, are kept in their order."""
+        day = now_ny().date()
+        path = os.path.join(SCANNER_DIR, f"{day}.json")
+        if day != self._scanner_day:
+            self._scanner_day = day
+            try:
+                with open(path) as f:
+                    saved = json.load(f)
+                self._scanner_seen = [s for s in saved if isinstance(s, str)]
+            except OSError, ValueError:
+                self._scanner_seen = []
+        new = [s for s in symbols if s not in self._scanner_seen]
+        if not new:
+            return
+        self._scanner_seen += new
+        os.makedirs(SCANNER_DIR, exist_ok=True)
+        tmp = f"{path}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(self._scanner_seen, f, indent=1)
+        os.replace(tmp, path)  # a reader never sees half a file
 
     async def _is_eligible(self, symbol: str) -> bool:
         """The top trade rate algo's universe; a fixed REC_SYMBOLS list is taken as is."""

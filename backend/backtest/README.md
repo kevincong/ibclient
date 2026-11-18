@@ -69,6 +69,8 @@ names and backtesting them over past weeks selects names that are hot *now*.
 `fetch --scanner` saves that day's real scanner list
 (`data/scanner/<date>.json`), and a backtest of that day uses it — run it
 daily (e.g. from cron while the backend is up) to build an honest universe.
+The book recorder (below) also adds every top-trade-rate name it sees during
+the session to that file, so each recorded day gets its real universe.
 
 ## Overrides
 
@@ -162,6 +164,9 @@ cd backend && python -m backtest edge     # what the recordings say
   a fixed list instead) and reads each book once a second. A symbol leaving
   its turn keeps a plain quote track for 3 minutes (`REC_FOLLOW_SECONDS`), so
   its last reads still have a price to be compared with.
+- Every scanner name it sees during the session is added to
+  `data/scanner/<date>.json` (first seen first, merged with a `fetch
+  --scanner` list; not with `REC_SYMBOLS`): the day's backtest universe.
 - Files: `data/book/<date>/<SYMBOL>.csv` (`book.py`): time, touch, the algo's
   imbalance and the five best prices per side. About 10 MB a day.
 - IB allows 3 depth requests at once. Stop top trade rate and order flow

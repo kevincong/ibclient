@@ -52,6 +52,7 @@ def recorder(broker, tmp_path, monkeypatch):
     from utils import book_recorder as rec
 
     monkeypatch.setattr(rec, "RECORD_DIR", str(tmp_path / "book"))
+    monkeypatch.setattr(rec, "SCANNER_DIR", str(tmp_path / "scanner"))
     monkeypatch.setattr(rec, "SYMBOLS", [])
     monkeypatch.setattr(rec, "DEPTH_LINES", 2)
     now = {"t": datetime(2026, 11, 10, 10, 0, tzinfo=NY)}
@@ -120,6 +121,24 @@ def test_recorder_rotates_skips_ineligible_and_follows_with_quotes(recorder, bro
     assert set(recorder.following) == {"BBB"}  # left its depth turn: quote track
     rows = book.read(DAY, "BBB", recorder.dir)
     assert len(rows) == 1 and rows[0].imbalance is None and rows[0].bid == 19.99
+
+
+def test_recorder_saves_the_days_scanner_names_for_backtests(recorder, tmp_path):
+    scanner_dir = tmp_path / "scanner"
+    scanner_dir.mkdir()
+    (scanner_dir / f"{DAY}.json").write_text('["ZZZ", "AAA"]')  # from fetch --scanner
+
+    async def go():
+        await recorder.refresh_watch()
+        recorder.scanner["symbols"] = ["DDD", "AAA", "EEE"]  # a later scan
+        await recorder.refresh_watch()
+        await recorder.close()
+
+    asyncio.run(go())
+    # Merged with the saved list, first seen first; the backtester reads it as the day's universe.
+    expected = ["ZZZ", "AAA", "BBB", "OTCX", "PENNY", "CCC", "DDD", "EEE"]
+    assert DataStore(str(tmp_path)).scanner(DAY) == expected
+    assert not list(scanner_dir.glob("*.tmp"))
 
 
 def test_recorder_pauses_outside_rth_and_without_live_data(recorder, broker):
