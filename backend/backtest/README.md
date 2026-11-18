@@ -92,7 +92,7 @@ Simulation parameters:
 |---|---|---|
 | `seed` | 1 | everything is deterministic per seed |
 | `edge`, `edge_horizon` | 0.1, 60 | see above |
-| `imb_sigma`, `imb_rho` | 0.35, 0.85 | spread of the imbalance and per-second persistence of its fast noise |
+| `imb_sigma`, `imb_rho` | 0.25, 0.85 | spread of the imbalance and per-second persistence of its fast noise |
 | `imb_slow`, `imb_slow_rho` | 0.15, 0.9999 | share of the noise that is a slow, standing lean, and its per-second persistence |
 | `imb_tick_bps` | 6 | a stock is fully "tick-constrained" when its tick is this many bps of its price; the `*_tick` values below apply in proportion |
 | `imb_rho_tick`, `imb_slow_tick`, `level_noise_tick` | 0.93, 0.6, 0.15 | for tick-constrained stocks: smoother fast noise, this much more standing lean, less per-level size noise |
@@ -187,8 +187,14 @@ it as recordings accumulate):
   changes smoothly (the `*_tick` parameters), and the quote stays put while
   trades print inside it — the model used to move it in a third of all
   seconds, the recordings in 2%;
+- the imbalance's spread (`imb_sigma` 0.25, was 0.35): over 3 recorded
+  days (2026-11-16..18, 300+ symbol-days) the real book reads |imbalance|
+  >= 0.5 in 4-5% of seconds on the other stocks; at 0.35 the model did in
+  14-15% and fired the top-trade-rate entry signal ~3x as often (37 vs 12 an
+  hour). Fitted on Nov 16-17, confirmed on Nov 18;
 - still open: on the other stocks the recorded imbalance keeps a
-  correlation of about 0.25 after 30 s, the model's is near 0;
+  correlation of about 0.06-0.11 after 30 s, the model's is near 0, and the
+  model still signals more often than the recordings (13 vs 0-12 an hour);
 - depth and level spacing are *not* fitted. The depth feed shows part of the
   market (on high-priced names its best prices sit outside the real quote),
   so it tells how the signal looks, not how much liquidity an order meets.

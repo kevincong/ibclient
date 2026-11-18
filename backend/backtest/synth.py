@@ -38,7 +38,10 @@ class SimParams:
     # Book imbalance model (see the module docstring).
     edge: float = 0.1  # correlation of imbalance with the next edge_horizon seconds' move
     edge_horizon: int = 60
-    imb_sigma: float = 0.35  # spread of the imbalance around 0
+    # spread of the imbalance around 0; 0.25 fits 3 recorded days (calibrate:
+    # sd 0.21 sim vs 0.21 real, |imb| >= 0.5 in 5% vs 4% of reads); 0.35 had
+    # the book leaning hard ~3x as often as the real one
+    imb_sigma: float = 0.25
     imb_rho: float = 0.85  # per-second persistence of its fast noise
     # Tick-constrained stocks (a tick worth imb_tick_bps of the price or
     # more: thick queues a cent apart) have a different book in the
