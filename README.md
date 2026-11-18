@@ -160,7 +160,7 @@ Keep in mind:
   back to delayed prices and the algos pause (the dashboard shows a red
   banner). Use a second IBKR username for the phone app if you need both.
 
-### 9. Hourly strategy research with Claude Code (optional)
+### 9. Strategy research with Claude Code (optional)
 
 `/ibclient-research` (`.claude/commands/ibclient-research.md`) runs one
 research iteration:
@@ -171,16 +171,28 @@ research iteration:
 
 It keeps a log of what it tested, so ideas aren't retried. It can trade and
 start or stop algos on paper, but it never touches a live account and never
-merges PRs. To run it every hour, open Claude Code in the project and type:
+merges PRs.
+
+It follows the market clock. New research needs new data, which arrives once
+a day, so the run after the close is the main one. It first saves the day's
+1-minute bars and scanner list (the scanner list can only be fetched on its
+own day), then tests an idea on them. It checks `/health` before fetching and
+skips the fetch if a competing IBKR login blocks historical data or the
+scanner. During regular hours it doesn't fetch history (the live algos need
+IB's request pacing). Before the open it backfills what a blocked run missed.
+Nights, weekends and holidays have no new data, so those runs skip.
+
+To schedule it, open Claude Code in the project and ask for the command on
+weekdays before the open, midday and after the close, for example:
 
 ```
-/loop 1h /ibclient-research
+schedule /ibclient-research on weekdays at 8:47, 12:17 and 16:37 New York time
 ```
 
-The loop lives in that Claude Code session: it stops when the session or IDE
-closes, and expires after 7 days, so run the command again after a restart.
-Add a direction after the command name to steer it, for example
-`/loop 1h /ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
+A schedule made in a Claude Code session stops when the session or IDE
+closes and expires after 7 days, so set it up again after a restart. Add a
+direction after the command name to steer it, for example
+`/ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
 Results land in `backend/backtest/results/` and as PRs to review.
 
 ## API Endpoints
