@@ -12,6 +12,9 @@ from app.services import market_service as market_mod
 from app.services.market_service import market_service
 from conftest import api_request
 
+# 10197 counts only for a request ib_async still tracks (it has a contract).
+SPY_CONTRACT = SimpleNamespace(symbol="SPY", conId=756733)
+
 
 def test_competing_session_errors_flip_and_live_quote_restores():
     conn = IBConnection()
@@ -20,7 +23,7 @@ def test_competing_session_errors_flip_and_live_quote_restores():
         1, 162, "Historical Market Data Service error message:HMDS query returned no data", None
     )
     assert conn.market_data_live, "an unrelated 162 must not count"
-    conn._on_error(1, 10197, "No market data during competing live session", None)
+    conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     assert not conn.market_data_live
     conn.note_live_data()
     assert conn.market_data_live
@@ -30,6 +33,19 @@ def test_competing_session_errors_flip_and_live_quote_restores():
         "Historical Market Data Service error message:Trading TWS session is connected from a different IP address",
         None,
     )
+    assert not conn.market_data_live
+
+
+def test_10197_for_an_ended_request_is_ignored():
+    """IB answers a market-data request we just cancelled (linger expiry,
+    drop_all after a restore) with 10197 too; ib_async has already dropped its
+    contract. Seen on paper 2026-11-18: rotating quotes flipped the flag every
+    ~10 s with every quote live, each error on an ended request."""
+    conn = IBConnection()
+    conn._on_error(7, 10197, "No market data during competing live session", None)
+    assert conn.market_data_live
+    assert conn.data_lost_reasons == set()
+    conn._on_error(8, 10197, "No market data during competing live session", SPY_CONTRACT)
     assert not conn.market_data_live
 
 
@@ -60,7 +76,7 @@ def _quote_with(monkeypatch, ticker):
 
 def test_quote_reports_whether_data_is_live(monkeypatch):
     conn = IBConnection()
-    conn._on_error(1, 10197, "No market data during competing live session", None)
+    conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     monkeypatch.setattr(market_mod, "ib_connection", conn)
 
     delayed = _quote_with(monkeypatch, _fake_ticker(3, 100.0, 100.1, 100.05))
@@ -86,7 +102,7 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     from app.services import data_feed
 
     conn = IBConnection()
-    conn._on_error(1, 10197, "No market data during competing live session", None)
+    conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     monkeypatch.setattr(health, "ib_connection", conn)
     monkeypatch.setattr(data_feed, "ib_connection", conn)
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
@@ -285,7 +301,7 @@ def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocke
     from app.services import data_feed as main  # the probe lives here now
 
     conn = IBConnection()
-    conn._on_error(1, 10197, "No market data during competing live session", None)
+    conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     monkeypatch.setattr(main, "ib_connection", conn)
     monkeypatch.setattr(main, "PROBE_SETTLE_SECONDS", 0.01)
 
@@ -294,7 +310,7 @@ def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocke
 
     async def get_quote(symbol):
         if competing_during_probe:
-            conn._on_error(2, 10197, "No market data during competing live session", None)
+            conn._on_error(2, 10197, "No market data during competing live session", SPY_CONTRACT)
         return quote
 
     async def get_history(*args):

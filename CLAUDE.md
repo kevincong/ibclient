@@ -136,7 +136,9 @@ positions on restart.
   while that login stays signed in IB refuses historical data and the scanner
   (error 162 / warning 165 "Trading TWS session is connected from a different
   IP address") — even after it stops pulling quotes. `ib_connection` tracks
-  this (`market_data_live`, `data_lost_reasons` = quotes / historical) and
+  this (`market_data_live`, `data_lost_reasons` = quotes / historical; a
+  10197 on a request ib_async has already ended is ignored, since IB sends
+  one for market-data requests just cancelled too) and
   `services/data_feed.py` probes it with a fresh SPY quote + small SPY history
   (startup, then every 15 s while lost / 60 s while live, from `/health` and
   MCP `get_status`). A delayed SPY quote only counts if it carries prices

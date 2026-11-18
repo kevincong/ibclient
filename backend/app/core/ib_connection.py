@@ -251,6 +251,13 @@ class IBConnection:
         self.data_competing_at = now  # latest signal
 
     def _on_error(self, _req_id, errorCode, errorString, contract):
+        if errorCode == ERR_COMPETING_SESSION and contract is None:
+            # IB also answers a market-data request we had just cancelled
+            # (linger expiry, drop_all after a restore) with 10197. ib_async
+            # has already forgotten its contract; a real competing session
+            # rejects live subscriptions, which still have theirs.
+            log.debug("ignoring 10197 for an ended request %s", _req_id)
+            return
         competing = errorCode == ERR_COMPETING_SESSION or (
             errorCode in (ERR_HISTORICAL_DATA, ERR_HISTORICAL_QUERY_WARNING)
             and COMPETING_SESSION_TEXT in str(errorString).lower()
