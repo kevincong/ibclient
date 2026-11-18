@@ -148,12 +148,12 @@ chains) are not supported. `--hours` sets the simulated clock per day (default
 
 ## Measuring the real edge
 
-`sim.edge` does not have to be guessed. `algo/book_recorder.py` (the **Book
+`sim.edge` does not have to be guessed. `algo/utils/book_recorder.py` (the **Book
 Recorder** card on the dashboard; it places no orders) saves the live Level 2
 book of the top-trade-rate names during the regular session:
 
 ```bash
-python backend/algo/book_recorder.py      # or Start on its dashboard card
+python backend/algo/utils/book_recorder.py      # or Start on its dashboard card
 cd backend && python -m backtest edge     # what the recordings say
 ```
 

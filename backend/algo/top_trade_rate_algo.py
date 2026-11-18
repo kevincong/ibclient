@@ -3,7 +3,7 @@
 Entries depend on one thing: the order book. The TOP_TRADE_RATE scanner names
 the active stocks; IB allows only a few Level 2 lines at once, so DEPTH_LINES
 of them are watched at a time: the best ranked (rank_score), in turns. Each is polled every second
-for its depth-weighted book imbalance (algo_common.book_imbalance):
+for its depth-weighted book imbalance (utils.indicators.book_imbalance):
 
     imbalance = (B - A) / (B + A), level i weighted LEVEL_DECAY ** i
 
@@ -84,19 +84,19 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-import run_logger
-from algo_common import (
+from utils import (
     BACKEND_URL,
     BackendClient,
     book_imbalance,
+    clock,
     make_logger,
     now_ny,
     order_flags,
     run_algo,
+    run_logger,
     session_end,
 )
-from algo_common import session as market_session
-from app.core import clock
+from utils import session as market_session
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60  # scanner refresh (and the depth turn when ranking is off)
@@ -142,7 +142,7 @@ FLIP_IMBALANCE = float(os.environ.get("TTR_FLIP_IMBALANCE", "0.5"))
 FLIP_LAST_MIN = float(os.environ.get("TTR_FLIP_LAST_MIN", "0.35"))
 FLIP_WINDOW = 3  # reads (~3 s)
 FLIP_FRESH_SECONDS = 90  # a new position is guarded at once, whatever its P&L
-# Save every book read to backtest/data/book/ (see book_recorder.py).
+# Save every book read to backtest/data/book/ (see utils/book_recorder.py).
 RECORD_BOOKS = os.environ.get("TTR_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation causes a few)
 

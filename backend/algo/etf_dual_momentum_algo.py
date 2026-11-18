@@ -34,7 +34,7 @@ import asyncio
 import os
 from datetime import date, time
 
-from algo_common import (
+from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,

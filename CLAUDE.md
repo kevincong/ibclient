@@ -51,9 +51,17 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 ```
 backend/
   ├── app/             # FastAPI application code (api/ core/ models/ services/)
-  ├── algo/            # Standalone trading algos (HTTP clients of the backend)
-  │   ├── algo_common.py  # BackendClient, OwnershipLedger, run_algo, indicators, clock
-  │   ├── run_logger.py   # per-run logs, pid markers, trade journal CSV
+  ├── algo/            # Standalone trading algos (HTTP clients of the backend):
+  │   │                #   only real algos (*_algo.py) live here
+  │   ├── utils/          # everything else: shared plumbing + non-trading tools
+  │   │   ├── __init__.py    # re-exports the common names: `from utils import ...`
+  │   │   ├── client.py      # BackendClient (async REST wrapper)
+  │   │   ├── ledger.py      # OwnershipLedger (<key>.owned.json)
+  │   │   ├── runtime.py     # run_algo (stop / flatten signals), make_logger
+  │   │   ├── market_hours.py # clock, session calendar, order_flags
+  │   │   ├── indicators.py  # ema, rsi, book_imbalance
+  │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
+  │   │   └── book_recorder.py # non-trading: records Level 2 books (dashboard card)
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
   │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
@@ -388,7 +396,7 @@ time (about a second per trading day). `SimHTTP` replaces
   run, never `backend/algo/logs/`.
 - `/market/history` durations in seconds count trading time, as IB's do
   ("3600 S" just after the open reaches into the previous session).
-- Measuring `sim.edge`: `algo/book_recorder.py` (dashboard card "Book
+- Measuring `sim.edge`: `algo/utils/book_recorder.py` (dashboard card "Book
   Recorder", registered with `trades: False`; places no orders) saves the live
   book of the top-trade-rate names once a second to
   `backtest/data/book/<date>/<SYMBOL>.csv` (`backtest/book.py`), rotating 3
@@ -418,14 +426,19 @@ Backend positions are each algo's source of truth for what is held, but an
 algo only *manages* what it opened: every algo order is tagged `algo:<key>`
 (IB `orderRef`, via the `X-Order-Ref` header that `BackendClient(owner=...)`
 sends on each request), and each algo keeps an ownership ledger
-(`backend/algo/logs/<key>.owned.json`, `algo_common.OwnershipLedger`) of its
+(`backend/algo/logs/<key>.owned.json`, `utils.ledger.OwnershipLedger`) of its
 own fills, shrunk to the broker's holdings on every positions read (never
 grown by manual shares; fresh fills protected for 60 s; a failed read never
 wipes it). Restart adoption (and SOXL/SOXS's holding check) uses
 `owned_positions()`, so a position placed by hand — e.g. from the Claude app
 — never gets an algo's stops, profit-taking or end-of-day flatten.
 
-Shared mechanics live in `algo_common.py`: `BackendClient` (the async HTTP
+Only real trading algos live in `backend/algo/`; shared mechanics and
+non-trading tools live in the `backend/algo/utils/` package, whose
+`__init__` re-exports the common names (`from utils import BackendClient,
+run_algo, ...`; patch a name in its defining module, e.g.
+`utils.ledger.OWNED_SETTLE_SECONDS`). Algos import `clock` from `utils` too,
+never `app.*` directly: `utils` puts `backend/` on the path. Shared mechanics: `BackendClient` (`utils/client.py`, the async HTTP
 wrapper for the backend REST API — market data, positions, orders incl.
 `fill_limit` (marketable limit that cancels and re-reads the remainder) and
 `buy_with_stop`, cancels, closes, `market_data_live()`, and the option calls
@@ -457,7 +470,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   top 6 (`TTR_RANK_TOP`) get depth, in 3-minute turns (`TTR_TURN_SECONDS`);
   scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance
-  (`algo_common.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
+  (`utils.indicators.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
   price merged across exchanges). A 5-read mean ≥ 0.6 with the latest ≥ 0.45
   (`TTR_ENTER_IMBALANCE`, `TTR_ENTER_LAST_MIN`) enters at once: long on bid
   pressure, short on ask pressure (shorts RTH only). No trend, momentum, RVOL,
@@ -611,5 +624,5 @@ python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
-python backend/algo/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
+python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 ```

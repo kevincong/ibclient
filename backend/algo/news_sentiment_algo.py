@@ -39,8 +39,8 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from algo_common import BACKEND_URL, NY, BackendClient, make_logger, now_ny, order_flags, run_algo
-from algo_common import session as market_session
+from utils import BACKEND_URL, NY, BackendClient, make_logger, now_ny, order_flags, run_algo
+from utils import session as market_session
 
 # Watchlist: liquid, heavily-covered names that generate tradable news.
 SYMBOLS = [

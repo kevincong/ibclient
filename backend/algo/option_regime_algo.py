@@ -72,8 +72,7 @@ import time as clock
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time
 
-import run_logger
-from algo_common import (
+from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,
@@ -81,6 +80,7 @@ from algo_common import (
     make_logger,
     now_ny,
     run_algo,
+    run_logger,
 )
 
 KEY = "option_regime"

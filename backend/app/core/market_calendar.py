@@ -1,7 +1,7 @@
 """US equity session clock: RTH / extended / overnight / closed.
 
 Pure Python (no IB imports) so both the backend and the standalone algos
-(via ``algo_common``) share one definition, including exchange holidays and
+(via ``algo/utils``) share one definition, including exchange holidays and
 1 pm early closes. The tables are hardcoded from the NYSE calendar; extend
 them each year.
 """

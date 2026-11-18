@@ -47,8 +47,8 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from algo_common import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags, run_algo
-from algo_common import session as market_session
+from utils import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags, run_algo
+from utils import session as market_session
 
 LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)

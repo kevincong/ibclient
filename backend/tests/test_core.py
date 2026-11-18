@@ -44,15 +44,15 @@ def test_session_calendar():
 
 
 def test_algo_order_flags():
-    import algo_common
+    import utils
 
-    assert algo_common.order_flags("RTH")["outside_rth"] is False
-    assert algo_common.order_flags("EXT") == {
+    assert utils.order_flags("RTH")["outside_rth"] is False
+    assert utils.order_flags("EXT") == {
         "outside_rth": True,
         "tif": "DAY",
         "exchange": "SMART",
     }
-    assert algo_common.order_flags("OVERNIGHT")["exchange"] == "OVERNIGHT"
+    assert utils.order_flags("OVERNIGHT")["exchange"] == "OVERNIGHT"
 
 
 def test_not_connected_maps_to_503_envelope():

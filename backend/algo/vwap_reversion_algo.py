@@ -32,7 +32,7 @@ import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from algo_common import (
+from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,

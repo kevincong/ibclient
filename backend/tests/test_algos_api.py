@@ -91,7 +91,7 @@ def test_health_reports_market_session():
 
 
 def test_run_logger_writes_pid_marker(tmp_path, monkeypatch):
-    import run_logger
+    from utils import run_logger
 
     monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path))
     monkeypatch.setattr(run_logger.atexit, "register", lambda fn: None)
@@ -105,7 +105,7 @@ def test_run_logger_writes_pid_marker(tmp_path, monkeypatch):
 FAKE_ALGO = """
 import asyncio, sys
 sys.path.insert(0, {algo_dir!r})
-from algo_common import run_algo
+from utils.runtime import run_algo
 
 MARK = {mark!r}
 
@@ -143,7 +143,7 @@ def _wait_for(predicate, timeout=10.0):
 @pytest.fixture
 def controls(tmp_path, monkeypatch):
     """The real AlgoService launching a fake 'orb' script that goes through
-    algo_common.run_algo, so signals are handled exactly like a real algo."""
+    utils.runtime.run_algo, so signals are handled exactly like a real algo."""
     algo_dir = tmp_path / "algo"
     algo_dir.mkdir()
     mark = tmp_path / "marks.txt"
@@ -235,3 +235,14 @@ def test_active_sessions_come_from_the_run_banner(logs):
     assert algos["top_trade_rate"]["active_sessions"] == ["RTH", "EXT"]
     assert algos["top_trade_rate"]["configurable_sessions"] == ["RTH", "EXT", "OVERNIGHT"]
     assert algos["orb"]["active_sessions"] == ["RTH"]  # fixed default
+
+
+def test_algo_folder_holds_only_real_algos():
+    """backend/algo/ is for trading algos; shared code and tools go in utils/."""
+    py_files = {f for f in os.listdir(REAL_ALGO_DIR) if f.endswith(".py")}
+    assert py_files and all(f.endswith("_algo.py") for f in py_files), sorted(py_files)
+    for algo in algo_module.ALGOS:
+        script = os.path.join(algo_module.ALGO_DIR, algo["script"])
+        assert os.path.isfile(script), algo["key"]
+        is_trading = algo.get("trades", True)
+        assert is_trading == algo["script"].endswith("_algo.py"), algo["key"]

@@ -16,13 +16,13 @@ from conftest import api_request
 
 
 def _ledger(owner="ttr"):
-    from algo_common import OwnershipLedger
+    from utils import OwnershipLedger
 
     return OwnershipLedger(owner)
 
 
 def test_ledger_persists_shrinks_and_never_claims_manual_shares(monkeypatch):
-    import algo_common
+    import utils
 
     ledger = _ledger()
     ledger.add("AAA", 10)
@@ -33,7 +33,7 @@ def test_ledger_persists_shrinks_and_never_claims_manual_shares(monkeypatch):
     ledger.sync({})
     assert ledger.snapshot() == {"AAA": 10, "BBB": -5}
 
-    monkeypatch.setattr(algo_common, "OWNED_SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(utils.ledger, "OWNED_SETTLE_SECONDS", 0.0)
     positions = {
         "AAA": {"symbol": "AAA", "position": 25},  # 15 more bought by hand: still owns 10
         "BBB": {"symbol": "BBB", "position": -2},  # partly covered at the broker: shrink
@@ -49,10 +49,10 @@ def test_ledger_persists_shrinks_and_never_claims_manual_shares(monkeypatch):
 
 
 def test_failed_positions_read_never_wipes_the_ledger(broker, monkeypatch):
-    import algo_common
+    import utils
 
-    monkeypatch.setattr(algo_common, "OWNED_SETTLE_SECONDS", 0.0)
-    client = algo_common.BackendClient(lambda m: None, owner="ttr")
+    monkeypatch.setattr(utils.ledger, "OWNED_SETTLE_SECONDS", 0.0)
+    client = utils.BackendClient(lambda m: None, owner="ttr")
     client.http = broker.client()
     client.ledger.add("AAA", 10)
 
@@ -66,9 +66,9 @@ def test_failed_positions_read_never_wipes_the_ledger(broker, monkeypatch):
 
 
 def test_algo_fills_are_recorded_and_tagged(broker):
-    import algo_common
+    import utils
 
-    client = algo_common.BackendClient(lambda m: None, owner="top_trade_rate")
+    client = utils.BackendClient(lambda m: None, owner="top_trade_rate")
     client.http = broker.client()
     assert client.headers == {"X-Order-Ref": "algo:top_trade_rate"}
 

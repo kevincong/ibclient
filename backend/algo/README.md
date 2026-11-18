@@ -25,7 +25,7 @@ protective stops rather than double-buying.
 
 ## Shared conventions
 
-All algos follow the same execution rules (mechanics in `algo_common.py`):
+All algos follow the same execution rules (mechanics in `utils/`):
 
 - **Marketable limits priced off the live bid/ask** (`/market/quote`): buys
   cross the ask, sells cross the bid, plus a small buffer. Never off a stale
@@ -67,7 +67,7 @@ python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
-python backend/algo/book_recorder.py      # records Level 2 books; never trades
+python backend/algo/utils/book_recorder.py      # records Level 2 books; never trades
 ```
 
 Or from the dashboard: each algo card has **Start**, and while running
@@ -78,7 +78,7 @@ don't kill it) whose console output goes to `logs/<key>.console.log`.
 
 ### Stopping
 
-Every algo's `main()` is `algo_common.run_algo`, which understands three
+Every algo's `main()` is `utils.runtime.run_algo`, which understands three
 signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
 
 | Signal | Effect |
@@ -430,7 +430,7 @@ volatility rank picks whether to sell premium or buy it.
   long options only need level 1) and an options market-data subscription
   (OPRA) — without live option quotes every entry is skipped.
 
-### `book_recorder.py` — Level 2 recorder (RTH, no trading)
+### `utils/book_recorder.py` — Level 2 recorder (RTH, no trading)
 
 Not a strategy: it places no orders and owns nothing. It saves the live book
 of the top-trade-rate names once a second (3 symbols at a time, rotating
@@ -473,7 +473,7 @@ If you start/stop them manually:
   algos run: it also liquidates their holdings (e.g. the dual-momentum ETF,
   open pairs) and leaves their resting stops live against flat positions.
 - **Holidays** are handled: the shared session calendar
-  (`app/core/market_calendar.py`, re-exported by `algo_common`) treats NYSE
+  (`app/core/market_calendar.py`, re-exported by `utils`) treats NYSE
   holidays as CLOSED, so the RTH algos idle. The holiday / early-close tables
   are hardcoded through 2027 — extend them each year.
 - **Early-close days** (day after Thanksgiving, Christmas Eve): the calendar

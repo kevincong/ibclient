@@ -223,7 +223,8 @@ backend/
   │   ├── models/        # Pydantic request models
   │   └── services/      # business logic talking to ib_async
   ├── algo/              # standalone trading algos (HTTP clients of the API)
-  │   ├── algo_common.py # shared BackendClient, indicators, logging, clock
+  │   ├── utils/         # shared BackendClient, ledger, runtime, indicators,
+  │   │                  #   logging, clock + the non-trading book recorder
   │   └── README.md      # algo runbook (strategies, risk rules, operations)
   ├── tests/             # pytest suite (API wiring + strategy behavior)
   ├── main.py            # FastAPI entry point

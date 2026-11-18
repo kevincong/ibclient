@@ -25,19 +25,32 @@ REC_DEPTH_LINES=1): past the limit IB rejects the extra books (error 309) and
 both sides get holes.
 
 Run (backend must be up):
-    python backend/algo/book_recorder.py
+    python backend/algo/utils/book_recorder.py
 """
 
 import asyncio
 import os
+import sys
 
-import run_logger
-from algo_common import BACKEND_URL, BackendClient, book_imbalance, make_logger, now_ny, run_algo
-from algo_common import session as market_session
-from app.core import clock
+# Run as a script, only this folder is on the path: add backend/algo so the
+# ``utils`` package (which in turn adds backend/) can be imported.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # isort: split
-# Importable only after algo_common has put backend/ on the path.
+from utils import (
+    BACKEND_URL,
+    BackendClient,
+    book_imbalance,
+    clock,
+    make_logger,
+    now_ny,
+    run_algo,
+    run_logger,
+)
+from utils import session as market_session
+
+# isort: split
+# Importable only after utils has put backend/ on the path.
 from backtest.book import BOOK_DIR, BookWriter, merge_levels
 
 WATCH_SECONDS = int(os.environ.get("REC_WATCH_SECONDS", "300"))  # a group's depth turn

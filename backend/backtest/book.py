@@ -1,11 +1,11 @@
 """Recorded Level 2 books: the file format shared by the recorder
-(``algo/book_recorder.py``) and the edge measurement (``edge.py``).
+(``algo/utils/book_recorder.py``) and the edge measurement (``edge.py``).
 
 One CSV per symbol and day, ``data/book/<YYYY-MM-DD>/<SYMBOL>.csv``:
 
     ts         epoch seconds of the read
     bid, ask   the touch
-    imbalance  depth-weighted book imbalance (algo_common.book_imbalance);
+    imbalance  depth-weighted book imbalance (utils.indicators.book_imbalance);
                empty on a quote-only row
     bids, asks the book, best first, as ``price:size|price:size`` with one
                entry per price (sizes summed across exchanges); empty on a

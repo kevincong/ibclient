@@ -18,8 +18,8 @@ import math
 import statistics
 from datetime import date, datetime, time
 
-from algo_common import book_imbalance
 from app.core.market_calendar import NY
+from utils.indicators import book_imbalance
 
 from .book import BOOK_DIR, read, recorded
 from .data import DataStore
