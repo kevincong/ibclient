@@ -401,7 +401,8 @@ time (about a second per trading day). `SimHTTP` replaces
   book of the top-trade-rate names once a second to
   `backtest/data/book/<date>/<SYMBOL>.csv` (`backtest/book.py`), rotating 3
   symbols every 5 minutes and tracking each one's quote for 3 minutes after
-  its turn. It needs the 3 depth lines: stop the order-book algos or split
+  its turn; every scanner name it sees is added to
+  `backtest/data/scanner/<date>.json`, that day's backtest universe. It needs the 3 depth lines: stop the order-book algos or split
   the lines (`TTR_DEPTH_LINES` / `REC_DEPTH_LINES`). `python -m backtest edge`
   (`backtest/edge.py`) reports the imbalance-to-next-move correlation with an
   interval, what followed the entry signal, and the `sim.edge` that
