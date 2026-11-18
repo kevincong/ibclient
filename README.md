@@ -160,6 +160,29 @@ Keep in mind:
   back to delayed prices and the algos pause (the dashboard shows a red
   banner). Use a second IBKR username for the phone app if you need both.
 
+### 9. Hourly strategy research with Claude Code (optional)
+
+`/ibclient-research` (`.claude/commands/ibclient-research.md`) runs one
+research iteration:
+1. Pick an untested idea.
+2. Backtest it against the unchanged algo, tuning on earlier data and judging
+   on later data.
+3. Open a PR only if the change holds up out of sample after fees.
+
+It keeps a log of what it tested, so ideas aren't retried. It can trade and
+start or stop algos on paper, but it never touches a live account and never
+merges PRs. To run it every hour, open Claude Code in the project and type:
+
+```
+/loop 1h /ibclient-research
+```
+
+The loop lives in that Claude Code session: it stops when the session or IDE
+closes, and expires after 7 days, so run the command again after a restart.
+Add a direction after the command name to steer it, for example
+`/loop 1h /ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
+Results land in `backend/backtest/results/` and as PRs to review.
+
 ## API Endpoints
 
 | Method | Path | Description |
