@@ -45,7 +45,7 @@ folder. API: `/backtests/*` (`app/services/backtest_service.py`).
 | Layer | Source |
 |---|---|
 | 1-minute bars: open, high, low, close, volume | **Real** (IB history via the backend) |
-| Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range; the quote holds still while the last price stays near its middle |
+| Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range + `spread_liq_k` x √($1M / the day's dollar volume per minute) (fitted to real NBBO quotes); the quote holds still while the last price stays near its middle |
 | Level 2 book | **Modelled**: levels a tick apart, sized off the day's volume, skewed by an imbalance process |
 | Scanner | **Stand-in**: the day's symbols ranked by dollar volume over the last 5 minutes |
 
@@ -95,7 +95,7 @@ Simulation parameters:
 | `imb_tick_bps` | 6 | a stock is fully "tick-constrained" when its tick is this many bps of its price; the `*_tick` values below apply in proportion |
 | `imb_rho_tick`, `imb_slow_tick`, `level_noise_tick` | 0.93, 0.6, 0.15 | for tick-constrained stocks: smoother fast noise, this much more standing lean, less per-level size noise |
 | `level_noise`, `depth_scale` | 0.25, 1.0 | per-level size noise; multiplies all sizes |
-| `spread_bps`, `spread_vol_k` | 1.5, 0.05 | quoted spread model |
+| `spread_bps`, `spread_vol_k`, `spread_liq_k` | 0, 0.10, 3.0 | quoted spread model, fitted 2026-11-17 to 10,578 real quotes on 296 symbols (median 6.6 bps vs 7.2 real; the old 1.5 + 0.05 x range gave 3.9). `sim.spread_bps=1.5 sim.spread_vol_k=0.05 sim.spread_liq_k=0` reproduces the old model |
 | `latency` | 0.3 | seconds from an order request to its arrival |
 | `passive_fill` | `through` | resting limits fill when the touch crosses them; `touch`: when the last price reaches them (optimistic) |
 | `fee_per_share`, `fee_min`, `fee_max_pct` | 0.005, 1.0, 0.01 | IBKR Pro fixed commissions, per order |
