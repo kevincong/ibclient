@@ -42,11 +42,14 @@ stop() {
         rm "$PIDFILE"
     fi
 
-    # Also kill by port as fallback
+    # Also kill by port as fallback. Only the process LISTENING on the port:
+    # a bare `lsof -ti:8000` also lists every client connected to it, which
+    # includes the running algos (HTTP clients of the backend) and would
+    # kill them on every restart.
     # Backend (port 8000)
-    lsof -ti:8000 | xargs kill 2>/dev/null && echo "Killed process on port 8000"
+    lsof -ti tcp:8000 -sTCP:LISTEN | xargs kill 2>/dev/null && echo "Killed process on port 8000"
     # Frontend (port 5173)
-    lsof -ti:5173 | xargs kill 2>/dev/null && echo "Killed process on port 5173"
+    lsof -ti tcp:5173 -sTCP:LISTEN | xargs kill 2>/dev/null && echo "Killed process on port 5173"
 
     echo "All services stopped."
 }
