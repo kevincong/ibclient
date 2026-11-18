@@ -500,9 +500,11 @@ stop is live the instant the entry fills; the stop is priced off the limit
   stopped (`closed_while_stopped`).
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
-  Hysteresis (strong ROC to enter, weaker to stay) plus a 10-min minimum hold
-  keep it from churning the spread on signal noise; the software stop is
-  exempt from both. Outside RTH it uses session-configured marketable limit
+  Hysteresis (1.5% ROC to enter, 0.2% against to stay) plus a 30-min minimum
+  hold keep it from churning the spread on signal noise (the old 0.6% / 10 min
+  paid more in fees than it made in backtests; the new one still lost out of
+  sample, a quarter as much); the
+  software stop is exempt from both. Outside RTH it uses session-configured marketable limit
   orders (overnight routes to the `OVERNIGHT` venue and requires overnight
   permission).
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid

@@ -66,10 +66,13 @@ ROC_LOOKBACK = 6  # bars (~6 min on 1-min bars)
 # (spread + 2x limit buffer), while a held regime persists until momentum
 # genuinely reverses past the (narrower) EXIT threshold. One-threshold logic
 # flipped BULL->NEUTRAL->BULL on snapshot jitter and churned away the edge.
-ENTER_ROC_THRESHOLD = 0.006  # 0.6% directional move to open a regime
+# 1.5% / 30 min: on 60 days of backtests the old 0.6% / 10 min traded ~14
+# round trips a day and paid more in fees than it made; fewer, stronger
+# entries lost a quarter as much out of sample.
+ENTER_ROC_THRESHOLD = 0.015  # 1.5% directional move to open a regime
 EXIT_ROC_THRESHOLD = 0.002  # held regime survives until momentum < 0.2% against it
 SIGNAL_CONFIRM_CYCLES = 2  # regime must persist 2 cycles (~30s) before acting
-MIN_HOLD_MINUTES = 10  # no regime-flip exit before this age (stop-loss exempt)
+MIN_HOLD_MINUTES = 30  # no regime-flip exit before this age (stop-loss exempt)
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0

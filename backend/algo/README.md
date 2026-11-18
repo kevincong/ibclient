@@ -266,9 +266,12 @@ Flat by 15:55 ET.
 
 One momentum read on SOXL drives the pair: bullish → hold SOXL, bearish →
 hold SOXS, neutral → flat; one side at a time, ~$1,000 notional. Hysteresis
-(0.6% ROC to enter a regime, only 0.2% against to keep it), a 2-cycle signal
-confirm, and a 10-minute minimum hold stop it from churning the spread on
-noise. The −3% software stop is exempt from the hold and works in every
+(1.5% ROC to enter a regime, only 0.2% against to keep it), a 2-cycle signal
+confirm, and a 30-minute minimum hold stop it from churning the spread on
+noise. Backtests (60 days, RTH bars only): the old 0.6% / 10 min lost
+−$1,745 on 823 trades with $1,646 of fees; 1.5% / 30 min made +$155 on 153
+trades ($306 of fees). Split in halves it is +$15 in sample and −$241 out of
+sample (baseline −$564 / −$1,092): no proven edge, mostly less churn. The −3% software stop is exempt from the hold and works in every
 session. Outside RTH orders are session-configured limits (the overnight
 session routes to the `OVERNIGHT` venue and needs overnight trading
 permission).

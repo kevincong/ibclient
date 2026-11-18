@@ -178,8 +178,11 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     base = [100 + 0.05 * i for i in range(30)]
 
     async def run():
-        # Strong uptrend enters; a plateau is too weak to enter but keeps a held BULL.
+        # A ~1.3% move no longer opens a regime; a 2% one does.
         set_closes(base + [101.5 + 0.25 * i for i in range(6)])
+        assert await algo._signal(None) == "NEUTRAL"
+        # Strong uptrend enters; a plateau is too weak to enter but keeps a held BULL.
+        set_closes(base + [101.5 + 0.4 * i for i in range(6)])
         assert await algo._signal(None) == "BULL"
         set_closes(base + [101.5] * 6)
         assert await algo._signal(None) == "NEUTRAL"
