@@ -120,6 +120,16 @@ ALGOS = [
         "horizon": "Multi-month",
     },
     {
+        "key": "rsi_pullback",
+        "title": "RSI(2) Pullback",
+        "script": "rsi_pullback_algo.py",
+        "style": "Mean reversion",
+        "summary": "Buys sharp 2-day dips (RSI2 < 10) in index ETFs above their "
+        "200-day average near the close; sells into the bounce.",
+        "sessions": ["RTH"],
+        "horizon": "Multi-day",
+    },
+    {
         "key": "pairs_stat_arb",
         "title": "Pairs Stat Arb",
         "script": "pairs_stat_arb_algo.py",

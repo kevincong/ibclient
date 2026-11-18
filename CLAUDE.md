@@ -414,7 +414,8 @@ time (about a second per trading day). `SimHTTP` replaces
   trade-throughs come from it. Depth is not fitted: the depth feed shows
   only part of the market.
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
-  flow imbalance, SOXL/SOXS, pairs, dual momentum. Not news sentiment or option regime.
+  flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback. Not news
+  sentiment or option regime.
 
 ## Trading Algos (`backend/algo/`)
 
@@ -569,6 +570,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ~$2k position decided daily in the last 20 minutes before the close with a
   hysteresis margin; a handful of trades a year, no stop by design (the
   absolute-momentum filter is the risk control). Holds across sessions.
+- `rsi_pullback_algo.py` — Connors RSI(2) mean reversion on index ETFs
+  (`RSI_SYMBOLS`, default SPY/QQQ/IWM/XLK/EFA/EWA/EWC): in 15:50–15:57, buys
+  ~$2k of a symbol above its 200-day average whose 2-day RSI (today's price
+  last) is under 10; sells in the same window once it is back above its
+  5-day average or after 10 sessions. No stop by design; holds overnight.
+  Backtest: positive in both halves of 2025-11..2026-09 but lost the
+  Oct-Nov holdout and is flat after drift on unseen symbols: paper only.
 - `pairs_stat_arb_algo.py` — Gatev/Goetzmann/Rouwenhorst pairs trading with an
   Avellaneda-Lee z-scored hedged spread on cointegrated ETF pairs
   (`PAIR_SYMBOLS`, default XLK:QQQ and EWA:EWC). |z| ≥ 2 opens
@@ -623,6 +631,7 @@ python backend/algo/gap_continuation_algo.py
 python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
+python backend/algo/rsi_pullback_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)

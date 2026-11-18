@@ -44,9 +44,10 @@ ALGOS = {
     "soxl_soxs": ("soxl_soxs_momentum_algo", "SoxlSoxsMomentumAlgo"),
     "etf_dual_momentum": ("etf_dual_momentum_algo", "EtfDualMomentumAlgo"),
     "pairs_stat_arb": ("pairs_stat_arb_algo", "PairsStatArbAlgo"),
+    "rsi_pullback": ("rsi_pullback_algo", "RsiPullbackAlgo"),
 }
 # Algos that hold positions overnight: one continuous run, not a run per day.
-MULTI_DAY = {"etf_dual_momentum", "pairs_stat_arb", "soxl_soxs"}
+MULTI_DAY = {"etf_dual_momentum", "pairs_stat_arb", "rsi_pullback", "soxl_soxs"}
 
 
 def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:

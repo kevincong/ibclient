@@ -337,6 +337,34 @@ flat), a 0.5% hysteresis margin keeps near-ties from paying two spreads.
 holds span months. This algo holds through sessions; do not flatten it at the
 close.
 
+### `rsi_pullback_algo.py` — RSI(2) dip buying on index ETFs (multi-day)
+
+Larry Connors' short-term mean reversion (Connors & Alvarez 2008): in the
+15:50–15:57 window, each of `RSI_SYMBOLS` (default SPY, QQQ, IWM, XLK, EFA,
+EWA, EWC) trading above its 200-day average whose 2-day RSI (today's price as
+the last close) is under `RSI_ENTRY` (10) is bought for `RSI_NOTIONAL`
+($2,000) with a marketable limit; a holding is sold in the same window once
+the price is back above its 5-day average, or after `RSI_MAX_HOLD_DAYS` (10)
+sessions. **No stop by design** (entries are already down-moves); holds
+overnight, typically 2–4 sessions. Restart adopts its own positions (ledger),
+with the holding period restarted.
+
+Evidence (`python -m backtest run rsi_pullback --continuous`, the 7 ETFs,
+1-minute bars from 2025-11-19, $1/order):
+
+| Window | RSI<5 | RSI<10 (default) | RSI<15 |
+|---|---|---|---|
+| 2025-11-19..2026-03-31 (tune) | +$494 / 21 | +$559 / 36 | +$587 / 46 |
+| 2026-04-01..2026-09-30 (test) | +$482 / 19 | +$518 / 33 | +$615 / 55 |
+| 2026-10-01..2026-11-17 (holdout) | −$32 / 5 | −$36 / 9 (2 open, −$33) | — |
+
+A 5-session time exit and a 3-day exit average were positive in both halves
+too. But: the data is one rising year (SPY +15%), about a fifth of the profit
+is the market's drift while held, entering at the next open instead of the
+close halves it, the holdout lost, and on 20 unseen large caps the rule is
+roughly flat after drift. **Run it on paper only** until a longer history
+(several regimes) confirms it.
+
 ### `pairs_stat_arb_algo.py` — market-neutral ETF pairs (multi-day)
 
 Gatev/Goetzmann/Rouwenhorst pairs trading (RFS 2006) with Avellaneda & Lee's
@@ -458,7 +486,7 @@ If you start/stop them manually:
   9:30 ET. ORB and VWAP rebuild their session state from historical bars, so a
   late start mid-morning still works (ORB takes no entries after 11:30).
 - **Turn off** after the 15:55 flatten completes and the log confirms flat.
-  SOXL/SOXS, dual momentum, and pairs are the exceptions — they hold across
+  SOXL/SOXS, dual momentum, RSI pullback and pairs are the exceptions — they hold across
   sessions by design; killing their process just pauses management until the
   next start re-adopts the positions.
 - **Option regime** also holds for weeks: keep it running through the life of
@@ -498,6 +526,10 @@ If you start/stop them manually:
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
 | `DM_NOTIONAL`         | `2000`                      | dual momentum |
+| `RSI_SYMBOLS`         | `SPY,QQQ,IWM,XLK,EFA,EWA,EWC` | RSI pullback |
+| `RSI_ENTRY`           | `10` (RSI2 below this buys) | RSI pullback  |
+| `RSI_NOTIONAL`        | `2000` ($ per position)     | RSI pullback  |
+| `RSI_MAX_HOLD_DAYS`   | `10` (sessions)             | RSI pullback  |
 | `PAIR_SYMBOLS`        | `XLK:QQQ,EWA:EWC`           | pairs         |
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
