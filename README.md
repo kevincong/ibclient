@@ -160,7 +160,7 @@ Keep in mind:
   back to delayed prices and the algos pause (the dashboard shows a red
   banner). Use a second IBKR username for the phone app if you need both.
 
-### 9. Strategy research with Claude Code (optional)
+### 9. Hourly strategy research with Claude Code (optional)
 
 `/ibclient-research` (`.claude/commands/ibclient-research.md`) runs one
 research iteration:
@@ -173,26 +173,30 @@ It keeps a log of what it tested, so ideas aren't retried. It can trade and
 start or stop algos on paper, but it never touches a live account and never
 merges PRs.
 
-It follows the market clock. New research needs new data, which arrives once
-a day, so the run after the close is the main one. It first saves the day's
-1-minute bars and scanner list (the scanner list can only be fetched on its
-own day), then tests an idea on them. It checks `/health` before fetching and
-skips the fetch if a competing IBKR login blocks historical data or the
-scanner. During regular hours it doesn't fetch history (the live algos need
-IB's request pacing). Before the open it backfills what a blocked run missed.
-Nights, weekends and holidays have no new data, so those runs skip.
+Each run follows the market clock:
+- **Nights, weekends and holidays:** new ideas, backtested on the data
+  already saved (no IB needed).
+- **Regular hours:** validation with live data. It runs a candidate as a paper
+  forward test over several days, compares simulated with real fills, or
+  records order books. It doesn't fetch history then, because the live algos
+  need IB's request pacing.
+- **First run after the close:** saves the day's 1-minute bars and scanner
+  list (the scanner list can only be fetched on its own day), then researches
+  on the grown data.
 
-To schedule it, open Claude Code in the project and ask for the command on
-weekdays before the open, midday and after the close, for example:
+Before fetching or forward-testing it checks `/health`, and it holds off if a
+competing IBKR login blocks quotes, historical data or the scanner.
+
+To run it every hour, open Claude Code in the project and type:
 
 ```
-schedule /ibclient-research on weekdays at 8:47, 12:17 and 16:37 New York time
+/loop 1h /ibclient-research
 ```
 
-A schedule made in a Claude Code session stops when the session or IDE
-closes and expires after 7 days, so set it up again after a restart. Add a
-direction after the command name to steer it, for example
-`/ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
+The loop lives in that Claude Code session: it stops when the session or IDE
+closes, and expires after 7 days, so run the command again after a restart.
+Add a direction after the command name to steer it, for example
+`/loop 1h /ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
 Results land in `backend/backtest/results/` and as PRs to review.
 
 ## API Endpoints

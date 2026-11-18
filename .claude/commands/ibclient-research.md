@@ -1,18 +1,16 @@
 ---
-description: One strategy-research iteration for the ibclient trading platform, paced by the market clock (schedule it weekdays before the open, midday and after the close)
+description: One strategy-research iteration for the ibclient trading platform, paced by the market clock (run with /loop 1h /ibclient-research)
 ---
 
 Strategy-research iteration for the ibclient trading platform.
 
 Goal: test one well-founded idea for improving the platform's net profitability, and report what you measured. "Nothing passed" and "nothing left to test on this data" are valid outcomes. Don't force a PR.
 
-Market clock and data first:
-- Read `/health` (`session`, `ny_time`, `market_data`) and let the market calendar (holidays, early closes) decide what this run is for. New research needs new data or a finished result to record; when neither exists, say so briefly and stop.
-- **After the close on a trading day** is the main run: today's 1-minute bars are complete, and today's scanner list can only be saved today. Collect the day's data read-only with `python -m backtest fetch` (scanner names plus the symbols the research log keeps current), then research on the grown data.
-- **Check data availability before fetching.** If the backend is down or `market_data` says historical data or the scanner is blocked (a competing IBKR login), don't fetch. Say what was missed; a later run can backfill bars, but a lost scanner day stays lost. Avoid IB's nightly reset around midnight ET.
-- **During regular hours** don't fetch history (it competes with the live algos for IB's request pacing); watch a paper forward test or record finished results.
-- **Before the open:** backfill bars a blocked or missed after-close run couldn't get, and plan any paper forward test for the day.
-- Nights, weekends and holidays bring no new data: skip unless a backtest finished.
+Market clock and data first. Read `/health` (`session`, `ny_time`, `market_data`) and let the market calendar (holidays, early closes) decide what this run is for:
+- **Nights, weekends and holidays: new ideas.** Backtest on the data we have; nothing needs IB. Hourly runs over the same data invite overfitting, so each idea must stand on its own basis, the final holdout stays untouched, and when the well-founded ideas run out, say so and stop rather than mining for one.
+- **Regular hours: validate with live data.** Forward-test a candidate on paper, compare simulated with real fills, or record order books. Live evidence builds over days, so start a forward test once and let later runs watch it; don't start and stop algos every hour. Don't collide with what's already running (same algo key, or more than IB's 3 depth lines). Don't fetch history: the live algos need IB's request pacing.
+- **First run after the close on a trading day: collect.** Today's bars are complete, and today's scanner list can only be saved today. Fetch both read-only with `python -m backtest fetch` (scanner names plus the symbols the research log keeps current), then research on the grown data.
+- **Check data availability before fetching or forward-testing.** If the backend is down or `market_data` says quotes, historical data or the scanner are blocked (a competing IBKR login), don't fetch or start a test; say what was missed. A later run can backfill bars, but a lost scanner day stays lost. Avoid IB's nightly reset around midnight ET.
 
 How to work:
 - **Start from what's known.** Read the strategy research log in memory and earlier results so nothing is retested. If an earlier backtest has finished since the last report, record it first. If the previous iteration is still running, or the token budget is low, skip.
