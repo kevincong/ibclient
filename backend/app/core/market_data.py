@@ -23,10 +23,12 @@ IBKR pacing limits).
 import asyncio
 import logging
 import math
+import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from app.core.errors import MarketDataError
 from app.core.ib_connection import ib_connection
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,15 @@ DEPTH_LINGER = 10.0
 # How long a caller wanting different params (route, depth rows) waits for
 # in-flight readers of the current subscription before replacing it.
 SWAP_WAIT = 3.0
+# IBKR caps simultaneous market-data lines per account (100 by default) and
+# every streaming quote counts: this backend's, each MCP server's, and TWS's
+# own watchlists and charts. Stock and option quotes share this process's
+# budget (depth has IB's separate 3-request limit). At the budget an idle
+# (lingering) line is released first, least recently used; if every line is
+# in use the request waits up to LINE_WAIT for one, then fails with a 503
+# instead of asking IB for line 101.
+MAX_LINES = int(os.environ.get("IB_MAX_MKT_LINES", "70"))
+LINE_WAIT = 5.0
 
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
@@ -54,15 +65,56 @@ class _Sub:
     ticker: object
     refs: int = 0
     expiry: asyncio.TimerHandle | None = None
+    idle_since: float = 0.0
+
+
+class _LineBudget:
+    """One cap on the streaming lines held by several pools."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = max(1, limit)
+        self.pools: list[_Pool] = []
+
+    def used(self) -> int:
+        return sum(pool.active() for pool in self.pools)
+
+    def release_idle(self) -> bool:
+        """Drop the longest-idle unused line; False if every line is in use."""
+        idle = [
+            (sub.idle_since, pool, key, sub)
+            for pool in self.pools
+            for key, sub in pool._subs.items()
+            if sub.refs == 0
+        ]
+        if not idle:
+            return False
+        _, pool, key, sub = min(idle, key=lambda item: item[0])
+        pool._drop(key, sub)
+        return True
+
+    async def make_room(self, started: float) -> None:
+        """Free a line now, or wait a moment for one; raise after LINE_WAIT."""
+        if self.release_idle():
+            return
+        loop = asyncio.get_running_loop()
+        if loop.time() - started >= LINE_WAIT:
+            raise MarketDataError(
+                f"all {self.limit} market-data lines are in use (IB_MAX_MKT_LINES); "
+                "IBKR allows 100 per account, TWS and the MCP servers included"
+            )
+        await asyncio.sleep(0.05)
 
 
 class _Pool:
     linger: float = 0.0
 
-    def __init__(self):
+    def __init__(self, budget: _LineBudget | None = None):
         self._subs: dict[int, _Sub] = {}
         self._epoch: int | None = None
         self._ib = None
+        self._budget = budget
+        if budget is not None:
+            budget.pools.append(self)
 
     # --- subclass hooks ---
 
@@ -89,17 +141,21 @@ class _Pool:
     async def use(self, contract, params: tuple = ()):
         key = contract.conId
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + SWAP_WAIT
+        started = loop.time()
+        deadline = started + SWAP_WAIT
         while True:
             ib = self._session()
             sub = self._subs.get(key)
-            if sub is None or sub.params == params:
+            if sub is not None and sub.params != params:
+                if sub.refs == 0 or loop.time() >= deadline:
+                    self._drop(key, sub)
+                    sub = None
+                else:
+                    await asyncio.sleep(0.05)
+                    continue
+            if sub is not None or self._budget is None or self._budget.used() < self._budget.limit:
                 break
-            if sub.refs == 0 or loop.time() >= deadline:
-                self._drop(key, sub)
-                sub = None
-                break
-            await asyncio.sleep(0.05)
+            await self._budget.make_room(started)  # then look again: the line may exist now
 
         if sub is None:
             sub = _Sub(contract, params, self._subscribe(ib, contract, params))
@@ -113,6 +169,7 @@ class _Pool:
         finally:
             sub.refs -= 1
             if sub.refs == 0 and self._subs.get(key) is sub:
+                sub.idle_since = loop.time()
                 sub.expiry = loop.call_later(self.linger, self._expire, key, sub)
 
     def _expire(self, key, sub):
@@ -202,9 +259,10 @@ class _DepthPool(_Pool):
         return self.use(contract, (contract.exchange, num_rows, smart))
 
 
-market_data = _MktDataPool()
+lines = _LineBudget(MAX_LINES)
+market_data = _MktDataPool(lines)
 # Live feed back after a competing session: re-subscribe everything fresh.
 ib_connection.data_restored_callbacks.append(market_data.drop_all)
-option_data = _OptionDataPool()
+option_data = _OptionDataPool(lines)
 ib_connection.data_restored_callbacks.append(option_data.drop_all)
 market_depth = _DepthPool()

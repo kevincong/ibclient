@@ -113,7 +113,9 @@ positions on restart.
 - Connection settings in `backend/config.json`
 - Optional overrides in `.env` (copy from `.env.example`): `IB_MODE`
   (paper_trading | live_trading), `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID`,
-  `IB_CLIENT_ID_OFFSET`, `IB_CLIENT_ID_POOL`
+  `IB_CLIENT_ID_OFFSET`, `IB_CLIENT_ID_POOL`, `IB_MAX_MKT_LINES` (streaming
+  quote lines this process may hold: IBKR allows 100 per account across the
+  backend, every MCP server and TWS's own windows; backend 70, MCP server 25)
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts.
   `GET /health` reports `ib_connected`, `ib_server_connected`, `mode`,
@@ -147,7 +149,11 @@ positions on restart.
   the live-data state; `sync_tws_order_fields` copies TWS-owned order fields
   such as the OCA group back into ib_async's trades), `market_data` (shared,
   ref-counted market-data/depth subscriptions per conId with a short linger,
-  `drop_idle`/`drop_all` — never call `reqMktData`/`reqMktDepth` directly:
+  `drop_idle`/`drop_all`; stock and option quotes share one line budget,
+  `IB_MAX_MKT_LINES`: at it the longest-idle lingering line is cancelled to
+  make room, and if every line is in use the request waits up to 5 s, then
+  fails with a 503 rather than asking IB for line 101 (`/health`
+  `market_data.lines` reports used / limit) — never call `reqMktData`/`reqMktDepth` directly:
   ib_async clobbers reqIds on overlapping requests and tickers keep stale
   values after cancel; IB allows 3 concurrent depth requests and rejects more
   with error 309, and `get_depth` drops a subscription with an empty book so the

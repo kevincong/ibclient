@@ -495,3 +495,39 @@ def test_orders_snap_to_valid_ticks(monkeypatch):
     asyncio.run(run())
     (_, lmt), (_, stp) = ib.placed
     assert lmt.lmtPrice == 0.5123 and stp.auxPrice == 150.12
+
+
+def test_line_budget_releases_idle_lines_then_refuses(mkt_ib, monkeypatch):
+    """IBKR allows 100 simultaneous lines per account: at the budget the
+    longest-idle lingering line is cancelled to make room, and when every line
+    is in use the request fails (503) instead of asking IB for one more."""
+    from app.core import market_data as md
+    from app.core.errors import MarketDataError
+
+    ib = mkt_ib()
+    budget = md._LineBudget(2)
+    stocks, options = md._MktDataPool(budget), md._OptionDataPool(budget)
+    stocks.linger = options.linger = 60.0  # lines stay idle-but-held
+    monkeypatch.setattr(md, "LINE_WAIT", 0.1)
+
+    def c(con_id):
+        return SimpleNamespace(conId=con_id, symbol=f"S{con_id}", exchange="SMART")
+
+    async def run():
+        async with stocks.ticker(c(1)):
+            pass
+        async with options.ticker(c(2)):
+            pass
+        assert budget.used() == 2
+        async with stocks.ticker(c(3)):  # full: the oldest idle line (1) goes
+            assert ib.cancelled == [1] and budget.used() == 2
+            async with options.ticker(c(2)):  # an existing line needs no room
+                pass
+            async with options.ticker(c(4)):  # 2 is idle again: it goes
+                assert ib.cancelled == [1, 2]
+                with pytest.raises(MarketDataError):  # 3 and 4 both in use
+                    async with stocks.ticker(c(5)):
+                        pass
+        assert 5 not in [con for con, _ in ib.subscribed]
+
+    asyncio.run(run())
