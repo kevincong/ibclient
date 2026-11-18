@@ -401,6 +401,71 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_rsi_pullback_buys_a_dip_in_an_uptrend_and_sells_the_bounce(broker, monkeypatch):
+    """Inside the late-session window: a sharp 2-day drop above the 200-day
+    average buys; a close back above the 5-day average sells. A dip below the
+    200-day average, or outside the window, never trades."""
+    import rsi_pullback_algo as rp
+
+    clock = {"now": FAKE_NOW.replace(hour=15, minute=51)}
+    monkeypatch.setattr(rp, "now_ny", lambda: clock["now"])
+    monkeypatch.setattr(rp, "SYMBOLS", ["SPY", "IWM"])
+
+    up = [100 + 0.2 * i for i in range(250)]  # steady uptrend to ~150
+    broker.history["SPY"] = daily_bars([*up, up[-1] - 2, up[-1] - 4])  # RSI2 ~3, above MA200
+    down = [150 - 0.2 * i for i in range(250)]
+    broker.history["IWM"] = daily_bars([*down, down[-1] - 2, down[-1] - 4])  # below MA200
+    for symbol, px in (("SPY", 145.70), ("IWM", 96.0)):
+        broker.quotes[symbol] = {
+            "symbol": symbol,
+            "bid": px - 0.01,
+            "ask": px + 0.01,
+            "last": px,
+            "spread_pct": 0.0001,
+        }
+    assert rp.rsi([*up, up[-1] - 2, up[-1] - 4]) < rp.ENTRY_RSI
+
+    algo = rp.RsiPullbackAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        clock["now"] = FAKE_NOW  # 10:00: outside the window
+        await algo._cycle()
+        assert broker.orders_of("limit") == []
+
+        clock["now"] = FAKE_NOW.replace(hour=15, minute=51)
+        await algo._cycle()
+        buys = broker.orders_of("limit", action="BUY")
+        assert [b["symbol"] for b in buys] == ["SPY"]  # IWM is below its 200-day
+        limit = round(145.71 * (1 + rp.QUOTE_BUFFER_PCT), 2)
+        assert buys[0]["limit_price"] == limit
+        assert buys[0]["quantity"] == int(rp.NOTIONAL // limit)
+        assert algo.held == {"SPY": 1}  # counts the session it was bought in
+
+        await algo._cycle()  # once a day
+        assert len(broker.orders_of("limit")) == 1
+
+        # Next session: SPY bounces above its 5-day average -> sold.
+        broker.history["SPY"] = daily_bars([*up, up[-1] - 2, up[-1] - 4, up[-1] + 1])
+        clock["now"] = FAKE_NOW.replace(day=6, hour=15, minute=52)  # Jul 3 is a holiday
+        await algo._cycle()
+        sells = broker.orders_of("limit", action="SELL")
+        assert [s["symbol"] for s in sells] == ["SPY"]
+        assert algo.held == {} and "SPY" not in broker.positions
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_rsi_pullback_signal_needs_200_days():
+    import rsi_pullback_algo as rp
+
+    flat = [100.0] * 199 + [101.0]
+    read = rp.signal(flat)
+    assert read is not None and read["uptrend"] and read["above_exit_ma"]
+    assert rp.signal(flat[:-10]) is None  # under 200 days: no signal
+
+
 def test_pairs_stat_arb_divergence_entry_and_convergence_exit(broker, monkeypatch):
     """A two-sigma spread divergence opens long-cheap/short-rich (equal
     dollars); reconvergence closes both legs. Extreme z (past the break

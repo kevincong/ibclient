@@ -127,7 +127,7 @@ availability and borrow fees, margin, IB rejections, regulatory fees, halts.
 |---|---|---|
 | `top_trade_rate`, `orb`, `vwap_reversion`, `gap_continuation`, `order_flow_imbalance` | one run per day, in parallel | 1-minute RTH bars (`gap_continuation` reads the previous days for its gap and ATR) |
 | `soxl_soxs` | one continuous run | `fetch --ext` (it trades extended hours) and `--hours 04:00-20:00` |
-| `pairs_stat_arb`, `etf_dual_momentum` | one continuous run | 1-minute bars plus `fetch --daily "2 Y"` for their lookbacks |
+| `pairs_stat_arb`, `etf_dual_momentum`, `rsi_pullback` | one continuous run | 1-minute bars plus `fetch --daily "2 Y"` for their lookbacks |
 
 `news_sentiment` (no news archive) and `option_regime` (no historical option
 chains) are not supported. `--hours` sets the simulated clock per day (default
