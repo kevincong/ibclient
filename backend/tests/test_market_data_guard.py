@@ -36,16 +36,75 @@ def test_competing_session_errors_flip_and_live_quote_restores():
     assert not conn.market_data_live
 
 
-def test_10197_for_an_ended_request_is_ignored():
-    """IB answers a market-data request we just cancelled (linger expiry,
-    drop_all after a restore) with 10197 too; ib_async has already dropped its
-    contract. Seen on paper 2026-11-18: rotating quotes flipped the flag every
-    ~10 s with every quote live, each error on an ended request."""
+def test_10197_off_the_reference_request_is_only_a_hint():
+    """IB also answers a market-data request we cancelled ~10 s earlier with
+    10197 (contract None: ib_async has ended it). Seen on paper 2026-11-18:
+    rotating quotes flipped the flag every ~10 s with every quote live. Any
+    10197 not on SPY's own live request only asks for a check."""
     conn = IBConnection()
+    hints = []
+    conn.data_suspect_callbacks.append(lambda: hints.append(1))
     conn._on_error(7, 10197, "No market data during competing live session", None)
+    other = SimpleNamespace(symbol="NRXP", conId=1)
+    conn._on_error(8, 10197, "No market data during competing live session", other)
+    assert conn.market_data_live and conn.data_lost_reasons == set()
+    assert len(hints) == 2
+    conn._on_error(9, 10197, "No market data during competing live session", SPY_CONTRACT)
+    assert not conn.market_data_live
+    conn._on_error(10, 10197, "No market data during competing live session", None)
+    assert len(hints) == 2, "no hint while already lost"
+
+
+def _confirm_with(monkeypatch, quote, competing_on_spy=False):
+    """A live feed gets a hint; the confirmation probe re-requests SPY."""
+    from app.services import data_feed
+
+    conn = IBConnection()
+    monkeypatch.setattr(data_feed, "ib_connection", conn)
+    monkeypatch.setattr(data_feed, "PROBE_SETTLE_SECONDS", 0.01)
+    monkeypatch.setattr(data_feed, "_last_confirm", float("-inf"))
+    monkeypatch.setattr(data_feed, "_confirm_task", None)
+    dropped = []
+    monkeypatch.setattr(data_feed.market_data, "drop_idle", lambda c: dropped.append(c.symbol))
+
+    async def stock(symbol, exchange="SMART"):
+        return SimpleNamespace(conId=1, symbol=symbol)
+
+    async def get_quote(symbol):
+        if competing_on_spy:
+            conn._on_error(2, 10197, "No market data during competing live session", SPY_CONTRACT)
+        if quote.get("data_type") == "delayed":
+            conn.note_quote("SPY", "delayed", True)
+        return quote
+
+    async def get_history(*args):
+        return []
+
+    monkeypatch.setattr(data_feed.contracts, "stock", stock)
+    monkeypatch.setattr(data_feed.market_service, "get_quote", get_quote)
+    monkeypatch.setattr(data_feed.market_service, "get_history", get_history)
+
+    async def run():
+        data_feed.confirm_suspect()
+        data_feed.confirm_suspect()  # a second hint right away: rate-limited
+        await data_feed._confirm_task
+
+    asyncio.run(run())
+    return conn, dropped
+
+
+def test_confirmation_probe_keeps_a_stray_hint_from_pausing(monkeypatch):
+    live = {"symbol": "SPY", "bid": 700.0, "ask": 700.02, "data_type": "live", "live": True}
+    conn, dropped = _confirm_with(monkeypatch, live)
     assert conn.market_data_live
-    assert conn.data_lost_reasons == set()
-    conn._on_error(8, 10197, "No market data during competing live session", SPY_CONTRACT)
+    assert dropped == ["SPY"], "one fresh SPY request, not two"
+
+
+def test_confirmation_probe_flags_a_real_competing_session(monkeypatch):
+    conn, _ = _confirm_with(monkeypatch, _QUIET_QUOTE, competing_on_spy=True)
+    assert not conn.market_data_live and conn.data_lost_reasons == {"quotes"}
+    delayed = {"symbol": "SPY", "bid": 700.0, "ask": 700.2, "data_type": "delayed", "live": False}
+    conn, _ = _confirm_with(monkeypatch, delayed)
     assert not conn.market_data_live
 
 
