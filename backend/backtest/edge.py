@@ -38,7 +38,11 @@ FORWARD_TOLERANCE = 6.0  # the price "h seconds later" may be this stale
 SIGNAL_REFRACTORY = 60.0  # one signal per symbol per this many seconds
 CLIP = 3.0
 SIM_EDGES = (0.0, 0.1, 0.2, 0.3)
-SIM_SAMPLES = 6  # symbol-days used to calibrate against the simulator
+# Symbol-days simulated to calibrate against. With 6 the simulator's own
+# correlation at sim.edge 0 came out anywhere in about ±0.03 (as large as
+# the real one), which moved the reported sim.edge by 0.03-0.05; 30 keeps it
+# near 0 at about a minute's run.
+SIM_SAMPLES = 30
 BOOTSTRAPS = 400
 MIN_SYMBOL_DAYS = 20  # below this the report says the sample is too small
 MIN_READS = 50_000
