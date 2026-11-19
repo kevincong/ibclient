@@ -25,8 +25,11 @@ log = logging.getLogger(__name__)
 PROBE_LOST_SECONDS = 15.0  # while the feed isn't ours
 PROBE_LIVE_SECONDS = 60.0  # while it is
 PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
+CONFIRM_MIN_SECONDS = 15.0  # at most one confirmation probe per this many seconds
 
 _last_probe = float("-inf")  # probe right away after a (re)start
+_last_confirm = float("-inf")
+_confirm_task: asyncio.Task | None = None
 
 
 def market_data_status() -> dict:
@@ -71,9 +74,31 @@ async def probe_if_due() -> None:
         await probe()
 
 
-async def probe() -> None:
-    """Fresh SPY quote + history: sets or clears the competing-session flag."""
-    if not ib_connection.market_data_live:
+def confirm_suspect() -> None:
+    """A competing-session hint arrived (ib_connection.data_suspect_callbacks):
+    probe now with a fresh SPY request, which flags the feed only if IB
+    confirms (10197 on SPY's request, a delayed SPY quote, or history refused).
+    Rate-limited, so stray hints can't turn into request churn."""
+    global _last_confirm, _confirm_task, _last_probe
+    now = time.monotonic()
+    if (_confirm_task and not _confirm_task.done()) or now - _last_confirm < CONFIRM_MIN_SECONDS:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # no loop (e.g. a sync test): the periodic probe covers it
+        return
+    _last_confirm = _last_probe = now
+    _confirm_task = loop.create_task(probe(fresh=True))
+
+
+ib_connection.data_suspect_callbacks.append(confirm_suspect)
+
+
+async def probe(fresh: bool = False) -> None:
+    """Fresh SPY quote + history: sets or clears the competing-session flag.
+    ``fresh``: re-request SPY even while the feed counts as live (to confirm
+    a hint)."""
+    if fresh or not ib_connection.market_data_live:
         # A fresh request each time: a subscription IB rejected with 10197
         # isn't reliably resumed when the other session lets go.
         try:

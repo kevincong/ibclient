@@ -108,6 +108,9 @@ class IBConnection:
         self.data_lost_reasons: set[str] = set()  # "quotes" / "historical"
         # Called when the live feed comes back (e.g. drop stale subscriptions).
         self.data_restored_callbacks: list = []
+        # Called on an unconfirmed competing-session hint (a 10197 that isn't
+        # on the reference symbol's live request): data_feed probes to check.
+        self.data_suspect_callbacks: list = []
         self.live_data_at: float | None = None  # last quote with live data
 
     @property
@@ -250,17 +253,35 @@ class IBConnection:
             self.data_lost_reasons = {kind}
         self.data_competing_at = now  # latest signal
 
+    def _suspect_data(self) -> None:
+        if not self.market_data_live:
+            return  # already lost; the lost-state probe handles recovery
+        for callback in self.data_suspect_callbacks:
+            try:
+                callback()
+            except Exception as e:  # never let a hook break error handling
+                log.warning("data-suspect hook failed: %s", e)
+
     def _on_error(self, _req_id, errorCode, errorString, contract):
-        competing = errorCode == ERR_COMPETING_SESSION or (
-            errorCode in (ERR_HISTORICAL_DATA, ERR_HISTORICAL_QUERY_WARNING)
-            and COMPETING_SESSION_TEXT in str(errorString).lower()
-        )
-        if competing:
-            self._lose_data(
-                errorString,
-                "quotes" if errorCode == ERR_COMPETING_SESSION else "historical",
-            )
-        elif errorCode == ERR_SERVER_LOST:
+        if errorCode == ERR_COMPETING_SESSION:
+            if contract is not None and getattr(contract, "symbol", None) == DATA_REFERENCE_SYMBOL:
+                # On the reference symbol's own live request: confirmed.
+                self._lose_data(errorString, "quotes")
+            else:
+                # Only a hint. IB also sends 10197 for requests we cancelled
+                # ~10 s earlier (seen on paper 2026-11-18: the request had
+                # ended, contract None), so check with a fresh reference
+                # quote before pausing anything.
+                log.info("10197 on request %s (%s): checking the feed", _req_id, contract)
+                self._suspect_data()
+            return
+        if errorCode in (ERR_HISTORICAL_DATA, ERR_HISTORICAL_QUERY_WARNING) and (
+            COMPETING_SESSION_TEXT in str(errorString).lower()
+        ):
+            # The text names the cause itself ("connected from a different
+            # IP address"): no confirmation needed.
+            self._lose_data(errorString, "historical")
+        if errorCode == ERR_SERVER_LOST:
             self.server_connected = False
             log.warning("TWS lost connectivity to IB servers: %s", errorString)
         elif errorCode in (ERR_SERVER_RESTORED, ERR_SERVER_RESTORED_DATA_LOST):
