@@ -112,6 +112,7 @@ python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid 
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
 python -m backtest calibrate                       # simulated vs recorded books, side by side
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
+python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
 python -m backtest reconcile orb --data backtest/data/orbtoday --fetch <universe> --set env.ORB_SYMBOLS=<universe>  # today's sim vs real fills
 ```
 
@@ -433,6 +434,10 @@ time (about a second per trading day). `SimHTTP` replaces
   tune/judge `--split`; the strategy sees closes up to today only. Use
   adjusted daily bars (`fetch --daily ... --adjusted`). Screens ideas before
   they're built as algos; it doesn't model intraday fills.
+  `--universe` (`backtest/universe.py`) gives it point-in-time index
+  membership (the S&P 500 history CSV, see the README): `ctx.members` and
+  the `ew:members` baseline. Delisted members have no IB bars, so it prints
+  the share of the index it could price.
 
 ## Trading Algos (`backend/algo/`)
 

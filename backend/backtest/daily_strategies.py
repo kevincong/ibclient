@@ -18,6 +18,17 @@ def mix(weights: dict[str, float]) -> Strategy:
     return lambda ctx: dict(weights)
 
 
+def equal_weight_members() -> Strategy:
+    """Equal weight across the index members of each rebalance day (needs
+    ``--universe``): the point-in-time baseline for cross-sectional ideas."""
+
+    def strategy(ctx: Context) -> dict[str, float]:
+        members = ctx.members
+        return {s: 1 / len(members) for s in members} if members else {}
+
+    return strategy
+
+
 def tsmom(
     symbols: tuple[str, ...] = ("SPY", "EFA", "EEM", "IEF", "TLT", "GLD", "DBC", "VNQ"),
     lookback: int = 252,
@@ -91,8 +102,10 @@ def _value(text: str):
 
 
 def build(spec: str, params: list[str] | None = None) -> tuple[Strategy, list[str]]:
-    """``tsmom`` / ``dual_momentum`` (with ``NAME=VALUE`` params), ``hold:SPY``
-    or ``mix:SPY=0.6,AGG=0.4``. Returns the strategy and the symbols it needs."""
+    """``tsmom`` / ``dual_momentum`` (with ``NAME=VALUE`` params), ``hold:SPY``,
+    ``mix:SPY=0.6,AGG=0.4`` or ``ew:members`` (needs a universe). Returns the strategy and the symbols it needs."""
+    if spec == "ew:members":
+        return equal_weight_members(), []
     if spec.startswith("hold:"):
         symbol = spec[5:].upper()
         return hold(symbol), [symbol]
@@ -103,7 +116,9 @@ def build(spec: str, params: list[str] | None = None) -> tuple[Strategy, list[st
             weights[symbol.upper()] = float(w)
         return mix(weights), list(weights)
     if spec not in STRATEGIES:
-        raise SystemExit(f"unknown strategy {spec!r}: one of {', '.join(STRATEGIES)}, hold:, mix:")
+        raise SystemExit(
+            f"unknown strategy {spec!r}: one of {', '.join(STRATEGIES)}, hold:, mix:, ew:members"
+        )
     kwargs = {}
     for item in params or []:
         name, _, value = item.partition("=")

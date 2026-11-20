@@ -13,6 +13,10 @@ Rules that keep it honest:
 - Use dividend-adjusted daily bars (``fetch --daily ... --adjusted``):
   TRADES bars leave dividends out, so a T-bill ETF looks flat.
 - A symbol missing a bar on a day earns 0 that day (no fill).
+- With a ``universe`` (``universe.Membership``), ``ctx.members`` is the
+  index on that day, limited to symbols with a bar that day. Members with
+  no data (delisted names IB can't price) are missing, so check
+  ``Result.coverage``: the share of the index the strategy could see.
 """
 
 import itertools
@@ -24,6 +28,7 @@ from datetime import date, datetime
 from app.core.market_calendar import NY
 
 from .data import DataStore
+from .universe import Membership
 
 TRADING_DAYS = 252
 SCHEDULES = ("daily", "weekly", "monthly")
@@ -32,9 +37,15 @@ SCHEDULES = ("daily", "weekly", "monthly")
 class Context:
     """What a strategy may look at on day ``i``: history up to today."""
 
-    def __init__(self, dates: list[date], prices: dict[str, list[float | None]]) -> None:
+    def __init__(
+        self,
+        dates: list[date],
+        prices: dict[str, list[float | None]],
+        universe: Membership | None = None,
+    ) -> None:
         self.dates = dates
         self._prices = prices
+        self._universe = universe
         self.i = 0
         self.held: dict[str, float] = {}  # current (drifted) weights, cash excluded
         self.state: dict = {}  # free for the strategy, kept across calls
@@ -42,6 +53,19 @@ class Context:
     @property
     def today(self) -> date:
         return self.dates[self.i]
+
+    @property
+    def members(self) -> list[str]:
+        """Index members today that have a bar today (sorted); empty without
+        a universe."""
+        if self._universe is None:
+            return []
+        i = self.i
+        return sorted(
+            s
+            for s in self._universe.on(self.today)
+            if (series := self._prices.get(s)) is not None and series[i] is not None
+        )
 
     def closes(self, symbol: str, n: int) -> list[float] | None:
         """The last ``n`` closes up to today, or None if any is missing."""
@@ -75,6 +99,20 @@ class Result:
     returns: list[float] = field(default_factory=list)  # portfolio, after costs
     cash_returns: list[float] = field(default_factory=list)
     turnover: list[float] = field(default_factory=list)  # traded weight that day
+    # With a universe: (rebalance day, index members, members with a bar).
+    coverage: list[tuple[date, int, int]] = field(default_factory=list)
+
+    def coverage_stats(self) -> dict | None:
+        """Share of the index the strategy could see: min / median / last."""
+        shares = sorted(priced / n for _, n, priced in self.coverage if n)
+        if not shares:
+            return None
+        return {
+            "rebalances": len(shares),
+            "min": shares[0],
+            "median": shares[len(shares) // 2],
+            "last": self.coverage[-1][2] / self.coverage[-1][1],
+        }
 
     def stats(self, start: date | None = None, end: date | None = None) -> dict:
         rows = [
@@ -123,6 +161,34 @@ def load_prices(
     return dates, prices
 
 
+def suspect_moves(
+    dates: list[date],
+    prices: dict[str, list[float | None]],
+    universe: Membership,
+    up: float = 2.0,
+    down: float = 0.4,
+) -> list[tuple[str, date, float]]:
+    """Close-to-close moves above ``up`` x or below ``down`` x on days the
+    symbol was an index member: mostly splits IB didn't adjust, or a ticker
+    that a later company reused. Real ones exist (GME 2021), so this only
+    flags them; ``drop_moves`` takes them out."""
+    out = []
+    for symbol, series in prices.items():
+        for i in range(1, len(series)):
+            a, b = series[i - 1], series[i]
+            if a and b and not down <= b / a <= up and symbol in universe.on(dates[i]):
+                out.append((symbol, dates[i], b / a))
+    return out
+
+
+def drop_moves(prices: dict[str, list[float | None]], dates: list[date], moves) -> None:
+    """Blank the bar of each ``(symbol, day, ratio)`` move, so that day earns
+    0 and the symbol isn't offered as a member that day."""
+    index = {d: i for i, d in enumerate(dates)}
+    for symbol, day, _ in moves:
+        prices[symbol][index[day]] = None
+
+
 def is_rebalance(dates: list[date], i: int, schedule: str) -> bool:
     """Daily: every day. Weekly / monthly: the last trading day of the
     week / month (the next date in the calendar starts a new one)."""
@@ -147,6 +213,7 @@ def backtest(
     schedule: str = "monthly",
     cost_bps: float = 5.0,
     cash: str | None = "BIL",
+    universe: Membership | None = None,
 ) -> Result:
     """Run ``strategy`` from the first date >= ``start`` through ``end``.
 
@@ -154,11 +221,12 @@ def backtest(
     day; history before ``start`` is visible to it as warm-up. Weights are
     fractions of equity (negative = short); whatever they leave over earns
     the ``cash`` symbol's return (0 if it has none that day). ``cost_bps``
-    is charged on the traded weight, cash moves excluded.
+    is charged on the traded weight, cash moves excluded. ``universe``:
+    point-in-time index membership, seen as ``ctx.members``.
     """
     if schedule not in SCHEDULES:
         raise ValueError(f"schedule must be one of {SCHEDULES}, got {schedule!r}")
-    ctx = Context(dates, prices)
+    ctx = Context(dates, prices, universe)
     result = Result()
     first = next((i for i, d in enumerate(dates) if start is None or d >= start), None)
     if first is None:
@@ -189,6 +257,8 @@ def backtest(
             pending = 0.0
         if i == first or is_rebalance(dates, i, schedule):
             ctx.i, ctx.held = i, dict(weights)
+            if universe is not None:
+                result.coverage.append((dates[i], len(universe.on(dates[i])), len(ctx.members)))
             target = {s: w for s, w in strategy(ctx).items() if s != cash and abs(w) > 1e-12}
             traded = sum(abs(target.get(s, 0.0) - weights.get(s, 0.0)) for s in {*target, *weights})
             weights = target
