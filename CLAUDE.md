@@ -111,6 +111,7 @@ python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
 python -m backtest calibrate                       # simulated vs recorded books, side by side
+python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -423,6 +424,11 @@ time (about a second per trading day). `SimHTTP` replaces
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback. Not news
   sentiment or option regime.
+- Daily strategies (`backtest/daily.py`, `python -m backtest daily`): target
+  weights on daily closes over years, against SPY and 60/40 baselines, with a
+  tune/judge `--split`; the strategy sees closes up to today only. Use
+  adjusted daily bars (`fetch --daily ... --adjusted`). Screens ideas before
+  they're built as algos; it doesn't model intraday fills.
 
 ## Trading Algos (`backend/algo/`)
 
