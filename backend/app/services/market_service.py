@@ -307,13 +307,26 @@ class MarketService:
         duration: str = "2 D",
         use_rth: bool = False,
         end: str | None = None,
+        adjusted: bool = False,
     ) -> list:
         """Historical bars for a symbol, oldest first. ``end``: ISO date or
         datetime the bars end at (New York time unless it carries an offset;
-        a bare date means the end of that day); default now."""
+        a bare date means the end of that day); default now.
+
+        ``adjusted``: IB ``ADJUSTED_LAST`` bars, prices back-adjusted for
+        dividends and splits, so a close-to-close change is the total return
+        (TRADES bars leave dividends out: a T-bill ETF such as BIL looks flat).
+        IB serves them only up to now, so they can't page back with ``end``."""
+        if adjusted and end:
+            raise BadRequestError("adjusted bars always end now: drop end, or drop adjusted")
         contract = await contracts.stock(symbol)
         return await self.get_contract_history(
-            contract, bar_size, duration, use_rth, end=_ib_end(end)
+            contract,
+            bar_size,
+            duration,
+            use_rth,
+            what="ADJUSTED_LAST" if adjusted else "TRADES",
+            end=_ib_end(end),
         )
 
     async def get_contract_history(

@@ -156,15 +156,18 @@ class BackendClient:
             return None
         return [e for e in data.get("data", []) if _is_stock(e)]
 
-    async def history(self, symbol: str, bar_size: str, duration: str, use_rth: bool) -> list[dict]:
-        data = await self.get(
-            f"/market/history/{symbol}",
-            params={
-                "bar_size": bar_size,
-                "duration": duration,
-                "use_rth": "true" if use_rth else "false",
-            },
-        )
+    async def history(
+        self, symbol: str, bar_size: str, duration: str, use_rth: bool, adjusted: bool = False
+    ) -> list[dict]:
+        """Bars, oldest first. ``adjusted``: dividend-adjusted (total return)."""
+        params = {
+            "bar_size": bar_size,
+            "duration": duration,
+            "use_rth": "true" if use_rth else "false",
+        }
+        if adjusted:
+            params["adjusted"] = "true"
+        data = await self.get(f"/market/history/{symbol}", params=params)
         if not data or not data.get("success"):
             return []
         return data.get("data", [])

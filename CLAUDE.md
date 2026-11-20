@@ -106,6 +106,7 @@ cd frontend && npm run lint && npm run build
 
 # Backtest (from backend/; see backend/backtest/README.md)
 python -m backtest fetch --scanner --days 20      # bars from the running backend
+python -m backtest fetch --data backtest/data/adj --symbols SPY,BIL --days 1 --daily "15 Y" --adjusted  # total-return daily bars
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
@@ -236,7 +237,9 @@ positions on restart.
   fallback close is cached 60 s per contract so polling stays within IB's
   history pacing), historical bars
   (`GET /market/history/{symbol}`; optional `end` = ISO date / datetime, New
-  York time, to page back), Level 2 depth (`GET /market/depth/{symbol}`,
+  York time, to page back; `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted
+  for dividends and splits so close-to-close is total return — TRADES bars leave
+  dividends out, e.g. BIL looks flat — ending now, so not with `end`), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
   subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated

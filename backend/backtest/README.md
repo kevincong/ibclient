@@ -129,6 +129,13 @@ availability and borrow fees, margin, IB rejections, regulatory fees, halts.
 | `soxl_soxs` | one continuous run | `fetch --ext` (it trades extended hours) and `--hours 04:00-20:00` |
 | `pairs_stat_arb`, `etf_dual_momentum`, `rsi_pullback` | one continuous run | 1-minute bars plus `fetch --daily "2 Y"` for their lookbacks |
 
+Daily bars are IB TRADES bars, which leave dividends out (a T-bill ETF such
+as BIL looks flat, so a "beat T-bills" hurdle becomes "beat 0%"). `fetch
+--daily ... --adjusted` saves dividend-adjusted bars instead (total return;
+`/market/history?adjusted=true`). Keep them in their own `--data` folder: the
+simulator serves whatever daily bars the folder holds, and intraday fills still
+use the unadjusted 1-minute bars.
+
 `news_sentiment` (no news archive) and `option_regime` (no historical option
 chains) are not supported. `--hours` sets the simulated clock per day (default
 `09:25-16:05`); `--continuous` forces a single run across days.

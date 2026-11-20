@@ -485,3 +485,45 @@ def test_quote_fallback_failure_is_not_cached(monkeypatch):
         assert len(calls) == 2
 
     asyncio.run(run())
+
+
+def test_adjusted_history_asks_ib_for_adjusted_last(monkeypatch):
+    service = market_mod.MarketService()
+    seen = {}
+
+    async def stock(symbol):
+        return SimpleNamespace(symbol=symbol, conId=1)
+
+    async def history(contract, bar_size, duration, use_rth, what="TRADES", end=""):
+        seen.update(what=what, end=end, bar_size=bar_size)
+        return [{"close": 91.5}]
+
+    monkeypatch.setattr(market_mod.contracts, "stock", stock)
+    monkeypatch.setattr(service, "get_contract_history", history)
+    assert asyncio.run(service.get_history("BIL", "1 day", "1 Y", True, adjusted=True)) == [
+        {"close": 91.5}
+    ]
+    assert seen == {"what": "ADJUSTED_LAST", "end": "", "bar_size": "1 day"}
+    asyncio.run(service.get_history("BIL", "1 day", "1 Y", True))
+    assert seen["what"] == "TRADES"
+
+
+def test_adjusted_history_cannot_page_back():
+    from app.core.errors import BadRequestError
+
+    with contextlib.suppress(BadRequestError):
+        asyncio.run(market_mod.MarketService().get_history("BIL", adjusted=True, end="2026-11-01"))
+        raise AssertionError("adjusted + end must be refused")
+
+
+def test_history_route_passes_adjusted(monkeypatch):
+    seen = {}
+
+    async def get_history(symbol, bar_size, duration, use_rth, end, adjusted):
+        seen.update(symbol=symbol, adjusted=adjusted, end=end)
+        return []
+
+    monkeypatch.setattr(market_service, "get_history", get_history)
+    r = api_request("GET", "/market/history/bil?bar_size=1%20day&adjusted=true")
+    assert r.status_code == 200 and r.json()["success"]
+    assert seen == {"symbol": "BIL", "adjusted": True, "end": None}
