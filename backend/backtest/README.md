@@ -167,6 +167,32 @@ daily bars, because TRADES bars leave dividends out. History before `--from`
 is the strategy's warm-up. It doesn't model intraday fills: it's for
 deciding whether an idea is worth building as an algo, which the minute
 backtester then checks.
+## Simulated vs real fills
+
+`python -m backtest reconcile ALGO` (`reconcile.py`) re-runs the algo on
+today's bars and lines its simulated round trips up with the real ones. The
+real ones come from `/orders/executions` filtered by `orderRef algo:<key>`:
+partial fills are merged per order and paired first in, first out, longs and
+shorts. Trades are matched by symbol, side and entry within
+`--match-seconds` (300). The report shows both sides per trade, the P&L gap
+on matched trades, and trades only one side made. IB keeps only today's
+fills, so run it after the algo's day, with the overrides it ran with:
+
+```bash
+python -m backtest reconcile orb --data backtest/data/orb1120 \
+    --fetch TSLA,NVDA,...,IWM --set env.ORB_SYMBOLS=TSLA,NVDA,...,IWM
+```
+
+`--fetch` first saves today's bars for the traded symbols plus the ones
+listed (the algo's universe: what it could have traded). Use a separate
+`--data` folder for a partial day. `--executions FILE` reads saved fills
+instead.
+
+Read it per algo. For ORB on 2026-11-19 the one trade matched to $0.20. On
+11-20 only 2 of 5 matched, though the opening ranges were identical: ORB
+checks volume on the minute that is still forming, so a breakout near the
+1.2x threshold enters or not depending on when in the minute it looks. There,
+compare totals over many days, not trade by trade.
 
 ## How it fits together
 
@@ -183,8 +209,9 @@ backtester then checks.
 - `report.py` — statistics. `book.py` / `edge.py` / `calibrate.py` —
   recorded books, the edge measurement and the simulated-vs-recorded comparison.
   `daily.py` / `daily_strategies.py` — the daily-close portfolio backtester.
+  `reconcile.py` — today's simulated trades vs the algo's real fills.
   Tests: `tests/test_backtest.py`, `tests/test_book_recorder.py`,
-  `tests/test_backtest_daily.py`.
+  `tests/test_backtest_daily.py`, `tests/test_backtest_reconcile.py`.
 
 ## Measuring the real edge
 

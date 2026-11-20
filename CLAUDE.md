@@ -112,6 +112,7 @@ python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid 
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
 python -m backtest calibrate                       # simulated vs recorded books, side by side
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
+python -m backtest reconcile orb --data backtest/data/orbtoday --fetch <universe> --set env.ORB_SYMBOLS=<universe>  # today's sim vs real fills
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test

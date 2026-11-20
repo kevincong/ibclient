@@ -1,0 +1,165 @@
+"""Simulated vs real: one algo's day in the backtester next to its real fills.
+
+``python -m backtest reconcile orb`` re-runs the algo on today's bars (same
+overrides it ran with) and lines the simulated round trips up with the real
+ones, built from the backend's ``/orders/executions`` (today's fills; IB
+keeps no older ones) filtered by the algo's ``orderRef``. It answers whether
+the simulator can be trusted for this algo: same trades, same timing, same
+prices, and how far the P&L differs.
+"""
+
+from collections import defaultdict
+from datetime import datetime
+
+from app.core.market_calendar import NY
+
+MATCH_SECONDS = 300  # a simulated entry this close to a real one is the same trade
+
+
+def _when(text: str) -> datetime:
+    return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+
+
+def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], list[dict]]:
+    """Real round trips from execution rows (FIFO per symbol, longs and
+    shorts, partial fills merged per order). Returns (closed, still open)."""
+    orders: dict = {}
+    for e in executions:
+        if e.get("orderRef") != order_ref or e.get("secType", "STK") != "STK":
+            continue
+        key = e.get("orderId") or e.get("permId") or e.get("execId")
+        sign = 1 if str(e["side"]).upper() in ("BOT", "BUY") else -1
+        o = orders.setdefault(
+            key,
+            {"symbol": e["symbol"], "sign": sign, "shares": 0.0, "value": 0.0, "fees": 0.0},
+        )
+        shares = float(e["shares"])
+        o["shares"] += shares
+        o["value"] += shares * float(e["price"])
+        o["fees"] += float(e.get("commission") or 0.0)
+        o["time"] = min(o.get("time", e["time"]), e["time"], key=_when)
+    lots: dict[str, list[dict]] = defaultdict(list)  # open lots per symbol, FIFO
+    closed: list[dict] = []
+    for o in sorted(orders.values(), key=lambda o: _when(o["time"])):
+        price, fee_per_share = o["value"] / o["shares"], o["fees"] / o["shares"]
+        left = o["shares"]
+        book = lots[o["symbol"]]
+        while left > 1e-9 and book and book[0]["sign"] != o["sign"]:
+            lot = book[0]
+            qty = min(left, lot["shares"])
+            side = "long" if lot["sign"] > 0 else "short"
+            gross = (price - lot["price"]) * qty * lot["sign"]
+            fees = (lot["fee_per_share"] + fee_per_share) * qty
+            closed.append(
+                {
+                    "symbol": o["symbol"],
+                    "side": side,
+                    "shares": qty,
+                    "entry_time": lot["time"],
+                    "exit_time": o["time"],
+                    "entry_price": lot["price"],
+                    "exit_price": price,
+                    "pnl": round(gross - fees, 2),
+                    "fees": round(fees, 2),
+                }
+            )
+            lot["shares"] -= qty
+            left -= qty
+            if lot["shares"] <= 1e-9:
+                book.pop(0)
+        if left > 1e-9:
+            book.append(
+                {
+                    "sign": o["sign"],
+                    "shares": left,
+                    "price": price,
+                    "fee_per_share": fee_per_share,
+                    "time": o["time"],
+                }
+            )
+    still_open = [
+        {"symbol": s, "side": "long" if lot["sign"] > 0 else "short", "shares": lot["shares"],
+         "entry_time": lot["time"], "entry_price": lot["price"]}
+        for s, book in lots.items() for lot in book
+    ]  # fmt: skip
+    return closed, still_open
+
+
+def match(real: list[dict], sim: list[dict], seconds: float = MATCH_SECONDS) -> list[dict]:
+    """Pair real and simulated trades: same symbol and side, entries within
+    ``seconds``, nearest first. Unpaired ones come back with the other side None."""
+    pairs = sorted(
+        (
+            (abs((_when(r["entry_time"]) - _when(s["entry_time"])).total_seconds()), i, j)
+            for i, r in enumerate(real)
+            for j, s in enumerate(sim)
+            if r["symbol"] == s["symbol"] and r["side"] == s["side"]
+        ),
+        key=lambda x: x[0],
+    )
+    used_r, used_s, rows = set(), set(), []
+    for gap, i, j in pairs:
+        if gap <= seconds and i not in used_r and j not in used_s:
+            used_r.add(i)
+            used_s.add(j)
+            rows.append({"real": real[i], "sim": sim[j]})
+    rows += [{"real": r, "sim": None} for i, r in enumerate(real) if i not in used_r]
+    rows += [{"real": None, "sim": s} for j, s in enumerate(sim) if j not in used_s]
+    return sorted(rows, key=lambda row: _when((row["real"] or row["sim"])["entry_time"]))
+
+
+def summarize(rows: list[dict]) -> dict:
+    matched = [r for r in rows if r["real"] and r["sim"]]
+    real_pnl = sum(r["real"]["pnl"] for r in rows if r["real"])
+    sim_pnl = sum(float(r["sim"]["pnl"]) for r in rows if r["sim"])
+    return {
+        "real_trades": sum(1 for r in rows if r["real"]),
+        "sim_trades": sum(1 for r in rows if r["sim"]),
+        "matched": len(matched),
+        "real_only": sum(1 for r in rows if r["real"] and not r["sim"]),
+        "sim_only": sum(1 for r in rows if r["sim"] and not r["real"]),
+        "real_pnl": round(real_pnl, 2),
+        "sim_pnl": round(sim_pnl, 2),
+        "matched_pnl_gap": round(
+            sum(float(r["sim"]["pnl"]) - r["real"]["pnl"] for r in matched), 2
+        ),
+    }
+
+
+def _leg(t: dict | None, key_time: str, key_price: str) -> str:
+    if not t or not t.get(key_time) or t.get(key_price) in (None, ""):
+        return f"{'-':>8s} {'':>9s}"  # no trade, or still open
+    hhmmss = _when(t[key_time]).astimezone(NY).strftime("%H:%M:%S")
+    return f"{hhmmss:>8s} {float(t[key_price]):9.2f}"
+
+
+def _pnl(t: dict | None) -> str:
+    return f"{float(t['pnl']):+8.2f}" if t else f"{'-':>8s}"
+
+
+def format_report(rows: list[dict], still_open: list[dict]) -> str:
+    """One line per trade (New York times), then the totals."""
+    lines = [
+        f"{'symbol':7s} {'side':5s} | {'real in':>8s} {'@':>9s} {'out':>8s} {'@':>9s} "
+        f"{'pnl':>8s} | {'sim in':>8s} {'@':>9s} {'out':>8s} {'@':>9s} {'pnl':>8s}",
+    ]
+    for row in rows:
+        r, s = row["real"], row["sim"]
+        t = r or s
+        lines.append(
+            f"{t['symbol']:7s} {t['side']:5s} | {_leg(r, 'entry_time', 'entry_price')} "
+            f"{_leg(r, 'exit_time', 'exit_price')} {_pnl(r)} | "
+            f"{_leg(s, 'entry_time', 'entry_price')} {_leg(s, 'exit_time', 'exit_price')} {_pnl(s)}"
+        )
+    s = summarize(rows)
+    lines.append(
+        f"real {s['real_trades']} trades {s['real_pnl']:+.2f} | sim {s['sim_trades']} trades "
+        f"{s['sim_pnl']:+.2f} | matched {s['matched']} (P&L gap sim-real "
+        f"{s['matched_pnl_gap']:+.2f}), real only {s['real_only']}, sim only {s['sim_only']}"
+    )
+    if still_open:
+        lines.append(
+            "still open (real): "
+            + ", ".join(f"{o['symbol']} {o['side']} {o['shares']:g}" for o in still_open)
+        )
+    return "\n".join(lines)
