@@ -127,7 +127,8 @@ positions on restart.
   (paper_trading | live_trading), `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID`,
   `IB_CLIENT_ID_OFFSET`, `IB_CLIENT_ID_POOL`, `IB_MAX_MKT_LINES` (streaming
   quote lines this process may hold: IBKR allows 100 per account across the
-  backend, every MCP server and TWS's own windows; backend 70, MCP server 25)
+  backend, every MCP server and TWS's own windows; backend 70, MCP server 25),
+  `IB_LINK_ALERT_MINUTES` (outage alert delay, see `/health` below)
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts.
   `GET /health` reports `ib_connected`, `ib_server_connected`, `mode`,
@@ -154,7 +155,10 @@ positions on restart.
   `/health` reports `market_data.live/competing_since/blocked` (`live` is
   also false while TWS is down, `blocked: ["tws"]`, or cut off from IB's
   servers, `["ib_server"]`; the dashboard then shows a disconnected banner,
-  not the competing-login one); quotes carry
+  not the competing-login one; `link_down_since` says when the link
+  went down, and after `IB_LINK_ALERT_MINUTES` (default 10, 0 = off) the
+  backend posts one macOS notification and a log warning, and another when
+  it's back: `services/link_alert.py`, backend only, not the MCP servers); quotes carry
   `data_type` and `live`. Algos call `BackendClient.market_data_live()` before
   every entry and before acting on software stops, and pause while it's
   false. The fix for users: *Log Out* of the mobile app (closing it isn't

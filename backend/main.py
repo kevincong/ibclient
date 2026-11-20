@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -23,6 +24,7 @@ from app.api import (
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 from app.core.order_tags import ORDER_REF, clean
+from app.services import link_alert
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ibclient")
@@ -32,7 +34,9 @@ log = logging.getLogger("ibclient")
 async def lifespan(app: FastAPI):
     log.info("Starting up - connecting to IBKR...")
     await ib_connection.start()
+    alert_task = asyncio.create_task(link_alert.run())  # desktop alert on a long outage
     yield
+    alert_task.cancel()
     log.info("Shutting down - disconnecting from IBKR...")
     await ib_connection.disconnect()
 

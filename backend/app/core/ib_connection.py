@@ -112,6 +112,9 @@ class IBConnection:
         # on the reference symbol's live request): data_feed probes to check.
         self.data_suspect_callbacks: list = []
         self.live_data_at: float | None = None  # last quote with live data
+        # Since when this process has had no link to IB (TWS down, or TWS cut
+        # off from IB's servers); None while linked. For /health and alerts.
+        self.link_down_since: float | None = None
 
     @property
     def connected(self) -> bool:
@@ -144,6 +147,7 @@ class IBConnection:
         ib.errorEvent += self._on_error
         self.ib = ib
         self.server_connected = True
+        self.link_down_since = None
         self.epoch += 1
         log.info("Connected to IBKR (%s, clientId %s)", self.mode, client_id)
         return ib
@@ -194,13 +198,19 @@ class IBConnection:
         """Connect at startup; if that fails, keep retrying in the background."""
         self._closing = False
         if not await self.connect():
+            self._link_down()
             log.warning("Trading features unavailable until connected; retrying in background")
             self._schedule_reconnect()
+
+    def _link_down(self) -> None:
+        if self.link_down_since is None:
+            self.link_down_since = time.time()
 
     def _on_disconnected(self):
         self.server_connected = False
         if self._closing:
             return
+        self._link_down()
         log.warning("Lost IBKR connection; reconnecting in background")
         self._schedule_reconnect()
 
@@ -283,9 +293,12 @@ class IBConnection:
             self._lose_data(errorString, "historical")
         if errorCode == ERR_SERVER_LOST:
             self.server_connected = False
+            self._link_down()
             log.warning("TWS lost connectivity to IB servers: %s", errorString)
         elif errorCode in (ERR_SERVER_RESTORED, ERR_SERVER_RESTORED_DATA_LOST):
             self.server_connected = True
+            if self.connected:
+                self.link_down_since = None
             if errorCode == ERR_SERVER_RESTORED_DATA_LOST:
                 self.epoch += 1
             log.info("TWS connectivity to IB servers restored (%s)", errorCode)

@@ -125,6 +125,8 @@ export default function TopBar() {
               ? 'The backend is not connected to TWS'
               : 'TWS has lost its connection to IB'}
           </b>
+          {health.market_data.link_down_since &&
+            ` (since ${new Date(health.market_data.link_down_since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false })} ET)`}
           {' — '}no live market data. Algos have paused new entries and software stops; broker-side stops stay at IB. The
           backend reconnects on its own once TWS is back.
         </div>

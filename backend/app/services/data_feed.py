@@ -48,8 +48,15 @@ def market_data_status() -> dict:
         if not ib_connection.server_connected
         else []
     )
+    down_at = ib_connection.link_down_since
     return {
         "live": not competing and not link_down,
+        # When the link to IB went down (None while linked).
+        "link_down_since": (
+            datetime.fromtimestamp(down_at, NY).isoformat(timespec="seconds")
+            if down_at and link_down
+            else None
+        ),
         "competing_since": (
             datetime.fromtimestamp(lost_at, NY).isoformat(timespec="seconds")
             if lost_at and competing
