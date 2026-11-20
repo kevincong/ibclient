@@ -23,7 +23,7 @@ from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY
 
-from . import DATA_DIR, RESULTS_DIR, calibrate, edge, fetch, report, runner
+from . import DATA_DIR, RESULTS_DIR, calibrate, daily, daily_strategies, edge, fetch, report, runner
 from .book import BOOK_DIR
 from .data import DataStore
 from .synth import SimParams
@@ -250,6 +250,53 @@ def cmd_edge(args) -> None:
             json.dump(result, f, indent=1)
 
 
+def cmd_daily(args) -> None:
+    store = DataStore(args.data)
+    specs = [args.strategy, *(args.vs or ["hold:SPY", "mix:SPY=0.6,AGG=0.4"])]
+    built = []
+    for i, spec in enumerate(specs):
+        strategy, symbols = daily_strategies.build(spec, args.set if i == 0 else None)
+        built.append((spec, strategy, symbols))
+    needed = sorted(
+        {s for _, _, syms in built for s in syms} | ({args.cash} if args.cash else set())
+    )
+    missing = [s for s in needed if not store.bars(s, "1day")]
+    if missing:
+        raise SystemExit(
+            f"no daily bars for {', '.join(missing)} in {args.data}: "
+            "fetch them with fetch --daily ... --adjusted"
+        )
+    dates, prices = daily.load_prices(store, needed)
+    start, end, split = (daily.parse_date(x) for x in (args.start, args.end, args.split))
+    periods = [("all", start, end)]
+    if split:
+        before = split - timedelta(days=1)
+        periods = [("before split", start, before), ("after split", split, end), *periods]
+    out = {}
+    for spec, strategy, _ in built:
+        schedule = args.schedule if spec == args.strategy else "monthly"
+        result = daily.backtest(
+            dates, prices, strategy, start, end, schedule, args.cost_bps, args.cash or None
+        )
+        out[spec] = {name: result.stats(a, b) for name, a, b in periods}
+    for name, a, b in periods:
+        first = out[args.strategy][name]
+        print(f"== {name}: {a or dates[0]}..{b or dates[-1]} ({first.get('days', 0)} days)")
+        print(f"  {'':28s} {'CAGR':>7s} {'vol':>6s} {'Sharpe':>6s} {'maxDD':>6s} {'turn/y':>6s}")
+        for spec in out:
+            s = out[spec][name]
+            if s.get("days", 0) < 2:
+                print(f"  {spec[:28]:28s} (no data)")
+                continue
+            print(
+                f"  {spec[:28]:28s} {s['cagr']:+7.1%} {s['vol']:6.1%} {s['sharpe']:6.2f} "
+                f"{s['max_dd']:6.1%} {s['turnover_per_year']:6.1f}"
+            )
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(out, f, indent=1)
+
+
 def cmd_calibrate(args) -> None:
     _, sim, _ = runner.split_overrides(_assignments(args.set, many=False))
     fixed = SimParams(**sim)
@@ -317,6 +364,25 @@ def main() -> None:
     p.add_argument("--last-min", type=float, default=0.45, help="ENTER_LAST_MIN of the signal")
     p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
     p.set_defaults(func=cmd_edge)
+
+    p = sub.add_parser("daily", help="a daily-close portfolio strategy vs baselines")
+    p.add_argument(
+        "strategy",
+        help=f"{', '.join(daily_strategies.STRATEGIES)}, hold:SYM or mix:SYM=W,SYM=W",
+    )
+    p.add_argument("--data", default=DATA_DIR, help="data folder with adjusted 1day bars")
+    p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD")
+    p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
+    p.add_argument("--split", help="also report before / after this date (tune / judge)")
+    p.add_argument("--schedule", choices=daily.SCHEDULES, default="monthly")
+    p.add_argument("--set", action="append", metavar="NAME=VALUE", help="strategy parameter")
+    p.add_argument(
+        "--vs", action="append", help="baseline spec (default hold:SPY and mix:SPY=0.6,AGG=0.4)"
+    )
+    p.add_argument("--cost-bps", type=float, default=5.0, help="cost per unit of traded weight")
+    p.add_argument("--cash", default="BIL", help="what idle weight earns ('' for nothing)")
+    p.add_argument("--json", help="also write the stats as JSON")
+    p.set_defaults(func=cmd_daily)
 
     p = sub.add_parser("calibrate", help="simulated vs recorded books")
     common(p, algo=False)

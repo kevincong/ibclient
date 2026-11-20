@@ -140,6 +140,34 @@ use the unadjusted 1-minute bars.
 chains) are not supported. `--hours` sets the simulated clock per day (default
 `09:25-16:05`); `--continuous` forces a single run across days.
 
+## Daily strategies
+
+`python -m backtest daily` (`daily.py`, strategies in `daily_strategies.py`)
+tests strategies that hold for days to months on daily closes only, years
+in under a second. A strategy is a function of a `Context` (closes, returns
+and volatility up to today, never later) that returns target weights. The
+engine holds them close to close, lets them drift with prices, charges
+`--cost-bps` on the traded weight, and parks idle weight in `--cash`
+(default BIL). It prints CAGR, volatility, Sharpe over cash, max drawdown
+and turnover next to baselines (`--vs`, default SPY buy-and-hold and a
+monthly-rebalanced 60/40 SPY/AGG), for the whole run and, with `--split`,
+before and after the split date (tune / judge).
+
+```bash
+python -m backtest fetch --data backtest/data/xasset --days 1 --daily "15 Y" --adjusted \
+    --symbols SPY,EFA,EEM,IEF,TLT,GLD,DBC,VNQ,AGG,BIL
+python -m backtest daily tsmom --data backtest/data/xasset --from 2012-12-03 --split 2019-07-01
+python -m backtest daily dual_momentum --schedule daily --set risk=SPY,EFA --vs hold:SPY
+```
+
+Built in: `tsmom` (time-series momentum, long/flat, inverse-vol),
+`dual_momentum` (the rule of `etf_dual_momentum_algo.py`), `hold:SYM`,
+`mix:SYM=W,...`. Add a factory to `STRATEGIES` for a new idea. Use adjusted
+daily bars, because TRADES bars leave dividends out. History before `--from`
+is the strategy's warm-up. It doesn't model intraday fills: it's for
+deciding whether an idea is worth building as an algo, which the minute
+backtester then checks.
+
 ## How it fits together
 
 - `vclock.py` — an asyncio loop whose clock jumps to the next timer, wired
@@ -153,7 +181,10 @@ chains) are not supported. `--hours` sets the simulated clock per day (default
   The algo's ledger / journal / open-trade files go to a temp folder per run,
   never `backend/algo/logs/`.
 - `report.py` — statistics. `book.py` / `edge.py` / `calibrate.py` —
-  recorded books, the edge measurement and the simulated-vs-recorded comparison. Tests: `tests/test_backtest.py`, `tests/test_book_recorder.py`.
+  recorded books, the edge measurement and the simulated-vs-recorded comparison.
+  `daily.py` / `daily_strategies.py` — the daily-close portfolio backtester.
+  Tests: `tests/test_backtest.py`, `tests/test_book_recorder.py`,
+  `tests/test_backtest_daily.py`.
 
 ## Measuring the real edge
 
