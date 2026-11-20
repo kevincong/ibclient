@@ -178,6 +178,33 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     assert probes == ["SPY"]
 
 
+def test_health_market_data_not_live_without_a_link_to_ib(monkeypatch):
+    """TWS down, or TWS cut off from IB's servers (1100): nothing is live,
+    even though no competing session was ever seen."""
+    from app.api import health
+    from app.services import data_feed
+
+    conn = IBConnection()
+    assert conn.market_data_live  # the competing-session flag alone says live
+    monkeypatch.setattr(health, "ib_connection", conn)
+    monkeypatch.setattr(data_feed, "ib_connection", conn)
+
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: False))
+    md = api_request("GET", "/health").json()["market_data"]
+    assert md["live"] is False and md["blocked"] == ["tws"] and md["competing_since"] is None
+
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    monkeypatch.setattr(conn, "ib", SimpleNamespace(managedAccounts=lambda: ["DU1"]), raising=False)
+    monkeypatch.setattr(data_feed, "probe_due", lambda: False)
+    conn.server_connected = False
+    md = api_request("GET", "/health").json()["market_data"]
+    assert md["live"] is False and md["blocked"] == ["ib_server"]
+
+    conn.server_connected = True
+    md = api_request("GET", "/health").json()["market_data"]
+    assert md["live"] is True and md["blocked"] == []
+
+
 # --- algos ---
 
 

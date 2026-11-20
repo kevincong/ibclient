@@ -35,19 +35,30 @@ _confirm_task: asyncio.Task | None = None
 def market_data_status() -> dict:
     """The feed state as reported by /health and MCP get_status. ``live`` is
     false while another session (e.g. the IBKR mobile app on the same username)
-    holds the live market data; prices are then delayed/frozen."""
-    live = ib_connection.market_data_live
+    holds the live market data, and while this process has no link to IB
+    (TWS down, or TWS cut off from IB's servers); prices are then
+    delayed/frozen or absent."""
+    competing = not ib_connection.market_data_live
     lost_at = ib_connection.data_lost_since
+    # Without a link nothing is live, whatever the competing-session flag says.
+    link_down = (
+        ["tws"]
+        if not ib_connection.connected
+        else ["ib_server"]
+        if not ib_connection.server_connected
+        else []
+    )
     return {
-        "live": live,
+        "live": not competing and not link_down,
         "competing_since": (
             datetime.fromtimestamp(lost_at, NY).isoformat(timespec="seconds")
-            if lost_at and not live
+            if lost_at and competing
             else None
         ),
-        # What the other session is blocking: "quotes" (live prices are
-        # delayed/frozen) and/or "historical" (bars and scanner refused).
-        "blocked": sorted(ib_connection.data_lost_reasons) if not live else [],
+        # Why it isn't live. A competing session blocks "quotes" (live prices
+        # are delayed/frozen) and/or "historical" (bars and scanner refused);
+        # "tws" = no connection to TWS, "ib_server" = TWS has lost IB's servers.
+        "blocked": link_down + (sorted(ib_connection.data_lost_reasons) if competing else []),
         # Streaming quote lines this process holds, of its IB_MAX_MKT_LINES budget.
         "lines": {"used": market_data_lines.used(), "limit": market_data_lines.limit},
     }

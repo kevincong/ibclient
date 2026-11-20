@@ -60,6 +60,8 @@ export default function TopBar() {
 
   const live = health?.mode === 'live_trading'
   const session = SESSIONS[health?.session] ?? null
+  // No link to IB is a different problem from a competing login: different banner.
+  const linkDown = ['tws', 'ib_server'].some((r) => health?.market_data?.blocked?.includes(r))
 
   const run = (mutation, okText) =>
     mutation.mutate(undefined, {
@@ -116,7 +118,18 @@ export default function TopBar() {
           Can't reach the backend. Start it with <code className="num">./start.sh start</code>. Data shown may be stale.
         </div>
       )}
-      {!isError && health?.market_data?.live === false && (
+      {!isError && health?.market_data?.live === false && linkDown && (
+        <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss" role="alert">
+          <b>
+            {health.market_data.blocked.includes('tws')
+              ? 'The backend is not connected to TWS'
+              : 'TWS has lost its connection to IB'}
+          </b>
+          {' — '}no live market data. Algos have paused new entries and software stops; broker-side stops stay at IB. The
+          backend reconnects on its own once TWS is back.
+        </div>
+      )}
+      {!isError && health?.market_data?.live === false && !linkDown && (
         <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss" role="alert">
           <b>Another session is logged in on your IBKR username</b>
           {health.market_data.competing_since &&
