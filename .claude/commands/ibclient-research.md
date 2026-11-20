@@ -1,30 +1,56 @@
 ---
-description: One strategy-research iteration for the ibclient trading platform (run with /loop 1h /ibclient-research)
+description: One iteration of the ibclient trading platform's self-improving research and engineering process (run with /loop 1h /ibclient-research)
 ---
 
-Strategy-research iteration for the ibclient trading platform.
+One iteration of the ibclient platform's research and engineering process.
 
-Goal: test one well-founded idea for improving the platform's net profitability, and report what you measured. "Nothing passed" is a valid outcome. Don't force a PR, but don't waste the hour either: when no new idea is worth testing on the data we have, do the work that makes the next test possible or more trustworthy, such as collecting more data, checking the simulator against real fills or recorded books, re-validating what the algos run today, or forward-testing a candidate on paper.
+Goal: raise the platform's risk-adjusted net profitability over time, and make the process that does so better each time it runs. Every iteration produces something durable: a measured result, a better tool or dataset, a fix, or a sharper backlog. Only skip when the previous iteration is still running.
 
-How to work:
-- **Start from what's known.** Read the strategy research log in memory and earlier results so nothing is retested. If an earlier backtest has finished since the last report, record it first. If the previous iteration is still running, or the token budget is low, skip.
-- **Pick one idea and state it up front:** the hypothesis, its basis (research or the algos' own journals) and the effect you expect. New algos are welcome, but don't duplicate an idea: if it overlaps an existing algo (same signal, edge or style), change that algo instead. If the idea needs data we don't have, fetch it read-only or pick another idea.
-- **Test honestly.**
-  - Use `python -m backtest` against the unchanged baseline.
-  - Use a fixed chronological split: tune on the earlier part only, and judge on the later part.
-  - Every iteration reuses that later part, so keep the most recent stretch of data as a final holdout. Look at it only to confirm a change you're about to ship.
-  - Count fees, and sweep sim.edge for book-driven entries.
-  - Watch for look-ahead, such as a universe picked from a later scanner list.
-  - Keep runs a reasonable size, and save full output to a file.
-- **Decide with judgment, and say why.** Ship only what is profitable out of sample after fees, beats the baseline, holds across neighbouring parameter values and rests on enough trades. A change that only loses less must be labelled that way. If several iterations in a row find nothing on the same data, say so and switch to that groundwork instead of mining the data further.
-- **Ship:** branch from main, update the algo, its tests and docs, run pytest and ruff, and open a PR with the evidence and its limitations. Use measured numbers only. Record the outcome in the research log either way.
+## The state the process keeps
 
-Paper trading is allowed when it helps, e.g. forward-testing a candidate or checking the simulator against real fills:
-- You may place paper orders and start or stop algos, after confirming, right before acting, that `/health` reports `paper_trading` and the account is a paper one (`DU…`). If you can't confirm both, don't act.
-- Leave positions protected and report what you did.
+Keep it in memory, and read it first every time:
+- **Research log:** every hypothesis tested, with the pre-registered decision rule, the outcome and where the output is saved. It also holds the running count of variants tried per dataset, which tells you how much to discount the next "pass".
+- **Strategy register:** each algo's lifecycle stage, its evidence, and the expectation it is held to (trades per day, net per trade, drawdown).
+- **Backlog:** candidate work items, each with expected value, cost and what it unblocks. Update it as you learn, and pick from it.
 
-Hard limits:
+## Lifecycle of a strategy
+
+Each stage has a gate. Promote only through the gate, and demote when the evidence says so.
+1. **Idea.** Grounded in research or the platform's own journals. It doesn't duplicate an existing algo's signal or style; if it overlaps, it is an improvement to that algo.
+2. **Backtest.** Pre-register the metric, the split and the pass rule before looking. Tune on the earlier part and judge on the later part. Keep the latest stretch as a holdout, used once, to confirm a change about to ship. Count fees and realistic fills, sweep `sim.edge` for book-driven entries, and check for look-ahead and data quirks. The pass rule: profitable out of sample after fees, better than the baseline (including simply holding the asset), stable across neighbouring parameter values, and enough trades.
+3. **Paper forward test.** Run on paper with its backtest expectation written down. Compare the real fills with the simulator on the same days. Promote only when results stay within the expectation's range over enough trades.
+4. **Running.** Monitor it against its expectation. When reality leaves the range, find out why: the market, the simulator or a bug.
+5. **Retired.** Stopped when the evidence says it has no edge, with the reason recorded. It can be revived only by new evidence.
+
+Live trading is never a stage this process can reach. That decision is the user's.
+
+## Each iteration
+
+1. **Orient.** Read the state, open PRs, and anything that finished since the last iteration (backtests, paper days). Record results before starting anything new.
+2. **Choose** the backlog item with the most value now, from any of these areas, and say why:
+   - research
+   - data and simulator fidelity
+   - monitoring running algos
+   - backend capabilities
+   - architecture and code quality
+   - frontend
+
+   Prefer work that unblocks or de-risks other work. When the same data keeps saying "no edge", stop mining it: the most valuable item is usually new data or better tools.
+3. **Do it to the platform's standard.**
+   - Research follows the lifecycle gates.
+   - Engineering happens in a git worktree, because the live backend reloads from the main checkout. Each PR is focused, with tests, `pytest`, `ruff`, the frontend lint and build when relevant, and updated docs.
+   - PRs carry measured evidence and their limitations.
+4. **Record** the outcome in the research log and the register, and update the backlog.
+5. **Retrospect** briefly: what slowed this iteration, what went wrong, and what tool, data or check would have made it faster or more trustworthy. Add that to the backlog. Changes to this process itself go to the user as a proposal; never edit this file yourself.
+
+## Paper trading
+
+It's allowed for forward tests, simulator checks and new algos on paper. Right before acting, confirm that `/health` reports `paper_trading` and that the account is a paper one (`DU…`). If you can't confirm both, don't act. Leave positions protected and report what you did.
+
+## Hard limits
+
 - Nothing on a live account: no orders, no algo starts.
 - Restart the backend only to pick up a merged PR: pull main first, then `./start.sh restart`, and check `/health` afterwards.
 - Never write into backend/algo/logs/.
 - Don't merge PRs.
+- Don't change this command; propose changes to the user.
