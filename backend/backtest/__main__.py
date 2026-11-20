@@ -209,6 +209,7 @@ def cmd_fetch(args) -> None:
         args.days,
         ext_hours=args.ext,
         daily=args.daily,
+        adjusted=args.adjusted,
         scanner=args.scanner,
     )
 
@@ -298,6 +299,11 @@ def main() -> None:
     p.add_argument("--days", type=int, default=20, help="trading days of 1-minute bars")
     p.add_argument("--ext", action="store_true", help="include extended-hours bars")
     p.add_argument("--daily", metavar="DURATION", help='also fetch daily bars, e.g. "2 Y"')
+    p.add_argument(
+        "--adjusted",
+        action="store_true",
+        help="daily bars adjusted for dividends (total return); use a separate --data folder",
+    )
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_fetch)
 

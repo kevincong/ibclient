@@ -583,7 +583,7 @@ def test_history_route_passes_end_through(monkeypatch):
 
     seen = {}
 
-    async def get_history(symbol, bar_size, duration, use_rth, end=None):
+    async def get_history(symbol, bar_size, duration, use_rth, end=None, adjusted=False):
         seen.update(symbol=symbol, bar_size=bar_size, end=end)
         return []
 
@@ -648,6 +648,33 @@ def test_fetch_pages_back_and_saves_scanner_and_contracts(tmp_path):
     saved = store.scanner(datetime.now(NY).date())
     assert saved == ["NVDA", "AMD", "TSLA"]
     assert any(line.startswith("BAD: no data") for line in said)
+    daily = [p for path, p in calls if path == "/market/history/NVDA" and p["bar_size"] == "1 day"]
+    assert "adjusted" not in daily[0]
+
+
+def test_fetch_adjusted_asks_for_dividend_adjusted_daily_bars(tmp_path):
+    import httpx
+
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        calls.append(params)
+        rows = [{"date": "2026-11-12", "open": 1, "high": 2, "low": 1, "close": 2, "volume": 9}]
+        if params.get("bar_size") == "1 min":
+            rows = []
+        return httpx.Response(200, json={"success": True, "data": rows})
+
+    store = DataStore(str(tmp_path / "adj"))
+    fetch.fetch(
+        store, "http://backend", ["BIL"], days=1, daily="15 Y", adjusted=True,
+        say=lambda *_: None, transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    daily = [p for p in calls if p.get("bar_size") == "1 day"]
+    assert daily == [
+        {"bar_size": "1 day", "duration": "15 Y", "use_rth": "true", "adjusted": "true"}
+    ]
+    assert len(store.bars("BIL", "1day")) == 1
 
 
 def _lean_persistence(tmp_path, price, lag=120):

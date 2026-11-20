@@ -22,13 +22,15 @@ def fetch(
     days: int,
     ext_hours: bool = False,
     daily: str | None = None,
+    adjusted: bool = False,
     scanner: bool = False,
     say=print,
     transport: httpx.BaseTransport | None = None,
 ) -> None:
     """Pull 1-minute bars for the last ``days`` trading days (paging back with
     the history endpoint's ``end``), contract facts, and optionally daily bars
-    (``daily``: an IB duration such as "2 Y") and today's scanner list."""
+    (``daily``: an IB duration such as "2 Y"; ``adjusted``: dividend-adjusted
+    daily bars, so multi-day signals see total return) and today's scanner list."""
     with httpx.Client(base_url=backend_url, timeout=90.0, transport=transport) as http:
 
         def get(path: str, **params):
@@ -76,8 +78,13 @@ def fetch(
                 first = datetime.fromisoformat(str(rows[0]["date"]))
                 end = first.date() - timedelta(days=1)
             if daily:
+                extra = {"adjusted": "true"} if adjusted else {}
                 rows, error = get(
-                    f"/market/history/{symbol}", bar_size="1 day", duration=daily, use_rth="true"
+                    f"/market/history/{symbol}",
+                    bar_size="1 day",
+                    duration=daily,
+                    use_rth="true",
+                    **extra,
                 )
                 if rows:
                     store.save(symbol, rows, "1day")

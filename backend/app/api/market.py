@@ -59,6 +59,8 @@ async def get_history(
     duration: str = "2 D",
     use_rth: bool = False,
     end: str | None = None,
+    adjusted: bool = False,
 ):
-    """``end`` (ISO date / datetime, New York time) pages back through history."""
-    return ok(await market_service.get_history(symbol, bar_size, duration, use_rth, end))
+    """``end`` (ISO date / datetime, New York time) pages back through history.
+    ``adjusted``: dividend- and split-adjusted bars (total return), ending now."""
+    return ok(await market_service.get_history(symbol, bar_size, duration, use_rth, end, adjusted))
