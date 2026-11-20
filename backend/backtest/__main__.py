@@ -38,6 +38,7 @@ from . import (
 from .book import BOOK_DIR
 from .data import DataStore
 from .synth import SimParams
+from .universe import Membership
 
 
 def _value(text: str):
@@ -277,8 +278,33 @@ def cmd_daily(args) -> None:
             f"no daily bars for {', '.join(missing)} in {args.data}: "
             "fetch them with fetch --daily ... --adjusted"
         )
-    dates, prices = daily.load_prices(store, needed)
     start, end, split = (daily.parse_date(x) for x in (args.start, args.end, args.split))
+    members = None
+    if args.universe:
+        members = Membership.load(args.universe)
+        # Every member of the period that has bars here (warm-up included:
+        # a member's history before it joined is fine to look at).
+        ever = sorted(members.ever(start, end))
+        with_bars = [s for s in ever if store.bars(s, "1day")]
+        print(
+            f"universe {args.universe}: {len(ever)} members in the period, "
+            f"{len(with_bars)} with daily bars in {args.data}; "
+            f"snapshots {members.first}..{members.last}"
+        )
+        needed = sorted({*needed, *with_bars})
+    elif any(spec == "ew:members" for spec in specs):
+        raise SystemExit("ew:members needs --universe")
+    dates, prices = daily.load_prices(store, needed)
+    if members is not None and (moves := daily.suspect_moves(dates, prices, members)):
+        shown = ", ".join(f"{s} {d} x{r:.2f}" for s, d, r in moves[:12])
+        more = f" and {len(moves) - 12} more" if len(moves) > 12 else ""
+        print(
+            f"warning: {len(moves)} member moves above x2 or below x0.4 "
+            f"(unadjusted splits or reused tickers?): {shown}{more}"
+            + ("; --drop-suspect blanks those bars" if not args.drop_suspect else "; blanked")
+        )
+        if args.drop_suspect:
+            daily.drop_moves(prices, dates, moves)
     periods = [("all", start, end)]
     if split:
         before = split - timedelta(days=1)
@@ -287,9 +313,16 @@ def cmd_daily(args) -> None:
     for spec, strategy, _ in built:
         schedule = args.schedule if spec == args.strategy else "monthly"
         result = daily.backtest(
-            dates, prices, strategy, start, end, schedule, args.cost_bps, args.cash or None
+            dates, prices, strategy, start, end, schedule, args.cost_bps, args.cash or None, members
         )
         out[spec] = {name: result.stats(a, b) for name, a, b in periods}
+        if members is not None and spec == args.strategy and (cov := result.coverage_stats()):
+            out[spec]["coverage"] = cov
+            print(
+                f"index members with a bar, per rebalance: min {cov['min']:.0%}, "
+                f"median {cov['median']:.0%}, last {cov['last']:.0%} "
+                "(the rest are delisted or unpriced: survivorship that remains)"
+            )
     for name, a, b in periods:
         first = out[args.strategy][name]
         print(f"== {name}: {a or dates[0]}..{b or dates[-1]} ({first.get('days', 0)} days)")
@@ -429,6 +462,16 @@ def main() -> None:
     p.add_argument("--cost-bps", type=float, default=5.0, help="cost per unit of traded weight")
     p.add_argument("--cash", default="BIL", help="what idle weight earns ('' for nothing)")
     p.add_argument("--json", help="also write the stats as JSON")
+    p.add_argument(
+        "--universe",
+        help="point-in-time membership CSV (date,tickers), e.g. backtest/data/sp500/components.csv: "
+        "ctx.members and the ew:members baseline",
+    )
+    p.add_argument(
+        "--drop-suspect",
+        action="store_true",
+        help="with --universe: blank member bars that move above x2 or below x0.4 in a day",
+    )
     p.set_defaults(func=cmd_daily)
     p = sub.add_parser("reconcile", help="today's simulated trades vs the algo's real fills")
     p.add_argument("algo", choices=sorted(runner.ALGOS))

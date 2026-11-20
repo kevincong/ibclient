@@ -167,6 +167,48 @@ daily bars, because TRADES bars leave dividends out. History before `--from`
 is the strategy's warm-up. It doesn't model intraday fills: it's for
 deciding whether an idea is worth building as an algo, which the minute
 backtester then checks.
+
+### Point-in-time universe (`--universe`)
+
+A stock list picked today (today's large caps) holds the later winners and
+none of the companies that dropped out, so equal-weighting it looks great
+and any cross-sectional rule is skewed toward what the winners had in
+common. `--universe CSV` (`universe.py`) gives the strategy the index as it
+was: `ctx.members` is that day's members with a bar that day, and
+`ew:members` is the matching baseline (equal weight across them, monthly).
+The CSV has `date,tickers` rows (members on that date, comma-joined;
+`BRK.B` becomes IB's `BRK B`); between rows the latest earlier row applies.
+
+The S&P 500 file comes from [fja05680/sp500](https://github.com/fja05680/sp500)
+(MIT; 1996-2019 from Andreas Clenow's *Trading Evolved*, Norgate data;
+maintained by hand since). It isn't in git: download
+`S&P 500 Historical Components & Changes (Updated).csv` pinned to a commit
+into `backtest/data/sp500/components.csv` and note the commit. Use 2001
+onwards (the first years list only ~487 names), and expect the last
+snapshot to lag the index by weeks to months.
+
+```bash
+python -m backtest fetch --data backtest/data/sp500px --days 0 --daily "15 Y" --adjusted \
+    --symbols <every member IB knows>,SPY,BIL
+python -m backtest daily ew:members --data backtest/data/sp500px \
+    --universe backtest/data/sp500/components.csv --vs hold:SPY --split 2019-07-01
+```
+
+Survivorship remains: IB has no history for delisted stocks (acquired,
+bankrupt), so those members are missing. The run prints the share of the
+index that had a bar at each rebalance (min / median / last); report it
+with any result. Tickers are as of each date and some get reused by a
+later company, which the IB symbol can't tell apart. The run also warns
+about member moves above x2 or below x0.4 in a day (splits IB didn't
+adjust, e.g. CMCSA 2017 and VFC 2013, or a reused ticker); `--drop-suspect`
+blanks those bars.
+
+Checked against real funds (2012-12..2026-08, 620 of 800 members priced,
+median coverage 85%): `ew:members` vs RSP (equal-weight S&P 500 ETF)
+daily correlation 0.996, tracking error 1.5%/y, +0.9%/y ahead (RSP's fee
+and the survivorship that remains); a low-vol N100 / 252-day, inverse-vol,
+quarterly strategy vs SPLV: 0.993, 1.7%/y, +0.5%/y.
+
 ## Simulated vs real fills
 
 `python -m backtest reconcile ALGO` (`reconcile.py`) re-runs the algo on
