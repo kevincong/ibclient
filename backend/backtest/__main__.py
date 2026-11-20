@@ -23,7 +23,18 @@ from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY
 
-from . import DATA_DIR, RESULTS_DIR, calibrate, daily, daily_strategies, edge, fetch, report, runner
+from . import (
+    DATA_DIR,
+    RESULTS_DIR,
+    calibrate,
+    daily,
+    daily_strategies,
+    edge,
+    fetch,
+    reconcile,
+    report,
+    runner,
+)
 from .book import BOOK_DIR
 from .data import DataStore
 from .synth import SimParams
@@ -297,6 +308,42 @@ def cmd_daily(args) -> None:
             json.dump(out, f, indent=1)
 
 
+def cmd_reconcile(args) -> None:
+    import httpx
+
+    day = args.date or str(datetime.now(NY).date())
+    if args.executions:
+        with open(args.executions) as f:
+            executions = json.load(f)
+    else:
+        body = httpx.get(f"{args.backend}/orders/executions", timeout=30).json()
+        if not body.get("success"):
+            raise SystemExit(f"/orders/executions: {body.get('detail')}")
+        executions = body["data"]
+    executions = [
+        e for e in executions if str(e.get("time", "")).startswith(day) or args.executions
+    ]
+    real, still_open = reconcile.round_trips(executions, f"algo:{args.algo}")
+    if args.fetch:
+        symbols = sorted({t["symbol"] for t in real} | set(filter(None, args.fetch.split(","))))
+        fetch.fetch(DataStore(args.data), args.backend, symbols, 1, say=lambda *_: None)
+    args.start = args.end = day
+    args.continuous = False
+    overrides = _assignments(args.set, many=False)
+    tasks, _ = _tasks(args, [overrides], None)
+    combined = _combine(runner.run_many(tasks, 1, lambda _: None))
+    for error in combined["errors"]:
+        print(f"  ERROR {error}")
+    rows = reconcile.match(real, combined["trades"] + combined["open"], args.match_seconds)
+    print(f"{args.algo} {day}: simulated vs real (orderRef algo:{args.algo})")
+    print(reconcile.format_report(rows, still_open))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(
+                {"summary": reconcile.summarize(rows), "rows": rows}, f, indent=1, default=str
+            )
+
+
 def cmd_calibrate(args) -> None:
     _, sim, _ = runner.split_overrides(_assignments(args.set, many=False))
     fixed = SimParams(**sim)
@@ -383,6 +430,24 @@ def main() -> None:
     p.add_argument("--cash", default="BIL", help="what idle weight earns ('' for nothing)")
     p.add_argument("--json", help="also write the stats as JSON")
     p.set_defaults(func=cmd_daily)
+    p = sub.add_parser("reconcile", help="today's simulated trades vs the algo's real fills")
+    p.add_argument("algo", choices=sorted(runner.ALGOS))
+    p.add_argument("--date", help="day, YYYY-MM-DD (default today; IB keeps today's fills only)")
+    p.add_argument("--data", default=DATA_DIR, help="data folder with that day's 1-minute bars")
+    p.add_argument("--set", action="append", metavar="NAME=VALUE", help="the overrides it ran with")
+    p.add_argument("--hours", default="09:25-16:05", help="simulated hours (New York)")
+    p.add_argument(
+        "--fetch",
+        nargs="?",
+        const="",
+        metavar="SYMBOLS",
+        help="first fetch today's bars for the traded symbols (plus these, e.g. its universe)",
+    )
+    p.add_argument("--executions", help="read executions from this JSON file instead")
+    p.add_argument("--match-seconds", type=float, default=reconcile.MATCH_SECONDS)
+    p.add_argument("--json", help="also write the rows as JSON")
+    p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    p.set_defaults(func=cmd_reconcile)
 
     p = sub.add_parser("calibrate", help="simulated vs recorded books")
     common(p, algo=False)
