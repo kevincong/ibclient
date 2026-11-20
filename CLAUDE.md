@@ -150,7 +150,10 @@ positions on restart.
   (between sessions IB labels empty quotes `delayed`). Recovery = a fresh
   probe with no competing signal; pooled subscriptions are then dropped and
   re-requested (a 10197-rejected `reqMktData` isn't reliably resumed).
-  `/health` reports `market_data.live/competing_since/blocked`; quotes carry
+  `/health` reports `market_data.live/competing_since/blocked` (`live` is
+  also false while TWS is down, `blocked: ["tws"]`, or cut off from IB's
+  servers, `["ib_server"]`; the dashboard then shows a disconnected banner,
+  not the competing-login one); quotes carry
   `data_type` and `live`. Algos call `BackendClient.market_data_live()` before
   every entry and before acting on software stops, and pause while it's
   false. The fix for users: *Log Out* of the mobile app (closing it isn't
