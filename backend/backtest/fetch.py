@@ -10,6 +10,7 @@ import httpx
 
 from app.core.market_calendar import NY, RTH_OPEN, is_trading_day, rth_close
 
+from .daily import classify_move
 from .data import DataStore
 
 CHUNK_DAYS = 5  # trading days of 1-minute bars per IB request
@@ -88,6 +89,18 @@ def fetch(
                 )
                 if rows:
                     store.save(symbol, rows, "1day")
+                    closes = [float(r["close"]) for r in rows]
+                    stamps = [str(r["date"])[:10] for r in rows]
+                    jumps = [
+                        f"{stamps[i]} x{closes[i] / closes[i - 1]:.2f} {classify_move(closes, i)}"
+                        for i in range(1, len(closes))
+                        if closes[i - 1] > 0 and not 0.4 <= closes[i] / closes[i - 1] <= 2.0
+                    ]
+                    if jumps:
+                        say(
+                            f"{symbol} daily: check {', '.join(jumps)} "
+                            "(split IB didn't adjust, bad bar, or a reused ticker?)"
+                        )
                 else:
                     say(f"{symbol} daily: {error or 'no bars'}")
             info, _ = get(f"/market/contract/{symbol}")

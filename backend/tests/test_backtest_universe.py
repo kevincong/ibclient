@@ -108,9 +108,34 @@ def test_suspect_moves_flags_member_jumps_and_drop_blanks_them():
     universe = Membership([(dates[0], frozenset({"AAA"})), (dates[3], frozenset({"BBB"}))])
     prices = {"AAA": [100.0, 25.0, 25.0, 25.0], "BBB": [10.0, 40.0, 40.0, 40.0]}
     moves = daily.suspect_moves(dates, prices, universe)
-    assert moves == [("AAA", dates[1], 0.25)]
+    assert moves == [("AAA", dates[1], 0.25, "split")]
     daily.drop_moves(prices, dates, moves)
     hold = daily.backtest(
         dates, prices, daily_strategies.hold("AAA"), cash=None, cost_bps=0, schedule="daily"
     )
     assert hold.returns == [0.0, 0.0, 0.0]
+
+
+def test_classify_move_tells_glitches_splits_and_real_moves():
+    # CMCSA 2017-02-17: one bar at half price, back the next day.
+    assert daily.classify_move([27.24, 13.50, 27.16], 1) == "glitch"
+    assert daily.classify_move([27.24, 13.50, 27.16], 2) == "glitch"
+    # VFC 2013-12-23: a 4:1 split left unadjusted; the step stays.
+    assert daily.classify_move([195.63, 48.52, 48.71], 1) == "split"
+    # A 2:1 reverse-split-like step up that stays.
+    assert daily.classify_move([14.0, 28.14, 26.83], 1) == "split"
+    # x2.77 that doesn't revert and isn't a split ratio.
+    assert daily.classify_move([62.96, 174.38, 133.32], 1) == "move"
+    # The last bar has no next one: never a glitch.
+    assert daily.classify_move([10.0, 30.0], 1) == "split"
+
+
+def test_suspect_moves_without_a_universe_checks_every_symbol():
+    dates = _dates(3, date(2024, 1, 29))
+    prices = {"AAA": [10.0, 3.0, 10.0], "BBB": [10.0, 10.5, 10.0]}
+    assert daily.suspect_moves(dates, prices) == [
+        ("AAA", dates[1], 0.3, "glitch"),
+        ("AAA", dates[2], 10.0 / 3.0, "glitch"),  # the recovery bar
+    ]
+    line = daily.describe_moves(daily.suspect_moves(dates, prices))
+    assert line.startswith("2 daily moves above x2 or below x0.4 (2 glitch)")

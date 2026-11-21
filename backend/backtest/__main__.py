@@ -295,12 +295,10 @@ def cmd_daily(args) -> None:
     elif any(spec == "ew:members" for spec in specs):
         raise SystemExit("ew:members needs --universe")
     dates, prices = daily.load_prices(store, needed)
-    if members is not None and (moves := daily.suspect_moves(dates, prices, members)):
-        shown = ", ".join(f"{s} {d} x{r:.2f}" for s, d, r in moves[:12])
-        more = f" and {len(moves) - 12} more" if len(moves) > 12 else ""
+    if moves := daily.suspect_moves(dates, prices, members):
         print(
-            f"warning: {len(moves)} member moves above x2 or below x0.4 "
-            f"(unadjusted splits or reused tickers?): {shown}{more}"
+            ("warning: member " if members is not None else "warning: ")
+            + daily.describe_moves(moves)
             + ("; --drop-suspect blanks those bars" if not args.drop_suspect else "; blanked")
         )
         if args.drop_suspect:
@@ -470,7 +468,7 @@ def main() -> None:
     p.add_argument(
         "--drop-suspect",
         action="store_true",
-        help="with --universe: blank member bars that move above x2 or below x0.4 in a day",
+        help="blank bars that move above x2 or below x0.4 in a day (members only with --universe)",
     )
     p.set_defaults(func=cmd_daily)
     p = sub.add_parser("reconcile", help="today's simulated trades vs the algo's real fills")
