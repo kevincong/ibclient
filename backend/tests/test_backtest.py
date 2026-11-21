@@ -583,7 +583,9 @@ def test_history_route_passes_end_through(monkeypatch):
 
     seen = {}
 
-    async def get_history(symbol, bar_size, duration, use_rth, end=None, adjusted=False):
+    async def get_history(
+        symbol, bar_size, duration, use_rth, end=None, adjusted=False, index=None
+    ):
         seen.update(symbol=symbol, bar_size=bar_size, end=end)
         return []
 
@@ -708,3 +710,35 @@ def test_penny_wide_quote_holds_still_between_trade_throughs(tmp_path):
     moves = sum(1 for a, b in itertools.pairwise(mids) if a != b)
     assert moves / len(mids) < 0.02
     assert all(b <= p <= a for p, b, a in zip(series.px, series.bid, series.ask, strict=True))
+
+
+def test_fetch_index_saves_daily_bars_only(tmp_path):
+    import httpx
+
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, dict(request.url.params)))
+        rows = [
+            {"date": "2026-11-12", "open": 17, "high": 18, "low": 16, "close": 17.5, "volume": 0}
+        ]
+        return httpx.Response(200, json={"success": True, "data": rows})
+
+    store = DataStore(str(tmp_path / "vix"))
+    said = []
+    fetch.fetch(
+        store, "http://backend", [], days=1, daily="20 Y", indexes=["vix", "VIX3M"],
+        say=said.append, transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert [c for c in calls if c[0].startswith("/market/history")] == [
+        (f"/market/history/{s}", {"bar_size": "1 day", "duration": "20 Y", "use_rth": "true", "index": "CBOE"})
+        for s in ("VIX", "VIX3M")
+    ]  # fmt: skip
+    assert not any(c[0].startswith("/market/contract") for c in calls)  # no stock facts
+    assert store.bars("VIX", "1day")[0].close == 17.5 and not store.bars("VIX")
+    calls.clear()
+    fetch.fetch(
+        store, "http://backend", [], days=1, indexes=["VIX"], say=said.append,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert not calls and "needs --daily" in said[-1]

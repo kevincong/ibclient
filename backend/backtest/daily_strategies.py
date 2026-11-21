@@ -87,7 +87,65 @@ def dual_momentum(
     return strategy
 
 
-STRATEGIES = {"tsmom": tsmom, "dual_momentum": dual_momentum}
+def _before_today(ctx: Context, symbol: str, n: int) -> list[float] | None:
+    """The ``n`` closes ending yesterday. Index closes such as VIX's print at
+    16:15, after the 16:00 close a strategy trades at, so a signal from an
+    index must be lagged one session."""
+    window = ctx.closes(symbol, n + 1)
+    return None if window is None else window[:-1]
+
+
+def vix_term(
+    asset: str = "SPY",
+    safe: str = "BIL",
+    front: str = "VIX",
+    back: str = "VIX3M",
+    threshold: float = 1.0,
+    days: int = 1,
+) -> Strategy:
+    """VIX term-structure timing (Johnson 2017: contango = calm): hold
+    ``asset`` while the ``days``-session mean of ``front`` / ``back`` up to
+    yesterday is below ``threshold``, else ``safe``. Fetch the indexes with
+    ``fetch --index VIX,VIX3M``; VIX3M starts 2009-08, VIX9D 2018. Before
+    the signal exists it holds ``safe``. Run with ``--schedule daily``."""
+
+    def strategy(ctx: Context) -> dict[str, float]:
+        a, b = _before_today(ctx, front, days), _before_today(ctx, back, days)
+        if a is None or b is None:
+            return {safe: 1.0}
+        ratio = sum(x / y for x, y in zip(a, b, strict=True)) / days
+        return {asset: 1.0} if ratio < threshold else {safe: 1.0}
+
+    return strategy
+
+
+def vol_managed(
+    asset: str = "SPY", safe: str = "BIL", vix: str = "VIX", target: float = 15.0
+) -> Strategy:
+    """Volatility-managed exposure (Moreira-Muir 2017, implied-vol version):
+    ``asset`` weight min(1, ``target`` / yesterday's ``vix``), the rest in
+    ``safe``. Run with ``--schedule daily``."""
+
+    def strategy(ctx: Context) -> dict[str, float]:
+        v = _before_today(ctx, vix, 1)
+        if v is None or v[0] <= 0:
+            return {safe: 1.0}
+        w = min(1.0, target / v[0])
+        return {asset: w, safe: 1.0 - w}
+
+    return strategy
+
+
+STRATEGIES = {
+    "tsmom": tsmom,
+    "dual_momentum": dual_momentum,
+    "vix_term": vix_term,
+    "vol_managed": vol_managed,
+}
+
+# Factory parameters that name symbols (so their bars get loaded).
+SYMBOL_LISTS = ("symbols", "risk")
+SYMBOL_NAMES = ("defensive", "hurdle", "asset", "safe", "front", "back", "vix")
 
 
 def _value(text: str):
@@ -98,11 +156,11 @@ def _value(text: str):
             return kind(text)
         except ValueError:
             pass
-    return text.upper() if text.isalpha() else text
+    return text.upper() if text.isalnum() else text
 
 
 def build(spec: str, params: list[str] | None = None) -> tuple[Strategy, list[str]]:
-    """``tsmom`` / ``dual_momentum`` (with ``NAME=VALUE`` params), ``hold:SPY``,
+    """A ``STRATEGIES`` name (with ``NAME=VALUE`` params), ``hold:SPY``,
     ``mix:SPY=0.6,AGG=0.4`` or ``ew:members`` (needs a universe). Returns the strategy and the symbols it needs."""
     if spec == "ew:members":
         return equal_weight_members(), []
@@ -135,10 +193,10 @@ def symbols_of(factory, kwargs: dict) -> list[str]:
     out: list[str] = []
     for name, param in inspect.signature(factory).parameters.items():
         value = kwargs.get(name, param.default)
-        if name in ("symbols", "risk") and isinstance(value, str):
+        if name in SYMBOL_LISTS and isinstance(value, str):
             value = (value,)
-        if name in ("symbols", "risk"):
+        if name in SYMBOL_LISTS:
             out.extend(value)
-        elif name in ("defensive", "hurdle"):
+        elif name in SYMBOL_NAMES:
             out.append(value)
     return list(dict.fromkeys(out))

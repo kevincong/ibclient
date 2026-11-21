@@ -546,7 +546,7 @@ def test_adjusted_history_cannot_page_back():
 def test_history_route_passes_adjusted(monkeypatch):
     seen = {}
 
-    async def get_history(symbol, bar_size, duration, use_rth, end, adjusted):
+    async def get_history(symbol, bar_size, duration, use_rth, end, adjusted, index=None):
         seen.update(symbol=symbol, adjusted=adjusted, end=end)
         return []
 
@@ -554,3 +554,70 @@ def test_history_route_passes_adjusted(monkeypatch):
     r = api_request("GET", "/market/history/bil?bar_size=1%20day&adjusted=true")
     assert r.status_code == 200 and r.json()["success"]
     assert seen == {"symbol": "BIL", "adjusted": True, "end": None}
+
+
+def test_index_history_uses_an_index_contract(monkeypatch):
+    service = market_mod.MarketService()
+    seen = {}
+
+    async def index(symbol, exchange):
+        seen.update(index=(symbol, exchange))
+        return SimpleNamespace(symbol=symbol, conId=2)
+
+    async def stock(symbol):
+        raise AssertionError("an index must not be looked up as a stock")
+
+    async def history(contract, bar_size, duration, use_rth, what="TRADES", end=""):
+        seen.update(what=what, conId=contract.conId)
+        return [{"close": 12.2}]
+
+    monkeypatch.setattr(market_mod.contracts, "index", index)
+    monkeypatch.setattr(market_mod.contracts, "stock", stock)
+    monkeypatch.setattr(service, "get_contract_history", history)
+    rows = asyncio.run(service.get_history("VIX", "1 day", "20 Y", True, index="cboe"))
+    assert rows == [{"close": 12.2}]
+    assert seen == {"index": ("VIX", "CBOE"), "what": "TRADES", "conId": 2}
+
+
+def test_index_history_has_no_adjusted_bars():
+    from app.core.errors import BadRequestError
+
+    with contextlib.suppress(BadRequestError):
+        asyncio.run(market_mod.MarketService().get_history("VIX", adjusted=True, index="CBOE"))
+        raise AssertionError("index + adjusted must be refused")
+
+
+def test_index_contract_is_qualified_on_its_exchange_and_cached(monkeypatch):
+    from app.core import contracts as contracts_mod
+    from app.core.errors import NotFoundError
+
+    asked = []
+
+    async def qualify(contract):
+        asked.append((contract.secType, contract.symbol, contract.exchange))
+        if contract.symbol != "NOPE":
+            contract.conId = 13455763
+
+    ib = SimpleNamespace(qualifyContractsAsync=qualify)
+    monkeypatch.setattr(contracts_mod.ib_connection, "get_ib", lambda: ib)
+    cache = contracts_mod.ContractCache()
+    first = asyncio.run(cache.index("VIX"))
+    assert first.conId == 13455763 and asyncio.run(cache.index("VIX")) is first
+    assert asked == [("IND", "VIX", "CBOE")]
+    with contextlib.suppress(NotFoundError):
+        asyncio.run(cache.index("NOPE"))
+        raise AssertionError("an unknown index must be a 404")
+
+
+def test_history_route_passes_index(monkeypatch):
+    seen = {}
+
+    async def get_history(symbol, bar_size, duration, use_rth, end, adjusted, index=None):
+        seen.update(symbol=symbol, index=index)
+        return []
+
+    monkeypatch.setattr(market_service, "get_history", get_history)
+    r = api_request("GET", "/market/history/vix3m?bar_size=1%20day&index=CBOE")
+    assert r.status_code == 200 and r.json()["success"]
+    assert seen == {"symbol": "VIX3M", "index": "CBOE"}
+    assert api_request("GET", "/market/history/vix?index=C;1").status_code == 422

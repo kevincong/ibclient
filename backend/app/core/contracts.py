@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from ib_async import Option, Stock
+from ib_async import Index, Option, Stock
 
 from app.core.errors import NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
@@ -41,6 +41,22 @@ class ContractCache:
             raise NotFoundError(f"Unknown or ambiguous stock symbol: {symbol}")
         contract.exchange = exchange
         self._cache[key] = contract
+        return contract
+
+    async def index(self, symbol: str, exchange: str = "CBOE") -> Index:
+        """Qualified index contract (IB secType IND), e.g. VIX, VIX3M or
+        VIX9D on CBOE. Indexes have history (TRADES bars, no volume) but
+        can't be traded."""
+        key = ("IND", symbol, exchange)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        ib = ib_connection.get_ib()
+        contract = Index(symbol, exchange, "USD")
+        await ib_request(ib.qualifyContractsAsync(contract), f"index lookup for {symbol}")
+        if not contract.conId:
+            raise NotFoundError(f"Unknown index {symbol} on {exchange}")
+        self._cache[key] = contract  # type: ignore[assignment]
         return contract
 
     async def options(
