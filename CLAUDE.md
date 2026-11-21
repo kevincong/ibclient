@@ -328,7 +328,10 @@ positions on restart.
   newest first, optional `provider_codes` / `total_results`), and article
   bodies (`GET /news/article/{provider_code}/{article_id}`); needs IBKR
   news-feed subscriptions. Sentiment scoring lives in the algos
-- Algo control: `GET /algos/` lists every algo with whether it's running (pid
+- Algo control: `GET /algos/` lists every algo with its lifecycle stage (`stage`: idea / backtest / paper /
+  running / retired / tool, and a one-line `verdict`, kept in
+  `algo_service.ALGOS` in step with the research register; the card shows a
+  badge and Start warns for retired or untested algos), whether it's running (pid
   marker `backend/algo/logs/<key>.pid`), its active sessions, `owned` symbols
   and a summary of its latest run log (events classified as order / fill /
   exit / risk / skip / error / info, logged realized P&L);

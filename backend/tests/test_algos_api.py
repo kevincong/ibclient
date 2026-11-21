@@ -246,3 +246,15 @@ def test_algo_folder_holds_only_real_algos():
         assert os.path.isfile(script), algo["key"]
         is_trading = algo.get("trades", True)
         assert is_trading == algo["script"].endswith("_algo.py"), algo["key"]
+
+
+def test_every_algo_carries_its_lifecycle_stage(logs):
+    from app.services.algo_service import STAGES
+
+    algos = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
+    for key, algo in algos.items():
+        assert algo["stage"] in STAGES, key
+        assert algo["verdict"].strip(), key
+    # Non-trading tools are "tool"; no trading algo is.
+    assert all((a["stage"] == "tool") == (a.get("trades") is False) for a in algos.values())
+    assert algos["orb"]["stage"] == "paper"
