@@ -212,8 +212,11 @@ def cmd_sweep(args) -> None:
 
 def cmd_fetch(args) -> None:
     symbols = [s for s in (args.symbols or "").split(",") if s.strip()]
-    if not symbols and not args.scanner:
-        raise SystemExit("fetch needs --symbols and/or --scanner")
+    indexes = [s for s in (args.index or "").split(",") if s.strip()]
+    if not symbols and not args.scanner and not indexes:
+        raise SystemExit("fetch needs --symbols, --scanner and/or --index")
+    if indexes and not args.daily:
+        raise SystemExit('--index fetches daily bars only: add --daily, e.g. --daily "20 Y"')
     fetch.fetch(
         DataStore(args.data),
         args.backend,
@@ -223,6 +226,8 @@ def cmd_fetch(args) -> None:
         daily=args.daily,
         adjusted=args.adjusted,
         scanner=args.scanner,
+        indexes=indexes,
+        index_exchange=args.index_exchange,
     )
 
 
@@ -429,6 +434,12 @@ def main() -> None:
         action="store_true",
         help="daily bars adjusted for dividends (total return); use a separate --data folder",
     )
+    p.add_argument(
+        "--index",
+        metavar="SYMBOLS",
+        help="comma-separated indexes (e.g. VIX,VIX3M,VIX9D): daily bars only, needs --daily",
+    )
+    p.add_argument("--index-exchange", default="CBOE", help="exchange of the --index symbols")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_fetch)
 

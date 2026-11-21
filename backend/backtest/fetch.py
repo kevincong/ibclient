@@ -25,13 +25,20 @@ def fetch(
     daily: str | None = None,
     adjusted: bool = False,
     scanner: bool = False,
+    indexes: list[str] | None = None,
+    index_exchange: str = "CBOE",
     say=print,
     transport: httpx.BaseTransport | None = None,
 ) -> None:
     """Pull 1-minute bars for the last ``days`` trading days (paging back with
     the history endpoint's ``end``), contract facts, and optionally daily bars
     (``daily``: an IB duration such as "2 Y"; ``adjusted``: dividend-adjusted
-    daily bars, so multi-day signals see total return) and today's scanner list."""
+    daily bars, so multi-day signals see total return) and today's scanner list.
+
+    ``indexes`` (e.g. VIX, VIX3M, VIX9D on ``index_exchange``): daily bars
+    only, over ``daily``, saved like a stock's, for strategies that read an
+    index as a signal. Index closes aren't adjusted (there is nothing to
+    adjust) and carry no volume."""
     with httpx.Client(base_url=backend_url, timeout=90.0, transport=transport) as http:
 
         def get(path: str, **params):
@@ -59,6 +66,25 @@ def fetch(
                 store.write_json(listed, "scanner", f"{today}.json")
                 say(f"scanner: saved {len(listed)} symbols for {today}")
             symbols = list(dict.fromkeys(symbols + listed))
+
+        for symbol in dict.fromkeys(s.upper() for s in indexes or []):
+            if not daily:
+                say(f"{symbol}: an index needs --daily (only daily bars are fetched)")
+                continue
+            rows, error = get(
+                f"/market/history/{symbol}",
+                bar_size="1 day",
+                duration=daily,
+                use_rth="true",
+                index=index_exchange,
+            )
+            if rows:
+                store.save(symbol, rows, "1day")
+                say(
+                    f"{symbol}: {len(rows)} daily index bars, {rows[0]['date']}..{rows[-1]['date']}"
+                )
+            else:
+                say(f"{symbol} index: {error or 'no bars'}")
 
         contracts = store._json("contracts.json") or {}
         for symbol in symbols:

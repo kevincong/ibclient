@@ -107,6 +107,44 @@ def test_dual_momentum_keeps_its_seat_inside_the_margin():
     assert strategy(ctx) == {"AAA": 1.0}  # BBB leads by 0.4%: AAA stays
 
 
+def test_vix_term_reads_yesterdays_term_structure():
+    """VIX closes at 16:15, after the close the strategy trades at: today's
+    ratio must not decide today's weight."""
+    strategy = daily_strategies.vix_term(threshold=1.0, days=1)
+    dates = _dates(3)
+    prices = {
+        "SPY": [100.0] * 3,
+        "BIL": [100.0] * 3,
+        "VIX": [15.0, 30.0, 15.0],  # inverted only on day 1
+        "VIX3M": [18.0, 20.0, 18.0],
+    }
+    ctx = daily.Context(dates, prices)
+    ctx.i = 0
+    assert strategy(ctx) == {"BIL": 1.0}  # no yesterday yet
+    ctx.i = 1
+    assert strategy(ctx) == {"SPY": 1.0}  # day 0 calm; day 1's inversion not seen yet
+    ctx.i = 2
+    assert strategy(ctx) == {"BIL": 1.0}  # day 1 inverted
+    two_day = daily_strategies.vix_term(days=2)  # mean of 15/18 and 30/20 = 1.17
+    assert two_day(ctx) == {"BIL": 1.0}
+
+
+def test_vol_managed_scales_by_yesterdays_vix():
+    strategy = daily_strategies.vol_managed(target=15.0)
+    ctx = daily.Context(_dates(3), {"VIX": [30.0, 10.0, 50.0], "SPY": [1.0] * 3})
+    ctx.i = 1
+    assert strategy(ctx) == {"SPY": 0.5, "BIL": 0.5}  # 15 / 30
+    ctx.i = 2
+    assert strategy(ctx) == {"SPY": 1.0, "BIL": 0.0}  # capped at 1
+
+
+def test_build_names_index_symbols_of_vix_strategies():
+    _, symbols = daily_strategies.build("vix_term", ["back=vix9d"])
+    assert symbols == ["SPY", "BIL", "VIX", "VIX9D"]
+    _, symbols = daily_strategies.build("vol_managed")
+    assert symbols == ["SPY", "BIL", "VIX"]
+
+
 def test_build_parses_specs_and_names_needed_symbols():
     _, symbols = daily_strategies.build("mix:spy=0.6,agg=0.4")
     assert symbols == ["SPY", "AGG"]

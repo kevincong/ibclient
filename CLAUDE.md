@@ -112,6 +112,8 @@ python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid 
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
 python -m backtest calibrate                       # simulated vs recorded books, side by side
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
+python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
+python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
 python -m backtest reconcile orb --data backtest/data/orbtoday --fetch <universe> --set env.ORB_SYMBOLS=<universe>  # today's sim vs real fills
 ```
@@ -245,7 +247,9 @@ positions on restart.
   (`GET /market/history/{symbol}`; optional `end` = ISO date / datetime, New
   York time, to page back; `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted
   for dividends and splits so close-to-close is total return — TRADES bars leave
-  dividends out, e.g. BIL looks flat — ending now, so not with `end`), Level 2 depth (`GET /market/depth/{symbol}`,
+  dividends out, e.g. BIL looks flat — ending now, so not with `end`; `index=CBOE`
+  = the symbol is an index such as VIX / VIX3M / VIX9D / SPX: TRADES bars, no
+  volume, not tradable), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
   subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated
@@ -436,7 +440,10 @@ time (about a second per trading day). `SimHTTP` replaces
   weights on daily closes over years, against SPY and 60/40 baselines, with a
   tune/judge `--split`; the strategy sees closes up to today only. Use
   adjusted daily bars (`fetch --daily ... --adjusted`). Screens ideas before
-  they're built as algos; it doesn't model intraday fills.
+  they're built as algos; it doesn't model intraday fills. `fetch --index`
+  adds CBOE index closes (VIX 2006+, VIX3M 2009-08+, VIX9D 2018+) for
+  strategies to read lagged one session (they print at 16:15): built-ins
+  `vix_term` and `vol_managed`.
   `--universe` (`backtest/universe.py`) gives it point-in-time index
   membership (the S&P 500 history CSV, see the README): `ctx.members` and
   the `ew:members` baseline. Delisted members have no IB bars, so it prints

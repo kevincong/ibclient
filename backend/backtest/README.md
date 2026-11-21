@@ -168,6 +168,32 @@ is the strategy's warm-up. It doesn't model intraday fills: it's for
 deciding whether an idea is worth building as an algo, which the minute
 backtester then checks.
 
+### Index signals (VIX and friends)
+
+`fetch --index VIX,VIX3M,VIX9D --daily "20 Y"` saves daily closes of CBOE
+indexes (`/market/history?index=CBOE`; `--index-exchange` for others) next
+to the ETFs, so a strategy can read them like any symbol and never trade
+them. IB serves VIX from 2006, VIX3M from 2009-08, VIX9D from 2018. Index
+closes print at 16:15, after the close a strategy trades at, so read them
+lagged one session (`daily_strategies._before_today`). VIX can double in a
+day (2018-02-05 x2.16), which the suspect-move check flags as a "move":
+don't `--drop-suspect` a VIX run, it would blank the signal on its biggest days.
+
+```bash
+python -m backtest fetch --data backtest/data/vix --days 0 --daily "20 Y" --adjusted --symbols SPY,BIL,AGG
+python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D
+python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01 \
+    --set threshold=1.05 --set days=3 --vs hold:SPY
+python -m backtest daily vol_managed --data backtest/data/vix --schedule daily --set target=15
+```
+
+`vix_term`: hold `asset` (SPY) while the `days`-session mean of VIX/VIX3M up
+to yesterday is below `threshold`, else `safe` (BIL; also before VIX3M
+exists). `vol_managed`: SPY weight min(1, `target` / yesterday's VIX), the
+rest BIL. On 2011-12..2026-11 they reproduce the 2026-11-20 scratch test
+(term 1.00/1 day Sharpe 0.78 / 0.54 vs SPY 1.06 / 0.65 before / after
+2019-07; vol-managed 15: 0.97 / 0.63).
+
 ### Point-in-time universe (`--universe`)
 
 A stock list picked today (today's large caps) holds the later winners and
