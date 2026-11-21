@@ -161,31 +161,69 @@ def load_prices(
     return dates, prices
 
 
+SPLIT_RATIOS = (2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50)
+
+
+def classify_move(series: list[float | None], i: int) -> str:
+    """Why bar ``i`` jumped from bar ``i - 1``: "glitch" (one bad bar: the
+    next close is back near the previous one, e.g. CMCSA 2017-02-17 at half
+    price in IB's TRADES and ADJUSTED_LAST alike), "split" (a step by a
+    whole split ratio that stays, e.g. VFC's 4:1 in 2013 left unadjusted),
+    or "move" (neither: real news, or a ticker a later company reused)."""
+    a, b = series[i - 1], series[i]
+    nxt = series[i + 1] if i + 1 < len(series) else None
+    before = series[i - 2] if i >= 2 else None
+    if (nxt and 0.85 <= nxt / a <= 1.18) or (before and 0.85 <= b / before <= 1.18):
+        return "glitch"  # the bad bar itself, or the bar after it
+    ratio = max(b / a, a / b)
+    if any(abs(ratio / n - 1) <= 0.03 for n in SPLIT_RATIOS):
+        return "split"
+    return "move"
+
+
 def suspect_moves(
     dates: list[date],
     prices: dict[str, list[float | None]],
-    universe: Membership,
+    universe: Membership | None = None,
     up: float = 2.0,
     down: float = 0.4,
-) -> list[tuple[str, date, float]]:
-    """Close-to-close moves above ``up`` x or below ``down`` x on days the
-    symbol was an index member: mostly splits IB didn't adjust, or a ticker
-    that a later company reused. Real ones exist (GME 2021), so this only
-    flags them; ``drop_moves`` takes them out."""
+) -> list[tuple[str, date, float, str]]:
+    """``(symbol, day, ratio, kind)`` for close-to-close moves above ``up`` x
+    or below ``down`` x (on days the symbol was an index member, with a
+    ``universe``); ``kind`` from ``classify_move``. Real ones exist (GME
+    2021), so this only flags them; ``drop_moves`` takes them out. Blanking
+    the bar is enough for all three kinds: a daily return needs both bars,
+    and every signal window that spans the jump contains the blank."""
     out = []
     for symbol, series in prices.items():
         for i in range(1, len(series)):
             a, b = series[i - 1], series[i]
-            if a and b and not down <= b / a <= up and symbol in universe.on(dates[i]):
-                out.append((symbol, dates[i], b / a))
+            if (
+                a
+                and b
+                and not down <= b / a <= up
+                and (universe is None or symbol in universe.on(dates[i]))
+            ):
+                out.append((symbol, dates[i], b / a, classify_move(series, i)))
     return out
 
 
+def describe_moves(moves, limit: int = 12) -> str:
+    """One line: counts by kind, then the first ``limit`` moves."""
+    kinds = {}
+    for *_, kind in moves:
+        kinds[kind] = kinds.get(kind, 0) + 1
+    counts = ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
+    shown = ", ".join(f"{s} {d} x{r:.2f} {k}" for s, d, r, k in moves[:limit])
+    more = f" and {len(moves) - limit} more" if len(moves) > limit else ""
+    return f"{len(moves)} daily moves above x2 or below x0.4 ({counts}): {shown}{more}"
+
+
 def drop_moves(prices: dict[str, list[float | None]], dates: list[date], moves) -> None:
-    """Blank the bar of each ``(symbol, day, ratio)`` move, so that day earns
-    0 and the symbol isn't offered as a member that day."""
+    """Blank the bar of each ``(symbol, day, ratio, kind)`` move, so that day
+    earns 0 and the symbol isn't offered as a member that day."""
     index = {d: i for i, d in enumerate(dates)}
-    for symbol, day, _ in moves:
+    for symbol, day, *_ in moves:
         prices[symbol][index[day]] = None
 
 

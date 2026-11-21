@@ -198,10 +198,25 @@ Survivorship remains: IB has no history for delisted stocks (acquired,
 bankrupt), so those members are missing. The run prints the share of the
 index that had a bar at each rebalance (min / median / last); report it
 with any result. Tickers are as of each date and some get reused by a
-later company, which the IB symbol can't tell apart. The run also warns
-about member moves above x2 or below x0.4 in a day (splits IB didn't
-adjust, e.g. CMCSA 2017 and VFC 2013, or a reused ticker); `--drop-suspect`
-blanks those bars.
+later company, which the IB symbol can't tell apart.
+
+Every `daily` run (members only with `--universe`) and every `fetch --daily`
+warns about closes that move above x2 or below x0.4 in a day, labelled by
+`daily.classify_move`:
+- `glitch`: one bad bar, back near the previous close the next day (or the
+  bar after one). CMCSA 2017-02-17 sits at half price in IB's TRADES and
+  ADJUSTED_LAST bars alike.
+- `split`: a step by a whole split ratio (x2, x3, x4 ... within 3%) that
+  stays, e.g. VFC's 4:1 on 2013-12-23 left unadjusted, GOOG x2 on
+  2014-04-03 (the class C share split).
+- `move`: neither, e.g. real news (MRNA 2026-08-19 x2.77) or a reused ticker.
+
+The labels are hints: a real x2 day can look like a split (GME 2021-02-24
+x2.04). `--drop-suspect` blanks every flagged bar, which handles all three:
+a daily return needs both bars, and every signal window spanning the jump
+contains the blank. On `sp500px` the 4 member moves are CMCSA (glitch), GOOG
+and VFC (split) and MRNA (move); 71 more fall outside membership (reused
+tickers such as STI, CPWR, SBNY after its failure).
 
 Checked against real funds (2012-12..2026-08, 620 of 800 members priced,
 median coverage 85%): `ew:members` vs RSP (equal-weight S&P 500 ETF)
