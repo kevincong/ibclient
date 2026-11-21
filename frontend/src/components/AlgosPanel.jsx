@@ -46,7 +46,8 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="truncate text-sm font-semibold">{algo.title}</h3>
-          <p className="text-[11px] text-ink-3">
+          <p className="flex items-center gap-1.5 text-[11px] text-ink-3">
+            <StageBadge algo={algo} />
             {algo.style} · {algo.horizon}
           </p>
         </div>
@@ -263,11 +264,33 @@ function SessionPicker({ algo, value, onChange }) {
   )
 }
 
+// Lifecycle stage from the research process (backend ALGOS[].stage).
+const STAGE_TONE = { paper: 'warn', running: 'gain', retired: 'loss', idea: 'neutral', backtest: 'neutral', tool: 'neutral' }
+const UNPROVEN = ['retired', 'idea', 'backtest']
+
+function StageBadge({ algo }) {
+  if (!algo.stage) return null
+  return (
+    <Badge tone={STAGE_TONE[algo.stage] ?? 'neutral'} title={algo.verdict}>
+      {algo.stage}
+    </Badge>
+  )
+}
+
+function StageWarning({ algo }) {
+  if (!UNPROVEN.includes(algo.stage)) return null
+  return (
+    <p className="mt-2 rounded-md bg-warn/10 px-2 py-1.5 text-xs text-warn">
+      <b>{algo.stage === 'retired' ? 'Retired:' : 'Not tested to a pass:'}</b> {algo.verdict}
+    </p>
+  )
+}
+
 const CONFIRM = {
   start: (a, live) => ({
     title: `Start ${a.title}?`,
     label: 'Start',
-    tone: live && a.trades !== false ? 'danger' : 'primary',
+    tone: (live || a.stage === 'retired') && a.trades !== false ? 'danger' : 'primary',
     body: a.trades === false ? (
       <>
         Launches <code className="num">{a.script}</code> as a background process on this machine. It places <b>no orders</b>: it only
@@ -386,6 +409,7 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol, backt
           }}
         >
           {CONFIRM[confirm.action](confirm.algo, live).body}
+          {confirm.action === 'start' && <StageWarning algo={confirm.algo} />}
           {confirm.action === 'start' && confirm.algo.configurable_sessions && (
             <SessionPicker algo={confirm.algo} value={startSessions} onChange={setStartSessions} />
           )}

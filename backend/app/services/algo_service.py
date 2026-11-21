@@ -34,9 +34,17 @@ REPO_ROOT = os.path.dirname(os.path.dirname(ALGO_DIR))
 START_CHECK_SECONDS = 1.5  # an import/config error kills the process this fast
 STOP_WAIT_SECONDS = 8.0  # plain stop: wait this long for a clean exit
 
+# Lifecycle stage of each algo, from the research process (idea -> backtest ->
+# paper -> running -> retired; "tool" for non-trading helpers), with the
+# one-line evidence behind it. The dashboard shows both and warns before
+# starting an algo that isn't paper/running. Update them when the evidence does.
+STAGES = ("idea", "backtest", "paper", "running", "retired", "tool")
+
 ALGOS = [
     {
         "key": "top_trade_rate",
+        "stage": "retired",
+        "verdict": "Lost at every simulated book edge (0-0.2); the measured edge is ~0.03, and its signal moves ~5 bps against a ~16 bps half-spread.",
         "title": "Top Trade Rate",
         "script": "top_trade_rate_algo.py",
         "style": "Order book",
@@ -50,6 +58,8 @@ ALGOS = [
     },
     {
         "key": "orb",
+        "stage": "paper",
+        "verdict": "Paper forward test kept only to compare real fills with the simulator; it lost in every backtest period.",
         "title": "Opening Range Breakout",
         "script": "opening_range_breakout_algo.py",
         "style": "Breakout",
@@ -60,6 +70,8 @@ ALGOS = [
     },
     {
         "key": "vwap_reversion",
+        "stage": "retired",
+        "verdict": "Lost in both halves of the 2025-26 backtest (-$693 / -$535).",
         "title": "VWAP Reversion",
         "script": "vwap_reversion_algo.py",
         "style": "Mean reversion",
@@ -70,6 +82,8 @@ ALGOS = [
     },
     {
         "key": "gap_continuation",
+        "stage": "retired",
+        "verdict": "No edge in any of 4 universes tested.",
         "title": "Gap Continuation",
         "script": "gap_continuation_algo.py",
         "style": "Momentum",
@@ -81,6 +95,8 @@ ALGOS = [
     },
     {
         "key": "order_flow_imbalance",
+        "stage": "retired",
+        "verdict": "Gross -$0.5 to +$0.5 a trade against ~$2 of fees.",
         "title": "Order Flow Imbalance",
         "script": "order_flow_imbalance_algo.py",
         "style": "Microstructure",
@@ -91,6 +107,8 @@ ALGOS = [
     },
     {
         "key": "news_sentiment",
+        "stage": "idea",
+        "verdict": "Untested: the backtester has no news history.",
         "title": "News Sentiment",
         "script": "news_sentiment_algo.py",
         "style": "Event-driven",
@@ -101,6 +119,8 @@ ALGOS = [
     },
     {
         "key": "soxl_soxs",
+        "stage": "retired",
+        "verdict": "Every out-of-sample cell lost money.",
         "title": "SOXL / SOXS Momentum",
         "script": "soxl_soxs_momentum_algo.py",
         "style": "Regime switch",
@@ -111,6 +131,8 @@ ALGOS = [
     },
     {
         "key": "etf_dual_momentum",
+        "stage": "retired",
+        "verdict": "2017-26 replay: +79% vs +186% for holding SPY, with a lower Sharpe.",
         "title": "ETF Dual Momentum",
         "script": "etf_dual_momentum_algo.py",
         "style": "Trend following",
@@ -121,6 +143,8 @@ ALGOS = [
     },
     {
         "key": "rsi_pullback",
+        "stage": "retired",
+        "verdict": "Failed its holdout; no better than holding on unseen symbols.",
         "title": "RSI(2) Pullback",
         "script": "rsi_pullback_algo.py",
         "style": "Mean reversion",
@@ -131,6 +155,8 @@ ALGOS = [
     },
     {
         "key": "pairs_stat_arb",
+        "stage": "retired",
+        "verdict": "Lost on both ETF and stock pairs.",
         "title": "Pairs Stat Arb",
         "script": "pairs_stat_arb_algo.py",
         "style": "Market neutral",
@@ -141,6 +167,8 @@ ALGOS = [
     },
     {
         "key": "option_regime",
+        "stage": "idea",
+        "verdict": "Untested: the backtester has no option history.",
         "title": "Option Regime",
         "script": "option_regime_algo.py",
         "style": "Options",
@@ -153,6 +181,8 @@ ALGOS = [
     },
     {
         "key": "book_recorder",
+        "stage": "tool",
+        "verdict": "Research tool: records order books, places no orders.",
         "title": "Book Recorder",
         "script": "utils/book_recorder.py",
         "style": "Research",
