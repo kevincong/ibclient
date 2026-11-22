@@ -166,7 +166,7 @@ function StrategyBuilder({ symbol, regime, catalog, onPreview, busy }) {
             {strategies.map((s) => (
               <option key={s.name} value={s.name}>
                 {s.title}
-                {s.with_shares ? ' (shares held)' : ''}
+                {s.with_shares ? (s.shares_side < 0 ? ' (shares short)' : ' (shares held)') : ''}
               </option>
             ))}
           </select>

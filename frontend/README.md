@@ -38,8 +38,9 @@ standalone algos.
 - **Protect** card: appears only while a manual stock position has nothing
   protecting it (no stop for all its shares, no long put / call on it, no
   market hedge). For the uncovered shares it shows three priced choices: a
-  stop 2 x ATR(14) away (recommended: caps the loss), a protective put or
-  collar (long positions of 100+ shares), and a market hedge in VOO / QQQM
+  stop 2 x ATR(14) away (recommended: caps the loss), options for 100+
+  shares (a protective put or collar on a long, a protective call on a short;
+  one contract per 100 shares, the rest flagged for a stop), and a market hedge in VOO / QQQM
   sized by beta, with how much of the daily variance it removes (often
   little for one stock: the loss isn't capped). Each opens a confirmation
   with the exact order. Market hedges use VOO / QQQM because the algos trade

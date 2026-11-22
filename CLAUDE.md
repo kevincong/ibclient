@@ -290,7 +290,8 @@ positions on restart.
     catalog with legs by target |delta| and DTE — long call/put, bull/bear
     call/put verticals, iron condor, iron butterfly, long straddle/strangle,
     call/put calendar, cash-secured put, and for shares already held
-    (`with_shares`) covered call, protective put, collar — plus the trend ×
+    (`with_shares`) covered call, protective put, collar, and protective call
+    for shares held short (`shares_side=-1`) — plus the trend ×
     volatility `PLAYBOOK` (cheap premium → buy, rich → sell; trend picks the
     side) and `HOLDER_PLAYBOOK` (what to do with shares held:
     `recommendation.with_shares`). `GET /options/recommend/{symbol}` and
@@ -387,8 +388,10 @@ positions on restart.
 - Protect card (`ProtectCard.jsx`), shown only while a manual stock position
   has nothing protecting it (no stop / trail for all its shares, no long put
   or call on it, no market hedge; algo positions excluded): for the
-  uncovered shares, a 2 x ATR stop (recommended), a protective put or collar
-  (long, 100+ shares, priced by the options preview) and a market hedge in
+  uncovered shares, a 2 x ATR stop (recommended), options for 100+ shares
+  (protective put or collar on a long, protective call on a short; one
+  contract per 100 shares, the remainder flagged for a stop; priced by the
+  options preview) and a market hedge in
   VOO / QQQM (flagged weak when it removes < 30% of the variance; an ETF
   held the other way as another position's hedge is skipped, since IB nets
   shares), each

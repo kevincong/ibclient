@@ -342,6 +342,7 @@ class OptionService:
                     ],
                     "notes": s.notes,
                     "with_shares": s.with_shares,
+                    "shares_side": s.shares_side,
                 }
                 for s in strategies.STRATEGIES.values()
             ],
@@ -453,7 +454,7 @@ class OptionService:
                 spot,
                 iv,
                 chain["multiplier"],
-                stock_units=1 if spec.with_shares else 0,
+                stock_units=spec.shares_side if spec.with_shares else 0,
             )
 
         result = price(quantity)
@@ -471,9 +472,10 @@ class OptionService:
             result = price(quantity)
         if spec.with_shares:
             result["shares_held"] = shares
-            if shares < quantity * mult:
+            if shares * spec.shares_side < quantity * mult:
+                side = "short" if spec.shares_side < 0 else "held"
                 result["warnings"].append(
-                    f"{spec.title} assumes {quantity * mult:g} {symbol} shares held; "
+                    f"{spec.title} assumes {quantity * mult:g} {symbol} shares {side}; "
                     f"the account holds {shares:g}"
                 )
         result |= {
