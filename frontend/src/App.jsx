@@ -12,9 +12,10 @@ import OrdersPanel from './components/OrdersPanel'
 import AlgosPanel from './components/AlgosPanel'
 import BacktestPanel from './components/BacktestPanel'
 import OptionsPanel from './components/OptionsPanel'
+import ProtectCard from './components/ProtectCard'
 import { Badge, Card } from './components/ui'
-import { useAccount, useAlgos, useBacktests, useExecutions, useHealth, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
-import { accountTotals, algoAttribution, holdings, optionHoldings, pnlTotals, protectionFor } from './lib/insights'
+import { useAccount, useAlgos, useBacktests, useExecutions, useHealth, useHedges, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
+import { HEDGE_ETFS, accountTotals, algoAttribution, betaCover, holdings, optionCover, optionHoldings, pnlTotals, protectionFor, withHedges } from './lib/insights'
 import { money, price, tone } from './lib/format'
 
 // The charting library is a third of the bundle: load it with the chart.
@@ -95,12 +96,50 @@ export default function App() {
     }
   }
 
-  const rows = useMemo(
+  const optionRows = useMemo(() => optionHoldings(positions.data), [positions.data])
+  const attribution = useMemo(() => algoAttribution(algos.data), [algos.data])
+  const stockRows = useMemo(
     () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
     [positions.data, openOrders.data],
   )
-  const optionRows = useMemo(() => optionHoldings(positions.data), [positions.data])
-  const attribution = useMemo(() => algoAttribution(algos.data), [algos.data])
+  // Manual positions that neither stops nor options fully cover: priced for
+  // the Protect card (and checked for a market hedge in VOO / QQQM).
+  const exposed = useMemo(
+    () =>
+      stockRows.filter(
+        (r) => !attribution[r.symbol] && (r.protection.covered || 0) + optionCover(r, optionRows) < Math.abs(r.position),
+      ),
+    [stockRows, optionRows, attribution],
+  )
+  const hedgeQueries = useHedges(useMemo(() => exposed.map(({ symbol, position }) => ({ symbol, position })), [exposed]))
+  const hedgeData = Object.fromEntries(Object.entries(hedgeQueries).map(([s, q]) => [s, q.data]))
+  const hedgeKey = JSON.stringify(hedgeData)
+  const rows = useMemo(() => {
+    const { covered, legs } = betaCover(
+      exposed.filter((r) => !HEDGE_ETFS.includes(r.symbol)),
+      JSON.parse(hedgeKey),
+      stockRows.filter((r) => !attribution[r.symbol]),
+    )
+    return stockRows.map((r) => ({
+      ...r,
+      protection: withHedges(
+        r.protection,
+        Math.abs(r.position),
+        optionCover(r, optionRows),
+        covered[r.symbol],
+        legs.has(r.symbol) && !attribution[r.symbol],
+      ),
+    }))
+  }, [stockRows, exposed, optionRows, attribution, hedgeKey])
+  // Manual VOO / QQQM shares held: a new hedge must not go the other way (IB nets).
+  const hedgeHoldings = Object.fromEntries(
+    rows.filter((r) => HEDGE_ETFS.includes(r.symbol) && !attribution[r.symbol]).map((r) => [r.symbol, r.position]),
+  )
+  // Shown once its hedges are priced (or failed), so a hedged position doesn't flash.
+  const protectCandidates = rows
+    .filter((r) => !attribution[r.symbol] && (r.protection.status === 'none' || r.protection.status === 'partial'))
+    .map((row) => ({ row, hedge: hedgeQueries[row.symbol] }))
+    .filter((c) => c.hedge && !c.hedge.isPending)
   const algoTitles = useMemo(() => Object.fromEntries((algos.data ?? []).map((a) => [a.key, a.title])), [algos.data])
   const backtestable = useMemo(() => new Set((backtests.data?.algos ?? []).map((a) => a.key)), [backtests.data])
 
@@ -175,6 +214,8 @@ export default function App() {
             <OrderTicket key={selected} symbol={selected} position={selectedPos} netLiq={stats.netLiqUsd} live={live} />
           </div>
         </div>
+
+        <ProtectCard candidates={protectCandidates} hedgeHoldings={hedgeHoldings} live={live} />
 
         <OptionsPanel symbol={selected} positions={optionRows} live={live} onSelectSymbol={setPicked} />
 

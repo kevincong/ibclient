@@ -238,6 +238,14 @@ positions on restart.
   (`POST /orders/cancel/{order_id}`), and a global kill switch
   (`POST /orders/cancel-all`)
 - Positions with single and bulk exit
+- Hedge suggestions (`GET /positions/hedge/{symbol}?quantity=` signed,
+  `services/hedge_service.py`, math in `core/hedge_math.py`; 1 Y daily bars
+  cached 10 min): a stop 2 x ATR(14) away with its max loss, the one-day 95%
+  loss, and a market hedge in VOO / QQQM sized by 1-year beta with the share
+  of the variance it removes (correlation squared) and its commissions. VOO /
+  QQQM, not SPY / QQQ: the algos trade those, and IB nets an account's
+  shares, so a manual SPY short would offset an algo's fills and shrink its
+  ledger
 - Market data: current price (`GET /market/price/{symbol}`, falls back to the
   latest bar close), live bid/ask quote (`GET /market/quote/{symbol}`:
   `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
@@ -376,8 +384,21 @@ positions on restart.
   always confirm and send exactly the previewed legs to `POST
   /options/order`. A Positions tab lists option positions with Close. The
   regime query is debounced per symbol (it costs IB history requests)
+- Protect card (`ProtectCard.jsx`), shown only while a manual stock position
+  has nothing protecting it (no stop / trail for all its shares, no long put
+  or call on it, no market hedge; algo positions excluded): for the
+  uncovered shares, a 2 x ATR stop (recommended), a protective put or collar
+  (long, 100+ shares, priced by the options preview) and a market hedge in
+  VOO / QQQM (flagged weak when it removes < 30% of the variance; an ETF
+  held the other way as another position's hedge is skipped, since IB nets
+  shares), each
+  recomputed at the live price and placed only after a confirmation. A
+  manual VOO / QQQM position of at least 80% of a position's suggested hedge
+  counts as its hedge (`insights.betaCover`); the table shows "β-hedged" and
+  "Hedge leg"
 - Positions (stock only: `insights.holdings` excludes option rows, which
-  share the underlying's symbol) with stop-protection status and owning algo
+  share the underlying's symbol) with protection status (stops, long
+  options, market hedges: `insights.withHedges`) and owning algo
   (from the ledgers), exposure chart, working orders and fills with their
   source (`orderRef`) and, for options, strike / right / expiry or combo legs
 - Algo cards: status, sessions, run stats, live log tail; Start (with session

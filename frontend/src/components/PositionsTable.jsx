@@ -7,6 +7,24 @@ import { Badge, Button, Card, ConfirmDialog, Empty } from './ui'
 import { useToast } from '../lib/toast'
 
 function Protection({ p }) {
+  if (p.status === 'leg')
+    return (
+      <Badge tone="neutral" title="A market hedge for another position (see the Protect card)">
+        <ShieldHalf size={12} /> Hedge leg
+      </Badge>
+    )
+  if (p.status === 'hedged')
+    return (
+      <Badge tone="warn" title={`Market-hedged with ${p.hedgeEtf}: the market's share of the risk is offset, the loss is not capped`}>
+        <ShieldHalf size={12} /> β-hedged {p.hedgeEtf}
+      </Badge>
+    )
+  if (p.status === 'full' && p.option && !p.level)
+    return (
+      <Badge tone="gain" title="Long puts (or calls, for a short) cover the shares">
+        <ShieldCheck size={12} /> Options
+      </Badge>
+    )
   if (p.status === 'none')
     return (
       <Badge tone="loss" title="No working stop or trailing stop on the exit side">
@@ -47,8 +65,8 @@ export default function PositionsTable({ rows, netLiq, attribution, selected, on
         <div className="flex items-center gap-2 border-b border-loss/30 bg-loss/10 px-4 py-2 text-xs text-loss">
           <ShieldAlert size={14} className="shrink-0" />
           <span>
-            <b>{unprotected.map((r) => r.symbol).join(', ')}</b> {unprotected.length === 1 ? 'has' : 'have'} no protective stop. Select it
-            and use <b>Protect</b> in the ticket.
+            <b>{unprotected.map((r) => r.symbol).join(', ')}</b> {unprotected.length === 1 ? 'has' : 'have'} no protective stop or
+            hedge: see the <b>Protect</b> card.
           </span>
         </div>
       )}
