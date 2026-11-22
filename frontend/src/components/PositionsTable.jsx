@@ -19,10 +19,13 @@ function Protection({ p }) {
         <ShieldHalf size={12} /> β-hedged {p.hedgeEtf}
       </Badge>
     )
-  if (p.status === 'full' && p.option && !p.level)
+  if (p.option && !p.level)
     return (
-      <Badge tone="gain" title="Long puts (or calls, for a short) cover the shares">
-        <ShieldCheck size={12} /> Options
+      <Badge
+        tone={p.status === 'full' ? 'gain' : 'warn'}
+        title={p.status === 'full' ? 'Long puts (or calls, for a short) cover the shares' : `Options cover ${qty(p.covered)} shares, not all of them`}
+      >
+        {p.status === 'full' ? <ShieldCheck size={12} /> : <ShieldHalf size={12} />} Options
       </Badge>
     )
   if (p.status === 'none')
@@ -38,6 +41,7 @@ function Protection({ p }) {
         {p.trailing ? 'Trail' : 'Stop'} {price(p.level)}
       </Badge>
       {p.distance != null && <span className="num text-[11px] text-ink-3">{pct(p.distance)} away</span>}
+      {p.option && <span className="text-[11px] text-ink-3">+ options</span>}
     </div>
   )
 }

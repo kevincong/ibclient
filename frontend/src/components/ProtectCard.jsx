@@ -58,7 +58,7 @@ function Position({ row, hedge, hedgeHoldings, live }) {
             {qty(row.position)}
           </span>{' '}
           <span className="num text-ink-3">@ {price(row.marketPrice)}</span>
-          {open < size && <span className="ml-2 text-xs text-warn">a stop covers {qty(size - open)}: protecting the other {qty(open)}</span>}
+          {open < size && <span className="ml-2 text-xs text-warn">{qty(size - open)} already covered: protecting the other {qty(open)}</span>}
         </div>
         {data?.var95 != null && (
           <span className="text-xs text-ink-3" title="One-day loss exceeded on 1 day in 20, from the last year's daily volatility">
