@@ -138,7 +138,14 @@ use the unadjusted 1-minute bars.
 
 `news_sentiment` (no news archive) and `option_regime` (no historical option
 chains) are not supported. `--hours` sets the simulated clock per day (default
-`09:25-16:05`); `--continuous` forces a single run across days.
+`09:25-16:05`); `--continuous` forces a single run across days. A continuous
+run (also every multi-day algo) uses `--hours` only for the first day's start
+and the last day's end: in between, the clock runs through the nights and the
+algo trades whenever the data has bars. So `--hours 09:30-16:00` on bars
+fetched with `--ext` still trades extended hours; for a regular-hours-only
+run use RTH-only bars (the default `fetch`), where the algo gets no prices
+outside the session (every earlier `soxl_soxs` run on RTH bars traded only
+09:30-16:00). The CLI prints this as a note on continuous runs.
 
 ## Daily strategies
 

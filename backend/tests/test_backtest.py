@@ -538,6 +538,25 @@ def test_windows_follow_the_data_and_the_calendar(generated):
     assert runner.windows(generated, date(2027, 1, 1), date.max, hours, False) == []
 
 
+def test_continuous_runs_say_hours_dont_confine_the_days(generated, capsys):
+    from types import SimpleNamespace
+
+    from backtest.__main__ import _tasks
+
+    def args(algo, continuous=False):
+        return SimpleNamespace(
+            data=generated.root, start=None, end=None, algo=algo,
+            continuous=continuous, hours="09:30-16:00",
+        )  # fmt: skip
+
+    _tasks(args("top_trade_rate"), [{}], None)
+    assert "continuous run" not in capsys.readouterr().err
+    _tasks(args("soxl_soxs"), [{}], None)  # multi-day algos are always continuous
+    err = capsys.readouterr().err
+    assert "--hours 09:30-16:00 sets only the first day's start" in err
+    assert "--ext" in err
+
+
 def test_report_statistics():
     def trade(pnl, exit_time, side="long", exit_type="STP"):
         return {

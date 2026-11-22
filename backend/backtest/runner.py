@@ -187,6 +187,13 @@ def _worker(task: dict) -> dict:
         }
 
 
+CONTINUOUS_HOURS_NOTE = (
+    "note: continuous run: --hours {hours} sets only the first day's start and the last "
+    "day's end. In between the algo trades whenever the data has bars: extended hours "
+    "too if they were fetched with --ext. For regular hours only, use RTH-only bars."
+)
+
+
 def windows(
     store: DataStore,
     start: date,
@@ -195,7 +202,9 @@ def windows(
     continuous: bool,
 ) -> list[tuple[str, float, float]]:
     """(label, start epoch, end epoch) per trading day with bars in
-    [start, end], or one window across them all."""
+    [start, end], or one window across them all (``continuous``: from the
+    first day's ``hours[0]`` to the last day's ``hours[1]``, nights included,
+    so ``hours`` doesn't confine the days in between)."""
     days = [d for d in store.days() if start <= d <= end and is_trading_day(d)]
     if not days:
         return []
