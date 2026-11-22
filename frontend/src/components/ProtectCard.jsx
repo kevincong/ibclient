@@ -21,24 +21,24 @@ const commission = (shares) => Math.max(1, 0.005 * Math.abs(shares))
  * long), or a market hedge in VOO / QQQM sized by beta. Every choice opens a
  * confirmation with the exact order; nothing is placed without it.
  */
-export default function ProtectCard({ candidates, live }) {
+export default function ProtectCard({ candidates, hedgeHoldings = {}, live }) {
   if (!candidates.length) return null
   return (
     <Card
       title="Protect"
       icon={ShieldAlert}
-      actions={<Badge tone="loss">{candidates.length} unprotected</Badge>}
+      actions={<Badge tone="loss">{candidates.length} to protect</Badge>}
       className="border-loss/40"
       bodyClassName="flex flex-col divide-y divide-line"
     >
       {candidates.map((c) => (
-        <Position key={c.row.symbol} {...c} live={live} />
+        <Position key={c.row.symbol} {...c} hedgeHoldings={hedgeHoldings} live={live} />
       ))}
     </Card>
   )
 }
 
-function Position({ row, hedge, live }) {
+function Position({ row, hedge, hedgeHoldings, live }) {
   const long = row.position > 0
   const size = Math.abs(row.position)
   const open = Math.max(0, size - (row.protection.covered || 0)) // shares nothing covers yet
@@ -73,7 +73,7 @@ function Position({ row, hedge, live }) {
         <div className="grid gap-3 md:grid-cols-3">
           <StopChoice data={data} row={row} px={px} open={open} onPick={setOrder} />
           <OptionChoice row={row} open={open} long={long} onPick={setOrder} />
-          <BetaChoice data={data} px={px} signed={signed} onPick={setOrder} />
+          <BetaChoice data={data} px={px} signed={signed} held={hedgeHoldings} onPick={setOrder} />
         </div>
       )}
       <PlaceDialog order={order} live={live} onClose={() => setOrder(null)} />
@@ -230,14 +230,23 @@ function OptionChoice({ row, open, long, onPick }) {
   )
 }
 
-function BetaChoice({ data, px, signed, onPick }) {
+function BetaChoice({ data, px, signed, held, onPick }) {
   const session = useHealth().data?.session
-  const options = (data?.hedges ?? []).filter((h) => h.shares)
-  const h = options.find((x) => x.etf === data?.best_hedge) ?? options[0]
+  const sized = (data?.hedges ?? []).filter((h) => h.shares)
+  // IB nets an account's shares: a hedge in the opposite direction to a
+  // VOO / QQQM position already held would offset it (undoing another
+  // position's hedge), so such an ETF is skipped.
+  const blocked = sized.filter((h) => held[h.etf] && Math.sign(held[h.etf]) !== Math.sign(h.shares))
+  const options = sized.filter((h) => !blocked.includes(h)).sort((a, b) => b.corr - a.corr)
+  const h = options[0]
   if (!h)
     return (
       <Choice icon={Scale} title="Market hedge">
-        {data?.hedges?.some((x) => x.error) ? data.hedges.find((x) => x.error).error : 'Too small, or too unrelated to the index, to hedge with whole ETF shares.'}
+        {blocked.length
+          ? `Would offset the ${blocked.map((b) => `${qty(held[b.etf])} ${b.etf}`).join(' / ')} you hold as another hedge (IB nets shares). Use a stop.`
+          : data?.hedges?.some((x) => x.error)
+            ? data.hedges.find((x) => x.error).error
+            : 'Too small, or too unrelated to the index, to hedge with whole ETF shares.'}
       </Choice>
     )
   const shares = -Math.round((h.beta * signed * px) / h.etf_price)
@@ -278,6 +287,12 @@ function BetaChoice({ data, px, signed, onPick }) {
         Removes <b className="num">{pct(h.variance_cut, { digits: 0 })}</b> of the daily variance: the market's share, not the stock's own. Loss not
         capped. ~{money(2 * commission(shares))} in commissions.
       </div>
+      {blocked.length > 0 && (
+        <div className="mt-1 text-ink-3">
+          Not {blocked.map((b) => b.etf).join(' / ')}: you hold {blocked.map((b) => `${qty(held[b.etf])} ${b.etf}`).join(' / ')} as another hedge, and
+          IB would net them.
+        </div>
+      )}
       {weak && <div className="mt-1 text-warn">Mostly the stock's own risk: a stop or put protects more.</div>}
     </Choice>
   )

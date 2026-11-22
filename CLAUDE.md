@@ -389,7 +389,9 @@ positions on restart.
   or call on it, no market hedge; algo positions excluded): for the
   uncovered shares, a 2 x ATR stop (recommended), a protective put or collar
   (long, 100+ shares, priced by the options preview) and a market hedge in
-  VOO / QQQM (flagged weak when it removes < 30% of the variance), each
+  VOO / QQQM (flagged weak when it removes < 30% of the variance; an ETF
+  held the other way as another position's hedge is skipped, since IB nets
+  shares), each
   recomputed at the live price and placed only after a confirmation. A
   manual VOO / QQQM position of at least 80% of a position's suggested hedge
   counts as its hedge (`insights.betaCover`); the table shows "β-hedged" and

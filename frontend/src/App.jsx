@@ -131,6 +131,10 @@ export default function App() {
       ),
     }))
   }, [stockRows, exposed, optionRows, attribution, hedgeKey])
+  // Manual VOO / QQQM shares held: a new hedge must not go the other way (IB nets).
+  const hedgeHoldings = Object.fromEntries(
+    rows.filter((r) => HEDGE_ETFS.includes(r.symbol) && !attribution[r.symbol]).map((r) => [r.symbol, r.position]),
+  )
   // Shown once its hedges are priced (or failed), so a hedged position doesn't flash.
   const protectCandidates = rows
     .filter((r) => !attribution[r.symbol] && (r.protection.status === 'none' || r.protection.status === 'partial'))
@@ -211,7 +215,7 @@ export default function App() {
           </div>
         </div>
 
-        <ProtectCard candidates={protectCandidates} live={live} />
+        <ProtectCard candidates={protectCandidates} hedgeHoldings={hedgeHoldings} live={live} />
 
         <OptionsPanel symbol={selected} positions={optionRows} live={live} onSelectSymbol={setPicked} />
 
