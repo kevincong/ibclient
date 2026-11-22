@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 
 const usePoll = (key, path, ms, opts = {}) =>
@@ -26,6 +26,19 @@ export const useHistory = (symbol, interval) =>
     interval.seconds === null ? 60000 : 20000,
     { enabled: !!symbol, retry: false, placeholderData: (prev, q) => (q?.queryKey[1] === symbol && q?.queryKey[2] === interval.key ? prev : undefined) },
   )
+
+/** Hedge suggestions (stop, beta hedge) for each `{symbol, position}`:
+ * 1 Y of daily bars per symbol on the backend, cached there 10 min. */
+export const useHedges = (positions) =>
+  useQueries({
+    queries: positions.map((p) => ({
+      queryKey: ['hedge', p.symbol, p.position],
+      queryFn: () => api(`/positions/hedge/${p.symbol}?quantity=${p.position}`),
+      staleTime: 300000,
+      retry: false,
+    })),
+    combine: (results) => Object.fromEntries(positions.map((p, i) => [p.symbol, results[i]])),
+  })
 
 /** 'dark' | 'light', following the top bar's toggle. */
 export function useTheme() {

@@ -35,6 +35,15 @@ standalone algos.
   position. Quick buy/sell uses the backend's preset dollar amount. On a LIVE
   account every order asks for confirmation. Every dashboard order is tagged
   `manual:dashboard` (IB orderRef), so the algos never adopt it.
+- **Protect** card: appears only while a manual stock position has nothing
+  protecting it (no stop for all its shares, no long put / call on it, no
+  market hedge). For the uncovered shares it shows three priced choices: a
+  stop 2 x ATR(14) away (recommended: caps the loss), a protective put or
+  collar (long positions of 100+ shares), and a market hedge in VOO / QQQM
+  sized by beta, with how much of the daily variance it removes (often
+  little for one stock: the loss isn't capped). Each opens a confirmation
+  with the exact order. Market hedges use VOO / QQQM because the algos trade
+  SPY / QQQ and IB nets shares.
 - **Options** (for the selected symbol):
   - *Strategy*: the underlying's regime (trend, premium cheap / fair / rich
     with its volatility rank, squeeze, ADX / IV / HV) and the strategy it

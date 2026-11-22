@@ -1,7 +1,8 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.common import Symbol
+from app.services.hedge_service import hedge_service
 from app.services.position_service import position_service
 
 router = APIRouter(prefix="/positions", tags=["positions"])
@@ -10,6 +11,17 @@ router = APIRouter(prefix="/positions", tags=["positions"])
 @router.get("/")
 async def get_positions():
     return ok(await position_service.get_positions())
+
+
+@router.get("/hedge/{symbol}")
+async def get_hedge(
+    symbol: Symbol,
+    quantity: float = Query(..., description="Shares held: + long, - short"),
+    price: float | None = Query(None, gt=0, description="Current price (default last close)"),
+):
+    """How to protect a stock position: a 2 x ATR stop, and a beta hedge in
+    VOO / QQQM (index ETFs no algo trades) with its risk cut and cost."""
+    return ok(await hedge_service.suggest(symbol, quantity, price))
 
 
 @router.post("/close/{symbol}")
