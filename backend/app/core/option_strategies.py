@@ -30,6 +30,8 @@ For shares already held (``HOLDER_PLAYBOOK``, ``recommend(...)["with_shares"]``)
 a strong uptrend keeps the shares unhedged, an up/range market with rich
 premium sells covered calls, a downtrend buys a protective put when premium
 is cheap and a collar (the call sale pays for the put) when it is not.
+Shares held short are insured with a protective call (``shares_side=-1``;
+the dashboard's Protect card offers it, the playbook doesn't pick it).
 """
 
 from dataclasses import dataclass
@@ -58,6 +60,7 @@ class Strategy:
     # Built around 100 shares per contract held in the account (not bought
     # by the order); they're part of its risk profile.
     with_shares: bool = False
+    shares_side: int = 1  # +1 = long shares held, -1 = shares held short
 
 
 B, S = "BUY", "SELL"
@@ -224,6 +227,17 @@ STRATEGIES: dict[str, Strategy] = {
             45,
             notes="Hedge shares held cheaply: the call sale pays for the put; upside capped.",
             with_shares=True,
+        ),
+        Strategy(
+            "protective_call",
+            "Protective call",
+            "bullish",
+            "debit",
+            (LegSpec(B, "C", 0.30),),
+            45,
+            notes="Insurance on shares held short: losses above the call strike are capped.",
+            with_shares=True,
+            shares_side=-1,
         ),
     )
 }

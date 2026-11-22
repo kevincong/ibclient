@@ -453,6 +453,24 @@ def test_cash_secured_put_and_protective_put(opt_ib):
     assert hedge["risk"]["max_profit"] is None
 
 
+def test_protective_call_on_short_shares(opt_ib):
+    opt_ib.held = [(Stock("XYZ", "SMART", "USD", conId=1), -100)]
+    hedge = asyncio.run(option_service.build_strategy("XYZ", "protective_call"))
+    (call,) = hedge["legs"]
+    assert call["action"] == "BUY" and call["right"] == "C" and call["strike"] > 100
+    # Short shares + call: the loss is capped near (strike - spot + premium);
+    # the profit (the stock falling to 0) is bounded too.
+    assert hedge["risk"]["max_loss"] == pytest.approx(
+        (call["strike"] - 100 + call["mid"]) * 100, rel=1e-3
+    )
+    assert hedge["position_greeks"]["delta"] < 0
+    assert hedge["shares_held"] == -100
+    assert not any("assumes" in w for w in hedge["warnings"])
+    opt_ib.held = [(Stock("XYZ", "SMART", "USD", conId=1), 100)]
+    long_held = asyncio.run(option_service.build_strategy("XYZ", "protective_call"))
+    assert any("shares short" in w for w in long_held["warnings"])
+
+
 def test_max_risk_sizes_quantity(opt_ib):
     one = asyncio.run(option_service.build_strategy("XYZ", "bull_call_spread"))
     per_unit = one["risk"]["max_loss"]

@@ -17,8 +17,9 @@ const commission = (shares) => Math.max(1, 0.005 * Math.abs(shares))
  * Shown only while a manual stock position has nothing protecting it: no
  * working stop / trail for (all of) its shares, no long put or call on it,
  * no market hedge. One section per such position, with the ways to protect
- * it priced: a stop 2 x ATR away, a protective put or collar (100+ shares,
- * long), or a market hedge in VOO / QQQM sized by beta. Every choice opens a
+ * it priced: a stop 2 x ATR away, options (100+ shares: a protective put or
+ * collar on a long, a protective call on a short; one contract per 100, the
+ * rest left to a stop), or a market hedge in VOO / QQQM sized by beta. Every choice opens a
  * confirmation with the exact order; nothing is placed without it.
  */
 export default function ProtectCard({ candidates, hedgeHoldings = {}, live }) {
@@ -57,7 +58,7 @@ function Position({ row, hedge, hedgeHoldings, live }) {
             {qty(row.position)}
           </span>{' '}
           <span className="num text-ink-3">@ {price(row.marketPrice)}</span>
-          {open < size && <span className="ml-2 text-xs text-warn">a stop covers {qty(size - open)}: protecting the other {qty(open)}</span>}
+          {open < size && <span className="ml-2 text-xs text-warn">{qty(size - open)} already covered: protecting the other {qty(open)}</span>}
         </div>
         {data?.var95 != null && (
           <span className="text-xs text-ink-3" title="One-day loss exceeded on 1 day in 20, from the last year's daily volatility">
@@ -142,24 +143,34 @@ function StopChoice({ data, row, px, open, onPick }) {
 
 function OptionChoice({ row, open, long, onPick }) {
   const preview = useOptionPreview()
-  const contracts = Math.floor(open / 100)
-  if (!long || contracts < 1)
+  const contracts = Math.floor(open / 100) // one contract insures 100 shares
+  const covered = contracts * 100
+  const rest = open - covered
+  const title = long ? 'Put or collar' : 'Protective call'
+  if (contracts < 1)
     return (
-      <Choice icon={Umbrella} title="Put or collar">
-        {long ? `Needs 100+ unprotected shares (one contract each 100); this is ${qty(open)}.` : 'Not offered for short positions yet.'}
+      <Choice icon={Umbrella} title={title}>
+        Needs 100+ unprotected shares (one contract each 100); this is {qty(open)}.
       </Choice>
     )
   const price_ = (strategy) => preview.mutate({ path: '/options/strategy/preview', body: { symbol: row.symbol, strategy, quantity: contracts } })
-  const d = preview.data
+  const pending = (strategy) => preview.isPending && preview.variables?.body.strategy === strategy
+  // A preview of another position's strategy (the hook is per card section,
+  // but guard anyway) or of the other side is ignored.
+  const d = preview.data?.symbol === row.symbol ? preview.data : null
   const net = d?.net_mid
   const cost = net != null ? net * d.multiplier * d.quantity : null
+  const maxLoss = d?.risk ? (d.risk.max_loss_total ?? (d.risk.max_loss != null ? d.risk.max_loss * d.quantity : null)) : null
+  const restNote = rest > 0 ? `Covers ${qty(covered)} of the ${qty(open)} shares; the other ${qty(rest)} stay exposed (use a stop for them once this fills).` : null
+  const what = d?.strategy === 'collar' ? 'collar' : d?.strategy === 'protective_call' ? 'call' : 'put'
   const pick = () =>
     onPick({
       title: `${d.title} on ${row.symbol}`,
       lines: [
         ...d.legs.map((l) => `${l.action} ${d.quantity * l.ratio} ${row.symbol} ${expiryLabel(l.expiry)} ${l.strike} ${l.right === 'P' ? 'put' : 'call'}`),
-        `One combo limit at ${net > 0 ? 'a debit' : 'a credit'} of ${price(Math.abs(net))} a share (${money(Math.abs(cost))}), day order.`,
-        ...(d.risk?.max_loss != null ? [`Shares + options: max loss ${money(Math.abs(d.risk.max_loss))} at expiry.`] : []),
+        `${d.legs.length > 1 ? 'One combo limit' : 'Limit'} at ${net > 0 ? 'a debit' : 'a credit'} of ${price(Math.abs(net))} a share (${money(Math.abs(cost))}), day order.`,
+        ...(maxLoss != null ? [`Shares + options: max loss ${money(Math.abs(maxLoss))} at expiry, on ${qty(covered)} shares.`] : []),
+        ...(restNote ? [restNote] : []),
       ],
       request: {
         path: '/options/order',
@@ -175,18 +186,26 @@ function OptionChoice({ row, open, long, onPick }) {
   return (
     <Choice
       icon={Umbrella}
-      title="Put or collar"
+      title={title}
       action={
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" loading={preview.isPending && preview.variables?.body.strategy === 'protective_put'} onClick={() => price_('protective_put')}>
-            Price put
-          </Button>
-          <Button size="sm" loading={preview.isPending && preview.variables?.body.strategy === 'collar'} onClick={() => price_('collar')}>
-            Price collar
-          </Button>
+          {long ? (
+            <>
+              <Button size="sm" loading={pending('protective_put')} onClick={() => price_('protective_put')}>
+                Price put
+              </Button>
+              <Button size="sm" loading={pending('collar')} onClick={() => price_('collar')}>
+                Price collar
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" loading={pending('protective_call')} onClick={() => price_('protective_call')}>
+              Price call
+            </Button>
+          )}
           {d && (
             <Button size="sm" variant="primary" disabled={net == null || net === 0} onClick={pick}>
-              Buy {d.strategy === 'collar' ? 'collar' : 'put'}
+              Buy {what}
             </Button>
           )}
         </div>
@@ -208,10 +227,10 @@ function OptionChoice({ row, open, long, onPick }) {
             ) : (
               <span className="text-warn">No two-sided quote now</span>
             )}
-            {d.risk?.max_loss != null && (
+            {maxLoss != null && (
               <>
                 {' '}
-                · max loss with shares <b className="num">{money(Math.abs(d.risk.max_loss))}</b>
+                · max loss with shares <b className="num">{money(Math.abs(maxLoss))}</b>
               </>
             )}
           </div>
@@ -221,11 +240,14 @@ function OptionChoice({ row, open, long, onPick }) {
             </div>
           ))}
         </>
-      ) : (
+      ) : long ? (
         <div>
           Caps the loss below the put's strike until expiry; no gap risk. A put costs premium; a collar sells a call to pay for it and caps the upside.
         </div>
+      ) : (
+        <div>Caps the loss above the call's strike until expiry, gaps included (a stop can't). Costs the premium.</div>
       )}
+      {restNote && <div className="mt-1 text-warn">{restNote}</div>}
     </Choice>
   )
 }
