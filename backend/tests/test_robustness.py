@@ -76,6 +76,34 @@ def _fill_book(ticker):
 SPY = Stock("SPY", "SMART", "USD", conId=756733)
 
 
+def _stale_close(ticker):
+    ticker.close = 374.41  # IB's close tick: a session older than the last trade
+
+
+@pytest.mark.parametrize("bar", [345.82, None])
+def test_closed_market_price_prefers_latest_bar_to_close_tick(mkt_ib, monkeypatch, bar):
+    """Between sessions a ticker can carry only IB's close tick, which may be
+    a session stale: price and quote use the latest 1-min bar, and the close
+    only when there are no bars."""
+    mkt_ib(on_subscribe=_stale_close)
+    monkeypatch.setattr(market_service, "_last_close", {})
+
+    async def last_bar(contract):
+        return bar
+
+    monkeypatch.setattr(market_service, "_last_bar_close", last_bar)
+
+    async def run():
+        price = await market_service.get_contract_price_or_last(SPY)
+        quote = await market_service.get_contract_quote(SPY)
+        return price, quote
+
+    price, quote = asyncio.run(run())
+    want = bar if bar is not None else 374.41
+    assert price == want
+    assert quote["last"] == want and quote["data_type"] == "none" and not quote["live"]
+
+
 def test_concurrent_requests_share_one_subscription(mkt_ib):
     """Overlapping quote + price on one symbol must not each subscribe (ib_async
     would clobber the first reqId and leak a market-data line)."""
