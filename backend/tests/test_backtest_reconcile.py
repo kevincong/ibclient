@@ -122,6 +122,38 @@ def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
     assert "orb, 20-symbol backtests" in reconcile.format_check("orb", lines)
 
 
+def test_trades_file_keeps_each_side_and_measures_entry_gaps(tmp_path):
+    """11-23's ORB trades: real entries worse than the sim by 0.063% (AAPL)
+    and 0.322% (BA). A re-run replaces the day; an unmatched side is blank."""
+    path = reconcile.trades_path(str(tmp_path / "results" / "reconcile_tally.csv"))
+    assert path.endswith("results/reconcile_trades.csv")
+    assert reconcile.format_gaps([]) == "entry gap real - sim: no matched trades yet"
+
+    def side(symbol, t_in, p_in, pnl, t_out=None, p_out=None):
+        return {"symbol": symbol, "side": "long", "entry_time": t_in, "entry_price": p_in,
+                "exit_time": t_out, "exit_price": p_out, "pnl": pnl}  # fmt: skip
+
+    rows = [
+        {"real": side("AAPL", "10:21:32", 350.23, -12.71, "11:40:25", 347.56),
+         "sim": side("AAPL", "10:21:50", 350.01, -2.12, "10:53:45", 349.98)},
+        {"real": side("BA", "10:55:55", 162.14, -2.74), "sim": side("BA", "10:55:30", 161.62, 0.94)},
+        {"real": None, "sim": side("MU", "10:40:00", 90.0, -3.0)},
+    ]  # fmt: skip
+    reconcile.record_trades(path, "orb", "2026-11-23", rows)
+    reconcile.record_trades(path, "orb", "2026-11-23", rows)  # a re-run
+    reconcile.record_trades(path, "vwap_reversion", "2026-11-23", rows[:1])
+    stored = reconcile.read_tally(path)
+    assert len(stored) == 4
+    mu = next(r for r in stored if r["symbol"] == "MU")
+    assert mu["real_entry_price"] == "" and mu["sim_entry_price"] == "90.0"
+    assert next(r for r in stored if r["symbol"] == "BA")["real_exit_time"] == ""
+    gaps = reconcile.entry_gaps(path, "orb")
+    assert gaps == pytest.approx([0.0629, 0.3217], abs=1e-4)
+    assert reconcile.format_gaps(gaps).startswith(
+        "entry gap real - sim over 2 matched trades: mean +0.192% (sd 0.183%, t +1.5"
+    )
+
+
 def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     import json
     import os
@@ -149,6 +181,8 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     (row,) = reconcile.read_tally(str(tally))
     assert row["day"] == "2026-11-13" and row["overrides"] == "env.ORB_SYMBOLS=AAA"
     assert "pinned configuration" not in out.stdout  # --set named it
+    assert "entry gap real - sim: no matched trades yet" in out.stdout
+    assert os.path.exists(tmp_path / "reconcile_trades.csv")
 
 
 def test_pinned_run_env_becomes_the_default_overrides():

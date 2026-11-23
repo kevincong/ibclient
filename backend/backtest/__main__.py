@@ -392,8 +392,11 @@ def cmd_reconcile(args) -> None:
             len(still_open),
             " ".join(args.set or []),
         )
+        trades = reconcile.trades_path(args.tally)
+        reconcile.record_trades(trades, args.algo, day, rows)
         t = reconcile.totals(args.tally, args.algo)
         print(reconcile.format_totals(t))
+        print(reconcile.format_gaps(reconcile.entry_gaps(trades, args.algo)))
         exp = reconcile.EXPECTATIONS.get(args.algo)
         if exp and t["days"]:
             print(reconcile.format_check(args.algo, reconcile.check(t, real, exp)))

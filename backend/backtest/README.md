@@ -287,7 +287,12 @@ matched, one-side-only, the matched P&L gap, positions still open, the
 overrides) in a running tally, `backtest/results/reconcile_tally.csv`, one
 row per algo and day (a re-run replaces that day's row), and prints the
 algo's totals over all its days. A paper forward test is judged on those
-totals. `--tally FILE` records elsewhere; `--tally ''` doesn't record (a
+totals. Each trade is also kept, real and simulated side by side (entry and
+exit time and price, P&L; a side that didn't trade is blank), in
+`reconcile_trades.csv` beside the tally, and the run prints the mean entry
+gap over every matched trade so far, real minus simulated in % (positive =
+the real fill was worse), with its t: the simulator's fill optimism, judged
+over weeks rather than one day. `--tally FILE` records elsewhere; `--tally ''` doesn't record (a
 partial-day check, say).
 
 An algo with an entry in `reconcile.EXPECTATIONS` (ORB: -$2.0 net per trade,
