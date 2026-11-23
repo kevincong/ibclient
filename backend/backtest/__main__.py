@@ -77,6 +77,8 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
     end = date.fromisoformat(args.end) if args.end else date.max
     continuous = args.continuous or args.algo in runner.MULTI_DAY
     spans = runner.windows(store, start, end, _hours(args.hours), continuous)
+    if continuous and spans:
+        print(runner.CONTINUOUS_HOURS_NOTE.format(hours=args.hours), file=sys.stderr)
     if not spans:
         raise SystemExit(
             f"no 1-minute bars in {args.data} for that range — run `fetch` (or `gen`) first"
@@ -407,7 +409,12 @@ def main() -> None:
         p.add_argument("algo", choices=sorted(runner.ALGOS))
         p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD (default: all data)")
         p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
-        p.add_argument("--hours", default="09:25-16:05", help="simulated hours per day (New York)")
+        p.add_argument(
+            "--hours",
+            default="09:25-16:05",
+            help="simulated hours per day (New York); a continuous run uses only the first "
+            "day's start and the last day's end, and trades whenever the data has bars",
+        )
         p.add_argument("--continuous", action="store_true", help="one run across all days")
         p.add_argument("--set", action="append", metavar="NAME=VALUE", help="override (repeatable)")
         p.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
