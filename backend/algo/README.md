@@ -286,6 +286,8 @@ fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: breakeven at +1R, trailing (one R wide) at +2R.
 One attempt per symbol per day; entries end 11:30; flat by 15:55. Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
+The paper forward test runs 20 symbols; the dashboard's Start sets them
+(`run_env` in `algo_service.ALGOS`), the script's own default is still six.
 The $40 daily loss limit reads today's realized P&L from the fills (after
 fees, `utils.fills.realized_today`, so it survives a restart), keeping the
 lower of that and the run's own exit estimate while a commission report is
