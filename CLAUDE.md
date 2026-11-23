@@ -526,7 +526,8 @@ never a POST — market data, positions, orders incl.
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`), `make_logger` (console +
-per-run file logs), the `ema`/`rsi` indicator math, and the clock/session
+per-run file logs), `fills.realized_today` (today's after-fee P&L from the
+fills, for daily loss limits), the `ema`/`rsi` indicator math, and the clock/session
 helpers (`now_ny`, `session`, `session_end`, `close_shifted`). Strategy logic,
 session gating, and position management stay in each algo file.
 
