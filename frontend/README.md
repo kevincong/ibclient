@@ -93,7 +93,11 @@ standalone algos.
   backtest`), newest first. **New backtest** (or the flask button on an algo
   card) picks the algo, a date range within the saved bars, overrides
   (`NAME=value`, `sim.NAME=value`, `env.NAME=value`, one per line) and, for a
-  sweep, grid lines (`NAME=v1,v2`); one runs at a time, with its console
+  sweep, grid lines (`NAME=v1,v2`). The form lists what the run can't tell
+  you for that algo: whether the bars are regular hours only or include
+  extended hours, that no backtest covers the overnight session, that
+  book-driven entries depend on `sim.edge`, and that simulated spreads are
+  calibrated on regular-hours books. One runs at a time, with its console
   output shown live and a **Stop**. A finished run shows net P&L, trades, win
   rate, profit factor, average trade, max drawdown, best / worst day and
   Sharpe; the cumulative P&L curve by trade (hover or arrow keys read a

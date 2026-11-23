@@ -16,6 +16,28 @@ const STATUS = {
 }
 // Entries of these algos come from the modelled order book (see backtest/README.md).
 const BOOK_DRIVEN = new Set(['top_trade_rate', 'order_flow_imbalance'])
+// Algos that also trade outside regular hours live (top trade rate when TTR_SESSIONS says so).
+const OFF_HOURS = new Set(['soxl_soxs', 'top_trade_rate'])
+
+/** What this run's results can't tell you, given the algo and the bars on disk. */
+function limits(algo, data) {
+  const out = []
+  if (BOOK_DRIVEN.has(algo)) out.push('It enters on the order book, which is modelled: its results depend on sim.edge, so sweep it (include 0).')
+  if (OFF_HOURS.has(algo)) {
+    out.push(
+      data?.extended_hours
+        ? 'Extended-hours spreads use the regular-hours model, which no recording has checked yet: trust a loss, not a pass.'
+        : 'These bars are regular hours only, so it trades only 9:30–16:00 here (fetch --ext for extended hours).',
+    )
+    out.push('No backtest covers the overnight session (20:00–04:00): IB serves no overnight bars.')
+  }
+  out.push('Spreads are modelled from the bars, checked against recorded regular-hours books (a little tight: python -m backtest calibrate).')
+  return out
+}
+/** "Nov 19 2025 – Nov 18 2026", years shown only when the span crosses one. */
+const dataSpan = (a, b) =>
+  a && b && a.slice(0, 4) !== b.slice(0, 4) ? `${shortDay(a)} ${a.slice(0, 4)} – ${shortDay(b)} ${b.slice(0, 4)}` : `${shortDay(a)} – ${shortDay(b)}`
+const sessionsLabel = (data) => (data?.extended_hours ? 'incl. extended hours' : 'regular hours')
 
 const num = (v, digits = 2) => (typeof v === 'number' ? v.toFixed(digits) : '—')
 const range = (r) => (r.from ? (r.from === r.to ? shortDay(r.from) : `${shortDay(r.from)} – ${shortDay(r.to)}`) : 'all data')
@@ -121,10 +143,16 @@ function RunForm({ draft, algos, titles, data, pending, onSubmit, onClose }) {
             No bars saved yet. From <code className="num">backend/</code> run <code className="num">python -m backtest fetch --scanner --days 20</code>.
           </p>
         ) : (
-          <p className="text-xs text-ink-3">
-            Data: {data.symbols.length} symbols, {shortDay(data.first_day)} – {shortDay(data.last_day)}.
-            {BOOK_DRIVEN.has(f.algo) && ' This algo enters on the order book, which is modelled: its results depend on sim.edge, so sweep it (include 0).'}
-          </p>
+          <div className="text-xs text-ink-3">
+            <p>
+              Data: {data.symbols.length} symbols, {dataSpan(data.first_day, data.last_day)}, {sessionsLabel(data)}.
+            </p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {limits(f.algo, data).map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </ConfirmDialog>
@@ -504,7 +532,7 @@ export default function BacktestPanel({ query, titles, draft, onDraft }) {
         <>
           {data?.symbols?.length ? (
             <span className="hidden text-[11px] text-ink-3 sm:inline">
-              bars: {data.symbols.length} symbols · {shortDay(data.first_day)} – {shortDay(data.last_day)}
+              bars: {data.symbols.length} symbols · {dataSpan(data.first_day, data.last_day)} · {sessionsLabel(data)}
             </span>
           ) : null}
           <Button size="sm" variant="primary" disabled={!algos.length} onClick={() => onDraft({ algo: current?.algo ?? algos[0]?.key })}>

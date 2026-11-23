@@ -359,7 +359,8 @@ positions on restart.
 - Backtests (`/backtests/*`, `services/backtest_service.py`; no IB needed):
   `GET /backtests/` lists the result folders (`backend/backtest/results/`,
   made here or on the command line) with status running / done / failed /
-  stopped, the algos that can be backtested and what the bar data covers;
+  stopped, the algos that can be backtested and what the bar data covers
+  (symbols, days, `extended_hours`: a file starting before 09:30);
   `GET /backtests/{id}` returns a run's summary + round trips or a sweep's
   ranked rows, plus the console tail; `GET /backtests/bars/{symbol}?start=&end=`
   serves the data folder's 1-minute bars (merged above 1500 bars);

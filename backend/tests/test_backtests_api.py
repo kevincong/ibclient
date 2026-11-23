@@ -65,6 +65,18 @@ def test_overview_lists_runs_algos_and_data(service):
     assert {"key": "soxl_soxs", "multi_day": True} in data["algos"]
     assert data["data"]["symbols"] == ["AAA", "BBB", "CCC", "DDD"]
     assert data["data"]["last_day"] == "2026-11-13"
+    assert data["data"]["extended_hours"] is False
+
+
+def test_data_info_flags_extended_hours_bars(tmp_path):
+    folder = tmp_path / "data" / "1min"
+    folder.mkdir(parents=True)
+    head = "date,open,high,low,close,volume\n"
+    (folder / "RTH.csv").write_text(head + "2026-11-13 09:30:00-05:00,1,1,1,1,10\n")
+    service = BacktestService(results_dir=str(tmp_path / "r"), data_dir=str(tmp_path / "data"))
+    assert service.data_info()["extended_hours"] is False
+    (folder / "EXT.csv").write_text(head + "2026-11-13 04:00:00-05:00,1,1,1,1,10\n")
+    assert service.data_info()["extended_hours"] is True
 
 
 def test_run_detail_parses_trades(service):
