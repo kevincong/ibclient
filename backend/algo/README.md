@@ -286,6 +286,12 @@ fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: breakeven at +1R, trailing (one R wide) at +2R.
 One attempt per symbol per day; entries end 11:30; flat by 15:55. Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
+The $40 daily loss limit reads today's realized P&L from the fills (after
+fees, `utils.fills.realized_today`, so it survives a restart), keeping the
+lower of that and the run's own exit estimate while a commission report is
+still on its way. The exit log line is the estimate (last position price,
+before fees): on 2026-11-23 it said -$8.65 for a stop that really lost
+-$12.71.
 
 ### `vwap_reversion_algo.py` — index-ETF mean reversion (RTH, midday)
 

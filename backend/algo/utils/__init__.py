@@ -11,6 +11,7 @@ the non-trading tools, live here:
   * ``market_hours`` — the session calendar shared with the backend and
                        ``order_flags`` (session-routed limit fields)
   * ``indicators``   — ``ema`` / ``rsi`` / ``book_imbalance``
+  * ``fills``        — ``realized_today``: today's realized P&L from fills
   * ``run_logger``   — per-run log files, pid markers, journals (``logs/``)
   * ``book_recorder``— non-trading tool: records Level 2 books for backtests
 

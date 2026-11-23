@@ -89,6 +89,7 @@ from utils import (
     BackendClient,
     book_imbalance,
     clock,
+    fills,
     make_logger,
     now_ny,
     order_flags,
@@ -323,19 +324,7 @@ def trail_width_mult(r_multiple: float) -> float:
 def realized_today(execs: list[dict]) -> float:
     """Today's realized P&L (after fees) on the symbols this algo traded,
     including manual closes of them; other algos' fills don't count."""
-    now = now_ny()
-    mine = {e["symbol"] for e in execs if e.get("orderRef") == ORDER_REF}
-    total = 0.0
-    for e in execs:
-        ref = e.get("orderRef") or ""
-        if e["symbol"] not in mine or (ref.startswith("algo:") and ref != ORDER_REF):
-            continue
-        if (
-            e.get("time")
-            and datetime.fromisoformat(e["time"]).astimezone(now.tzinfo).date() == now.date()
-        ):
-            total += e.get("realizedPNL") or 0.0
-    return total
+    return fills.realized_today(execs, ORDER_REF, now_ny())
 
 
 def _round(value: float | None, digits: int):

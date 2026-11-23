@@ -80,8 +80,43 @@ def test_orb_full_lifecycle(broker, monkeypatch):
         broker.positions.pop("TSLA")
         await algo._cycle()
         assert "TSLA" not in algo.active
-        assert abs(algo.daily_pnl - (exit_px - pos.entry_price) * pos.shares) < 1e-6
+        assert abs(algo._estimated_pnl - (exit_px - pos.entry_price) * pos.shares) < 1e-6
+        # No fills reported yet: the limit reads the lower figure, 0, not the estimated win.
+        assert algo.daily_pnl == 0.0
         assert "TSLA" in algo.traded_today
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_orb_loss_limit_reads_the_fills_and_survives_a_restart(broker, monkeypatch):
+    """11-23: a stop filled at 347.56 with $2.03 fees lost $12.71, but the
+    estimate from the last position price (348.07, no fees) said -$8.65. The
+    limit reads the fills, also after a restart, and counts no other algo's."""
+    import opening_range_breakout_algo as orb
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=10, minute=30))
+    for s in orb.SYMBOLS:
+        broker.history.setdefault(s, [])
+    when = _utc(FAKE_NOW.replace(hour=10))
+    broker.executions = [
+        {"symbol": "AAPL", "orderRef": "algo:orb", "realizedPNL": 0.0, "time": when},
+        {"symbol": "AAPL", "orderRef": "algo:orb", "realizedPNL": -12.708663, "time": when},
+        {"symbol": "BA", "orderRef": "algo:top_trade_rate", "realizedPNL": -50.0, "time": when},
+    ]
+    algo = orb.OpeningRangeBreakoutAlgo()  # a fresh run: nothing estimated
+    algo.backend.http = broker.client()
+
+    async def run():
+        await algo._cycle()
+        assert algo.daily_pnl == pytest.approx(-12.708663)
+        # A loss past the limit blocks new entries until tomorrow.
+        broker.executions.append(
+            {"symbol": "AAPL", "orderRef": "algo:orb", "realizedPNL": -30.0, "time": when}
+        )
+        algo._pnl_stale = True  # as after an exit
+        await algo._cycle()
+        assert algo.daily_pnl <= orb.DAILY_LOSS_LIMIT
         await algo.backend.aclose()
 
     asyncio.run(run())

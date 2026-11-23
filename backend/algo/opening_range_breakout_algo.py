@@ -32,6 +32,7 @@ from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,
+    fills,
     is_rth,
     make_logger,
     now_ny,
@@ -70,6 +71,7 @@ RISK_PER_TRADE = 15.0  # $ lost if the initial stop is hit
 MAX_NOTIONAL = 1500.0  # hard cap regardless of how tight the stop is
 MAX_CONCURRENT = 3
 DAILY_LOSS_LIMIT = -40.0  # halt new entries once realized P&L is below this
+ORDER_REF = "algo:orb"  # BackendClient(owner="orb") tags our orders with this
 
 # Execution
 QUOTE_BUFFER_PCT = 0.001  # cross the touch by 0.1% (marketable limit)
@@ -122,7 +124,9 @@ class OpeningRangeBreakoutAlgo:
         self.ranges: dict[str, OpeningRange] = {}
         self.active: dict[str, ActivePosition] = {}
         self.traded_today: set[str] = set()
-        self.daily_pnl: float = 0.0
+        self.daily_pnl: float = 0.0  # what the loss limit reads
+        self._estimated_pnl: float = 0.0  # this run's own sum of exit estimates
+        self._pnl_stale = True  # re-read daily_pnl from today's fills
         self._day: date | None = None
         self._running = False
 
@@ -153,7 +157,8 @@ class OpeningRangeBreakoutAlgo:
             self._day = today
             self.ranges.clear()
             self.traded_today.clear()
-            self.daily_pnl = 0.0
+            self.daily_pnl = self._estimated_pnl = 0.0
+            self._pnl_stale = True
             log("new session: ranges/one-shots/daily P&L reset")
 
     # --- opening range ---
@@ -337,12 +342,30 @@ class OpeningRangeBreakoutAlgo:
         pos.trailing_placed = True
         log(f"[{pos.symbol}] +{r_multiple:.1f}R -> trailing {trail_pct:.2f}% placed")
 
+    async def _refresh_daily_pnl(self) -> None:
+        """Read today's realized P&L from the fills (after fees, survives a
+        restart). Until a closing fill's commission report arrives it reads 0,
+        so the lower of that and this run's own estimate is kept: the loss
+        limit is never later than either says. A failed read retries next cycle."""
+        execs = await self.backend.executions()
+        if execs is None:
+            return
+        real = fills.realized_today(execs, ORDER_REF, now_ny())
+        self.daily_pnl = min(real, self._estimated_pnl)
+        if self._pnl_stale:
+            log(f"daily P&L from fills: {real:+.2f} (limit {DAILY_LOSS_LIMIT:+.0f})")
+        self._pnl_stale = False
+
     async def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
+        # An estimate (last position price seen, no fees) until the fills are read.
         exit_price = pos.last_market_price or pos.entry_price
         realized = (exit_price - pos.entry_price) * pos.shares
-        self.daily_pnl += realized
+        self._estimated_pnl += realized
+        self.daily_pnl = min(self.daily_pnl + realized, self._estimated_pnl)
+        self._pnl_stale = True
         log(
-            f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} | dailyPnL={self.daily_pnl:+.2f}"
+            f"[{symbol}] exited ~@ {exit_price:.2f} est. realized={realized:+.2f} before fees"
+            f" | dailyPnL~{self.daily_pnl:+.2f}"
         )
         await self.backend.cancel(pos.hard_stop_id)
         await self.backend.cancel(pos.trailing_id)
@@ -408,6 +431,8 @@ class OpeningRangeBreakoutAlgo:
 
         if not self._entry_window():
             return
+        if self._pnl_stale:
+            await self._refresh_daily_pnl()
         if self.daily_pnl <= DAILY_LOSS_LIMIT:
             return
         if len(self.active) >= MAX_CONCURRENT:
