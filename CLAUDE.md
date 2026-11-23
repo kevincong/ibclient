@@ -75,7 +75,7 @@ backend/
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
-start.sh               # start | stop | restart backend + frontend; remote (phone)
+start.sh               # start | stop | restart backend + frontend (output in logs/); deploy; remote (phone)
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -93,6 +93,7 @@ fastapi dev backend/main.py
 # Start/stop backend + frontend (the MCP server is launched by Claude)
 ./start.sh start
 ./start.sh stop
+./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health

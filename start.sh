@@ -4,22 +4,38 @@
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PIDFILE="$PROJECT_DIR/.pids"
+# Server output goes to files here (git-ignored), not to whoever ran this
+# script: a closed terminal took the backend's log with it, and a caller that
+# captures the output (a deploy from a script) waited until the servers died.
+LOG_DIR="$PROJECT_DIR/logs"
+
+open_log() {
+    # The previous start's log is kept as <name>.prev.log.
+    local log="$LOG_DIR/$1.log"
+    mkdir -p "$LOG_DIR"
+    [ -s "$log" ] && mv "$log" "$LOG_DIR/$1.prev.log"
+    echo "--- started $(date '+%Y-%m-%d %H:%M:%S') ---" > "$log"
+    echo "$log"
+}
 
 start() {
     echo "Starting all services..."
+    local log
 
     # Backend (FastAPI)
     cd "$PROJECT_DIR"
     source .venv/bin/activate
-    fastapi dev backend/main.py &
+    log=$(open_log backend)
+    nohup fastapi dev backend/main.py >> "$log" 2>&1 < /dev/null &
     echo $! >> "$PIDFILE"
-    echo "Backend started (PID: $!)"
+    echo "Backend started (PID: $!), log: logs/backend.log"
 
     # Frontend (Vite)
     cd "$PROJECT_DIR/frontend"
-    npm run dev &
+    log=$(open_log frontend)
+    nohup npm run dev >> "$log" 2>&1 < /dev/null &
     echo $! >> "$PIDFILE"
-    echo "Frontend started (PID: $!)"
+    echo "Frontend started (PID: $!), log: logs/frontend.log"
 
     # The MCP server is a stdio server: Claude Code launches it on demand from
     # .mcp.json. A background copy here would have no client and would hold a
@@ -218,13 +234,17 @@ case "$1" in
     deploy-check)
         deploy_check
         ;;
+    logs)
+        # Follow the servers' output (Ctrl+C stops following, not the servers).
+        tail -n 50 -F "$LOG_DIR/backend.log" "$LOG_DIR/frontend.log"
+        ;;
     restart)
         stop
         sleep 1
         start
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|deploy|deploy-check|remote [session-name]}"
+        echo "Usage: $0 {start|stop|restart|deploy|deploy-check|logs|remote [session-name]}"
         exit 1
         ;;
 esac
