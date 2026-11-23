@@ -16,6 +16,7 @@ from utils.ledger import OwnershipLedger
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
+KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
 
 
 # IB order states that mean "no longer working and never will be".
@@ -55,7 +56,11 @@ class BackendClient:
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
         self.headers = {"X-Order-Ref": f"algo:{owner}"} if owner else {}
-        self.http = httpx.AsyncClient(base_url=base_url, timeout=30.0)
+        # Drop idle connections before uvicorn does (it closes them after 5 s;
+        # httpx's default keep-alive is also 5 s, so a ~5 s poll races it).
+        self.http = httpx.AsyncClient(
+            base_url=base_url, timeout=30.0, limits=httpx.Limits(keepalive_expiry=KEEPALIVE_SECONDS)
+        )
 
     async def aclose(self) -> None:
         await self.http.aclose()
@@ -63,15 +68,31 @@ class BackendClient:
     # --- raw verbs ---
 
     async def get(self, path: str, params: dict | None = None, quiet: bool = False) -> dict | None:
-        """``quiet``: the caller polls fast and reports failures itself."""
-        try:
-            r = await self.http.get(path, params=params, headers=self.headers)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
+        """``quiet``: the caller polls fast and reports failures itself.
+
+        A GET that loses its connection before any answer (``httpx.ReadError``
+        and friends) is sent once more at once. The usual cause is a race,
+        not an outage: the backend (uvicorn) closes a kept-alive connection
+        after 5 idle seconds, so a client polling every ~5 s reused one the
+        server was just closing (6 of 84 requests at a 5.0 s period, none at
+        4.0 s, measured 2026-11-23). ``KEEPALIVE_SECONDS`` removes the race;
+        the retry covers a restart. GETs are safe to repeat; POSTs (orders)
+        are never retried."""
+        for attempt in (1, 2):
+            try:
+                r = await self.http.get(path, params=params, headers=self.headers)
+                r.raise_for_status()
+                return r.json()
+            except (httpx.ReadError, httpx.RemoteProtocolError) as e:
+                if attempt == 1:
+                    continue
+                error = e
+            except Exception as e:
+                error = e
             if not quiet:
-                self.log(f"GET {path} failed: {e}")
+                self.log(f"GET {path} failed: {type(error).__name__}: {error}")
             return None
+        return None
 
     async def post(self, path: str, payload: dict | None = None) -> dict | None:
         try:
@@ -79,7 +100,7 @@ class BackendClient:
             r.raise_for_status()
             return r.json()
         except Exception as e:
-            self.log(f"POST {path} failed: {e}")
+            self.log(f"POST {path} failed: {type(e).__name__}: {e}")
             return None
 
     # --- market data ---
