@@ -98,6 +98,30 @@ def test_tally_keeps_one_row_per_algo_day_and_sums_them(tmp_path):
     assert "tally over 2 day(s): real 6 trades -31.89" in reconcile.format_totals(t)
 
 
+def _totals(days, real, real_pnl, sim, sim_pnl):
+    return {"days": days, "real_trades": real, "real_pnl": real_pnl,
+            "sim_trades": sim, "sim_pnl": sim_pnl}  # fmt: skip
+
+
+def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
+    exp = reconcile.EXPECTATIONS["orb"]
+    # The ORB tally after 11-19 and 11-20: too early to judge the mean, gap is noise.
+    lines = reconcile.check(_totals(2, 6, -31.89, 5, -69.87), [], exp)
+    assert [s for s, _ in lines] == ["WAIT", "WAIT", "OK"]
+    assert "real net per trade -5.32 over 6 trades, band -10.98..+6.98" in lines[0][1]
+    assert "P&L sim - real -37.98 over 11 trades, noise +/-51.59" in lines[2][1]
+    # 40 trades over 20 days losing $8 each is outside; so is a $30 single loss.
+    today = [{"symbol": "AAA", "pnl": -30.0}, {"symbol": "BBB", "pnl": 4.0}]
+    lines = reconcile.check(_totals(20, 40, -320.0, 40, -330.0), today, exp)
+    assert [s for s, _ in lines] == ["OUTSIDE", "OK", "OK", "OUTSIDE"]
+    assert lines[3][1].endswith("AAA -30.00, limit -25: check its stop and size")
+    # A simulator far kinder than the real fills is a fill-model question.
+    lines = reconcile.check(_totals(20, 40, -80.0, 40, +100.0), [], exp)
+    assert lines[2] == ("OUTSIDE", "P&L sim - real +180.00 over 80 trades, "
+                        "noise +/-139.14: check the fill model")  # fmt: skip
+    assert "orb, 20-symbol backtests" in reconcile.format_check("orb", lines)
+
+
 def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     import json
     import os
@@ -120,5 +144,7 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     out = subprocess.run(cmd, cwd=backend, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
     assert "tally over 1 day(s): real 0 trades" in out.stdout
+    assert "expectation (orb" in out.stdout  # nothing traded: only the trades-per-day line
+    assert "WAIT    real trades per day 0.0 over 1 day(s)" in out.stdout
     (row,) = reconcile.read_tally(str(tally))
     assert row["day"] == "2026-11-13" and row["overrides"] == "env.ORB_SYMBOLS=AAA"

@@ -286,6 +286,17 @@ algo's totals over all its days. A paper forward test is judged on those
 totals. `--tally FILE` records elsewhere; `--tally ''` doesn't record (a
 partial-day check, say).
 
+An algo with an entry in `reconcile.EXPECTATIONS` (ORB: -$2.0 net per trade,
+sd $11, 1-4 trades a day, worst single loss $25, from its 20-symbol
+backtests) also gets the forward test's pre-registered checks under the
+totals, each `OK`, `OUTSIDE` or `WAIT` (too few trades or days to judge):
+the real mean per trade against -2.0 +/- 2 sd / sqrt(N), judged from 40
+trades; real trades per day, judged from 5 days; the summed sim - real P&L
+against its noise, 2 sd x sqrt(sim + real trades) / sqrt(2) (outside it,
+check the fill model); and today's worst real trade against the loss limit
+(outside it, check that trade's stop and size). Write an algo's expectation
+down from its backtests before its paper days are read, not after.
+
 Read it per algo. For ORB on 2026-11-19 the one trade matched to $0.20. On
 11-20 only 2 of 5 matched, though the opening ranges were identical: ORB
 checks volume on the minute that is still forming, so a breakout near the
