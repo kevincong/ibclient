@@ -190,6 +190,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Server output from start.sh (no slash: a link at the path is ignored too)
+/logs
+
 # Algo run logs
 backend/algo/logs
 
