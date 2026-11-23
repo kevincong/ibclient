@@ -14,8 +14,10 @@ days, not one, and IB forgets the fills overnight.
 """
 
 import csv
+import math
 import os
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 
 from app.core.market_calendar import NY
@@ -193,6 +195,89 @@ def format_totals(t: dict) -> str:
         f"(P&L gap sim-real {t['matched_pnl_gap']:+.2f}), real only {t['real_only']}, "
         f"sim only {t['sim_only']}"
     )
+
+
+@dataclass(frozen=True)
+class Expectation:
+    """What a paper forward test is held to, written down from its backtests
+    before the paper days are read (the research register keeps the reasoning)."""
+
+    net_per_trade: float  # expected real net P&L per trade, $
+    sd_per_trade: float  # its standard deviation, $
+    trades_per_day: tuple[float, float]  # (low, high), averaged over min_days
+    max_loss: float  # a single real trade losing more than this is a bug check
+    min_trades: int  # the mean is judged only from this many real trades
+    min_days: int = 5  # trades per day are judged only from this many days
+    source: str = ""
+
+
+EXPECTATIONS = {
+    # Set 2026-11-23 from the 20-symbol year backtests: 2.3-2.6 trades a day,
+    # -$2.0 net per trade pooled (-$0.9..-$2.5 by period), sd ~$11, worst ~-$17.
+    "orb": Expectation(-2.0, 11.0, (1.0, 4.0), 25.0, 40, source="20-symbol backtests, 2026-11-23"),
+}
+
+
+def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]:
+    """The pre-registered checks of a forward test, as (status, line) with
+    status OK, OUTSIDE or WAIT (too few trades or days to judge yet).
+
+    ``t`` is the tally's totals, ``today`` the day's closed real trades."""
+    out = []
+    n = t["real_trades"]
+    if n:
+        mean = t["real_pnl"] / n
+        half = 2 * exp.sd_per_trade / math.sqrt(n)
+        lo, hi = exp.net_per_trade - half, exp.net_per_trade + half
+        status = "WAIT" if n < exp.min_trades else ("OK" if lo <= mean <= hi else "OUTSIDE")
+        out.append(
+            (
+                status,
+                f"real net per trade {mean:+.2f} over {n} trades, band {lo:+.2f}..{hi:+.2f}"
+                + (f" (judged from {exp.min_trades} trades)" if status == "WAIT" else ""),
+            )
+        )
+    days = t["days"]
+    if days:
+        per_day = n / days
+        lo, hi = exp.trades_per_day
+        status = "WAIT" if days < exp.min_days else ("OK" if lo <= per_day <= hi else "OUTSIDE")
+        out.append(
+            (
+                status,
+                f"real trades per day {per_day:.1f} over {days} day(s), band {lo:g}..{hi:g}"
+                + (f" (judged from {exp.min_days} days)" if status == "WAIT" else ""),
+            )
+        )
+    both = t["real_trades"] + t["sim_trades"]
+    if both:
+        # sim - real summed over the days: the difference of two sums of
+        # independent trades, so its noise grows with the square root of both.
+        gap = t["sim_pnl"] - t["real_pnl"]
+        limit = 2 * exp.sd_per_trade * math.sqrt(both) / math.sqrt(2)
+        out.append(
+            (
+                "OK" if abs(gap) <= limit else "OUTSIDE",
+                f"P&L sim - real {gap:+.2f} over {both} trades, noise +/-{limit:.2f}"
+                + ("" if abs(gap) <= limit else ": check the fill model"),
+            )
+        )
+    worst = min(today, key=lambda r: r["pnl"], default=None)
+    if worst is not None:
+        bad = worst["pnl"] < -exp.max_loss
+        out.append(
+            (
+                "OUTSIDE" if bad else "OK",
+                f"worst real trade today {worst['symbol']} {worst['pnl']:+.2f}, "
+                f"limit -{exp.max_loss:g}" + (": check its stop and size" if bad else ""),
+            )
+        )
+    return out
+
+
+def format_check(algo: str, lines: list[tuple[str, str]]) -> str:
+    head = f"expectation ({algo}, {EXPECTATIONS[algo].source}):"
+    return "\n".join([head, *(f"  {status:<7} {line}" for status, line in lines)])
 
 
 def _leg(t: dict | None, key_time: str, key_price: str) -> str:

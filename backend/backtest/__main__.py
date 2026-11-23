@@ -386,7 +386,11 @@ def cmd_reconcile(args) -> None:
             len(still_open),
             " ".join(args.set or []),
         )
-        print(reconcile.format_totals(reconcile.totals(args.tally, args.algo)))
+        t = reconcile.totals(args.tally, args.algo)
+        print(reconcile.format_totals(t))
+        exp = reconcile.EXPECTATIONS.get(args.algo)
+        if exp and t["days"]:
+            print(reconcile.format_check(args.algo, reconcile.check(t, real, exp)))
     if args.json:
         with open(args.json, "w") as f:
             json.dump(
