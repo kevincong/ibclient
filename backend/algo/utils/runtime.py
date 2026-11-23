@@ -31,6 +31,10 @@ def run_algo(algo, log: Callable[[str], None]) -> None:
         task = asyncio.create_task(algo.run())
         loop.add_signal_handler(FLATTEN_SIGNAL, flatten.set)
         loop.add_signal_handler(signal.SIGTERM, task.cancel)
+        # Handled here, not left to Python's KeyboardInterrupt: a process
+        # started with SIGINT ignored (`cmd &` from a script) never gets that
+        # handler, and the dashboard's Stop would do nothing.
+        loop.add_signal_handler(signal.SIGINT, task.cancel)
         waiter = asyncio.create_task(flatten.wait())
         try:
             done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
