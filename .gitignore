@@ -197,5 +197,5 @@ backend/algo/logs/
 .pids
 
 # Backtest data and results
-backend/backtest/data/
+backend/backtest/data
 backend/backtest/results/
