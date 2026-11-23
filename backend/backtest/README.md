@@ -278,6 +278,14 @@ listed (the algo's universe: what it could have traded). Use a separate
 `--data` folder for a partial day. `--executions FILE` reads saved fills
 instead.
 
+Every run also records the day's totals (trades and P&L on each side,
+matched, one-side-only, the matched P&L gap, positions still open, the
+overrides) in a running tally, `backtest/results/reconcile_tally.csv`, one
+row per algo and day (a re-run replaces that day's row), and prints the
+algo's totals over all its days. A paper forward test is judged on those
+totals. `--tally FILE` records elsewhere; `--tally ''` doesn't record (a
+partial-day check, say).
+
 Read it per algo. For ORB on 2026-11-19 the one trade matched to $0.20. On
 11-20 only 2 of 5 matched, though the opening ranges were identical: ORB
 checks volume on the minute that is still forming, so a breakout near the

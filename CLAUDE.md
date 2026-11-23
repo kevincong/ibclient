@@ -117,7 +117,7 @@ python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   
 python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
 python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
-python -m backtest reconcile orb --data backtest/data/orbtoday --fetch <universe> --set env.ORB_SYMBOLS=<universe>  # today's sim vs real fills
+python -m backtest reconcile orb --data backtest/data/orbtoday --fetch <universe> --set env.ORB_SYMBOLS=<universe>  # today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
