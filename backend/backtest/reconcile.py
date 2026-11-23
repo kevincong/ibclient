@@ -9,8 +9,10 @@ prices, and how far the P&L differs.
 
 Each run also records the day's totals in a running tally
 (``backtest/results/reconcile_tally.csv``, one row per algo and day; a re-run
-replaces the day's row), because a paper forward test is judged on many
-days, not one, and IB forgets the fills overnight.
+replaces the day's row) and each trade, real and simulated side by side, in
+``reconcile_trades.csv`` beside it (so fill gaps can be judged over many
+days), because a paper forward test is judged on many days, not one, and IB
+forgets the fills overnight.
 """
 
 import csv
@@ -166,13 +168,74 @@ def record(path: str, algo: str, day: str, summary: dict, still_open: int, overr
         {"algo": algo, "day": day, **summary, "still_open": still_open, "overrides": overrides}
     )
     rows.sort(key=lambda r: (r["algo"], r["day"]))
+    _write(path, TALLY_FIELDS, rows)
+
+
+TRADE_FIELDS = ["algo", "day", "symbol", "side"] + [
+    f"{who}_{what}"
+    for who in ("real", "sim")
+    for what in ("entry_time", "entry_price", "exit_time", "exit_price", "pnl")
+]
+
+
+def trades_path(tally_path: str) -> str:
+    """The per-trade file kept beside a tally (reconcile_trades.csv)."""
+    return os.path.join(os.path.dirname(os.path.abspath(tally_path)), "reconcile_trades.csv")
+
+
+def _write(path: str, fields: list[str], rows: list[dict]) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", newline="") as f:
-        writer = csv.DictWriter(f, TALLY_FIELDS, extrasaction="ignore")
+        writer = csv.DictWriter(f, fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
     os.replace(tmp, path)
+
+
+def record_trades(path: str, algo: str, day: str, rows: list[dict]) -> None:
+    """Put the day's matched rows (real and/or sim side per trade) in the
+    per-trade file, replacing an earlier run of that day. A side that didn't
+    trade, or hasn't exited, is left blank."""
+    kept = [r for r in read_tally(path) if (r["algo"], r["day"]) != (algo, day)]
+    for row in rows:
+        either = row["real"] or row["sim"]
+        out = {"algo": algo, "day": day, "symbol": either["symbol"], "side": either["side"]}
+        for who in ("real", "sim"):
+            t = row[who] or {}
+            for what in ("entry_time", "entry_price", "exit_time", "exit_price", "pnl"):
+                value = t.get(what)
+                out[f"{who}_{what}"] = "" if value in (None, "") else value
+        kept.append(out)
+    kept.sort(key=lambda r: (r["algo"], r["day"], str(r["real_entry_time"] or r["sim_entry_time"])))
+    _write(path, TRADE_FIELDS, kept)
+
+
+def entry_gaps(path: str, algo: str) -> list[float]:
+    """Real minus simulated entry price over matched trades, in % of the
+    simulated price, signed so that positive = the real fill was worse."""
+    gaps = []
+    for r in read_tally(path):
+        if r["algo"] != algo or not r["real_entry_price"] or not r["sim_entry_price"]:
+            continue
+        real, sim = float(r["real_entry_price"]), float(r["sim_entry_price"])
+        sign = 1 if r["side"] == "long" else -1
+        gaps.append(sign * (real - sim) / sim * 100)
+    return gaps
+
+
+def format_gaps(gaps: list[float]) -> str:
+    if not gaps:
+        return "entry gap real - sim: no matched trades yet"
+    mean = sum(gaps) / len(gaps)
+    if len(gaps) < 2:
+        return f"entry gap real - sim over 1 matched trade: {mean:+.3f}% (+ = real worse)"
+    sd = math.sqrt(sum((g - mean) ** 2 for g in gaps) / (len(gaps) - 1))
+    t = mean / (sd / math.sqrt(len(gaps))) if sd > 0 else float("inf")
+    return (
+        f"entry gap real - sim over {len(gaps)} matched trades: mean {mean:+.3f}% "
+        f"(sd {sd:.3f}%, t {t:+.1f}; + = real worse)"
+    )
 
 
 def totals(path: str, algo: str) -> dict:
