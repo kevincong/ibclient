@@ -120,7 +120,11 @@ python -m backtest reconcile orb --data backtest/data/orbtoday --fetch <universe
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
 write into the real `backend/algo/logs/` — a real algo would adopt the fake
-positions on restart.
+positions on restart. `test_repo_hygiene.py` fails if git would commit a
+symlink, or if the local-state folders (`backend/backtest/data`,
+`backend/backtest/results`, `backend/algo/logs`) aren't ignored as links too:
+a committed link at such a path makes `git pull` delete that folder's ignored
+contents (PR #88 wiped the backtest data this way).
 
 ## Configuration
 

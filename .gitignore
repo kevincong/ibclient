@@ -191,11 +191,11 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Algo run logs
-backend/algo/logs/
+backend/algo/logs
 
 # start.sh process tracking
 .pids
 
 # Backtest data and results
 backend/backtest/data
-backend/backtest/results/
+backend/backtest/results
