@@ -94,6 +94,8 @@ fastapi dev backend/main.py
 ./start.sh start
 ./start.sh stop
 ./start.sh remote          # Claude Code Remote Control session for the phone
+./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths / symlinks
+./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest

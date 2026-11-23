@@ -1,0 +1,97 @@
+"""``./start.sh deploy-check``: refuses a pull that could delete git-ignored state.
+
+Runs the real script against throwaway repositories (an origin, the checkout
+the backend would run from, and a second clone that pushes). Only the check
+is exercised; ``deploy`` itself also restarts the services.
+"""
+
+import os
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ENV = {
+    **os.environ,
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.invalid",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+}
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True
+    ).stdout
+
+
+@pytest.fixture
+def repos(tmp_path):
+    origin, here, other = tmp_path / "origin.git", tmp_path / "here", tmp_path / "other"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    (other / ".gitignore").write_text("data\n")
+    (other / "app.py").write_text("x = 1\n")
+    shutil.copy(os.path.join(ROOT, "start.sh"), other / "start.sh")
+    git(other, "add", ".gitignore", "app.py", "start.sh")
+    git(other, "commit", "-q", "-m", "init")
+    git(other, "push", "-q", "origin", "main")
+    git(tmp_path, "clone", "-q", str(origin), str(here))
+    (here / "data").mkdir()
+    (here / "data" / "bars.csv").write_text("recorded, can't be re-fetched\n")
+    return here, other
+
+
+def check(here):
+    out = subprocess.run(
+        ["bash", str(here / "start.sh"), "deploy-check"],
+        cwd=here,
+        env=ENV,
+        capture_output=True,
+        text=True,
+    )
+    return out.returncode, out.stdout + out.stderr
+
+
+def test_up_to_date_and_safe_changes(repos):
+    here, other = repos
+    assert check(here) == (2, "Already up to date.\n")
+    (other / "app.py").write_text("x = 2\n")
+    git(other, "commit", "-qam", "change")
+    git(other, "push", "-q", "origin", "main")
+    code, out = check(here)
+    assert code == 0 and "app.py" in out and "REFUSED" not in out
+    assert git(here, "rev-parse", "HEAD") != git(here, "rev-parse", "origin/main")  # check only
+
+
+def test_refuses_a_symlink_at_an_ignored_local_folder(repos):
+    here, other = repos
+    os.symlink("/somewhere/else", other / "data")
+    git(other, "add", "-f", "data")
+    git(other, "commit", "-q", "-m", "a worktree link slipped in")
+    git(other, "push", "-q", "origin", "main")
+    code, out = check(here)
+    assert code == 1
+    assert (
+        "REFUSED: data is git-ignored here" in out and "REFUSED: data arrives as a symlink" in out
+    )
+    assert (here / "data" / "bars.csv").exists()  # nothing was pulled
+
+
+def test_refuses_off_main_dirty_or_diverged(repos):
+    here, _ = repos
+    (here / "app.py").write_text("edited\n")
+    code, out = check(here)
+    assert code == 1 and "Uncommitted changes" in out
+    git(here, "checkout", "-q", "app.py")
+    git(here, "commit", "-q", "--allow-empty", "-m", "local only")
+    code, out = check(here)
+    assert code == 1 and "not a fast-forward" in out
+    git(here, "checkout", "-q", "-b", "feature")
+    code, out = check(here)
+    assert code == 1 and "Not on main (on feature)" in out

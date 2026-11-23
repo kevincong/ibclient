@@ -81,6 +81,91 @@ stop() {
     echo "All services stopped."
 }
 
+deploy_check() {
+    # Refuse a pull that could delete local, git-ignored state. Git treats
+    # ignored files as expendable: if an incoming commit puts a tracked file
+    # or symlink at a path that is an ignored folder here (backtest data,
+    # results, algo logs), the checkout deletes that folder's contents. That
+    # is how backend/backtest/data was lost on 2026-11-23. Exit 0 = safe to
+    # fast-forward; prints what would change.
+    cd "$PROJECT_DIR" || return 1
+    local branch
+    branch=$(git rev-parse --abbrev-ref HEAD)
+    if [ "$branch" != "main" ]; then
+        echo "Not on main (on $branch): the backend runs from main's checkout."
+        return 1
+    fi
+    if ! git diff --quiet || ! git diff --cached --quiet; then
+        echo "Uncommitted changes to tracked files; commit or stash them first."
+        return 1
+    fi
+    git fetch -q origin main || { echo "git fetch failed"; return 1; }
+    if ! git merge-base --is-ancestor HEAD origin/main; then
+        echo "main has local commits that aren't on origin/main: not a fast-forward."
+        return 1
+    fi
+    local incoming
+    incoming=$(git diff --name-only HEAD origin/main)
+    if [ -z "$incoming" ]; then
+        echo "Already up to date."
+        return 2
+    fi
+    echo "Incoming ($(git rev-list --count HEAD..origin/main) commits):"
+    git diff --stat HEAD origin/main | tail -25
+    local bad=0 path
+    while IFS= read -r path; do
+        if git check-ignore -q --no-index -- "$path"; then
+            echo "REFUSED: $path is git-ignored here; pulling it could delete local state."
+            bad=1
+        fi
+        if [ "$(git ls-tree origin/main -- "$path" | awk '{print $1}')" = "120000" ]; then
+            echo "REFUSED: $path arrives as a symlink."
+            bad=1
+        fi
+    done <<< "$incoming"
+    [ "$bad" -eq 0 ] || return 1
+    return 0
+}
+
+wait_healthy() {
+    # Poll /health until the backend answers (up to 90 s), then print it.
+    local body=""
+    for _ in $(seq 1 45); do
+        body=$(curl -s --max-time 3 http://localhost:8000/health) && [ -n "$body" ] && break
+        sleep 2
+    done
+    if [ -z "$body" ]; then
+        echo "Backend did not answer /health within 90 s."
+        return 1
+    fi
+    echo "$body" | "$PROJECT_DIR/.venv/bin/python" -c '
+import json, sys
+d = json.load(sys.stdin)
+md = d.get("market_data") or {}
+print("health: mode=%s ib_connected=%s session=%s market_data.live=%s" % (
+    d.get("mode"), d.get("ib_connected"), d.get("session"), md.get("live")))
+sys.exit(0 if d.get("ib_connected") else 3)'
+}
+
+deploy() {
+    # Pick up merged PRs: check the pull is safe, fast-forward main, restart
+    # backend + frontend (running algos keep running and reconnect), and
+    # check /health.
+    deploy_check
+    case $? in
+        0) ;;
+        2) return 0 ;;
+        *) echo "Not deployed."; return 1 ;;
+    esac
+    git merge -q --ff-only origin/main || { echo "Fast-forward failed; not deployed."; return 1; }
+    echo "Now at $(git log --oneline -1)"
+    stop
+    sleep 1
+    start
+    wait_healthy || return 1
+    echo "MCP servers still run the old code: reopen the Claude app or run /mcp."
+}
+
 remote() {
     # Trade from the Claude phone app: an interactive Claude Code session on
     # this Mac, reachable through Remote Control, with the project's IBKR MCP
@@ -113,13 +198,19 @@ case "$1" in
         stop_algos
         stop
         ;;
+    deploy)
+        deploy
+        ;;
+    deploy-check)
+        deploy_check
+        ;;
     restart)
         stop
         sleep 1
         start
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|remote [session-name]}"
+        echo "Usage: $0 {start|stop|restart|deploy|deploy-check|remote [session-name]}"
         exit 1
         ;;
 esac
