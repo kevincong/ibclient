@@ -95,8 +95,8 @@ deploy_check() {
         echo "Not on main (on $branch): the backend runs from main's checkout."
         return 1
     fi
-    if ! git diff --quiet || ! git diff --cached --quiet; then
-        echo "Uncommitted changes to tracked files; commit or stash them first."
+    if ! git diff --cached --quiet; then
+        echo "Staged changes; commit or unstage them first."
         return 1
     fi
     git fetch -q origin main || { echo "git fetch failed"; return 1; }
@@ -113,6 +113,20 @@ deploy_check() {
     echo "Incoming ($(git rev-list --count HEAD..origin/main) commits):"
     git diff --stat HEAD origin/main | tail -25
     local bad=0 path
+    # Local edits survive a fast-forward unless the pull changes the same
+    # file (git would refuse halfway); only those block the deploy.
+    local edited
+    edited=$(git diff --name-only)
+    if [ -n "$edited" ]; then
+        while IFS= read -r path; do
+            if grep -qxF -- "$path" <<< "$incoming"; then
+                echo "REFUSED: $path has uncommitted changes and the pull changes it too."
+                bad=1
+            else
+                echo "Kept: $path has uncommitted changes the pull doesn't touch."
+            fi
+        done <<< "$edited"
+    fi
     while IFS= read -r path; do
         if git check-ignore -q --no-index -- "$path"; then
             echo "REFUSED: $path is git-ignored here; pulling it could delete local state."

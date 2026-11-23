@@ -83,12 +83,27 @@ def test_refuses_a_symlink_at_an_ignored_local_folder(repos):
     assert (here / "data" / "bars.csv").exists()  # nothing was pulled
 
 
-def test_refuses_off_main_dirty_or_diverged(repos):
-    here, _ = repos
+def test_local_edits_block_only_when_the_pull_changes_the_same_file(repos):
+    here, other = repos
+    (here / "start.sh").write_text((here / "start.sh").read_text() + "\n# a local note\n")
+    (other / "app.py").write_text("x = 2\n")
+    git(other, "commit", "-qam", "change")
+    git(other, "push", "-q", "origin", "main")
+    code, out = check(here)
+    assert code == 0, out
+    assert "Kept: start.sh has uncommitted changes the pull doesn't touch." in out
     (here / "app.py").write_text("edited\n")
     code, out = check(here)
-    assert code == 1 and "Uncommitted changes" in out
+    assert code == 1
+    assert "REFUSED: app.py has uncommitted changes and the pull changes it too." in out
     git(here, "checkout", "-q", "app.py")
+    git(here, "add", "start.sh")
+    code, out = check(here)
+    assert code == 1 and "Staged changes" in out
+
+
+def test_refuses_off_main_or_diverged(repos):
+    here, _ = repos
     git(here, "commit", "-q", "--allow-empty", "-m", "local only")
     code, out = check(here)
     assert code == 1 and "not a fast-forward" in out
