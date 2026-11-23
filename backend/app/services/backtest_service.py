@@ -50,8 +50,9 @@ def _read_json(path: str):
         return None
 
 
-def _first_last_day(path: str) -> tuple[str, str] | None:
-    """Dates of a bar file's first and last rows, without reading it all."""
+def _first_last_day(path: str) -> tuple[str, str, str] | None:
+    """Dates of a bar file's first and last rows, and the first row's time of
+    day (HH:MM, New York), without reading it all."""
     try:
         with open(path, "rb") as f:
             f.readline()  # header
@@ -63,7 +64,7 @@ def _first_last_day(path: str) -> tuple[str, str] | None:
         return None
     if not first.strip() or not tail:
         return None
-    return first[:10], tail[-1][:10]
+    return first[:10], tail[-1][:10], first[11:16]
 
 
 class BacktestService:
@@ -76,13 +77,16 @@ class BacktestService:
     # --- what can be run ---
 
     def data_info(self) -> dict:
-        """Symbols and date range of the 1-minute bars a backtest can use."""
+        """Symbols and date range of the 1-minute bars a backtest can use, and
+        whether they include extended hours (a file starting before 09:30:
+        `fetch --ext`). No IB history covers the overnight session (20:00-04:00),
+        so no backtest does either."""
         folder = os.path.join(self.data_dir, "1min")
         try:
             names = sorted(n for n in os.listdir(folder) if n.endswith(".csv"))
             sig = (os.stat(folder).st_mtime, len(names))
         except OSError:
-            return {"symbols": [], "first_day": None, "last_day": None}
+            return {"symbols": [], "first_day": None, "last_day": None, "extended_hours": False}
         if self._data_cache and self._data_cache[0] == sig:
             return self._data_cache[1]
         spans = [s for n in names if (s := _first_last_day(os.path.join(folder, n)))]
@@ -90,6 +94,7 @@ class BacktestService:
             "symbols": [n[:-4] for n in names],
             "first_day": min((s[0] for s in spans), default=None),
             "last_day": max((s[1] for s in spans), default=None),
+            "extended_hours": any(s[2] < "09:30" for s in spans),
         }
         self._data_cache = (sig, info)
         return info
