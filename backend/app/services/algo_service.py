@@ -40,6 +40,13 @@ STOP_WAIT_SECONDS = 8.0  # plain stop: wait this long for a clean exit
 # starting an algo that isn't paper/running. Update them when the evidence does.
 STAGES = ("idea", "backtest", "paper", "running", "retired", "tool")
 
+# The ORB paper forward test's universe (expectation band in the research
+# register): pinned so a Start or restart from the dashboard runs the same
+# test, not the script's six defaults.
+ORB_FORWARD_TEST_SYMBOLS = (
+    "TSLA,NVDA,AMD,META,QQQ,SPY,AAPL,MSFT,AMZN,GOOGL,AVGO,MU,NFLX,ORCL,CRM,ADBE,INTC,QCOM,BA,IWM"
+)
+
 ALGOS = [
     {
         "key": "top_trade_rate",
@@ -67,6 +74,9 @@ ALGOS = [
         "high-beta names; breakeven at +1R, trails at +2R.",
         "sessions": ["RTH"],
         "horizon": "Intraday",
+        # Env vars every start from here sets (over the backend's own), so a
+        # forward test's configuration survives restarts.
+        "run_env": {"ORB_SYMBOLS": ORB_FORWARD_TEST_SYMBOLS},
     },
     {
         "key": "vwap_reversion",
@@ -323,11 +333,13 @@ class AlgoService:
     def start(self, key: str, sessions: list[str] | None = None) -> dict:
         """Launch an algo as a detached process. Refuses if it's already
         running. ``sessions`` (algos with configurable sessions only) picks
-        the sessions it trades, passed via its session env variable."""
+        the sessions it trades, passed via its session env variable. The
+        algo's ``run_env`` (its pinned configuration) is set on top of the
+        backend's environment."""
         algo = self._algo(key)
         if (pid := self._running_pid(key)) is not None:
             raise BadRequestError(f"{algo['title']} is already running (pid {pid})")
-        env = os.environ.copy()
+        env = {**os.environ, **algo.get("run_env", {})}
         if sessions is not None:
             allowed = algo.get("configurable_sessions")
             if not allowed:
@@ -365,6 +377,7 @@ class AlgoService:
             "pid": proc.pid,
             "status": "started",
             "sessions": env.get(algo.get("session_env") or "", "").split(",") if sessions else None,
+            "run_env": algo.get("run_env", {}),
         }
 
     def stop(self, key: str, flatten: bool = False) -> dict:

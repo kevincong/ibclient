@@ -360,7 +360,8 @@ contents (PR #88 wiped the backtest data this way).
   exit / risk / skip / error / info, logged realized P&L);
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
   `{"sessions": [...]}` for algos with configurable sessions) launches it as a
-  detached process (console output in `logs/<key>.console.log`; 400 if already
+  detached process with the algo's pinned `run_env` from `ALGOS` set (ORB: the
+  forward test's 20 `ORB_SYMBOLS`, shown on its card) (console output in `logs/<key>.console.log`; 400 if already
   running or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT
   (stop, positions keep their broker stops) or, with `?flatten=true`, SIGUSR1
   (the algo closes only its own positions, then exits)

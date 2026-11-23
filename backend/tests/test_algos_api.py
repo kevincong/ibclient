@@ -227,6 +227,30 @@ def test_start_with_sessions_passes_them_to_the_algo(controls):
     assert bad.status_code == 400 and "subset" in bad.json()["detail"]
 
 
+def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
+    """ORB's forward-test universe is pinned in the registry: a dashboard start
+    runs those 20 symbols even when the backend's env says otherwise."""
+    from app.services import algo_service as svc
+
+    _, marks, algo_dir = controls
+    monkeypatch.setenv("ORB_SYMBOLS", "AAA")
+    script = FAKE_ALGO.replace(
+        'note("running")', 'note("symbols:" + __import__("os").environ.get("ORB_SYMBOLS", "-"))'
+    )
+    (algo_dir / "opening_range_breakout_algo.py").write_text(
+        script.format(algo_dir=REAL_ALGO_DIR, mark=str(algo_dir.parent / "marks.txt"))
+    )
+    started = api_request("POST", "/algos/orb/start").json()
+    assert started["success"], started
+    assert started["data"]["run_env"] == {"ORB_SYMBOLS": svc.ORB_FORWARD_TEST_SYMBOLS}
+    assert _wait_for(lambda: f"symbols:{svc.ORB_FORWARD_TEST_SYMBOLS}" in marks())
+    api_request("POST", "/algos/orb/stop")
+    assert len(svc.ORB_FORWARD_TEST_SYMBOLS.split(",")) == 20
+    listed = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
+    assert listed["orb"]["run_env"]["ORB_SYMBOLS"] == svc.ORB_FORWARD_TEST_SYMBOLS
+    assert "run_env" not in listed["vwap_reversion"]
+
+
 def test_active_sessions_come_from_the_run_banner(logs):
     (logs / "top_trade_rate_20260703_090000.log").write_text(
         "[09:00:00] algo running via http://x | sessions=RTH,EXT max_open=4\n"

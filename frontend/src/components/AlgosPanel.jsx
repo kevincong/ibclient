@@ -68,6 +68,16 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
         {algo.summary}
       </p>
 
+      {Object.entries(algo.run_env ?? {}).map(([name, value]) => (
+        <p
+          key={name}
+          className="truncate font-mono text-[11px] text-ink-3"
+          title={`Every start sets ${name}=${value}`}
+        >
+          {name}: {value.split(',').length > 3 ? `${value.split(',').length} symbols` : value}
+        </p>
+      ))}
+
       <div className="flex flex-wrap items-center gap-1">
         {(algo.configurable_sessions ?? sessions).map((s) => {
           const on = sessions.includes(s)
