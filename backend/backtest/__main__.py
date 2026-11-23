@@ -364,8 +364,14 @@ def cmd_reconcile(args) -> None:
         e for e in executions if str(e.get("time", "")).startswith(day) or args.executions
     ]
     real, still_open = reconcile.round_trips(executions, f"algo:{args.algo}")
-    if args.fetch:
-        symbols = sorted({t["symbol"] for t in real} | set(filter(None, args.fetch.split(","))))
+    pinned, universe = reconcile.pinned_overrides(args.algo, args.set)
+    if pinned:
+        shown = [p if len(p) < 60 else p[:57] + "..." for p in pinned]
+        print(f"using the dashboard's pinned configuration: {' '.join(shown)}")
+        args.set = [*(args.set or []), *pinned]
+    if args.fetch is not None:
+        wanted = set(filter(None, args.fetch.split(","))) | set(universe)
+        symbols = sorted({t["symbol"] for t in real} | wanted)
         fetch.fetch(DataStore(args.data), args.backend, symbols, 1, say=lambda *_: None)
     args.start = args.end = day
     args.continuous = False
@@ -525,14 +531,20 @@ def main() -> None:
     p.add_argument("algo", choices=sorted(runner.ALGOS))
     p.add_argument("--date", help="day, YYYY-MM-DD (default today; IB keeps today's fills only)")
     p.add_argument("--data", default=DATA_DIR, help="data folder with that day's 1-minute bars")
-    p.add_argument("--set", action="append", metavar="NAME=VALUE", help="the overrides it ran with")
+    p.add_argument(
+        "--set",
+        action="append",
+        metavar="NAME=VALUE",
+        help="the overrides it ran with (the algo's pinned run_env is added unless set here)",
+    )
     p.add_argument("--hours", default="09:25-16:05", help="simulated hours (New York)")
     p.add_argument(
         "--fetch",
         nargs="?",
         const="",
         metavar="SYMBOLS",
-        help="first fetch today's bars for the traded symbols (plus these, e.g. its universe)",
+        help="first fetch today's bars for the traded symbols and the pinned universe "
+        "(run_env *_SYMBOLS), plus these",
     )
     p.add_argument("--executions", help="read executions from this JSON file instead")
     p.add_argument(
