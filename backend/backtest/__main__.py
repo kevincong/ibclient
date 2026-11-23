@@ -375,6 +375,16 @@ def cmd_reconcile(args) -> None:
     rows = reconcile.match(real, combined["trades"] + combined["open"], args.match_seconds)
     print(f"{args.algo} {day}: simulated vs real (orderRef algo:{args.algo})")
     print(reconcile.format_report(rows, still_open))
+    if args.tally:
+        reconcile.record(
+            args.tally,
+            args.algo,
+            day,
+            reconcile.summarize(rows),
+            len(still_open),
+            " ".join(args.set or []),
+        )
+        print(reconcile.format_totals(reconcile.totals(args.tally, args.algo)))
     if args.json:
         with open(args.json, "w") as f:
             json.dump(
@@ -503,6 +513,12 @@ def main() -> None:
         help="first fetch today's bars for the traded symbols (plus these, e.g. its universe)",
     )
     p.add_argument("--executions", help="read executions from this JSON file instead")
+    p.add_argument(
+        "--tally",
+        default=os.path.join(RESULTS_DIR, "reconcile_tally.csv"),
+        help="running tally to record the day in (default backtest/results/reconcile_tally.csv; "
+        "'' = don't record)",
+    )
     p.add_argument("--match-seconds", type=float, default=reconcile.MATCH_SECONDS)
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))

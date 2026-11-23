@@ -68,3 +68,57 @@ def test_match_pairs_nearest_entries_within_the_window():
     assert s["sim_pnl"] == pytest.approx(-9.0) and s["real_pnl"] == pytest.approx(-2.0)
     report = reconcile.format_report(rows, [])
     assert "matched 1" in report and "real only 1, sim only 2" in report
+
+
+def _summary(real, sim, real_pnl, sim_pnl, matched=0):
+    return {
+        "real_trades": real, "sim_trades": sim, "matched": matched,
+        "real_only": real - matched, "sim_only": sim - matched,
+        "real_pnl": real_pnl, "sim_pnl": sim_pnl, "matched_pnl_gap": 0.0,
+    }  # fmt: skip
+
+
+def test_tally_keeps_one_row_per_algo_day_and_sums_them(tmp_path):
+    path = str(tmp_path / "results" / "reconcile_tally.csv")
+    assert reconcile.format_totals(reconcile.totals(path, "orb")) == "tally: no days yet"
+    reconcile.record(path, "orb", "2026-11-20", _summary(5, 4, -21.29, -59.07, 2), 0, "env.X=1")
+    reconcile.record(path, "orb", "2026-11-19", _summary(1, 1, -10.60, -10.80, 1), 0, "")
+    reconcile.record(path, "vwap_reversion", "2026-11-20", _summary(2, 2, 5.0, 4.0), 1, "")
+    # A re-run of a day replaces its row rather than counting it twice.
+    reconcile.record(path, "orb", "2026-11-20", _summary(5, 4, -21.29, -59.07, 2), 0, "env.X=1")
+    rows = reconcile.read_tally(path)
+    assert [(r["algo"], r["day"]) for r in rows] == [
+        ("orb", "2026-11-19"), ("orb", "2026-11-20"), ("vwap_reversion", "2026-11-20"),
+    ]  # fmt: skip
+    assert rows[1]["overrides"] == "env.X=1" and rows[2]["still_open"] == "1"
+    t = reconcile.totals(path, "orb")
+    assert t["days"] == 2 and t["real_trades"] == 6 and t["sim_trades"] == 5
+    assert t["real_pnl"] == pytest.approx(-31.89) and t["sim_pnl"] == pytest.approx(-69.87)
+    assert t["matched"] == 3 and t["real_only"] == 3 and t["sim_only"] == 2
+    assert "tally over 2 day(s): real 6 trades -31.89" in reconcile.format_totals(t)
+
+
+def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+    from datetime import date
+
+    from backtest import fetch
+    from backtest.data import DataStore
+
+    store = DataStore(str(tmp_path / "data"))
+    fetch.generate(store, ["AAA"], 1, date(2026, 11, 13), seed=3, say=lambda _: None)
+    fills = tmp_path / "fills.json"
+    fills.write_text(json.dumps([]))  # a day the algo didn't trade
+    tally = tmp_path / "tally.csv"
+    cmd = [sys.executable, "-m", "backtest", "reconcile", "orb", "--date", "2026-11-13"]
+    cmd += ["--data", store.root, "--executions", str(fills), "--tally", str(tally)]
+    cmd += ["--set", "env.ORB_SYMBOLS=AAA"]
+    backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run(cmd, cwd=backend, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert "tally over 1 day(s): real 0 trades" in out.stdout
+    (row,) = reconcile.read_tally(str(tally))
+    assert row["day"] == "2026-11-13" and row["overrides"] == "env.ORB_SYMBOLS=AAA"

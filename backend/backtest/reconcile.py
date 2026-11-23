@@ -6,8 +6,15 @@ ones, built from the backend's ``/orders/executions`` (today's fills; IB
 keeps no older ones) filtered by the algo's ``orderRef``. It answers whether
 the simulator can be trusted for this algo: same trades, same timing, same
 prices, and how far the P&L differs.
+
+Each run also records the day's totals in a running tally
+(``backtest/results/reconcile_tally.csv``, one row per algo and day; a re-run
+replaces the day's row), because a paper forward test is judged on many
+days, not one, and IB forgets the fills overnight.
 """
 
+import csv
+import os
 from collections import defaultdict
 from datetime import datetime
 
@@ -124,6 +131,68 @@ def summarize(rows: list[dict]) -> dict:
             sum(float(r["sim"]["pnl"]) - r["real"]["pnl"] for r in matched), 2
         ),
     }
+
+
+TALLY_FIELDS = [
+    "algo",
+    "day",
+    "real_trades",
+    "sim_trades",
+    "matched",
+    "real_only",
+    "sim_only",
+    "real_pnl",
+    "sim_pnl",
+    "matched_pnl_gap",
+    "still_open",
+    "overrides",
+]
+
+
+def read_tally(path: str) -> list[dict]:
+    try:
+        with open(path, newline="") as f:
+            return list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+
+
+def record(path: str, algo: str, day: str, summary: dict, still_open: int, overrides: str) -> None:
+    """Put the day's totals in the tally, replacing an earlier run of that day."""
+    rows = [r for r in read_tally(path) if (r["algo"], r["day"]) != (algo, day)]
+    rows.append(
+        {"algo": algo, "day": day, **summary, "still_open": still_open, "overrides": overrides}
+    )
+    rows.sort(key=lambda r: (r["algo"], r["day"]))
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="") as f:
+        writer = csv.DictWriter(f, TALLY_FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp, path)
+
+
+def totals(path: str, algo: str) -> dict:
+    """The algo's tally summed over its days."""
+    rows = [r for r in read_tally(path) if r["algo"] == algo]
+    out = {"days": len(rows)}
+    for key in ("real_trades", "sim_trades", "matched", "real_only", "sim_only"):
+        out[key] = sum(int(r[key]) for r in rows)
+    for key in ("real_pnl", "sim_pnl", "matched_pnl_gap"):
+        out[key] = round(sum(float(r[key]) for r in rows), 2)
+    return out
+
+
+def format_totals(t: dict) -> str:
+    if not t["days"]:
+        return "tally: no days yet"
+    return (
+        f"tally over {t['days']} day(s): real {t['real_trades']} trades {t['real_pnl']:+.2f} | "
+        f"sim {t['sim_trades']} trades {t['sim_pnl']:+.2f} | matched {t['matched']} "
+        f"(P&L gap sim-real {t['matched_pnl_gap']:+.2f}), real only {t['real_only']}, "
+        f"sim only {t['sim_only']}"
+    )
 
 
 def _leg(t: dict | None, key_time: str, key_price: str) -> str:
