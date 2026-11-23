@@ -61,7 +61,11 @@ def _ib_end(end: str | None) -> str:
 
 
 def _ticker_price(ticker):
-    return _first_valid(ticker.marketPrice(), ticker.last, ticker.close)
+    """Mid or last trade. Not IB's ``close`` tick: between sessions that can
+    be a session older than the latest trade (a Sunday TSLA read Thursday's
+    close, 8% off Friday's), so callers fall back to the latest 1-min bar
+    (extended hours included) and only then to ``close``."""
+    return _first_valid(ticker.marketPrice(), ticker.last)
 
 
 class MarketService:
@@ -171,12 +175,16 @@ class MarketService:
         return info
 
     async def get_contract_price(self, contract) -> float:
-        """Live/delayed price for a qualified contract."""
+        """Live/delayed price (mid or last trade) for a qualified contract.
+        Without one it raises, carrying IB's close tick as ``error.close``."""
         async with market_data.ticker(contract) as ticker:
             await poll_until(lambda: _ticker_price(ticker) is not None, SNAPSHOT_TIMEOUT)
             price = _ticker_price(ticker)
+            close = _first_valid(ticker.close)
         if price is None:
-            raise MarketDataError(f"Could not get price for {contract.symbol}")
+            err = MarketDataError(f"Could not get price for {contract.symbol}")
+            err.close = close
+            raise err
         return price
 
     async def get_price(self, symbol: str) -> float:
@@ -190,11 +198,13 @@ class MarketService:
 
     async def get_contract_price_or_last(self, contract) -> float:
         """Live/delayed price, else the latest 1-min bar close (weekends,
-        overnight, symbols without a streaming feed)."""
+        overnight, symbols without a streaming feed), else IB's close tick."""
         try:
             return await self.get_contract_price(contract)
-        except MarketDataError:
+        except MarketDataError as e:
             last = await self._last_bar_close(contract)
+            if last is None:
+                last = getattr(e, "close", None)
             if last is None:
                 raise
             return last
@@ -209,7 +219,8 @@ class MarketService:
         instead of chasing a stale "last" (which tracks the wrong side of a
         wide book in thin sessions). Fields may be None when the venue isn't
         publishing that side; ``last`` falls back to the mid, then the most
-        recent 1-min bar close, so the quote is never completely empty.
+        recent 1-min bar close, then IB's close tick, so the quote is never
+        completely empty.
         """
         async with market_data.ticker(contract) as ticker:
             await poll_until(
@@ -218,6 +229,7 @@ class MarketService:
             bid = _first_valid(ticker.bid)
             ask = _first_valid(ticker.ask)
             last = _ticker_price(ticker)
+            close = _first_valid(ticker.close)
             # ib_async defaults marketDataType to 1 before TWS reports otherwise,
             # and IB may label an empty quote "delayed" between sessions: with no
             # prices the label says nothing, so report "none".
@@ -236,6 +248,8 @@ class MarketService:
                 last = round((bid + ask) / 2, 4)
             else:
                 last = await self._last_bar_close(contract)
+                if last is None:
+                    last = close  # IB's close tick: possibly a session old
 
         spread_pct = None
         if bid and ask and ask >= bid:

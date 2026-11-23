@@ -246,8 +246,10 @@ positions on restart.
   QQQM, not SPY / QQQ: the algos trade those, and IB nets an account's
   shares, so a manual SPY short would offset an algo's fills and shrink its
   ledger
-- Market data: current price (`GET /market/price/{symbol}`, falls back to the
-  latest bar close), live bid/ask quote (`GET /market/quote/{symbol}`:
+- Market data: current price (`GET /market/price/{symbol}`: mid or last
+  trade, falling back to the latest 1-min bar close, extended hours included,
+  and only then to IB's close tick, which between sessions can be a session
+  stale), live bid/ask quote (`GET /market/quote/{symbol}`:
   `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
   when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
