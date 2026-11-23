@@ -1,0 +1,113 @@
+"""The news archive (``backtest/news.py``) against a fake of IB's paging:
+``start`` is an exclusive "before" cursor, 300 per page, minute-resolution
+UTC times, newest first."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+from backtest import news
+
+from app.services.news_service import _utc
+
+T0 = datetime(2026, 6, 1, 13, 30, tzinfo=UTC)
+
+
+class FakeIB:
+    def __init__(self, items):
+        self.items = items  # dicts with aware "dt"
+        self.calls = 0
+        self.fail_at = None
+
+    def add(self, n, minutes_from, prefix, per_minute=3):
+        for i in range(n):
+            dt = T0 + timedelta(minutes=minutes_from + i // per_minute)
+            self.items.append({"dt": dt, "articleId": f"{prefix}{i}"})
+
+    def get(self, path, total_results=300, start="", provider_codes=""):
+        self.calls += 1
+        if self.fail_at == self.calls:
+            return None, "IB timeout"
+        before = (
+            datetime.strptime(start, "%Y-%m-%d %H:%M:%S.0").replace(tzinfo=UTC) if start else None
+        )
+        rows = sorted(
+            (h for h in self.items if before is None or h["dt"] < before),
+            key=lambda h: (h["dt"], h["articleId"]),
+            reverse=True,
+        )[:total_results]
+        return [
+            {
+                "time": _utc(h["dt"].replace(tzinfo=None)),
+                "providerCode": "DJ-N",
+                "articleId": h["articleId"],
+                "headline": f"headline {h['articleId']}",
+            }
+            for h in rows
+        ], None
+
+
+def test_backend_marks_ib_headline_times_as_utc():
+    assert _utc(datetime(2026, 11, 23, 23, 8)) == "2026-11-23 23:08:00+00:00"
+    assert news.parse_time("2026-11-23 23:08:00") == datetime(2026, 11, 23, 23, 8, tzinfo=UTC)
+    assert news.cursor(datetime(2026, 11, 23, 23, 8, tzinfo=UTC)) == "2026-11-23 23:09:00.0"
+
+
+def test_pages_back_to_the_start_without_losing_a_minute_split_by_a_page(tmp_path):
+    ib = FakeIB([])
+    ib.add(1000, 0, "a", per_minute=7)  # 300 isn't a multiple of 7: every page ends mid-minute
+    added, total = news.archive(ib.get, str(tmp_path), "AAPL", say=lambda _: None)
+    rows = news.load(str(tmp_path), "AAPL")
+    assert added == total == len(ib.items) == len(rows)
+    assert len({r["articleId"] for r in rows}) == len(rows)
+    times = [news.parse_time(r["time"]) for r in rows]
+    assert times == sorted(times) and rows[0]["time"] == "2026-06-01 13:30:00+00:00"
+
+
+def test_a_later_run_fetches_only_the_new_headlines(tmp_path):
+    ib = FakeIB([])
+    ib.add(900, 0, "a")
+    news.archive(ib.get, str(tmp_path), "AAPL", say=lambda _: None)
+    ib.add(10, 5000, "new")
+    ib.calls = 0
+    added, total = news.archive(ib.get, str(tmp_path), "AAPL", say=lambda _: None)
+    assert (added, total, ib.calls) == (10, 910, 2)  # the new page, then one all-known page
+    ib.calls = 0
+    assert news.archive(ib.get, str(tmp_path), "AAPL", say=lambda _: None) == (0, 910)
+    assert ib.calls == 1
+
+
+def test_an_error_saves_nothing_so_no_gap_is_left_behind(tmp_path):
+    ib = FakeIB([])
+    ib.add(900, 0, "a")
+    news.archive(ib.get, str(tmp_path), "AAPL", say=lambda _: None)
+    ib.add(700, 5000, "new")  # three pages of new headlines
+    ib.calls, ib.fail_at = 0, 2
+    said = []
+    assert news.archive(ib.get, str(tmp_path), "AAPL", say=said.append) == (0, 900)
+    assert "nothing saved" in said[0] and len(news.load(str(tmp_path), "AAPL")) == 900
+    ib.fail_at = None
+    assert news.archive(ib.get, str(tmp_path), "AAPL", say=lambda _: None) == (700, 1600)
+
+
+def test_fetch_news_over_http(tmp_path):
+    ib = FakeIB([])
+    ib.add(5, 0, "a")
+
+    def handler(request):
+        params = dict(request.url.params)
+        data, _ = ib.get(request.url.path, int(params["total_results"]), params.get("start", ""))
+        return httpx.Response(200, json={"success": True, "data": data})
+
+    said = []
+    news.fetch_news(
+        "http://x", str(tmp_path), ["aapl"], say=said.append, transport=httpx.MockTransport(handler)
+    )
+    assert said == ["news AAPL: +5, 5 headlines 2026-06-01..2026-06-01"]
+    first = json.loads((tmp_path / "AAPL.jsonl").read_text().splitlines()[0])
+    assert first == {
+        "time": "2026-06-01 13:30:00+00:00",
+        "providerCode": "DJ-N",
+        "articleId": "a0",
+        "headline": "headline a0",
+    }

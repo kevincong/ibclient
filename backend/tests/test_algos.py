@@ -8,7 +8,7 @@ stops, ratchets, graduations, gates, and exit accounting.
 import asyncio
 import contextlib
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -850,8 +850,8 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
     monkeypatch.setattr(nsa, "SYMBOLS", ["AAPL"])
 
     def headline(article_id, text, minutes_ago=5):
-        ts = (FAKE_NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
-        return {"articleId": article_id, "headline": text, "time": ts}
+        ts = (FAKE_NOW - timedelta(minutes=minutes_ago)).astimezone(UTC)  # as the backend sends
+        return {"articleId": article_id, "headline": text, "time": ts.isoformat(sep=" ")}
 
     broker.quotes["AAPL"] = {
         "symbol": "AAPL",
@@ -895,6 +895,19 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_news_sentiment_reads_headline_times_as_utc(monkeypatch):
+    """IB stamps headlines in UTC. Read as New York time, a 4-hour-old
+    headline looked 1 hour in the future and passed the age gate."""
+    import news_sentiment_algo as nsa
+
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)  # 10:00 New York = 14:00 UTC
+    algo = nsa.NewsSentimentAlgo()
+    assert algo._is_fresh({"time": "2026-07-02 13:55:00"})  # IB's bare UTC: 5 min old
+    assert algo._is_fresh({"time": "2026-07-02 13:55:00+00:00"})
+    assert not algo._is_fresh({"time": "2026-07-02 10:00:00"})  # 4 h old, not "now"
+    assert not algo._is_fresh({"time": "2026-07-02 06:00:00-04:00"})
 
 
 def test_news_sentiment_partial_exit_keeps_and_retries_remainder(broker, monkeypatch):

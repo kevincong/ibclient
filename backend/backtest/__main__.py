@@ -32,6 +32,7 @@ from . import (
     daily_strategies,
     edge,
     fetch,
+    news,
     quotes,
     reconcile,
     report,
@@ -217,10 +218,15 @@ def cmd_sweep(args) -> None:
 def cmd_fetch(args) -> None:
     symbols = [s for s in (args.symbols or "").split(",") if s.strip()]
     indexes = [s for s in (args.index or "").split(",") if s.strip()]
-    if not symbols and not args.scanner and not indexes:
-        raise SystemExit("fetch needs --symbols, --scanner and/or --index")
+    headlines = [s for s in (args.news or "").split(",") if s.strip()]
+    if not symbols and not args.scanner and not indexes and not headlines:
+        raise SystemExit("fetch needs --symbols, --scanner, --index and/or --news")
     if indexes and not args.daily:
         raise SystemExit('--index fetches daily bars only: add --daily, e.g. --daily "20 Y"')
+    if headlines:
+        news.fetch_news(args.backend, args.news_dir, headlines, args.news_providers)
+    if not symbols and not args.scanner and not indexes:
+        return
     fetch.fetch(
         DataStore(args.data),
         args.backend,
@@ -488,6 +494,16 @@ def main() -> None:
         help="comma-separated indexes (e.g. VIX,VIX3M,VIX9D): daily bars only, needs --daily",
     )
     p.add_argument("--index-exchange", default="CBOE", help="exchange of the --index symbols")
+    p.add_argument(
+        "--news",
+        metavar="SYMBOLS",
+        help="comma-separated symbols whose headlines to add to the news archive (IB keeps "
+        "~6 months of Dow Jones; run it at least monthly)",
+    )
+    p.add_argument("--news-dir", default=news.NEWS_DIR, help="(default backtest/data/news)")
+    p.add_argument(
+        "--news-providers", default="", help="'+'-joined provider codes (default: all subscribed)"
+    )
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_fetch)
 

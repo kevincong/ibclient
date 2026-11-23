@@ -37,9 +37,9 @@ Run (backend must be up):
 import asyncio
 import os
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-from utils import BACKEND_URL, NY, BackendClient, make_logger, now_ny, order_flags, run_algo
+from utils import BACKEND_URL, BackendClient, make_logger, now_ny, order_flags, run_algo
 from utils import session as market_session
 
 # Watchlist: liquid, heavily-covered names that generate tradable news.
@@ -220,8 +220,8 @@ class NewsSentimentAlgo:
         ts = item.get("time", "")
         try:
             dt = datetime.fromisoformat(ts.split(".")[0].strip())
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=NY)
+            if dt.tzinfo is None:  # IB's headline times are UTC
+                dt = dt.replace(tzinfo=UTC)
             return (now_ny() - dt) <= timedelta(minutes=LOOKBACK_MINUTES)
         except Exception:
             # Unparseable timestamp: rely on the seen-set (we only reach here for

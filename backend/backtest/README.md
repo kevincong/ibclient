@@ -136,8 +136,9 @@ as BIL looks flat, so a "beat T-bills" hurdle becomes "beat 0%"). `fetch
 simulator serves whatever daily bars the folder holds, and intraday fills still
 use the unadjusted 1-minute bars.
 
-`news_sentiment` (no news archive) and `option_regime` (no historical option
-chains) are not supported. `--hours` sets the simulated clock per day (default
+`news_sentiment` (the simulator doesn't serve headlines yet; see News
+headlines below) and `option_regime` (no historical option chains) are not
+supported. `--hours` sets the simulated clock per day (default
 `09:25-16:05`); `--continuous` forces a single run across days. A continuous
 run (also every multi-day algo) uses `--hours` only for the first day's start
 and the last day's end: in between, the clock runs through the nights and the
@@ -426,6 +427,25 @@ It says so when there is too little data (under 20 symbol-days or 50,000
 reads). `--from` / `--to` pick days, `--enter` / `--last-min` the signal
 thresholds, `--horizon` the `sim.edge_horizon` to calibrate at, `--json FILE`
 saves the numbers.
+
+## News headlines
+
+`python -m backtest fetch --news AAPL,NVDA,...` adds each symbol's IB
+headlines to `backtest/data/news/<SYMBOL>.jsonl` (`backtest/news.py`; one
+JSON object per line, oldest first: `time` in UTC with its offset,
+`providerCode`, `articleId`, `headline`). IB keeps Dow Jones headlines
+(DJ-N, DJ-RTA, DJ-RTE) for about six months on a rolling window and
+Briefing.com (BRFG, BRFUPDN) sparsely back to late 2023, so what isn't
+archived in time is gone: run it at least monthly (a rerun takes well under
+a second per symbol when nothing is new). Each run pages back from now with
+`/news/headlines?start=` (an exclusive "before" cursor; the next one is the
+page's oldest minute + 1, since a page can end mid-minute) until it meets
+the archive, then merges by `articleId`. A failed request saves nothing for
+that symbol, so a later run can't leave a gap behind a partial one.
+
+First run (2026-11-23, 20 symbols: the news algo's 8 plus ORB's): 33,057
+headlines in 12 s, about 31,000 of them June-November 2026, 5.9 MB. ETFs
+carry few (SPY 51, QQQ 66, IWM 53): news is per company.
 
 ## Getting closer to reality
 
