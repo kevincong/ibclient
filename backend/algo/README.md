@@ -68,6 +68,7 @@ python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # records Level 2 books; never trades
+python backend/algo/utils/quote_recorder.py     # records bid/ask in every session; never trades
 ```
 
 Or from the dashboard: each algo card has **Start**, and while running
@@ -473,6 +474,18 @@ imbalance while it records, or split the lines (`TTR_DEPTH_LINES=2`,
 data is not live. Settings: `REC_WATCH_SECONDS` (300), `REC_FOLLOW_SECONDS`
 (180), `REC_DEPTH_LINES` (3), `REC_SYMBOLS` (a fixed list instead of the
 scanner), `REC_DIR`.
+
+### `utils/quote_recorder.py` — quote recorder (every session, no trading)
+
+Not a strategy: it places no orders. Every 5 s it saves `/market/quote`
+(bid, ask, last, data type, live) for a few symbols to
+`backend/backtest/data/quotes/<date>/<SYMBOL>.csv`, around the clock, so
+`python -m backtest spreads` can check the simulator's spreads before and
+after the session and overnight, where they were never fitted. A row the
+backend couldn't fill is still written (`data_type` = `error`), so a gap
+reads as a gap. It holds one quote line per symbol. Settings: `QREC_SYMBOLS`
+(SOXL,SOXS,SPY,QQQ,TSLA,NVDA), `QREC_SECONDS` (5), `QREC_DIR`. Its
+recordings can't be re-fetched from IB: back them up.
 
 ## When to turn algos on and off
 

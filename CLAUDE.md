@@ -61,7 +61,8 @@ backend/
   │   │   ├── market_hours.py # clock, session calendar, order_flags
   │   │   ├── indicators.py  # ema, rsi, book_imbalance
   │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
-  │   │   └── book_recorder.py # non-trading: records Level 2 books (dashboard card)
+  │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
+  │   │   └── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
   │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
@@ -111,6 +112,7 @@ python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
 python -m backtest calibrate                       # simulated vs recorded books, side by side
+python -m backtest spreads --data backtest/data/ext  # simulated vs recorded quoted spreads, by session window
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
 python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
 python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
@@ -460,6 +462,15 @@ time (about a second per trading day). `SimHTTP` replaces
   book model's `sim.imb_*` defaults and the quote that holds still between
   trade-throughs come from it. Depth is not fitted: the depth feed shows
   only part of the market.
+- Spreads outside RTH: `algo/utils/quote_recorder.py` (dashboard card "Quote
+  Recorder", `trades: False`) saves `/market/quote` every 5 s for
+  `QREC_SYMBOLS` (SOXL SOXS SPY QQQ TSLA NVDA) in every session to
+  `backtest/data/quotes/<date>/<SYMBOL>.csv` (`backtest/quotes.py`).
+  `python -m backtest spreads` puts the recorded median / p90 spread next to
+  the simulator's per window (overnight, pre 04-07, pre 07-09:30, regular,
+  after 16-20; `--same-days` once the recorded days' bars are fetched). The
+  spread model was fitted on RTH books only; IB has no overnight 1-minute
+  bars, so the overnight window has a recorded side only.
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback. Not news
   sentiment or option regime.
@@ -694,4 +705,5 @@ python backend/algo/rsi_pullback_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
+python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
 ```

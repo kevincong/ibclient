@@ -328,6 +328,31 @@ cd backend && python -m backtest edge     # what the recordings say
   imbalance while recording, or split the lines (`TTR_DEPTH_LINES=2` with
   `REC_DEPTH_LINES=1`); otherwise both get holes (error 309).
 
+### Spreads outside the regular session
+
+The spread model (`synth.py`: a base, a term for the bar's range and a
+liquidity term from the day's average dollar volume) was fitted on RTH
+books. `algo/utils/quote_recorder.py` (the **Quote Recorder** dashboard
+card) records the real quote every 5 s in every session to
+`data/quotes/<date>/<SYMBOL>.csv` (`quotes.py`), and
+
+```bash
+python -m backtest spreads --data backtest/data/ext            # all bar days vs all recordings
+python -m backtest spreads --data backtest/data/ext --same-days  # like for like, after fetching those days
+```
+
+prints the recorded and simulated median (p90) spread in bp per window
+(overnight 20-04, pre-market 04-07 and 07-09:30, regular, after hours
+16-20) and their ratio. Only live, two-sided quotes count; a window needs 30
+quotes. IB has no 1-minute bars overnight, so that window has no simulated
+side (the backtester can't simulate the overnight session). First reading
+(2026-11-23 00:22-03:30, overnight only, against 40 extended-hours days):
+real overnight medians SOXL 5.6, SOXS 11.4, TSLA 9.7, NVDA 6.7, SPY 1.1,
+QQQ 1.3 bp, against simulated pre-market medians of 3.3, 3.7, 1.3, 1.3,
+0.7, 0.9; the simulator's extended-hours spreads come out *narrower* than
+its RTH ones, since bar ranges shrink and the liquidity term is the whole
+day's.
+
 `python -m backtest calibrate` (`calibrate.py`) reads the simulator's book at
 the very seconds each recorded one was read and puts the two side by side:
 imbalance spread, standing lean, persistence after 1 / 5 / 30 s, entry

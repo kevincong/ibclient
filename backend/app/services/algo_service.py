@@ -194,6 +194,20 @@ ALGOS = [
         "horizon": "Data",
         "trades": False,
     },
+    {
+        "key": "quote_recorder",
+        "stage": "tool",
+        "verdict": "Research tool: records quotes around the clock, places no orders.",
+        "title": "Quote Recorder",
+        "script": "utils/quote_recorder.py",
+        "style": "Research",
+        "summary": "Places no orders. Saves the bid/ask of SOXL, SOXS, SPY, QQQ, TSLA and "
+        "NVDA every 5 s in every session, to check the simulator's spreads outside regular "
+        "hours (python -m backtest spreads). Holds 6 quote lines.",
+        "sessions": ["RTH", "EXT", "OVERNIGHT"],
+        "horizon": "Data",
+        "trades": False,
+    },
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
 

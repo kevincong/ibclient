@@ -7,6 +7,7 @@
     sweep   a grid of parameter values, ranked
     edge    measure the book's real edge from recorded Level 2 data
     calibrate  compare the simulator's book with the recorded ones
+    spreads    compare the simulator's quoted spread with recorded quotes, by session
 
 See backtest/README.md.
 """
@@ -31,6 +32,7 @@ from . import (
     daily_strategies,
     edge,
     fetch,
+    quotes,
     reconcile,
     report,
     runner,
@@ -398,6 +400,22 @@ def cmd_calibrate(args) -> None:
             json.dump(result, f, indent=1, default=str)
 
 
+def cmd_spreads(args) -> None:
+    _, sim, _ = runner.split_overrides(_assignments(args.set, many=False))
+
+    def days(text):
+        return [date.fromisoformat(d) for d in text.split(",")] if text else None
+
+    sim_days = days(args.sim_days)
+    if args.same_days:
+        sim_days = days(args.days) or sorted({d for d, _ in quotes.recorded(args.quotes)})
+    result = quotes.compare(args.quotes, args.data, days(args.days), sim_days, SimParams(**sim))
+    print(quotes.format_report(result))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(result, f, indent=1, default=str)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m backtest", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -516,6 +534,22 @@ def main() -> None:
     p.add_argument("--set", action="append", metavar="sim.NAME=VALUE", help="try a sim parameter")
     p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
     p.set_defaults(func=cmd_calibrate)
+
+    p = sub.add_parser("spreads", help="simulated vs recorded quoted spreads, by session")
+    common(p, algo=False)
+    p.add_argument(
+        "--quotes", default=quotes.QUOTE_DIR, help="recordings (default backtest/data/quotes)"
+    )
+    p.add_argument("--days", help="recorded days to use, YYYY-MM-DD,... (default all)")
+    p.add_argument("--sim-days", help="bar days to simulate, YYYY-MM-DD,... (default all)")
+    p.add_argument(
+        "--same-days",
+        action="store_true",
+        help="simulate only the recorded days (fetch their bars first)",
+    )
+    p.add_argument("--set", action="append", metavar="sim.NAME=VALUE", help="try a sim parameter")
+    p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
+    p.set_defaults(func=cmd_spreads)
 
     p = sub.add_parser("gen", help="generate made-up bars")
     common(p, algo=False)
