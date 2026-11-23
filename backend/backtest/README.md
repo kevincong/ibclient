@@ -269,12 +269,16 @@ on matched trades, and trades only one side made. IB keeps only today's
 fills, so run it after the algo's day, with the overrides it ran with:
 
 ```bash
-python -m backtest reconcile orb --data backtest/data/orb1120 \
-    --fetch TSLA,NVDA,...,IWM --set env.ORB_SYMBOLS=TSLA,NVDA,...,IWM
+python -m backtest reconcile orb --data backtest/data/orb1123 --fetch
 ```
 
-`--fetch` first saves today's bars for the traded symbols plus the ones
-listed (the algo's universe: what it could have traded). Use a separate
+The algo's pinned dashboard configuration (`run_env` in
+`algo_service.ALGOS`; ORB: the forward test's 20 `ORB_SYMBOLS`) is added as
+`env.` overrides unless `--set` names them, so a run started from the
+dashboard is simulated with what it really ran (an algo started by hand
+with something else needs that `--set`). `--fetch` first saves today's bars
+for the traded symbols and that pinned universe (what it could have
+traded), plus any listed (`--fetch A,B`). Use a separate
 `--data` folder for a partial day. `--executions FILE` reads saved fills
 instead.
 

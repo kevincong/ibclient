@@ -280,6 +280,25 @@ def format_check(algo: str, lines: list[tuple[str, str]]) -> str:
     return "\n".join([head, *(f"  {status:<7} {line}" for status, line in lines)])
 
 
+def pinned_overrides(algo: str, given: list[str] | None) -> tuple[list[str], list[str]]:
+    """The algo's pinned dashboard configuration (``run_env`` in
+    ``algo_service.ALGOS``) as ``env.NAME=value`` overrides, for the ones
+    ``given`` doesn't set already. Returns (overrides to add, symbols they
+    name): a dashboard-started run is re-simulated with what it really ran."""
+    from app.services.algo_service import ALGOS
+
+    run_env = next((a.get("run_env", {}) for a in ALGOS if a["key"] == algo), {})
+    named = {item.split("=", 1)[0].strip() for item in given or []}
+    added, symbols = [], []
+    for name, value in run_env.items():
+        if f"env.{name}" in named:
+            continue
+        added.append(f"env.{name}={value}")
+        if name.endswith("_SYMBOLS"):
+            symbols += [s.strip().upper() for s in value.split(",") if s.strip()]
+    return added, symbols
+
+
 def _leg(t: dict | None, key_time: str, key_price: str) -> str:
     if not t or not t.get(key_time) or t.get(key_price) in (None, ""):
         return f"{'-':>8s} {'':>9s}"  # no trade, or still open

@@ -148,3 +148,16 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     assert "WAIT    real trades per day 0.0 over 1 day(s)" in out.stdout
     (row,) = reconcile.read_tally(str(tally))
     assert row["day"] == "2026-11-13" and row["overrides"] == "env.ORB_SYMBOLS=AAA"
+    assert "pinned configuration" not in out.stdout  # --set named it
+
+
+def test_pinned_run_env_becomes_the_default_overrides():
+    """A dashboard-started ORB ran the registry's 20 symbols: reconcile
+    simulates those unless --set names its own."""
+    from app.services.algo_service import ORB_FORWARD_TEST_SYMBOLS
+
+    added, symbols = reconcile.pinned_overrides("orb", None)
+    assert added == [f"env.ORB_SYMBOLS={ORB_FORWARD_TEST_SYMBOLS}"]
+    assert len(symbols) == 20 and symbols[0] == "TSLA"
+    assert reconcile.pinned_overrides("orb", ["env.ORB_SYMBOLS=AAA", "sim.edge=0"]) == ([], [])
+    assert reconcile.pinned_overrides("vwap_reversion", None) == ([], [])
