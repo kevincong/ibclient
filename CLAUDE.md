@@ -764,6 +764,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   `logs/option_regime_journal.csv`. Tested end to end against the real app
   over a fake IB (`tests/test_option_regime.py`).
 
+All algos can run at once on the one paper account: `algo_service.PAPER_SYMBOLS`
+gives each a set of stocks no other trades (IB nets an account's shares by
+symbol), pinned through each entry's `run_env`, and the scanner-driven ones
+exclude all of those (`TTR_EXCLUDE`, `GAP_EXCLUDE`). The 3 depth lines are split
+one each between top trade rate, order flow and the Book Recorder. A script run
+by hand uses its own defaults, which do overlap: start from the dashboard.
+
 Run (backend must be up), or use Start / Stop / Stop & flatten on the
 dashboard:
 

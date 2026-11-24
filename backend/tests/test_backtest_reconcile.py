@@ -195,7 +195,9 @@ def test_pinned_run_env_becomes_the_default_overrides():
     assert added == [f"env.ORB_SYMBOLS={ORB_FORWARD_TEST_SYMBOLS}"]
     assert len(symbols) == 20 and symbols[0] == "TSLA"
     assert reconcile.pinned_overrides("orb", ["env.ORB_SYMBOLS=AAA", "sim.edge=0"]) == ([], [])
-    assert reconcile.pinned_overrides("vwap_reversion", None) == ([], [])
+    assert reconcile.pinned_overrides("soxl_soxs", None) == ([], [])  # nothing pinned
+    _, pairs = reconcile.pinned_overrides("pairs_stat_arb", None)
+    assert pairs == ["XLK", "VUG", "EWA", "EWC"]  # legs, not "XLK:VUG"
 
 
 def test_entry_gap_splits_into_timing_and_fill(tmp_path):

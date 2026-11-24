@@ -419,6 +419,9 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         await algo._cycle()
         assert len(broker.orders_of("limit")) == 1
 
+        # 10 more shares bought by hand are not the algo's to sell.
+        own = broker.positions["SPY"]["position"]
+        broker.positions["SPY"]["position"] = own + 10
         # Regime flip: both risk assets under the hurdle -> defensive (IEF).
         broker.history["SPY"] = daily_bars([100 - 5 * i / n for i in range(n)])
         broker.history["EFA"] = daily_bars([100 - 8 * i / n for i in range(n)])
@@ -427,9 +430,9 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         )  # next trading day (Jul 3 is a holiday)
         await algo._cycle()
         assert algo.holding == "IEF"
-        assert "SPY" not in broker.positions, "rotation did not sell the old holding"
+        assert broker.positions["SPY"]["position"] == 10, "sold more or less than its own"
         sells = broker.orders_of("limit", action="SELL")
-        assert sells[-1]["symbol"] == "SPY"
+        assert (sells[-1]["symbol"], sells[-1]["quantity"]) == ("SPY", own)
         assert broker.orders_of("limit", action="BUY")[-1]["symbol"] == "IEF"
         await algo.backend.aclose()
 
@@ -480,13 +483,16 @@ def test_rsi_pullback_buys_a_dip_in_an_uptrend_and_sells_the_bounce(broker, monk
         await algo._cycle()  # once a day
         assert len(broker.orders_of("limit")) == 1
 
+        # 100 more shares bought by hand are not the algo's to sell.
+        own = broker.positions["SPY"]["position"]
+        broker.positions["SPY"]["position"] = own + 100
         # Next session: SPY bounces above its 5-day average -> sold.
         broker.history["SPY"] = daily_bars([*up, up[-1] - 2, up[-1] - 4, up[-1] + 1])
         clock["now"] = FAKE_NOW.replace(day=6, hour=15, minute=52)  # Jul 3 is a holiday
         await algo._cycle()
         sells = broker.orders_of("limit", action="SELL")
-        assert [s["symbol"] for s in sells] == ["SPY"]
-        assert algo.held == {} and "SPY" not in broker.positions
+        assert [(s["symbol"], s["quantity"]) for s in sells] == [("SPY", own)]
+        assert algo.held == {} and broker.positions["SPY"]["position"] == 100
         await algo.backend.aclose()
 
     asyncio.run(run())

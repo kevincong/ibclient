@@ -409,7 +409,9 @@ def pinned_overrides(algo: str, given: list[str] | None) -> tuple[list[str], lis
             continue
         added.append(f"env.{name}={value}")
         if name.endswith("_SYMBOLS"):
-            symbols += [s.strip().upper() for s in value.split(",") if s.strip()]
+            # PAIR_SYMBOLS names pairs (A:B,C:D)
+            items = value.replace(":", ",").split(",")
+            symbols += [s.strip().upper() for s in items if s.strip()]
     return added, symbols
 
 
