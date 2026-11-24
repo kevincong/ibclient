@@ -14,7 +14,12 @@ first minutes after the open predicted nothing.
 
 Rules:
   * Universe: the TOP_TRADE_RATE scanner names at decision time (or
-    ``GAP_SYMBOLS``), price >= MIN_PRICE.
+    ``GAP_SYMBOLS``), price >= MIN_PRICE. With ``GAP_UNIVERSE_SCANS`` (e.g.
+    ``HIGH_OPEN_GAP,LOW_OPEN_GAP``, off by default) it is instead the top
+    ``GAP_UNIVERSE_TOP`` of each IB scan, market-wide and filtered like the
+    Scan Recorder (price > $5, average volume > 1M, market cap > $1B), so a
+    backtest on the recordings sees the same lists. The algo's own daily-bar
+    gap still ranks and gates them.
   * Signal: |gap| >= MIN_GAP_PCT; the TOP_N largest are entered at
     DECISION_TIME with a marketable limit, one attempt each. Skipped names
     (spread too wide, no fill) are replaced by the next in the ranking.
@@ -52,6 +57,14 @@ from utils import (
 # Fixed universe instead of the scanner (comma-separated), e.g. for testing.
 SYMBOLS = [s.strip().upper() for s in os.environ.get("GAP_SYMBOLS", "").split(",") if s.strip()]
 SCAN_LIMIT = 50  # scanner names considered when no fixed universe is set
+# Universe from IB scans instead (comma-separated scan codes; off when empty).
+UNIVERSE_SCANS: str | list[str] = os.environ.get("GAP_UNIVERSE_SCANS", "")
+UNIVERSE_TOP = int(os.environ.get("GAP_UNIVERSE_TOP", "20"))  # names taken from each scan
+UNIVERSE_PARAMS = {  # the Scan Recorder's filters for its gap jobs (scans.CORE)
+    "price_above": "5",
+    "avg_volume_above": "1000000",
+    "market_cap_above_m": "1000",
+}
 
 # Cadence
 CYCLE_SECONDS = 15
@@ -107,6 +120,13 @@ class ActivePosition:
     entry_time: datetime
     last_market_price: float = 0.0
     stop_id: int | None = None
+
+
+def scan_codes(value: str | list[str]) -> list[str]:
+    """``UNIVERSE_SCANS`` as a list: a backtest ``--set`` gives the comma
+    string (``HIGH_OPEN_GAP,LOW_OPEN_GAP``), not a list."""
+    items = value.split(",") if isinstance(value, str) else value
+    return [s.strip() for s in items if s.strip()]
 
 
 def gap_and_atr(daily: list[dict], today: str) -> tuple[float, float] | None:
@@ -171,12 +191,28 @@ class GapContinuationAlgo:
     # --- signal ---
 
     async def _universe(self) -> list[str]:
+        if UNIVERSE_SCANS:
+            return await self._scan_universe()
         if SYMBOLS:
             return SYMBOLS
         data = await self.backend.get("/watchlist/top-trade-rate", params={"limit": SCAN_LIMIT})
         if not data or not data.get("success"):
             return []
         return list(dict.fromkeys(data["data"].get("symbols", [])))
+
+    async def _scan_universe(self) -> list[str]:
+        """The top names of every scan in ``UNIVERSE_SCANS``, in scan order.
+        Empty if any scan failed (or, in a backtest, wasn't recorded): a list
+        missing one side isn't the universe the test is about."""
+        params = {**UNIVERSE_PARAMS, "limit": UNIVERSE_TOP}
+        out: dict[str, None] = {}
+        for code in scan_codes(UNIVERSE_SCANS):
+            data = await self.backend.get(f"/watchlist/scan/{code}", params=params)
+            if not data or not data.get("success"):
+                return []
+            symbols = data["data"].get("symbols") or []
+            out.update(dict.fromkeys(s.upper() for s in symbols[:UNIVERSE_TOP]))
+        return list(out)
 
     async def _candidates(self) -> list[GapCandidate]:
         """Today's gappers, largest |gap| first."""
@@ -393,8 +429,12 @@ class GapContinuationAlgo:
         self._running = True
         log(
             f"algo running via {BACKEND_URL} | universe="
-            f"{','.join(SYMBOLS) if SYMBOLS else f'scanner top {SCAN_LIMIT}'} "
-            f"top {TOP_N} gaps >= {MIN_GAP_PCT * 100:.1f}% at {DECISION_TIME:%H:%M} "
+            + (
+                f"top {UNIVERSE_TOP} of {','.join(scan_codes(UNIVERSE_SCANS))} "
+                if UNIVERSE_SCANS
+                else f"{','.join(SYMBOLS) if SYMBOLS else f'scanner top {SCAN_LIMIT}'} "
+            )
+            + f"top {TOP_N} gaps >= {MIN_GAP_PCT * 100:.1f}% at {DECISION_TIME:%H:%M} "
             f"notional=${NOTIONAL:.0f} stop={STOP_ATR_MULT:g} ATR "
             f"shorts={'on' if ALLOW_SHORT else 'off'}"
         )
