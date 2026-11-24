@@ -640,3 +640,60 @@ def test_offline_close_is_refused_and_keeps_the_protective_stop(close_ib, monkey
     with pytest.raises(NotConnectedError):
         asyncio.run(position_service.close_all_positions())
     assert ib.cancelled == [] and ib.placed == []
+
+
+def test_a_refused_line_lowers_the_budget_and_frees_the_request(mkt_ib, monkeypatch):
+    """11-24: TWS said 101 instruments were asked for with a limit of 100: the
+    backend (70), several MCP servers (25 each) and TWS's own windows could add
+    up to more. A refusal must stop this process asking for more, and must not
+    leave a request that never fills holding a line for 30 s."""
+    from app.core import market_data as md
+
+    mkt_ib()
+    budget = md._LineBudget(50)
+    pool = md._MktDataPool(budget)
+    pool.linger = 60.0
+    monkeypatch.setattr(md, "MIN_LINES", 3)
+
+    def c(con_id):
+        return SimpleNamespace(conId=con_id, symbol=f"S{con_id}", exchange="SMART")
+
+    async def run():
+        for i in range(1, 13):
+            async with pool.ticker(c(i)):
+                pass
+        assert budget.used() == 12 and budget.limit == 50
+        async with pool.ticker(c(99)):
+            budget.refused(c(99))  # IB: no line for it
+            assert budget.limit == 12 - md.LINES_SPARE
+        assert pool._subs.get(99) is None, "kept the refused request"
+        assert budget.used() == 12
+        async with pool.ticker(c(99)):  # asked again, within the lower limit
+            assert budget.used() <= 7
+        budget.refused(c(99))  # a second refusal only lowers it further
+        assert budget.limit <= 7
+        budget._cap_until = 0.0  # 15 minutes later
+        assert budget.limit == 50
+
+    asyncio.run(run())
+
+
+def test_error_101_reaches_the_line_budget(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ib_connection, "lines_full_callbacks", [seen.append])
+    contract = SimpleNamespace(symbol="AIOT", conId=385818294)
+    ib_connection._on_error(83304, 101, "Max number of tickers has been reached", contract)
+    ib_connection._on_error(1, 200, "No security definition", contract)
+    assert seen == [contract]
+
+
+def test_every_share_of_the_lines_fits_the_account_limit():
+    """Backend + 4 MCP servers stay under IBKR's 100 with room for TWS."""
+    import re
+    from pathlib import Path
+
+    from app.core import market_data as md
+
+    mcp = Path(__file__).parents[1] / "mcp_server.py"
+    share = int(re.search(r'IB_MAX_MKT_LINES", "(\d+)"', mcp.read_text()).group(1))
+    assert md.MAX_LINES + 4 * share <= 90

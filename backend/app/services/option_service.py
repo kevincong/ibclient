@@ -40,7 +40,7 @@ from app.core import option_strategies as strategies
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
-from app.core.market_data import option_data
+from app.core.market_data import lines, option_data
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
@@ -175,8 +175,11 @@ class OptionService:
         when IB sends no model greeks, e.g. without an OPRA subscription."""
         now = market_calendar.now_ny()
         rows: list[dict] = []
-        for start in range(0, len(items), QUOTE_BATCH):
-            batch = items[start : start + QUOTE_BATCH]
+        # A process with a small line allotment (an MCP server) reads a chain in
+        # smaller batches rather than more lines than it may hold.
+        size = max(1, min(QUOTE_BATCH, lines.limit - 2))
+        for start in range(0, len(items), size):
+            batch = items[start : start + size]
             async with AsyncExitStack() as stack:
                 tickers = [await stack.enter_async_context(option_data.ticker(c)) for _, c in batch]
 

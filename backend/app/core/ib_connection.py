@@ -21,6 +21,7 @@ REQUEST_TIMEOUT = 15.0
 
 # TWS <-> IB server connectivity (the socket to TWS stays up through these).
 ERR_SERVER_LOST = 1100
+ERR_MAX_TICKERS = 101  # the account's market-data lines are all taken
 ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
 ERR_CLIENT_ID_IN_USE = 326
@@ -108,6 +109,9 @@ class IBConnection:
         self.data_lost_reasons: set[str] = set()  # "quotes" / "historical"
         # Called when the live feed comes back (e.g. drop stale subscriptions).
         self.data_restored_callbacks: list = []
+        # Called with the contract of a quote request IB refused for want of a
+        # market-data line (error 101): market_data takes fewer from then on.
+        self.lines_full_callbacks: list = []
         # Called on an unconfirmed competing-session hint (a 10197 that isn't
         # on the reference symbol's live request): data_feed probes to check.
         self.data_suspect_callbacks: list = []
@@ -281,6 +285,9 @@ class IBConnection:
             # The text names the cause itself ("connected from a different
             # IP address"): no confirmation needed.
             self._lose_data(errorString, "historical")
+        if errorCode == ERR_MAX_TICKERS:
+            for callback in self.lines_full_callbacks:
+                callback(contract)
         if errorCode == ERR_SERVER_LOST:
             self.server_connected = False
             log.warning("TWS lost connectivity to IB servers: %s", errorString)

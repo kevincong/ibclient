@@ -51,8 +51,15 @@ SWAP_WAIT = 3.0
 # (lingering) line is released first, least recently used; if every line is
 # in use the request waits up to LINE_WAIT for one, then fails with a 503
 # instead of asking IB for line 101.
-MAX_LINES = int(os.environ.get("IB_MAX_MKT_LINES", "70"))
+# The shares must add up: backend 50 + a few MCP servers at 10 leave room for
+# TWS. They can't see each other's lines, so when IB still refuses one (error
+# 101, and a TWS popup) this process stops at LINES_SPARE below what it held,
+# for LINES_BACKOFF seconds (never under MIN_LINES), instead of asking again.
+MAX_LINES = int(os.environ.get("IB_MAX_MKT_LINES", "50"))
 LINE_WAIT = 5.0
+LINES_SPARE = 5
+LINES_BACKOFF = 900.0
+MIN_LINES = 10
 # IB allows 3 concurrent depth requests and rejects a 4th (error 309). Between
 # polls every book is idle, so only one nobody has read for DEPTH_MIN_IDLE (more
 # than the algos' 1-2 s polling gap) is given up for a new symbol: an abandoned
@@ -73,6 +80,7 @@ class _Sub:
     refs: int = 0
     expiry: asyncio.TimerHandle | None = None
     idle_since: float = 0.0
+    dead: bool = False  # IB refused it: its ticker will never fill
 
 
 LINES_FULL = (
@@ -89,13 +97,42 @@ class _LineBudget:
     """One cap on the streaming lines held by several pools."""
 
     def __init__(self, limit: int, min_idle: float = 0.0, full: str = LINES_FULL) -> None:
-        self.limit = max(1, limit)
+        self._limit = max(1, limit)
+        self._cap: int | None = None  # lowered by a refusal, until _cap_until
+        self._cap_until = 0.0
         self.min_idle = min_idle  # seconds a line must be unused before it is given up
         self.full = full  # the 503's text
         self.pools: list[_Pool] = []
 
+    @property
+    def limit(self) -> int:
+        if self._cap is not None and time.monotonic() < self._cap_until:
+            return min(self._limit, self._cap)
+        return self._limit
+
     def used(self) -> int:
         return sum(pool.active() for pool in self.pools)
+
+    def refused(self, contract) -> None:
+        """IB had no line left for ``contract`` (error 101): stay below what
+        was held, and retire the request so its next reader asks again."""
+        held = max(0, self.used() - 1)
+        cap = max(MIN_LINES, held - LINES_SPARE)
+        if self._cap is None or time.monotonic() >= self._cap_until or cap < self._cap:
+            self._cap = cap
+        self._cap_until = time.monotonic() + LINES_BACKOFF
+        log.warning(
+            "IB refused a market-data line for %s (error 101): using at most %d for %d min",
+            getattr(contract, "symbol", "?"),
+            self.limit,
+            LINES_BACKOFF // 60,
+        )
+        for pool in self.pools:
+            sub = pool._subs.get(getattr(contract, "conId", None))
+            if sub is not None:
+                sub.dead = True
+                if sub.refs == 0:
+                    pool._drop(contract.conId, sub)
 
     def release_idle(self) -> bool:
         """Drop the longest-idle unused line; False if every line is in use
@@ -164,7 +201,7 @@ class _Pool:
         while True:
             ib = self._session()
             sub = self._subs.get(key)
-            if sub is not None and sub.params != params:
+            if sub is not None and (sub.params != params or sub.dead):
                 if sub.refs == 0 or loop.time() >= deadline:
                     self._drop(key, sub)
                     sub = None
@@ -186,7 +223,9 @@ class _Pool:
             yield sub.ticker
         finally:
             sub.refs -= 1
-            if sub.refs == 0 and self._subs.get(key) is sub:
+            if sub.refs == 0 and sub.dead and self._subs.get(key) is sub:
+                self._drop(key, sub)
+            elif sub.refs == 0 and self._subs.get(key) is sub:
                 sub.idle_since = loop.time()
                 sub.expiry = loop.call_later(self.linger, self._expire, key, sub)
 
@@ -279,6 +318,7 @@ class _DepthPool(_Pool):
 
 lines = _LineBudget(MAX_LINES)
 market_data = _MktDataPool(lines)
+ib_connection.lines_full_callbacks.append(lines.refused)
 # Live feed back after a competing session: re-subscribe everything fresh.
 ib_connection.data_restored_callbacks.append(market_data.drop_all)
 option_data = _OptionDataPool(lines)
