@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { Bot, Check, FlaskConical, OctagonX, Play, ScrollText, Square, Terminal, X } from 'lucide-react'
+import { Bot, Check, Database, FlaskConical, OctagonX, Play, ScrollText, Square, Terminal, X } from 'lucide-react'
 import { useAlgoAction, useAlgoLog } from '../lib/hooks'
 import { ago, money, tone } from '../lib/format'
 import { useToast } from '../lib/toast'
@@ -150,6 +150,66 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
           </Button>
         )}
         <Button size="sm" variant="outline" disabled={!run} onClick={() => onOpen(algo)} aria-label={`${algo.title} log`}>
+          <ScrollText size={13} /> Log
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** One data recorder (`trades: false`): whether it runs, its own status line,
+ * and when it last wrote. Amber when it has been quiet too long in a session
+ * it should be recording: recordings can't be backfilled. */
+function RecorderRow({ algo, onOpen, onAction, pending, busy }) {
+  const rec = algo.recording
+  const status = algo.last_run?.last_line?.text
+  const stale = rec?.stale
+  return (
+    <div
+      className={clsx(
+        'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2',
+        stale ? 'border-warn/60 bg-warn/5' : 'border-line bg-surface',
+      )}
+    >
+      <div className="flex min-w-0 flex-1 basis-56 items-center gap-2">
+        <span className="truncate text-sm font-semibold" title={algo.summary}>
+          {algo.title}
+        </span>
+        {pending ? (
+          <Badge tone="warn">{pending}</Badge>
+        ) : algo.running ? (
+          <Badge tone="gain">
+            <span className="size-1.5 animate-pulse rounded-full bg-gain" /> Running
+          </Badge>
+        ) : (
+          <Badge tone={rec?.expected ? 'loss' : 'neutral'}>Stopped</Badge>
+        )}
+        <span className="text-[11px] text-ink-3">{algo.sessions.join(' · ')}</span>
+      </div>
+      <div className="flex min-w-0 flex-1 basis-64 items-center gap-3 text-[11px]">
+        <span
+          className={clsx('whitespace-nowrap', stale ? 'font-semibold text-warn' : 'text-ink-3')}
+          title={rec?.last_write ? `Last file written ${new Date(rec.last_write).toLocaleString()}` : 'Nothing recorded yet'}
+        >
+          {stale ? 'Not recording · ' : ''}wrote {ago(rec?.last_write)}
+        </span>
+        {status && (
+          <span className="num min-w-0 truncate text-ink-2" title={status}>
+            {status}
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5">
+        {algo.running ? (
+          <Button size="sm" variant="outline" disabled={busy || !!pending} onClick={() => onAction(algo, 'stop')}>
+            <Square size={12} /> Stop
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => onAction(algo, 'start')}>
+            <Play size={12} /> Start
+          </Button>
+        )}
+        <Button size="sm" variant="outline" disabled={!algo.last_run} onClick={() => onOpen(algo)} aria-label={`${algo.title} log`}>
           <ScrollText size={13} /> Log
         </Button>
       </div>
@@ -355,10 +415,18 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol, backt
   // key -> { pid, label }: shown while that same process is still running.
   const [signalled, setSignalled] = useState({})
   const [open, setOpen] = useState(null)
-  const algos = query.data ?? []
+  const all = query.data ?? []
+  // Recorders (no orders) get their own section: their question is "is
+  // today's data being saved?", not "is this making money?".
+  const algos = all.filter((a) => a.trades !== false)
+  const recorders = all.filter((a) => a.trades === false)
   const running = algos.filter((a) => a.running).length
+  const act = (algo, kind) => {
+    setStartSessions(algo.active_sessions ?? algo.sessions)
+    setConfirm({ algo, action: kind })
+  }
   // Keep the drawer's algo fresh as the list polls.
-  const openAlgo = open && (algos.find((a) => a.key === open.key) ?? open)
+  const openAlgo = open && (all.find((a) => a.key === open.key) ?? open)
 
   return (
     <Card
@@ -382,15 +450,32 @@ export default function AlgosPanel({ query, session, live, onSelectSymbol, backt
               session={session}
               onOpen={setOpen}
               onBacktest={backtestable?.has(a.key) ? () => onBacktest(a.key) : null}
-              onAction={(algo, kind) => {
-                setStartSessions(algo.active_sessions ?? algo.sessions)
-                setConfirm({ algo, action: kind })
-              }}
+              onAction={act}
               busy={action.isPending && action.variables?.key === a.key}
               pending={a.running && signalled[a.key]?.pid === a.pid ? signalled[a.key].label : null}
             />
           ))}
         </div>
+      )}
+      {recorders.length > 0 && (
+        <section className="mt-4" aria-label="Data recorders">
+          <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-ink-3 uppercase">
+            <Database size={12} /> Data recorders
+            <span className="font-normal normal-case">: place no orders; a missed day can't be recorded later</span>
+          </h3>
+          <div className="flex flex-col gap-1.5">
+            {recorders.map((r) => (
+              <RecorderRow
+                key={r.key}
+                algo={r}
+                onOpen={setOpen}
+                onAction={act}
+                busy={action.isPending && action.variables?.key === r.key}
+                pending={r.running && signalled[r.key]?.pid === r.pid ? signalled[r.key].label : null}
+              />
+            ))}
+          </div>
+        </section>
       )}
       {confirm && (
         <ConfirmDialog
