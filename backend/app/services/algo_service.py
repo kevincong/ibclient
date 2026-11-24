@@ -26,6 +26,7 @@ from collections import deque
 from datetime import datetime, timedelta
 
 from app.core.errors import BadRequestError, NotFoundError
+from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
 
@@ -248,6 +249,19 @@ ALGOS = [
 _BY_KEY = {a["key"]: a for a in ALGOS}
 
 
+def held_part(owned: dict[str, float], held: dict[str, float]) -> tuple[dict, list[str]]:
+    """``owned`` cut to the shares ``held`` still has on the same side (the
+    ledger's own shrink rule), and the symbols dropped entirely."""
+    out, stale = {}, []
+    for symbol, shares in owned.items():
+        have = held.get(symbol, 0.0)
+        if shares * have > 0:
+            out[symbol] = shares if abs(shares) <= abs(have) else have
+        else:
+            stale.append(symbol)
+    return out, stale
+
+
 def last_write(folder: str) -> float | None:
     """When a recorder last wrote: the newest file time in its latest date
     folder (``<folder>/<YYYY-MM-DD>/``), or None if it has never written."""
@@ -372,6 +386,19 @@ class AlgoService:
             for s, e in data.items()
             if isinstance(e, dict) and e.get("shares")
         }
+
+    @staticmethod
+    def held_stock() -> dict[str, float] | None:
+        """Signed stock shares the account holds, by symbol, from the IB
+        session's own position state (no request), or None while not connected:
+        then nobody can tell a stale ledger entry from a real position."""
+        if not ib_connection.connected:
+            return None
+        held: dict[str, float] = {}
+        for p in ib_connection.get_ib().positions():
+            if p.contract.secType == "STK" and p.position:
+                held[p.contract.symbol] = held.get(p.contract.symbol, 0.0) + float(p.position)
+        return held
 
     def _running_pid(self, key: str) -> int | None:
         proc = self._procs.get(key)
@@ -513,12 +540,24 @@ class AlgoService:
         self._summary_cache[path] = (sig, summary)
         return summary
 
-    def list_algos(self) -> list[dict]:
+    def list_algos(self, held: dict[str, float] | None = None) -> list[dict]:
+        """``held``: the account's signed stock positions (default: read from
+        the IB session). A stopped algo's ledger only shrinks when it runs
+        again, so its ``owned`` is cut to what the account still holds on the
+        same side; entries dropped that way are listed in ``owned_stale``. A
+        running algo's ledger is its own (it protects fresh fills), and with
+        no position data nothing is cut."""
+        if held is None:
+            held = self.held_stock()
         result = []
         for algo in ALGOS:
             path = self._latest_log(algo["key"])
             pid = self._running_pid(algo["key"])
             run = self._summarize(path) if path else None
+            owned = self.owned(algo["key"])
+            stale: list[str] = []
+            if pid is None and held is not None:
+                owned, stale = held_part(owned, held)
             result.append(
                 {
                     **algo,
@@ -527,7 +566,9 @@ class AlgoService:
                     # What this run trades (or the last run traded).
                     "active_sessions": (run or {}).get("sessions") or algo["sessions"],
                     # Symbols -> shares this algo opened and still holds.
-                    "owned": self.owned(algo["key"]),
+                    "owned": owned,
+                    # Ledger symbols the account no longer holds (stopped algo).
+                    "owned_stale": stale,
                     "last_run": run,
                 }
             )

@@ -282,3 +282,36 @@ def test_every_algo_carries_its_lifecycle_stage(logs):
     # Non-trading tools are "tool"; no trading algo is.
     assert all((a["stage"] == "tool") == (a.get("trades") is False) for a in algos.values())
     assert algos["orb"]["stage"] == "paper"
+
+
+def _ledger(folder, key: str, shares: dict[str, float]) -> None:
+    import json
+
+    entries = {s: {"shares": n} for s, n in shares.items()}
+    (folder / f"{key}.owned.json").write_text(json.dumps(entries))
+
+
+def test_a_stopped_algos_ledger_is_cut_to_what_the_account_holds(tmp_path):
+    """Seen 2026-11-24: an empty account, yet the dashboard marked NVDA, SOXL
+    and SOXS as gap continuation's, from a ledger that only shrinks when its
+    algo runs."""
+    _ledger(tmp_path, "gap_continuation", {"NVDA": 9, "SOXL": 29, "SOXS": -26, "FCX": -29})
+    service = AlgoService(log_dir=str(tmp_path))
+    held = {"SOXL": 10, "SOXS": 40, "FCX": -50}  # SOXS held the other way; NVDA gone
+    gap = next(a for a in service.list_algos(held=held) if a["key"] == "gap_continuation")
+    assert gap["owned"] == {"SOXL": 10, "FCX": -29}  # cut to the holding, never grown
+    assert sorted(gap["owned_stale"]) == ["NVDA", "SOXS"]
+    assert "NVDA" in (tmp_path / "gap_continuation.owned.json").read_text()  # file untouched
+
+
+def test_a_running_algos_ledger_and_unknown_positions_are_left_alone(tmp_path):
+    _ledger(tmp_path, "orb", {"AAPL": 5})
+    (tmp_path / "orb.pid").write_text(str(os.getpid()))  # running
+    _ledger(tmp_path, "top_trade_rate", {"MU": 6})
+    service = AlgoService(log_dir=str(tmp_path))
+    rows = {a["key"]: a for a in service.list_algos(held={})}
+    assert rows["orb"]["owned"] == {"AAPL": 5}  # a fresh fill may not show in positions yet
+    assert rows["top_trade_rate"]["owned"] == {} and rows["top_trade_rate"]["owned_stale"] == ["MU"]
+    service.held_stock = lambda: None  # IB not connected: nobody can tell
+    unknown = {a["key"]: a for a in service.list_algos()}
+    assert unknown["top_trade_rate"]["owned"] == {"MU": 6}
