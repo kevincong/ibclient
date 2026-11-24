@@ -220,6 +220,20 @@ ALGOS = [
         "horizon": "Data",
         "trades": False,
     },
+    {
+        "key": "scan_recorder",
+        "stage": "tool",
+        "verdict": "Research tool: records IB scanner results, places no orders.",
+        "title": "Scan Recorder",
+        "script": "utils/scan_recorder.py",
+        "style": "Research",
+        "summary": "Places no orders. On trading days saves IB's gap lists, market-wide "
+        "stocks in play (09:30-11:30), closing imbalances (15:45-16:00) and halts, so "
+        "scanner-picked universes become backtestable (IB keeps no scanner history).",
+        "sessions": ["RTH"],
+        "horizon": "Data",
+        "trades": False,
+    },
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
 

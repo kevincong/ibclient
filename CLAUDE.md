@@ -62,7 +62,8 @@ backend/
   │   │   ├── indicators.py  # ema, rsi, book_imbalance
   │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
   │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
-  │   │   └── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
+  │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
+  │   │   └── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
   │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
@@ -498,6 +499,17 @@ time (about a second per trading day). `SimHTTP` replaces
   after 16-20; `--same-days` once the recorded days' bars are fetched). The
   spread model was fitted on RTH books only; IB has no overnight 1-minute
   bars, so the overnight window has a recorded side only.
+- Scanner universes: IB keeps no scanner history, so
+  `algo/utils/scan_recorder.py` (dashboard card "Scan Recorder", `trades:
+  False`) snapshots `backtest.scans.JOBS` on trading days through
+  `/watchlist/scan` (price > $5, avg volume > 1M, market cap > $1B):
+  HIGH/LOW_OPEN_GAP 09:31-10:31 every 15 min, SCAN_stVolumeVsAvg5min_DESC
+  (common stock only) and HOT_BY_VOLUME 09:30-11:30 every 5 min, buy/sell
+  closing imbalance 15:45-16:00 every minute (moves with an early close),
+  HALTED every 5 min, into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
+  slot, rank, symbol; rank -1 = scanned, nothing matched). Each slot is
+  recorded once and never backfilled. `scans.read` / `scans.symbols_on` give
+  the snapshots and every name seen, whose 1-minute bars can be fetched later.
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback, news
   sentiment (continuous run; `/news/headlines` is served from the headline
@@ -745,4 +757,5 @@ python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
+python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
 ```

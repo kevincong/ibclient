@@ -1,0 +1,142 @@
+"""Recorded IB scanner results: ``backtest/data/scans/<NY date>/<SCAN_CODE>.csv``.
+
+IB keeps no scanner history, and a scan row is only a ranked symbol (no gap
+%, no relative volume), so the only way to backtest a universe picked by a
+scanner (market-wide stocks in play for ORB, the day's gap lists for gap
+continuation, closing imbalances) is to record the scans as they happen.
+``algo/utils/scan_recorder.py`` runs :data:`JOBS` on every trading day and
+appends one row per symbol per snapshot: ``ts``, ``ny``, ``slot`` (the
+scheduled New York time the snapshot belongs to), ``rank`` (0 = first) and
+``symbol``. A scan that answered with no rows still writes one row with rank
+-1 and no symbol, so "nothing matched" can be told from "not recorded".
+1-minute bars for the recorded names can be fetched afterwards (IB serves
+months of them), which is what makes each recorded day backtestable.
+"""
+
+import csv
+import os
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+
+from app.core.market_calendar import close_shifted, is_trading_day
+
+from . import DATA_DIR
+
+SCAN_DIR = os.path.join(DATA_DIR, "scans")
+FIELDS = ["ts", "ny", "slot", "rank", "symbol"]
+
+# Tradable names only: without these the lists are mostly sub-$5 stocks.
+CORE = {"price_above": "5", "avg_volume_above": "1000000", "market_cap_above_m": "1000"}
+
+
+@dataclass(frozen=True)
+class Job:
+    """Snapshot ``code`` every ``every`` minutes from ``start`` while < ``end``
+    (New York time). ``close_anchored`` windows move with an early close."""
+
+    code: str
+    start: str
+    end: str
+    every: int
+    params: dict = field(default_factory=dict)
+    close_anchored: bool = False
+    limit: int = 50
+
+    def slots(self, day: date) -> list[datetime]:
+        def at(hhmm: str) -> datetime:
+            t = time.fromisoformat(hhmm)
+            moment = datetime.combine(day, t)
+            if self.close_anchored:
+                moment = datetime.combine(day, close_shifted(t, moment))
+            return moment
+
+        out, t, end = [], at(self.start), at(self.end)
+        while t < end:
+            out.append(t)
+            t += timedelta(minutes=self.every)
+        return out
+
+
+JOBS = [
+    # The day's gap lists, while gap continuation picks its names (10:00).
+    Job("HIGH_OPEN_GAP", "09:31", "10:31", 15, CORE),
+    Job("LOW_OPEN_GAP", "09:31", "10:31", 15, CORE),
+    # Stocks in play: short-term volume against the name's own average, and
+    # IB's "hot by volume", through ORB's opening range and entry window.
+    Job(
+        "SCAN_stVolumeVsAvg5min_DESC", "09:30", "11:30", 5, {**CORE, "filter": "stkTypes=inc:CORP"}
+    ),
+    Job("HOT_BY_VOLUME", "09:30", "11:30", 5, CORE),
+    # Closing auction imbalance, the last 15 minutes before the close.
+    Job("TOP_STOCK_BUY_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),
+    Job("TOP_STOCK_SELL_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),
+    # Halts, to count how often the algos' names are hit.
+    Job("HALTED", "09:30", "16:00", 5, CORE, close_anchored=False),
+]
+
+
+def due(job: Job, now: datetime, done: set[str]) -> str | None:
+    """The slot (``HH:MM``) of ``job`` to record at ``now`` (a naive or aware
+    New York time), or None. A slot is due from its time until the next one,
+    so a recorder started late doesn't backfill slots it missed."""
+    day = now.date()
+    if not is_trading_day(day):
+        return None
+    clock_now = now.replace(tzinfo=None)
+    for slot in job.slots(day):
+        label = slot.strftime("%H:%M")
+        if slot <= clock_now < slot + timedelta(minutes=job.every) and label not in done:
+            return label
+    return None
+
+
+def path(folder: str, day: date | str, code: str) -> str:
+    return os.path.join(folder, str(day), f"{code}.csv")
+
+
+def recorded_slots(folder: str, day: date | str, code: str) -> set[str]:
+    """Slots already in the file (a restarted recorder doesn't repeat them)."""
+    try:
+        with open(path(folder, day, code), newline="") as f:
+            return {row["slot"] for row in csv.DictReader(f)}
+    except FileNotFoundError:
+        return set()
+
+
+def append(folder: str, day: date | str, code: str, rows: list[dict]) -> None:
+    target = path(folder, day, code)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    new = not os.path.exists(target)
+    with open(target, "a", newline="") as f:
+        writer = csv.DictWriter(f, FIELDS)
+        if new:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
+def read(folder: str, day: date | str, code: str) -> dict[str, list[str]]:
+    """``{slot: [symbols in rank order]}`` for one recorded scan and day."""
+    out: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    try:
+        with open(path(folder, day, code), newline="") as f:
+            for row in csv.DictReader(f):
+                out[row["slot"]]
+                if row["symbol"]:
+                    out[row["slot"]].append((int(row["rank"]), row["symbol"]))
+    except FileNotFoundError:
+        return {}
+    return {slot: [s for _, s in sorted(rows)] for slot, rows in sorted(out.items())}
+
+
+def symbols_on(folder: str, day: date | str) -> list[str]:
+    """Every symbol any scan recorded on ``day`` (for fetching their bars)."""
+    seen: dict[str, None] = {}
+    folder_day = os.path.join(folder, str(day))
+    if not os.path.isdir(folder_day):
+        return []
+    for name in sorted(os.listdir(folder_day)):
+        if name.endswith(".csv"):
+            for symbols in read(folder, day, name[:-4]).values():
+                seen.update(dict.fromkeys(symbols))
+    return list(seen)
