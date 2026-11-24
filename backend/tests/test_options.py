@@ -699,3 +699,19 @@ def test_expiry_strikes_asks_ib_once_and_seeds_the_contract_cache(monkeypatch):
     assert len(calls) == 1 and not calls[0].strike  # one strike-less request, then cached
     assert call.conId == 100 and call.exchange == "SMART"
     assert cache.option_market_rule(call) == 32
+
+
+def test_option_orders_and_closes_are_refused_while_ib_servers_are_unreachable(opt_ib, monkeypatch):
+    from app.core.errors import NotConnectedError
+    from app.core.ib_connection import ib_connection
+
+    e = opt_ib.chain["expirations"][1]
+    call = asyncio.run(contracts.options("XYZ", [(e, 100.0, "C")]))[0]
+    opt_ib.held = [(call, 2)]
+    legs = [{"expiry": e, "strike": 100.0, "right": "C", "action": "SELL", "ratio": 1}]
+    monkeypatch.setattr(ib_connection, "server_connected", False)
+    with pytest.raises(NotConnectedError):
+        asyncio.run(option_service.place_legs_order("XYZ", legs, quantity=1))
+    with pytest.raises(NotConnectedError):
+        asyncio.run(option_service.close_position(call.conId))
+    assert opt_ib.placed == []

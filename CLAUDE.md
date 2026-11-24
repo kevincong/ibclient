@@ -180,7 +180,8 @@ contents (PR #88 wiped the backtest data this way).
 - `core/`: `ib_connection` (single IB session + auto-reconnect, client-id
   pool, `ib_request` timeout wrapper — every IB request goes through it,
   timeout → 504; tracks TWS↔IB server connectivity codes 1100/1101/1102 and
-  the live-data state; `sync_tws_order_fields` copies TWS-owned order fields
+  the live-data state; `order_ib()` refuses new orders, 503, while the servers
+  are unreachable, before a close cancels any stop — cancels still go out; `sync_tws_order_fields` copies TWS-owned order fields
   such as the OCA group back into ib_async's trades), `market_data` (shared,
   ref-counted market-data/depth subscriptions per conId with a short linger,
   `drop_idle`/`drop_all`; stock and option quotes share one line budget,

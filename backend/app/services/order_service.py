@@ -98,7 +98,7 @@ class OrderService:
     # --- order placement ---
 
     async def place_market_order(self, symbol: str, action: str, quantity: int):
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol)
         trade = ib.placeOrder(contract, tagged(MarketOrder(action, quantity)))
         return self._order_result(trade, orderType="MARKET")
@@ -116,7 +116,7 @@ class OrderService:
         oca_group: str | None = None,
         oca_type: int | None = None,
     ):
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol, exchange)
         limit_price = round_to_tick(limit_price)
 
@@ -155,7 +155,7 @@ class OrderService:
         tif: str = "DAY",
         outside_rth: bool = False,
     ):
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol)
         stop_price = round_to_tick(stop_price)
         order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
@@ -172,7 +172,7 @@ class OrderService:
         tif: str = "DAY",
         outside_rth: bool = False,
     ):
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol)
 
         order = Order(
@@ -227,7 +227,7 @@ class OrderService:
         the parent's quantity — so it joins the group as a separate order.)
         ``stop_adjust_*`` makes the stop an IB adjustable stop that IB moves
         (or converts to a trail) at the trigger."""
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol)
         exit_action = "SELL" if action == "BUY" else "BUY"
         common = {"tif": tif, "outsideRth": outside_rth}
@@ -432,7 +432,7 @@ class OrderService:
         the other way) when the stock is shortable, otherwise just exit.
         SELL with no position opens a new short (shortable stocks only).
         """
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         order_amount = get_quick_order_amount()
 
         contract = await contracts.stock(symbol)

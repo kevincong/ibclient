@@ -749,7 +749,7 @@ class OptionService:
             )
         net = self._resolve_limit(priced, price_mode, limit_price)
         ladder = await self._coarsest(contracts_)
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         symbol = priced["symbol"]
 
         if len(legs) == 1:
@@ -918,7 +918,7 @@ class OptionService:
         at the touch (``natural``: sell at the bid, buy at the ask), the
         ``mid``, or an explicit per-contract premium. Resting orders on the
         exit side (e.g. a stop on the option) are cancelled first."""
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()
         position = next(
             (
                 p
