@@ -27,10 +27,12 @@ def fetch(
     scanner: bool = False,
     indexes: list[str] | None = None,
     index_exchange: str = "CBOE",
+    end: date | None = None,
     say=print,
     transport: httpx.BaseTransport | None = None,
 ) -> None:
-    """Pull 1-minute bars for the last ``days`` trading days (paging back with
+    """Pull 1-minute bars for the last ``days`` trading days up to ``end``
+    (default: now; paging back with
     the history endpoint's ``end``), contract facts, and optionally daily bars
     (``daily``: an IB duration such as "2 Y"; ``adjusted``: dividend-adjusted
     daily bars, so multi-day signals see total return) and today's scanner list.
@@ -87,8 +89,9 @@ def fetch(
                 say(f"{symbol} index: {error or 'no bars'}")
 
         contracts = store._json("contracts.json") or {}
+        last = end
         for symbol in symbols:
-            end, got = None, 0
+            end, got = last, 0
             for _ in range(math.ceil(days / CHUNK_DAYS)):
                 params = {
                     "bar_size": "1 min",

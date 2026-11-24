@@ -119,6 +119,7 @@ python -m backtest calibrate                       # simulated vs recorded books
 python -m backtest spreads --data backtest/data/ext  # simulated vs recorded quoted spreads, by session window
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
 python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
+python -m backtest fetch --scans 2026-11-24 --ext   # bars for every name the Scan Recorder saved that day
 python -m backtest fetch --news AAPL,NVDA,TSLA       # add headlines to backtest/data/news/<SYM>.jsonl (IB keeps ~6 months: run at least monthly)
 python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
@@ -509,7 +510,13 @@ time (about a second per trading day). `SimHTTP` replaces
   HALTED every 5 min, into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
   slot, rank, symbol; rank -1 = scanned, nothing matched). Each slot is
   recorded once and never backfilled. `scans.read` / `scans.symbols_on` give
-  the snapshots and every name seen, whose 1-minute bars can be fetched later.
+  the snapshots and every name seen. `fetch --scans DAY,...` pulls 1-minute
+  bars (5 trading days ending that day; `--daily` once per name) for each
+  day's recorded names, and the simulator serves the recordings as
+  `/watchlist/scan/{code}` (`scans.SimScans`, `--scans-dir`): the day's latest
+  snapshot whose recording time is at or before sim now, as recorded whatever
+  filters are asked; a 404 before the day's first snapshot or on an
+  unrecorded day/scan, so a gap in the recordings never reads as a quiet day.
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback, news
   sentiment (continuous run; `/news/headlines` is served from the headline
