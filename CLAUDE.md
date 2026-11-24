@@ -349,6 +349,20 @@ contents (PR #88 wiped the backtest data this way).
     `right` for options). `BackendClient` filters
     positions, open orders and executions to `secType == "STK"`, so algos
     never see option rows on their symbols
+- Market scanners: `GET /watchlist/top-trade-rate` and `/watchlist/most-active`
+  (the algos' universes), and any of IB's 242 stock scans with
+  `GET /watchlist/scan/{scan_code}` (e.g. `HIGH_OPEN_GAP`, `LOW_OPEN_GAP`,
+  `SCAN_stVolumeVsAvg5min_DESC`, `HOT_BY_VOLUME`,
+  `TOP_STOCK_BUY_IMBALANCE_ADV_RATIO`, `HALTED`; codes are case-sensitive;
+  `GET /watchlist/scan-codes` lists them, cached a day): `limit` ≤ 50,
+  `location` STK.US / STK.US.MAJOR (default) / STK.US.MINOR, `price_above`,
+  `avg_volume_above`, `market_cap_above_m` ($ millions) and any other IB
+  filter tag as repeated `filter=NAME=VALUE` (`stkTypes=inc:CORP` drops ETFs,
+  `changePercAbove=3`, `shortSaleRestrictionIs=false` ...). Rows are ranked
+  symbols only: IB sends no values (no gap %, no relative volume), and keeps
+  no scanner history, so a scanner-picked universe is backtestable only from
+  recordings. Trading-time scans (TOP_TRADE_RATE) return nothing outside
+  their session; gap scans show the last session's gaps until the open
 - News: providers (`GET /news/providers`), headlines (`GET /news/headlines/{symbol}`,
   newest first, `time` in UTC with its offset — IB stamps them in UTC —
   optional `provider_codes` / `total_results` (≤ 300), and `start` =
