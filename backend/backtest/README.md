@@ -339,6 +339,21 @@ checks volume on the minute that is still forming, so a breakout near the
 1.2x threshold enters or not depending on when in the minute it looks. There,
 compare totals over many days, not trade by trade.
 
+### Paper scorecard, every algo
+
+```bash
+python -m backtest scorecard                     # after the close; any time is fine
+python -m backtest scorecard --date 2026-11-24   # a saved day again
+```
+
+Saves today's fills to `backtest/data/executions/<day>.json` (IB forgets them
+overnight, so run it daily), then shows each algo's real trades after
+commissions, what it still holds, its totals over the saved days, and anything
+outside the expectation written down for it (`reconcile.EXPECTATIONS`). Trips
+are built over all saved days, so multi-day positions count once, on the day
+they close; days are New York dates. The saved file also feeds `reconcile
+--executions` later. A position closed by hand stays open here.
+
 ## How it fits together
 
 - `vclock.py` — an asyncio loop whose clock jumps to the next timer, wired

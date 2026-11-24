@@ -38,6 +38,7 @@ from . import (
     report,
     runner,
     scans,
+    scorecard,
 )
 from .book import BOOK_DIR
 from .data import DataStore
@@ -460,6 +461,23 @@ def cmd_reconcile(args) -> None:
             )
 
 
+def cmd_scorecard(args) -> None:
+    import httpx
+
+    day = args.date or scorecard.today_ny()
+    if not args.date or args.date == scorecard.today_ny():
+        body = httpx.get(f"{args.backend}/orders/executions", timeout=30).json()
+        if not body.get("success"):
+            raise SystemExit(f"/orders/executions: {body.get('detail')}")
+        saved = scorecard.save(args.executions_dir, body["data"])
+        print("saved " + (", ".join(f"{d}: {n} fills" for d, n in saved.items()) or "no fills"))
+    rows = scorecard.build(args.executions_dir, day)
+    print(scorecard.format_report(day, rows, len(scorecard.saved_days(args.executions_dir, day))))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(rows, f, indent=1, default=str)
+
+
 def cmd_calibrate(args) -> None:
     _, sim, _ = runner.split_overrides(_assignments(args.set, many=False))
     fixed = SimParams(**sim)
@@ -641,6 +659,15 @@ def main() -> None:
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_reconcile)
+
+    p = sub.add_parser(
+        "scorecard", help="save today's fills; every algo's real trades vs its expectation"
+    )
+    p.add_argument("--date", help="a saved day, YYYY-MM-DD (default today, fetched from IB)")
+    p.add_argument("--executions-dir", default=scorecard.EXECUTIONS_DIR)
+    p.add_argument("--json", help="also write the rows as JSON")
+    p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    p.set_defaults(func=cmd_scorecard)
 
     p = sub.add_parser("calibrate", help="simulated vs recorded books")
     common(p, algo=False)

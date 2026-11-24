@@ -325,10 +325,24 @@ class Expectation:
     source: str = ""
 
 
+ALL_PAPER = "all algos on paper, 2026-11-24"
+
 EXPECTATIONS = {
     # Set 2026-11-23 from the 20-symbol year backtests: 2.3-2.6 trades a day,
     # -$2.0 net per trade pooled (-$0.9..-$2.5 by period), sd ~$11, worst ~-$17.
     "orb": Expectation(-2.0, 11.0, (1.0, 4.0), 25.0, 40, source="20-symbol backtests, 2026-11-23"),
+    # Set 2026-11-24 08:22, before any of them traded, when all algos went on
+    # paper; from their saved backtests, on other symbols than they trade now.
+    # VWAP's trades per day and RSI's loss alarm were added at 10:30, before
+    # their first trade.
+    "top_trade_rate": Expectation(-2.5, 8.0, (5, 15), 25.0, 40, source=ALL_PAPER),
+    "vwap_reversion": Expectation(-2.2, 2.0, (0, 6), 10.0, 40, source=ALL_PAPER),
+    "gap_continuation": Expectation(-2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER),
+    "order_flow_imbalance": Expectation(-2.2, 2.0, (0, 40), 15.0, 40, source=ALL_PAPER),
+    "news_sentiment": Expectation(-2.0, 15.0, (0, 3), 45.0, 20, source=ALL_PAPER),
+    "soxl_soxs": Expectation(-1.0, 30.0, (1, 4), 60.0, 40, source=ALL_PAPER),
+    "pairs_stat_arb": Expectation(-1.5, 30.0, (0, 1), 75.0, 10, source=ALL_PAPER),
+    "rsi_pullback": Expectation(0.0, 25.0, (0, 2), 150.0, 10, source=ALL_PAPER),
 }
 
 
@@ -363,8 +377,8 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
                 + (f" (judged from {exp.min_days} days)" if status == "WAIT" else ""),
             )
         )
-    both = t["real_trades"] + t["sim_trades"]
-    if both:
+    both = n + (t["sim_trades"] or 0)
+    if both and t["sim_trades"] is not None:  # None: judged without a simulated side
         # sim - real summed over the days: the difference of two sums of
         # independent trades, so its noise grows with the square root of both.
         gap = t["sim_pnl"] - t["real_pnl"]
