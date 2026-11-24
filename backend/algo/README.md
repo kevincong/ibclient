@@ -327,6 +327,20 @@ fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
 and everything is closed at 15:55. One entry pass a day: started after 10:30
 it does nothing until tomorrow.
 
+Scan universe (research option, off by default; the algo is retired):
+`GAP_UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP` (any IB scan codes) replaces
+the scanner names with the top `GAP_UNIVERSE_TOP` (20) of each scan,
+market-wide and filtered like the Scan Recorder's gap jobs (price > $5,
+average volume > 1M, market cap > $1B). The 10:00 pass sees the recorder's
+09:46 snapshot, so a backtest on the recordings (`backtest run
+gap_continuation --set UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP --scans-dir
+...`) trades the lists the live algo would have. If any listed scan fails (in a
+backtest: wasn't recorded that day) there is no universe and no trade; a scan
+that answered with no names is a real empty list. The algo's own daily-bar
+gap still ranks and gates the names. This is the pre-registered revival test
+of the retired algo on market-wide gappers (research log 2026-11-24 05:40),
+due once 15 days are recorded.
+
 The stop is a disaster stop, not trade management. Tighter stops and trails
 lost most of the edge in testing, and risk-based sizing made positions so
 small that the $1-per-order minimum commission ate it. So the loss on a
@@ -554,6 +568,8 @@ If you start/stop them manually:
 | `VWAP_SYMBOLS`        | `SPY,QQQ`                   | VWAP          |
 | `GAP_SYMBOLS`         | empty (the scanner's names) | gap continuation |
 | `GAP_TOP_N`           | `5` (positions a day)       | gap continuation |
+| `GAP_UNIVERSE_SCANS`  | empty (scanner / `GAP_SYMBOLS`) | gap continuation |
+| `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |

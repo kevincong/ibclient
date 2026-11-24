@@ -674,6 +674,11 @@ stop is live the instant the entry fills; the stop is priced off the limit
   edge in backtests), flat 5 min before the close, one entry pass a day (none
   if started after 10:30). On restart it adopts its positions with the stop
   already working. Backtest evidence is 17 days only (see the runbook).
+  Research option `GAP_UNIVERSE_SCANS` (off by default, e.g.
+  `HIGH_OPEN_GAP,LOW_OPEN_GAP`): the universe is the top `GAP_UNIVERSE_TOP`
+  (20) of each IB scan, filtered like the Scan Recorder, so backtests on the
+  recorded scans see what the live algo would; no universe if any scan
+  failed / wasn't recorded.
 - `news_sentiment_algo.py` — trades fresh, materially bullish news
   (`NEWS_SYMBOLS`, default AAPL/MSFT/NVDA/AMZN/META/TSLA/GOOGL/AMD) off the IBKR
   news feed. Polls `/news/headlines`, scores each with an earnings-aware
