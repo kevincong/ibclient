@@ -10,7 +10,7 @@ import pytest
 from ib_async import Stock
 
 from app.core import ib_connection as conn_mod
-from app.core.errors import UpstreamTimeoutError
+from app.core.errors import NotConnectedError, UpstreamTimeoutError
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.market_data import market_data
 from app.services import position_service as position_mod
@@ -626,3 +626,17 @@ def test_the_depth_pool_is_capped_at_ibs_limit():
     assert md.market_depth._budget is md.depth_lines
     assert md.depth_lines.limit == 3 and md.market_depth not in md.lines.pools
     assert 2.0 < md.DEPTH_MIN_IDLE < md.LINE_WAIT  # above a 2 s poll, reachable in the wait
+
+
+def test_offline_close_is_refused_and_keeps_the_protective_stop(close_ib, monkeypatch):
+    """While TWS has no link to IB's servers the close can't reach the market:
+    cancelling the stop for it would leave the position naked."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    ib.resting = [_resting(aapl, "SELL", 50)]
+    monkeypatch.setattr(ib_connection, "server_connected", False)
+    with pytest.raises(NotConnectedError, match="IBKR's servers"):
+        asyncio.run(position_service.close_position("AAPL"))
+    with pytest.raises(NotConnectedError):
+        asyncio.run(position_service.close_all_positions())
+    assert ib.cancelled == [] and ib.placed == []

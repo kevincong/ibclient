@@ -76,6 +76,7 @@ class PositionService:
         position = next((p for p in self._stock_positions() if p.contract.symbol == symbol), None)
         if not position:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
+        ib_connection.order_ib()  # offline: fail now, not after a 15 s refresh timeout
         await order_service.refresh_open_orders()
         return await self._close(position, _current_session())
 
@@ -120,7 +121,7 @@ class PositionService:
     async def _close(self, position, session: str) -> dict:
         """Flatten one position using its own contract (exact conId) in the
         account that holds it. Expects open orders to be freshly synced."""
-        ib = ib_connection.get_ib()
+        ib = ib_connection.order_ib()  # before any exit is cancelled
         symbol = position.contract.symbol
         # IB rejects fractional-share orders placed through the API (error
         # 10243), so only whole shares can be closed here. Check before
@@ -205,6 +206,7 @@ class PositionService:
         """Close every stock position. Each symbol is attempted independently:
         one failure (e.g. no price outside RTH) must not leave the remaining
         positions open. Failures are reported per symbol with status 'Error'."""
+        ib_connection.order_ib()
         session = _current_session()
         await order_service.refresh_open_orders()
 

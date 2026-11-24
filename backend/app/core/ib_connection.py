@@ -317,5 +317,19 @@ class IBConnection:
             raise NotConnectedError("Not connected to IBKR (TWS/Gateway down or reconnecting)")
         return self.ib
 
+    def order_ib(self) -> IB:
+        """``get_ib`` for placing a NEW order: refused while TWS has no link to
+        IB's servers. The order couldn't reach the market, and an algo retrying
+        it would queue copies in TWS that may all go out when the link returns
+        (2026-11-24: 15 identical exits in 16 minutes). Cancels use ``get_ib``:
+        an order already sent must stay cancellable. Closes call this before
+        cancelling the stops they replace."""
+        ib = self.get_ib()
+        if not self.server_connected:
+            raise NotConnectedError(
+                "TWS has no connection to IBKR's servers: new orders are refused until it is back"
+            )
+        return ib
+
 
 ib_connection = IBConnection()

@@ -510,3 +510,44 @@ def test_open_orders_drop_other_clients_orders_gone_at_tws(monkeypatch):
     assert theirs_cancelled.orderStatus.status == "Cancelled"
     assert theirs_filled.orderStatus.status == "Filled"
     assert theirs_filled.orderStatus.filled == 5.0
+
+
+def test_new_orders_are_refused_while_ib_servers_are_unreachable(
+    fake_ib, stub_contracts, monkeypatch
+):
+    """11-24: TWS lost IB's servers for over an hour and an algo re-sent the same
+    exit every minute; TWS could have released the copies on reconnect."""
+    from app.core.errors import NotConnectedError
+
+    ib = fake_ib([])
+    monkeypatch.setattr(order_mod.ib_connection, "server_connected", False)
+
+    async def run():
+        for call in (
+            order_service.place_market_order("AAPL", "BUY", 5),
+            order_service.place_limit_order("AAPL", "SELL", 5, 150.0),
+            order_service.place_stop_order("AAPL", "SELL", 5, 140.0),
+            order_service.place_trailing_stop_order("AAPL", "SELL", 5, 2.0),
+            order_service.place_bracket_order("AAPL", "BUY", 5, 150.0, 140.0),
+            order_service.place_quick_order("AAPL", "BUY"),
+        ):
+            with pytest.raises(NotConnectedError, match="IBKR's servers"):
+                await call
+
+    asyncio.run(run())
+    assert ib.placed == []
+    monkeypatch.setattr(order_mod.ib_connection, "server_connected", True)
+    asyncio.run(order_service.place_market_order("AAPL", "BUY", 5))
+    assert len(ib.placed) == 1
+
+
+def test_an_offline_cancel_is_still_sent(fake_ib, monkeypatch):
+    """An order already sent has to stay cancellable (TWS passes the cancel on
+    when its link returns)."""
+    ib = fake_ib([])
+    sent = []
+    ib.reqGlobalCancel = lambda: sent.append("all")
+    ib.openTrades = lambda: []
+    monkeypatch.setattr(order_mod.ib_connection, "server_connected", False)
+    asyncio.run(order_service.cancel_all_orders())
+    assert sent == ["all"]

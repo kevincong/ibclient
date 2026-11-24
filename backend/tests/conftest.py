@@ -330,3 +330,12 @@ def api_request(method: str, path: str, **kwargs) -> httpx.Response:
             return await client.request(method, path, **kwargs)
 
     return asyncio.run(run())
+
+
+@pytest.fixture(autouse=True)
+def ib_servers_up(monkeypatch):
+    """Fake IB sessions are linked to IB's servers unless a test says otherwise
+    (new orders are refused while they aren't)."""
+    from app.core.ib_connection import ib_connection
+
+    monkeypatch.setattr(ib_connection, "server_connected", True)
