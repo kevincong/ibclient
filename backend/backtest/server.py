@@ -3,8 +3,9 @@
 ``SimHTTP`` stands in for ``BackendClient.http`` (an ``httpx.AsyncClient``),
 so every ``BackendClient`` method — and with it the algo — runs unchanged.
 Request bodies are validated with the backend's own pydantic models and the
-responses have the backend's shapes. Not simulated: news (no headlines),
-options, order flow and RVOL (404).
+responses have the backend's shapes. News headlines come from the archive
+(``backtest/news.py``: ``fetch --news``), each one ``sim.news_delay`` after its
+stamp. Not simulated: article bodies, options, order flow and RVOL (404).
 """
 
 import asyncio
@@ -24,6 +25,7 @@ from app.models.order_models import (
 )
 
 from .broker import Order, SimBroker
+from .news import SimNews
 from .synth import MarketSim
 
 WAIT_FILL_TIMEOUT = 20.0  # as app.services.order_service
@@ -78,8 +80,9 @@ def _flag(value, default: bool) -> bool:
 
 
 class SimBackend:
-    def __init__(self, market: MarketSim, broker: SimBroker) -> None:
+    def __init__(self, market: MarketSim, broker: SimBroker, news: SimNews | None = None) -> None:
         self.market, self.broker = market, broker
+        self.news = news or SimNews(delay=market.params.news_delay)
         self.requests = 0
 
     def client(self) -> SimHTTP:
@@ -112,8 +115,14 @@ class SimBackend:
                 if order is None:
                     raise ApiError(404, f"Order {tail[0]} not found")
                 return self.broker.info(order)
-            if head == "news":
-                return []
+            if head == "news" and tail[:1] == ["headlines"] and len(tail) == 2:
+                return self.news.headlines(
+                    tail[1],
+                    now,
+                    total=int(params.get("total_results") or 20),
+                    providers=params.get("provider_codes") or "",
+                    start=params.get("start") or "",
+                )
         elif method == "POST":
             if head == "orders" and tail and tail[0] == "cancel" and len(tail) == 2:
                 order_id = int(tail[1])

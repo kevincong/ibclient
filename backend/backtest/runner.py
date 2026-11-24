@@ -31,10 +31,12 @@ from app.core.market_calendar import NY, is_trading_day
 from . import vclock
 from .broker import SimBroker, trip_row
 from .data import DataStore
+from .news import NEWS_DIR, SimNews
 from .server import SimBackend
 from .synth import MarketSim, SimParams
 
-# key -> (module, class). News and options have no simulated data.
+# key -> (module, class). Options have no simulated data; news comes from the
+# headline archive (backtest/news.py).
 ALGOS = {
     "top_trade_rate": ("top_trade_rate_algo", "TopTradeRateAlgo"),
     "orb": ("opening_range_breakout_algo", "OpeningRangeBreakoutAlgo"),
@@ -45,9 +47,12 @@ ALGOS = {
     "etf_dual_momentum": ("etf_dual_momentum_algo", "EtfDualMomentumAlgo"),
     "pairs_stat_arb": ("pairs_stat_arb_algo", "PairsStatArbAlgo"),
     "rsi_pullback": ("rsi_pullback_algo", "RsiPullbackAlgo"),
+    "news_sentiment": ("news_sentiment_algo", "NewsSentimentAlgo"),
 }
 # Algos that hold positions overnight: one continuous run, not a run per day.
-MULTI_DAY = {"etf_dual_momentum", "pairs_stat_arb", "rsi_pullback", "soxl_soxs"}
+# news_sentiment too: it holds across sessions, and a restart each morning
+# would baseline the night's headlines as already seen.
+MULTI_DAY = {"etf_dual_momentum", "news_sentiment", "pairs_stat_arb", "rsi_pullback", "soxl_soxs"}
 
 
 def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:
@@ -77,7 +82,9 @@ def run_window(task: dict) -> dict:
     params = SimParams(**sim)
     market = MarketSim(DataStore(task["data_dir"]), params)
     broker = SimBroker(market, params)
-    backend = SimBackend(market, broker)
+    backend = SimBackend(
+        market, broker, SimNews(task.get("news_dir") or NEWS_DIR, params.news_delay)
+    )
 
     # The algo's state files (ownership ledger, open trades, journal) go to a
     # fresh folder per run: state left by an earlier run would be adopted.

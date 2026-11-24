@@ -92,6 +92,7 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
         {
             "algo": args.algo,
             "data_dir": args.data,
+            "news_dir": getattr(args, "news_dir", news.NEWS_DIR),
             "label": label,
             "start": t0,
             "end": t1,
@@ -454,6 +455,11 @@ def main() -> None:
         if not algo:
             return
         p.add_argument("algo", choices=sorted(runner.ALGOS))
+        p.add_argument(
+            "--news-dir",
+            default=news.NEWS_DIR,
+            help="headline archive (default backtest/data/news)",
+        )
         p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD (default: all data)")
         p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
         p.add_argument(
