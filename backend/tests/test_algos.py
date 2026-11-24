@@ -2649,3 +2649,61 @@ def test_top_trade_rate_cooldowns_are_short():
     import top_trade_rate_algo as tt
 
     assert tt.COOLDOWN_MINUTES == 10 and tt.WINNER_COOLDOWN_MINUTES == 5
+
+
+def test_news_relevance_and_story_dedupe(monkeypatch):
+    """The two filters added after the 2026-11-23 backtest: peer stories filed
+    under a symbol, and the same story retold with new numbers."""
+    import news_sentiment_algo as nsa
+
+    assert nsa.names_company("MSFT", "Microsoft raises guidance")
+    assert nsa.names_company("GOOGL", "alphabet beats estimates")
+    assert nsa.names_company("AMD", "AMD stock soars")
+    assert not nsa.names_company("MSFT", "Hewlett Packard Enterprise Co. Stock Rises 9.2%")
+    assert not nsa.names_company("AMD", "Diamond prices fall")  # whole words only
+
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(nsa, "SYMBOLS", ["NVDA"])
+    algo = nsa.NewsSentimentAlgo()
+    first = "Marvell Stock Soars 24%. Why Nvidia CEO Says It Will Hit $1 Trillion. -- Barrons.com"
+    again = "Marvell Stock Soars 18%. Why Nvidia CEO Says It Will Hit $1 Trillion. -- Barrons.com"
+    assert not algo._is_rewrite("NVDA", first)  # off by default
+    assert not algo._is_rewrite("NVDA", again)
+    monkeypatch.setattr(nsa, "DEDUPE_JACCARD", 0.6)
+    assert not algo._is_rewrite("NVDA", first)
+    assert algo._is_rewrite("NVDA", again)
+    assert not algo._is_rewrite("NVDA", "Nvidia downgraded at a major bank")
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW + timedelta(hours=25))
+    assert not algo._is_rewrite("NVDA", again)  # older than DEDUPE_HOURS
+
+
+def test_news_sentiment_enters_only_in_entry_sessions(broker, monkeypatch):
+    import news_sentiment_algo as nsa
+
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)  # 10:00, RTH
+    monkeypatch.setattr(nsa, "SYMBOLS", ["AAPL"])
+    monkeypatch.setattr(nsa, "ENTRY_SESSIONS", {"EXT"})
+    broker.quotes["AAPL"] = {"symbol": "AAPL", "bid": 199.98, "ask": 200.02, "last": 200.0}
+    broker.news["AAPL"] = []
+    algo = nsa.NewsSentimentAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        await algo._baseline_seen()
+        stamp = (FAKE_NOW - timedelta(minutes=2)).astimezone(UTC).isoformat(sep=" ")
+        broker.news["AAPL"] = [
+            {"articleId": "n", "headline": "Apple Q4 earnings beat, record revenue", "time": stamp}
+        ]
+        algo._last_news_poll = None
+        await algo._cycle()
+        assert not algo.active and not broker.orders  # RTH isn't an entry session here
+        monkeypatch.setattr(nsa, "ENTRY_SESSIONS", {"RTH"})
+        broker.news["AAPL"].insert(
+            0,
+            {"articleId": "m", "headline": "Apple beats estimates, raises guidance", "time": stamp},
+        )
+        algo._last_news_poll = None
+        await algo._cycle()
+        assert "AAPL" in algo.active  # the same kind of headline enters once RTH is allowed
+
+    asyncio.run(run())

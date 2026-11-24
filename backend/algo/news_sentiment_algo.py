@@ -36,6 +36,7 @@ Run (backend must be up):
 
 import asyncio
 import os
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -48,6 +49,37 @@ SYMBOLS = [
     for s in os.environ.get("NEWS_SYMBOLS", "AAPL,MSFT,NVDA,AMZN,META,TSLA,GOOGL,AMD").split(",")
     if s.strip()
 ]
+
+# Sessions in which a bullish headline may open a position (exits and the
+# bearish-news guard work in every session). Backtests (2026-11-23, Jun-Aug)
+# lost on EXT entries: NEWS_SESSIONS=RTH restricts them.
+ENTRY_SESSIONS = {
+    s.strip().upper()
+    for s in os.environ.get("NEWS_SESSIONS", "RTH,EXT,OVERNIGHT").split(",")
+    if s.strip()
+}
+
+# Relevance: IB files peer and market stories under a symbol ("HPE Stock
+# Rises 9.2%" under MSFT). With REQUIRE_NAME a headline counts only if it
+# names the company: its ticker or an alias, whole word, any case.
+REQUIRE_NAME = False
+ALIASES = {
+    "AAPL": ("Apple",),
+    "MSFT": ("Microsoft",),
+    "NVDA": ("Nvidia",),
+    "AMZN": ("Amazon",),
+    "META": ("Meta", "Facebook", "Instagram"),
+    "TSLA": ("Tesla",),
+    "GOOGL": ("Google", "Alphabet"),
+    "GOOG": ("Google", "Alphabet"),
+    "AMD": ("Advanced Micro",),
+}
+# Story dedupe: a headline sharing at least this share of its words (Jaccard)
+# with one already scored for the symbol in the last DEDUPE_HOURS is a rewrite
+# of the same story ("Marvell Stock Soars 24%..." then "...Soars 21%...") and
+# is skipped. 0 = off.
+DEDUPE_JACCARD = 0.0
+DEDUPE_HOURS = 24
 
 # Cadence
 CYCLE_SECONDS = 20  # position monitoring / trailing runs every cycle
@@ -158,6 +190,22 @@ REPORT_TERMS = (
 )
 
 
+def names_company(symbol: str, headline: str) -> bool:
+    """Whether ``headline`` names ``symbol``'s company (ticker or alias)."""
+    names = (symbol, *ALIASES.get(symbol, ()))
+    pattern = r"\b(" + "|".join(re.escape(n) for n in names) + r")\b"
+    return re.search(pattern, headline, re.IGNORECASE) is not None
+
+
+def word_set(headline: str) -> frozenset[str]:
+    """Lower-cased words of a headline, numbers dropped (rewrites change them)."""
+    return frozenset(w for w in re.findall(r"[a-z][a-z']*", headline.lower()))
+
+
+def jaccard(a: frozenset[str], b: frozenset[str]) -> float:
+    return len(a & b) / len(a | b) if a or b else 0.0
+
+
 def score_sentiment(headline: str) -> tuple[int, bool]:
     """Return (net_score, is_report_related) for a headline.
 
@@ -206,6 +254,8 @@ class NewsSentimentAlgo:
         self.backend = BackendClient(log=log, owner="news_sentiment")
         self.active: dict[str, ActivePosition] = {}
         self.seen: dict[str, set[str]] = {s: set() for s in SYMBOLS}
+        # (when scored, word set) per symbol, for DEDUPE_JACCARD
+        self.stories: dict[str, list[tuple[datetime, frozenset[str]]]] = {s: [] for s in SYMBOLS}
         self.cooldown_until: dict[str, datetime] = {}
         self._last_news_poll: datetime | None = None
         self._running = False
@@ -255,8 +305,13 @@ class NewsSentimentAlgo:
             self.seen[symbol].add(article_id)
             if not self._is_fresh(h):
                 continue
+            if REQUIRE_NAME and not names_company(symbol, headline):
+                continue
             score, report = score_sentiment(headline)
             if score == 0:
+                continue
+            if self._is_rewrite(symbol, headline):
+                log(f"[{symbol}] same story again, skipped: {headline[:110]}")
                 continue
             log(
                 f"[{symbol}] news ({'report' if report else 'general'}) "
@@ -265,6 +320,23 @@ class NewsSentimentAlgo:
             if abs(score) > abs(best_score):
                 best_score = score
         return best_score
+
+    def _is_rewrite(self, symbol: str, headline: str) -> bool:
+        """With DEDUPE_JACCARD on, whether ``headline`` retells a story scored
+        for ``symbol`` in the last DEDUPE_HOURS; records it if not."""
+        if DEDUPE_JACCARD <= 0:
+            return False
+        now, words = now_ny(), word_set(headline)
+        recent = [
+            (t, w)
+            for t, w in self.stories[symbol]
+            if (now - t).total_seconds() < DEDUPE_HOURS * 3600
+        ]
+        self.stories[symbol] = recent
+        if any(jaccard(words, w) >= DEDUPE_JACCARD for _, w in recent):
+            return True
+        recent.append((now, words))
+        return False
 
     # --- cooldown ---
 
@@ -508,7 +580,7 @@ class NewsSentimentAlgo:
                 await self._exit(self.active[symbol], session, "bearish news")
                 continue
 
-            if score < ENTER_SCORE:
+            if score < ENTER_SCORE or session not in ENTRY_SESSIONS:
                 continue
             if symbol in self.active or symbol in held:
                 continue

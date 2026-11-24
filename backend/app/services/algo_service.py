@@ -117,8 +117,10 @@ ALGOS = [
     },
     {
         "key": "news_sentiment",
-        "stage": "idea",
-        "verdict": "Untested: backtestable on the headline archive (fetch --news), not yet run.",
+        "stage": "retired",
+        "verdict": "No edge on 6 months of IB headlines (2026-06..10): defaults lost after fees "
+        "(-$413 on 205 trades); the best variant (RTH, company-named, deduped, $3k) made +$25 "
+        "on 27 out-of-sample trades, t 0.1.",
         "title": "News Sentiment",
         "script": "news_sentiment_algo.py",
         "style": "Event-driven",

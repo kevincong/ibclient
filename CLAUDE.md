@@ -651,7 +651,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   session-configured marketable limits, since native stops don't fill outside
   RTH. Strongly bearish fresh news force-exits a holding; an exit that only
   partly fills keeps the remainder tracked and retries every tick. Runs RTH,
-  extended, and overnight.
+  extended, and overnight. Opt-in filters (off by default): `NEWS_SESSIONS`
+  (entry sessions), `REQUIRE_NAME` (the headline must name the company: IB
+  files peer stories under a symbol) and `DEDUPE_JACCARD` (skip retellings of
+  a story scored in the last 24 h). **Retired 2026-11-23**: no edge in
+  backtests on 6 months of IB headlines (Jun-Aug tune: defaults -$413 after
+  fees on 205 trades; the filtered $3k variant +$25 on 27 Sep-Oct trades,
+  t 0.1).
 - `etf_dual_momentum_algo.py` — Antonacci-style dual momentum (GEM) on the
   Moskowitz/Ooi/Pedersen time-series momentum evidence: hold the risk ETF
   (`DM_RISK_SYMBOLS`, default SPY vs EFA) with the best 12-month return while
