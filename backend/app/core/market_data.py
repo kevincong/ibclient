@@ -47,12 +47,19 @@ SWAP_WAIT = 3.0
 # IBKR caps simultaneous market-data lines per account (100 by default) and
 # every streaming quote counts: this backend's, each MCP server's, and TWS's
 # own watchlists and charts. Stock and option quotes share this process's
-# budget (depth has IB's separate 3-request limit). At the budget an idle
+# budget (depth has its own: IB's 3-request limit, below). At the budget an idle
 # (lingering) line is released first, least recently used; if every line is
 # in use the request waits up to LINE_WAIT for one, then fails with a 503
 # instead of asking IB for line 101.
 MAX_LINES = int(os.environ.get("IB_MAX_MKT_LINES", "70"))
 LINE_WAIT = 5.0
+# IB allows 3 concurrent depth requests and rejects a 4th (error 309). Between
+# polls every book is idle, so only one nobody has read for DEPTH_MIN_IDLE (more
+# than the algos' 1-2 s polling gap) is given up for a new symbol: an abandoned
+# book, not one in use. DEPTH_LINGER alone held an abandoned one for 10 s, during
+# which the next symbol's polls were all rejected.
+MAX_DEPTH_LINES = int(os.environ.get("IB_MAX_DEPTH_LINES", "3"))
+DEPTH_MIN_IDLE = 3.0
 
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
@@ -68,23 +75,37 @@ class _Sub:
     idle_since: float = 0.0
 
 
+LINES_FULL = (
+    "all {limit} market-data lines are in use (IB_MAX_MKT_LINES); "
+    "IBKR allows 100 per account, TWS and the MCP servers included"
+)
+DEPTH_FULL = (
+    "all {limit} market-depth lines are in use (IB_MAX_DEPTH_LINES); IBKR allows 3 at once: "
+    "stop an order-book algo or the Book Recorder, or split the lines"
+)
+
+
 class _LineBudget:
     """One cap on the streaming lines held by several pools."""
 
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, min_idle: float = 0.0, full: str = LINES_FULL) -> None:
         self.limit = max(1, limit)
+        self.min_idle = min_idle  # seconds a line must be unused before it is given up
+        self.full = full  # the 503's text
         self.pools: list[_Pool] = []
 
     def used(self) -> int:
         return sum(pool.active() for pool in self.pools)
 
     def release_idle(self) -> bool:
-        """Drop the longest-idle unused line; False if every line is in use."""
+        """Drop the longest-idle unused line; False if every line is in use
+        (or was, less than ``min_idle`` seconds ago)."""
+        now = asyncio.get_running_loop().time()
         idle = [
             (sub.idle_since, pool, key, sub)
             for pool in self.pools
             for key, sub in pool._subs.items()
-            if sub.refs == 0
+            if sub.refs == 0 and now - sub.idle_since >= self.min_idle
         ]
         if not idle:
             return False
@@ -98,10 +119,7 @@ class _LineBudget:
             return
         loop = asyncio.get_running_loop()
         if loop.time() - started >= LINE_WAIT:
-            raise MarketDataError(
-                f"all {self.limit} market-data lines are in use (IB_MAX_MKT_LINES); "
-                "IBKR allows 100 per account, TWS and the MCP servers included"
-            )
+            raise MarketDataError(self.full.format(limit=self.limit))
         await asyncio.sleep(0.05)
 
 
@@ -237,8 +255,8 @@ class _OptionDataPool(_MktDataPool):
 class _DepthPool(_Pool):
     linger = DEPTH_LINGER
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, budget: _LineBudget | None = None) -> None:
+        super().__init__(budget)
         self._started: dict[int, float] = {}
 
     def age(self, contract) -> float:
@@ -265,4 +283,5 @@ market_data = _MktDataPool(lines)
 ib_connection.data_restored_callbacks.append(market_data.drop_all)
 option_data = _OptionDataPool(lines)
 ib_connection.data_restored_callbacks.append(option_data.drop_all)
-market_depth = _DepthPool()
+depth_lines = _LineBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
+market_depth = _DepthPool(depth_lines)

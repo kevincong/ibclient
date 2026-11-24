@@ -190,7 +190,10 @@ contents (PR #88 wiped the backtest data this way).
   `market_data.lines` reports used / limit) — never call `reqMktData`/`reqMktDepth` directly:
   ib_async clobbers reqIds on overlapping requests and tickers keep stale
   values after cancel; IB allows 3 concurrent depth requests and rejects more
-  with error 309, and `get_depth` drops a subscription with an empty book so the
+  with error 309 — books have their own budget (`IB_MAX_DEPTH_LINES`, 3): at it
+  a book nobody has read for 3 s (`DEPTH_MIN_IDLE`, above the algos' 1-2 s
+  polls) is given up for the new one, else the request waits up to 5 s and fails
+  with a 503 —, and `get_depth` drops a subscription with an empty book so the
   next poll asks again), `polling` (`poll_until`), `ticks` (`round_to_tick`:
   every order price is snapped to $0.01 at or above $1 and $0.0001 below),
   `contracts` (qualified stock + option contract cache, with each option's
