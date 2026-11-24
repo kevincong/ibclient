@@ -194,7 +194,8 @@ class EtfDualMomentumAlgo:
             return  # no new positions on delayed/frozen prices
         if target == self.holding:
             return
-        positions = await self.backend.positions()
+        # Own shares only: another algo or a manual order may hold the symbol too.
+        positions = await self.backend.owned_positions()
         if self.holding and not await self._sell_holding(positions):
             self._decided_day = None  # sell didn't complete; re-run the decision
             return
@@ -247,7 +248,7 @@ class EtfDualMomentumAlgo:
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         if self.holding:
-            await self._sell_holding(await self.backend.positions())
+            await self._sell_holding(await self.backend.owned_positions())
 
     async def run(self) -> None:
         await self._reconcile()

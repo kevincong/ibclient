@@ -419,6 +419,9 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         await algo._cycle()
         assert len(broker.orders_of("limit")) == 1
 
+        # 10 more shares bought by hand are not the algo's to sell.
+        own = broker.positions["SPY"]["position"]
+        broker.positions["SPY"]["position"] = own + 10
         # Regime flip: both risk assets under the hurdle -> defensive (IEF).
         broker.history["SPY"] = daily_bars([100 - 5 * i / n for i in range(n)])
         broker.history["EFA"] = daily_bars([100 - 8 * i / n for i in range(n)])
@@ -427,9 +430,9 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         )  # next trading day (Jul 3 is a holiday)
         await algo._cycle()
         assert algo.holding == "IEF"
-        assert "SPY" not in broker.positions, "rotation did not sell the old holding"
+        assert broker.positions["SPY"]["position"] == 10, "sold more or less than its own"
         sells = broker.orders_of("limit", action="SELL")
-        assert sells[-1]["symbol"] == "SPY"
+        assert (sells[-1]["symbol"], sells[-1]["quantity"]) == ("SPY", own)
         assert broker.orders_of("limit", action="BUY")[-1]["symbol"] == "IEF"
         await algo.backend.aclose()
 
