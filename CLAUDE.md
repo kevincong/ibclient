@@ -473,6 +473,11 @@ time (about a second per trading day). `SimHTTP` replaces
   book inside each bar are modelled (`synth.py`); `sim.edge` is the assumed
   correlation between book imbalance and the coming move — results for
   book-driven entries are only as good as that assumption, so sweep it.
+- Split-adjusted history: IB's bars are adjusted for later splits (SOXS reads
+  at 200x its 2025 price), which breaks whole-share sizing. `splits.json` in a
+  data folder puts a symbol back on its traded scale on read (`data.py`; the
+  CSVs keep IB's prices); run summaries show gross vs fees in bp and warn when
+  the median trade is under 5 shares.
 - Broker (`broker.py`): limits take the book then rest; stops / trails /
   IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating;
   DAY expiry; IBKR Pro commissions; lagging `/positions/` prices.

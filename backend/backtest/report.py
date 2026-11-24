@@ -3,6 +3,7 @@
 import math
 from collections import defaultdict
 from datetime import datetime
+from statistics import median
 
 from app.core.market_calendar import NY
 
@@ -49,11 +50,27 @@ def summarize(trades: list[dict], open_rows: list[dict] | None = None) -> dict:
         e["pnl"] = round(e["pnl"] + t["pnl"], 2)
 
     gross_loss = -sum(losses)
+    fees = sum(t["fees"] for t in trades)
+    notional = sum(float(t.get("shares") or 0) * float(t.get("entry_price") or 0) for t in trades)
+    sizes: dict[str, list[float]] = defaultdict(list)
+    for t in trades:
+        if t.get("shares"):
+            sizes[t["symbol"]].append(float(t["shares"]))
+    thin = {s: median(n) for s, n in sorted(sizes.items()) if median(n) < THIN_SHARES}
     return {
         "trades": len(trades),
         "win_rate": round(len(wins) / len(trades), 3) if trades else None,
         "net_pnl": round(net, 2),
-        "fees": round(sum(t["fees"] for t in trades), 2),
+        "fees": round(fees, 2),
+        # What the signal made before commissions, and both per dollar traded:
+        # a small edge lost to the $1 minimum looks different from no edge.
+        "gross_pnl": round(net + fees, 2),
+        "avg_notional": round(notional / len(trades), 2) if trades else None,
+        "gross_bps": round((net + fees) / notional * 1e4, 2) if notional else None,
+        "fee_bps": round(fees / notional * 1e4, 2) if notional else None,
+        # Symbols bought a few whole shares at a time: sizes, fees and spreads
+        # are distorted (often a split-adjusted price: see data.py).
+        "thin_symbols": thin,
         "avg_trade": round(net / len(trades), 2) if trades else None,
         "avg_win": round(sum(wins) / len(wins), 2) if wins else None,
         "avg_loss": round(sum(losses) / len(losses), 2) if losses else None,
@@ -75,6 +92,9 @@ def summarize(trades: list[dict], open_rows: list[dict] | None = None) -> dict:
         "open_pnl": round(sum(t["pnl"] for t in open_rows), 2),
         "daily_pnl": {d: round(v, 2) for d, v in sorted(by_day.items())},
     }
+
+
+THIN_SHARES = 5
 
 
 HEADLINE = [
@@ -99,6 +119,17 @@ def _cell(key: str, value) -> str:
 
 def format_summary(summary: dict) -> str:
     lines = [f"  {label:<10} {_cell(key, summary[key])}" for key, label in HEADLINE]
+    if summary.get("gross_bps") is not None:
+        lines.append(
+            f"  {'gross':<10} {summary['gross_pnl']:+,.2f} ({summary['gross_bps']:+.1f} bp a trade "
+            f"on ${summary['avg_notional']:,.0f}; fees {summary['fee_bps']:.1f} bp)"
+        )
+    if summary.get("thin_symbols"):
+        names = ", ".join(f"{s} {n:g}" for s, n in summary["thin_symbols"].items())
+        lines.append(
+            f"  WARNING    median shares per trade < {THIN_SHARES}: {names}; sizes, fees and spreads "
+            "are distorted (split-adjusted prices? see splits.json in the backtest README)"
+        )
     lines.append(
         f"  {'long/short':<10} {summary['long']['trades']} ({summary['long']['pnl']:+.2f}) / "
         f"{summary['short']['trades']} ({summary['short']['pnl']:+.2f})"

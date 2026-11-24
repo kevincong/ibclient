@@ -72,6 +72,25 @@ daily (e.g. from cron while the backend is up) to build an honest universe.
 The book recorder (below) also adds every top-trade-rate name it sees during
 the session to that file, so each recorded day gets its real universe.
 
+### Split-adjusted history
+
+IB adjusts past bars for every later split. A fund that has reverse-split since
+reads at many times the price it traded at (SOXS in 2024-25: $626-$10,594
+instead of $3-$53), so whole-share sizes, per-share fees and tick-sized spreads
+are wrong. Put the splits in the data folder's `splits.json` (ex-date, new
+shares per old share):
+
+```json
+{"SOXS": [["2026-03-05", 0.05], ["2026-07-15", 0.1]]}
+```
+
+Splits after a symbol's last 1-minute bar are undone by one constant factor on
+all its bars (daily ones too; volume by the inverse). A split inside the data
+stays adjusted. The CSVs always keep IB's prices. Nothing fetches split dates:
+take them from the issuer's notice, and check the result against a price you
+know. Every run prints the gross P&L and the fees in bp of notional, and warns
+when a symbol's median trade is under 5 shares.
+
 ## Overrides
 
 `--set` (one value) and `--grid` (comma-separated values) take three kinds of
