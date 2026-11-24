@@ -182,6 +182,7 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     assert row["day"] == "2026-11-13" and row["overrides"] == "env.ORB_SYMBOLS=AAA"
     assert "pinned configuration" not in out.stdout  # --set named it
     assert "entry gap real - sim: no matched trades yet" in out.stdout
+    assert "entry gap split: no matched trade has the sim quote" in out.stdout
     assert os.path.exists(tmp_path / "reconcile_trades.csv")
 
 
@@ -195,3 +196,42 @@ def test_pinned_run_env_becomes_the_default_overrides():
     assert len(symbols) == 20 and symbols[0] == "TSLA"
     assert reconcile.pinned_overrides("orb", ["env.ORB_SYMBOLS=AAA", "sim.edge=0"]) == ([], [])
     assert reconcile.pinned_overrides("vwap_reversion", None) == ([], [])
+
+
+def test_entry_gap_splits_into_timing_and_fill(tmp_path):
+    """11-23: BA's real entry was 0.32% worse, but the sim's own ask at the
+    real entry second was 162.10 (it had entered 25 s earlier, lower): almost
+    all timing. AAPL's sim ask at the real second equals its sim fill: all fill."""
+    path = str(tmp_path / "reconcile_trades.csv")
+    asks = {"AAPL": 350.01, "BA": 162.10}
+
+    def side(symbol, t_in, p_in):
+        return {"symbol": symbol, "side": "long", "entry_time": t_in, "entry_price": p_in,
+                "exit_time": None, "exit_price": None, "pnl": 0.0}  # fmt: skip
+
+    rows = [
+        {"real": side("AAPL", "2026-11-23T15:21:32+00:00", 350.23),
+         "sim": side("AAPL", "2026-11-23T15:21:50+00:00", 350.01)},
+        {"real": side("BA", "2026-11-23T15:55:55+00:00", 162.14),
+         "sim": side("BA", "2026-11-23T15:55:30+00:00", 161.62)},
+        {"real": None, "sim": side("MU", "2026-11-23T15:40:00+00:00", 90.0)},
+    ]  # fmt: skip
+    seen = []
+
+    def quote_at(symbol, side_, when):
+        seen.append((symbol, side_, when.isoformat()))
+        return asks[symbol]
+
+    assert reconcile.format_gap_parts([]).startswith("entry gap split: no matched trade")
+    reconcile.record_trades(path, "orb", "2026-11-23", rows, quote_at)
+    assert seen == [
+        ("AAPL", "long", "2026-11-23T15:21:32+00:00"),
+        ("BA", "long", "2026-11-23T15:55:55+00:00"),
+    ]  # only matched trades, at the real entry second
+    (aapl_t, aapl_f), (ba_t, ba_f) = reconcile.entry_gap_parts(path, "orb")
+    assert (aapl_t, aapl_f) == pytest.approx((0.0, 0.0629), abs=1e-4)
+    assert (ba_t, ba_f) == pytest.approx((0.2970, 0.0247), abs=1e-4)
+    assert reconcile.format_gap_parts([(aapl_t, aapl_f), (ba_t, ba_f)]).startswith(
+        "entry gap split over 2 trade(s): timing +0.148% (t +1.0) (sim entered at another "
+        "moment), fill +0.044% (t +2.3)"
+    )

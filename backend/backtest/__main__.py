@@ -40,7 +40,7 @@ from . import (
 )
 from .book import BOOK_DIR
 from .data import DataStore
-from .synth import SimParams
+from .synth import MarketSim, SimParams
 from .universe import Membership
 
 
@@ -400,10 +400,17 @@ def cmd_reconcile(args) -> None:
             " ".join(args.set or []),
         )
         trades = reconcile.trades_path(args.tally)
-        reconcile.record_trades(trades, args.algo, day, rows)
+        market = MarketSim(DataStore(args.data), SimParams(**runner.split_overrides(overrides)[1]))
+
+        def quote_at(symbol: str, side: str, when: datetime) -> float | None:
+            q = market.quote(symbol, when.timestamp())
+            return None if not q else (q[1] if side == "long" else q[0])
+
+        reconcile.record_trades(trades, args.algo, day, rows, quote_at)
         t = reconcile.totals(args.tally, args.algo)
         print(reconcile.format_totals(t))
         print(reconcile.format_gaps(reconcile.entry_gaps(trades, args.algo)))
+        print(reconcile.format_gap_parts(reconcile.entry_gap_parts(trades, args.algo)))
         exp = reconcile.EXPECTATIONS.get(args.algo)
         if exp and t["days"]:
             print(reconcile.format_check(args.algo, reconcile.check(t, real, exp)))

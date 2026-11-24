@@ -121,7 +121,7 @@ python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX
 python -m backtest fetch --news AAPL,NVDA,TSLA       # add headlines to backtest/data/news/<SYM>.jsonl (IB keeps ~6 months: run at least monthly)
 python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
-python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap) and checks the totals against the algo's pre-registered expectation
+python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap split into timing = the sim entered at another moment and fill = real fill vs the sim's quote at the same second) and checks the totals against the algo's pre-registered expectation
 ```
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
