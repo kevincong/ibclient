@@ -17,9 +17,9 @@ os.environ.setdefault("IB_CLIENT_ID_OFFSET", "100")
 # session starts its own); each takes the first free id of 101-110.
 os.environ.setdefault("IB_CLIENT_ID_POOL", "10")
 # IBKR allows 100 simultaneous market-data lines per account, shared with the
-# backend (70 by default) and TWS: an MCP server only snapshots, so it keeps 25
-# (an option chain read takes 24 at a time).
-os.environ.setdefault("IB_MAX_MKT_LINES", "25")
+# backend (50 by default) and TWS. An MCP server only snapshots and several run
+# at once, so each keeps 10 (an option chain is read in batches that fit).
+os.environ.setdefault("IB_MAX_MKT_LINES", "10")
 
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session

@@ -142,7 +142,8 @@ contents (PR #88 wiped the backtest data this way).
   (paper_trading | live_trading), `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID`,
   `IB_CLIENT_ID_OFFSET`, `IB_CLIENT_ID_POOL`, `IB_MAX_MKT_LINES` (streaming
   quote lines this process may hold: IBKR allows 100 per account across the
-  backend, every MCP server and TWS's own windows; backend 70, MCP server 25)
+  backend, every MCP server and TWS's own windows; backend 50, MCP server 10;
+  on error 101 the process stops at 5 below what it held for 15 min)
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts.
   `GET /health` reports `ib_connected`, `ib_server_connected`, `mode`,
