@@ -18,6 +18,17 @@ This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP, so it never
 competes with the backend/UI for the market-data session.
 
+Universe from a scanner (off by default): with ``ORB_UNIVERSE_SCAN`` set to
+an IB scan code (e.g. ``SCAN_stVolumeVsAvg5min_DESC``, market-wide stocks in
+play by 5-minute volume against their own average), the day's symbols are
+the scan's top ``UNIVERSE_TOP`` at ``UNIVERSE_AT`` (09:46: the Scan
+Recorder's 09:45 snapshot, so a backtest on the recordings sees the same
+list), filtered like the recorder (price > $5, average volume > 1M, market
+cap > $1B, common stock). Zarattini/Barbon/Aziz (2024) find opening-range
+breakouts pay on high-relative-volume names, not on a fixed list. Nothing is
+entered until that day's list is known; a failed scan is retried every cycle
+until the entry cutoff.
+
 Run (backend must be up):
     python backend/algo/opening_range_breakout_algo.py
 """
@@ -46,6 +57,19 @@ SYMBOLS = [
     for s in os.environ.get("ORB_SYMBOLS", "TSLA,NVDA,AMD,META,QQQ,SPY").split(",")
     if s.strip()
 ]
+
+# Universe from an IB scan instead of SYMBOLS ("" = the fixed list). The
+# filters match backtest.scans.JOBS (the Scan Recorder), so the live scan and
+# the recorded one a backtest replays ask IB the same question.
+UNIVERSE_SCAN = os.environ.get("ORB_UNIVERSE_SCAN", "").strip()
+UNIVERSE_TOP = int(os.environ.get("ORB_UNIVERSE_TOP", "20"))
+UNIVERSE_AT = time(9, 46)
+UNIVERSE_PARAMS = {
+    "price_above": "5",
+    "avg_volume_above": "1000000",
+    "market_cap_above_m": "1000",
+    "filter": "stkTypes=inc:CORP",
+}
 
 # Cadence
 CYCLE_SECONDS = 10
@@ -124,6 +148,7 @@ class OpeningRangeBreakoutAlgo:
         self.ranges: dict[str, OpeningRange] = {}
         self.active: dict[str, ActivePosition] = {}
         self.traded_today: set[str] = set()
+        self.universe: list[str] = [] if UNIVERSE_SCAN else list(SYMBOLS)
         self.daily_pnl: float = 0.0  # what the loss limit reads
         self._estimated_pnl: float = 0.0  # this run's own sum of exit estimates
         self._pnl_stale = True  # re-read daily_pnl from today's fills
@@ -157,9 +182,26 @@ class OpeningRangeBreakoutAlgo:
             self._day = today
             self.ranges.clear()
             self.traded_today.clear()
+            if UNIVERSE_SCAN:
+                self.universe = []
             self.daily_pnl = self._estimated_pnl = 0.0
             self._pnl_stale = True
             log("new session: ranges/one-shots/daily P&L reset")
+
+    async def _load_universe(self) -> bool:
+        """Today's symbols from ``UNIVERSE_SCAN`` (once, from ``UNIVERSE_AT``)."""
+        if self.universe:
+            return True
+        if not UNIVERSE_SCAN or now_ny().time() < UNIVERSE_AT:
+            return False
+        params = {**UNIVERSE_PARAMS, "limit": UNIVERSE_TOP}
+        data = await self.backend.get(f"/watchlist/scan/{UNIVERSE_SCAN}", params=params)
+        symbols = ((data or {}).get("data") or {}).get("symbols") or []
+        if not symbols:
+            return False  # failed or empty: ask again next cycle
+        self.universe = [s.upper() for s in symbols[:UNIVERSE_TOP]]
+        log(f"universe from {UNIVERSE_SCAN}: {','.join(self.universe)}")
+        return True
 
     # --- opening range ---
 
@@ -392,7 +434,9 @@ class OpeningRangeBreakoutAlgo:
         double-buy; ensure each has a protective stop."""
         positions = await self.backend.owned_positions()
         for symbol, item in positions.items():
-            if symbol not in SYMBOLS or (item.get("position") or 0) <= 0:
+            # A scan universe isn't known until 09:46, so every owned long is
+            # adopted (the ledger holds only this algo's own fills).
+            if (not UNIVERSE_SCAN and symbol not in SYMBOLS) or (item.get("position") or 0) <= 0:
                 continue
             shares = int(item["position"])
             entry = float(item.get("avgCost") or item.get("marketPrice") or 0.0)
@@ -437,8 +481,10 @@ class OpeningRangeBreakoutAlgo:
             return
         if len(self.active) >= MAX_CONCURRENT:
             return
+        if UNIVERSE_SCAN and not await self._load_universe():
+            return
         held = {s for s, p in positions.items() if (p.get("position") or 0) != 0}
-        for symbol in SYMBOLS:
+        for symbol in self.universe:
             if len(self.active) >= MAX_CONCURRENT:
                 break
             if symbol in self.active or symbol in held or symbol in self.traded_today:
@@ -456,8 +502,13 @@ class OpeningRangeBreakoutAlgo:
         await self._reconcile()
         self._running = True
         log(
-            f"algo running via {BACKEND_URL} | symbols={','.join(SYMBOLS)} "
-            f"risk/trade=${RISK_PER_TRADE} max_notional=${MAX_NOTIONAL} "
+            f"algo running via {BACKEND_URL} | "
+            + (
+                f"universe=top {UNIVERSE_TOP} of {UNIVERSE_SCAN} at {UNIVERSE_AT:%H:%M} "
+                if UNIVERSE_SCAN
+                else f"symbols={','.join(SYMBOLS)} "
+            )
+            + f"risk/trade=${RISK_PER_TRADE} max_notional=${MAX_NOTIONAL} "
             f"ladder: BE@{BREAKEVEN_AT_R}R trail@{TRAIL_AT_R}R"
         )
         while self._running:
