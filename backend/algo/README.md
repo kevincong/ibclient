@@ -295,6 +295,17 @@ still on its way. The exit log line is the estimate (last position price,
 before fees): on 2026-11-23 it said -$8.65 for a stop that really lost
 -$12.71.
 
+Scan universe (research option, off by default): `ORB_UNIVERSE_SCAN=SCAN_stVolumeVsAvg5min_DESC`
+(any IB scan code) replaces the fixed list with the scan's top
+`ORB_UNIVERSE_TOP` (20) at 09:46, filtered like the Scan Recorder (price >
+$5, average volume > 1M, market cap > $1B, common stock), on the
+"stocks in play" finding (Zarattini/Barbon/Aziz 2024). 09:46 so the live
+list and a backtest on the recorder's 09:45 snapshot agree. No entries until
+the list is in; a restart adopts every long the ledger says ORB owns.
+Backtest it on recorded days (`--set UNIVERSE_SCAN=...`, bars from `fetch
+--scans`); its test is pre-registered in the research log and needs about 15
+recorded days.
+
 ### `vwap_reversion_algo.py` — index-ETF mean reversion (RTH, midday)
 
 On `VWAP_SYMBOLS` (default SPY/QQQ): buys closes stretched ≥2σ below the
@@ -538,6 +549,8 @@ If you start/stop them manually:
 |-----------------------|-----------------------------|---------------|
 | `BACKEND_URL`         | `http://localhost:8000`     | all           |
 | `ORB_SYMBOLS`         | `TSLA,NVDA,AMD,META,QQQ,SPY`| ORB           |
+| `ORB_UNIVERSE_SCAN`   | empty (use `ORB_SYMBOLS`)   | ORB           |
+| `ORB_UNIVERSE_TOP`    | `20`                        | ORB           |
 | `VWAP_SYMBOLS`        | `SPY,QQQ`                   | VWAP          |
 | `GAP_SYMBOLS`         | empty (the scanner's names) | gap continuation |
 | `GAP_TOP_N`           | `5` (positions a day)       | gap continuation |

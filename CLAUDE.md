@@ -655,7 +655,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   first volume-confirmed breakout above the range high, sizes off fixed dollar
   risk with the stop at the range midpoint, ratchets to breakeven at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
-  before the close.
+  before the close. Research option `ORB_UNIVERSE_SCAN` (off by default): the
+  day's universe is the top `ORB_UNIVERSE_TOP` (20) of an IB scan (e.g.
+  `SCAN_stVolumeVsAvg5min_DESC`, stocks in play) at 09:46, filtered like the
+  Scan Recorder, so it backtests on the recordings unchanged.
 - `vwap_reversion_algo.py` — mean reversion on deep-liquidity index ETFs
   (`VWAP_SYMBOLS`, default SPY/QQQ): buys closes stretched ≥2σ below the
   running session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker
