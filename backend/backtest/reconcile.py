@@ -171,11 +171,15 @@ def record(path: str, algo: str, day: str, summary: dict, still_open: int, overr
     _write(path, TALLY_FIELDS, rows)
 
 
-TRADE_FIELDS = ["algo", "day", "symbol", "side"] + [
-    f"{who}_{what}"
-    for who in ("real", "sim")
-    for what in ("entry_time", "entry_price", "exit_time", "exit_price", "pnl")
-]
+TRADE_FIELDS = (
+    ["algo", "day", "symbol", "side"]
+    + [
+        f"{who}_{what}"
+        for who in ("real", "sim")
+        for what in ("entry_time", "entry_price", "exit_time", "exit_price", "pnl")
+    ]
+    + ["sim_quote_at_real_entry"]
+)
 
 
 def trades_path(tally_path: str) -> str:
@@ -193,10 +197,15 @@ def _write(path: str, fields: list[str], rows: list[dict]) -> None:
     os.replace(tmp, path)
 
 
-def record_trades(path: str, algo: str, day: str, rows: list[dict]) -> None:
+def record_trades(path: str, algo: str, day: str, rows: list[dict], quote_at=None) -> None:
     """Put the day's matched rows (real and/or sim side per trade) in the
     per-trade file, replacing an earlier run of that day. A side that didn't
-    trade, or hasn't exited, is left blank."""
+    trade, or hasn't exited, is left blank.
+
+    ``quote_at(symbol, side, when)``: the simulator's touch a market entry
+    would pay (ask for a long, bid for a short) at the real entry's second,
+    kept as ``sim_quote_at_real_entry`` so :func:`entry_gap_parts` can tell
+    a different entry moment from a different fill."""
     kept = [r for r in read_tally(path) if (r["algo"], r["day"]) != (algo, day)]
     for row in rows:
         either = row["real"] or row["sim"]
@@ -206,6 +215,10 @@ def record_trades(path: str, algo: str, day: str, rows: list[dict]) -> None:
             for what in ("entry_time", "entry_price", "exit_time", "exit_price", "pnl"):
                 value = t.get(what)
                 out[f"{who}_{what}"] = "" if value in (None, "") else value
+        quote = None
+        if quote_at and row["real"] and row["sim"] and row["real"].get("entry_time"):
+            quote = quote_at(either["symbol"], either["side"], _when(row["real"]["entry_time"]))
+        out["sim_quote_at_real_entry"] = "" if quote is None else round(quote, 4)
         kept.append(out)
     kept.sort(key=lambda r: (r["algo"], r["day"], str(r["real_entry_time"] or r["sim_entry_time"])))
     _write(path, TRADE_FIELDS, kept)
@@ -222,6 +235,44 @@ def entry_gaps(path: str, algo: str) -> list[float]:
         sign = 1 if r["side"] == "long" else -1
         gaps.append(sign * (real - sim) / sim * 100)
     return gaps
+
+
+def entry_gap_parts(path: str, algo: str) -> list[tuple[float, float]]:
+    """(timing, fill) per matched trade that has ``sim_quote_at_real_entry``,
+    in % and signed like :func:`entry_gaps` (they add up to its gap, to first
+    order): timing = the sim's own quote at the real entry second vs the sim's
+    fill (the two entered at different moments: a signal-timing difference,
+    not a fill-model error); fill = the real fill vs that sim quote (what the
+    fill model would have to explain)."""
+    parts = []
+    for r in read_tally(path):
+        quote = r.get("sim_quote_at_real_entry")
+        if r["algo"] != algo or not quote or not r["real_entry_price"] or not r["sim_entry_price"]:
+            continue
+        real, sim, q = float(r["real_entry_price"]), float(r["sim_entry_price"]), float(quote)
+        sign = 1 if r["side"] == "long" else -1
+        parts.append((sign * (q - sim) / sim * 100, sign * (real - q) / q * 100))
+    return parts
+
+
+def _mean_t(values: list[float]) -> str:
+    mean = sum(values) / len(values)
+    if len(values) < 2:
+        return f"{mean:+.3f}%"
+    sd = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
+    return (
+        f"{mean:+.3f}% (t {mean / (sd / math.sqrt(len(values))) if sd > 0 else float('inf'):+.1f})"
+    )
+
+
+def format_gap_parts(parts: list[tuple[float, float]]) -> str:
+    if not parts:
+        return "entry gap split: no matched trade has the sim quote at the real entry yet"
+    return (
+        f"entry gap split over {len(parts)} trade(s): timing {_mean_t([p[0] for p in parts])}"
+        f" (sim entered at another moment), fill {_mean_t([p[1] for p in parts])}"
+        " (real fill vs the sim's quote at the same second: the fill model's share)"
+    )
 
 
 def format_gaps(gaps: list[float]) -> str:

@@ -291,8 +291,16 @@ totals. Each trade is also kept, real and simulated side by side (entry and
 exit time and price, P&L; a side that didn't trade is blank), in
 `reconcile_trades.csv` beside the tally, and the run prints the mean entry
 gap over every matched trade so far, real minus simulated in % (positive =
-the real fill was worse), with its t: the simulator's fill optimism, judged
-over weeks rather than one day. `--tally FILE` records elsewhere; `--tally ''` doesn't record (a
+the real fill was worse), with its t, judged over weeks rather than one day.
+That gap mixes two things, so it is also split using the simulator's own
+quote at the real entry's second (`sim_quote_at_real_entry`: the ask for a
+long, the bid for a short): *timing* = that quote vs the sim's fill (the sim
+entered at another moment, e.g. a borderline breakout decided on a forming
+bar: strategy noise, not a fill error) and *fill* = the real fill vs that
+quote (the fill model's share; ORB's limit crosses the touch by up to 0.1%).
+On 2026-11-23 BA's real entry was 0.32% worse, 0.30% of it timing (the sim
+had entered 25 s earlier, lower). Only the fill part is evidence about the
+fill model. `--tally FILE` records elsewhere; `--tally ''` doesn't record (a
 partial-day check, say).
 
 An algo with an entry in `reconcile.EXPECTATIONS` (ORB: -$2.0 net per trade,
