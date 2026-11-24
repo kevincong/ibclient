@@ -559,3 +559,70 @@ def test_line_budget_releases_idle_lines_then_refuses(mkt_ib, monkeypatch):
         assert 5 not in [con for con, _ in ib.subscribed]
 
     asyncio.run(run())
+
+
+def test_a_fourth_book_takes_an_abandoned_line_never_one_being_polled(monkeypatch):
+    """11-24: top trade rate, the Book Recorder and order flow held all 3 depth
+    lines. Each time one of them moved to a new symbol its old book lingered 10 s,
+    so IB rejected the new one (error 309) for 7-10 s. Between polls the books
+    still in use are idle too and must not be the ones given up."""
+    from app.core import market_data as md
+    from app.core.errors import MarketDataError
+
+    log: list[tuple[str, int]] = []
+
+    class IB:
+        def isConnected(self):
+            return True
+
+        def reqMktDepth(self, contract, numRows, isSmartDepth):
+            log.append(("sub", contract.conId))
+            return SimpleNamespace(domBids=[], domAsks=[])
+
+        def cancelMktDepth(self, contract, isSmartDepth=False):
+            log.append(("cancel", contract.conId))
+
+    ib = IB()
+    monkeypatch.setattr(md, "ib_connection", SimpleNamespace(get_ib=lambda: ib, epoch=1))
+    monkeypatch.setattr(md, "LINE_WAIT", 1.0)
+    pool = md._DepthPool(md._LineBudget(3, 0.2, md.DEPTH_FULL))
+
+    def c(con_id):
+        return SimpleNamespace(conId=con_id, symbol=f"S{con_id}", exchange="SMART")
+
+    async def read(con_id):
+        async with pool.ticker(c(con_id), 5, True):
+            pass
+
+    async def poll(con_id, stop):
+        while not stop.is_set():
+            await read(con_id)
+            await asyncio.sleep(0.05)
+
+    async def run():
+        await read(3)  # the abandoned book: its reader moved on
+        stop = asyncio.Event()
+        pollers = [asyncio.create_task(poll(i, stop)) for i in (1, 2)]
+        await asyncio.sleep(0.02)
+        await read(4)  # waits until 3 has been unread for min_idle
+        assert ("cancel", 3) in log and pool.active() == 3
+        assert log.index(("cancel", 3)) < log.index(("sub", 4))
+        pollers.append(asyncio.create_task(poll(4, stop)))
+        await asyncio.sleep(0.02)
+        with pytest.raises(MarketDataError, match="3 market-depth lines"):  # all three in use
+            await read(5)
+        stop.set()
+        await asyncio.gather(*pollers)
+        assert [e for e in log if e[0] == "cancel"] == [("cancel", 3)]
+        assert ("sub", 5) not in log, "asked IB for a 4th book"
+        pool.drop_all()
+
+    asyncio.run(run())
+
+
+def test_the_depth_pool_is_capped_at_ibs_limit():
+    from app.core import market_data as md
+
+    assert md.market_depth._budget is md.depth_lines
+    assert md.depth_lines.limit == 3 and md.market_depth not in md.lines.pools
+    assert 2.0 < md.DEPTH_MIN_IDLE < md.LINE_WAIT  # above a 2 s poll, reachable in the wait
