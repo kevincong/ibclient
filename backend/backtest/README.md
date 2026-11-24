@@ -136,9 +136,8 @@ as BIL looks flat, so a "beat T-bills" hurdle becomes "beat 0%"). `fetch
 simulator serves whatever daily bars the folder holds, and intraday fills still
 use the unadjusted 1-minute bars.
 
-`news_sentiment` (the simulator doesn't serve headlines yet; see News
-headlines below) and `option_regime` (no historical option chains) are not
-supported. `--hours` sets the simulated clock per day (default
+`option_regime` (no historical option chains) is not supported.
+`news_sentiment` runs on the headline archive (see News headlines below). `--hours` sets the simulated clock per day (default
 `09:25-16:05`); `--continuous` forces a single run across days. A continuous
 run (also every multi-day algo) uses `--hours` only for the first day's start
 and the last day's end: in between, the clock runs through the nights and the
@@ -442,6 +441,17 @@ a second per symbol when nothing is new). Each run pages back from now with
 page's oldest minute + 1, since a page can end mid-minute) until it meets
 the archive, then merges by `articleId`. A failed request saves nothing for
 that symbol, so a later run can't leave a gap behind a partial one.
+
+The simulator serves the archive as `/news/headlines/{symbol}` (newest
+first, with `total_results`, `provider_codes` and the `start` cursor), each
+headline `sim.news_delay` seconds (default 60) after its stamp: stamps are
+whole minutes and a story reaches the feed after it is stamped, so serving
+it at the stamp would be look-ahead. Sweep `sim.news_delay` (e.g. 60, 180,
+600) before trusting a fast-reaction result. `--news-dir` picks another
+archive. `news_sentiment` runs continuously (like the multi-day algos), since
+it holds across sessions and a restart would baseline the night's headlines
+as seen. Only headlines: article bodies aren't archived or served. A backtest
+needs 1-minute bars (with `--ext`) for the same symbols and months.
 
 First run (2026-11-23, 20 symbols: the news algo's 8 plus ORB's): 33,057
 headlines in 12 s, about 31,000 of them June-November 2026, 5.9 MB. ETFs

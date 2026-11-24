@@ -75,6 +75,7 @@ class SimParams:
     fee_min: float = 1.0  # per order
     fee_max_pct: float = 0.01  # of the trade's value
     portfolio_refresh: float = 60.0  # seconds between /positions/ marketPrice updates
+    news_delay: float = 60.0  # seconds after its (whole-minute) stamp a headline is served
 
     @classmethod
     def names(cls) -> set[str]:

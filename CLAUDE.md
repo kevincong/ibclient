@@ -485,10 +485,11 @@ time (about a second per trading day). `SimHTTP` replaces
   spread model was fitted on RTH books only; IB has no overnight 1-minute
   bars, so the overnight window has a recorded side only.
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
-  flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback. Not news
-  sentiment yet (the headline archive, `backtest/news.py`, is being built up:
-  `fetch --news` pages each symbol back and merges by `articleId`; the
-  simulator doesn't serve it yet) or option regime.
+  flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback, news
+  sentiment (continuous run; `/news/headlines` is served from the headline
+  archive, `backtest/news.py` / `--news-dir`, each headline `sim.news_delay`
+  = 60 s after its whole-minute stamp; `fetch --news` builds the archive by
+  paging each symbol back and merging by `articleId`). Not option regime.
 - Daily strategies (`backtest/daily.py`, `python -m backtest daily`): target
   weights on daily closes over years, against SPY and 60/40 baselines, with a
   tune/judge `--split`; the strategy sees closes up to today only. Use

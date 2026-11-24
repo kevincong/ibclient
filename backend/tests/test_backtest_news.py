@@ -3,7 +3,7 @@
 UTC times, newest first."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import httpx
 from backtest import news
@@ -111,3 +111,76 @@ def test_fetch_news_over_http(tmp_path):
         "articleId": "a0",
         "headline": "headline a0",
     }
+
+
+def _archive(folder, symbol, rows):
+    news.save(str(folder), symbol, [_row(*r) for r in rows])
+
+
+def _row(article_id, when, text="headline", provider="DJ-N"):
+    return {
+        "time": when.astimezone(UTC).isoformat(sep=" "),
+        "providerCode": provider,
+        "articleId": article_id,
+        "headline": text,
+    }
+
+
+def test_sim_news_serves_a_headline_only_after_its_delay(tmp_path):
+    _archive(
+        tmp_path,
+        "AAPL",
+        [
+            ("a", T0, "first", "BRFG"),
+            ("b", T0 + timedelta(minutes=1), "second"),
+            ("c", T0 + timedelta(minutes=2), "third"),
+        ],
+    )
+    sim = news.SimNews(str(tmp_path), delay=60)
+    at = (T0 + timedelta(minutes=2, seconds=59)).timestamp()
+    assert [h["articleId"] for h in sim.headlines("aapl", at)] == ["b", "a"]  # c not yet
+    assert [h["articleId"] for h in sim.headlines("AAPL", at + 1)] == ["c", "b", "a"]
+    assert [h["articleId"] for h in sim.headlines("AAPL", at + 1, total=1)] == ["c"]
+    assert [h["articleId"] for h in sim.headlines("AAPL", at + 1, providers="BRFG")] == ["a"]
+    before = news.cursor(T0)  # T0 + 1 minute, exclusive
+    assert [h["articleId"] for h in sim.headlines("AAPL", at + 1, start=before)] == ["a"]
+    assert sim.headlines("MSFT", at) == []  # no archive: no news
+
+
+def test_news_sentiment_backtests_on_the_archive(tmp_path):
+    from backtest import fetch, runner
+    from backtest.data import DataStore
+
+    from app.core.market_calendar import NY
+
+    day = datetime(2026, 7, 1).date()
+    store = DataStore(str(tmp_path / "bars"))
+    fetch.generate(store, ["AAA"], 1, day, seed=3, say=lambda _: None)
+    folder = tmp_path / "news"
+    at = lambda h, m: datetime(2026, 7, 1, h, m, tzinfo=NY)  # noqa: E731
+    _archive(
+        folder,
+        "AAA",
+        [
+            ("old", at(8, 0), "AAA beats estimates, raises guidance"),  # before the run: baselined
+            ("new", at(11, 0), "AAA beats estimates, raises guidance, record revenue"),
+            ("later", at(17, 0), "AAA beats estimates, raises guidance"),  # after the run
+        ],
+    )
+    (label, start, end) = runner.windows(store, day, day, (time(9, 25), time(16, 5)), True)[0]
+    result = runner.run_window(
+        {
+            "algo": "news_sentiment",
+            "data_dir": store.root,
+            "news_dir": str(folder),
+            "label": label,
+            "start": start,
+            "end": end,
+            "overrides": {"SYMBOLS": ["AAA"]},
+        }
+    )
+    assert result["error"] is None
+    trips = result["trades"] + result["open"]
+    assert len(trips) == 1, trips
+    entry = datetime.fromisoformat(trips[0]["entry_time"]).astimezone(NY)
+    assert at(11, 1) <= entry < at(11, 5)  # after news_delay, on the algo's next poll

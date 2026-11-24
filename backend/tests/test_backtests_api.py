@@ -128,7 +128,7 @@ def test_start_validates_before_launching(service):
     def post(**body):
         return api_request("POST", "/backtests/run", json=body)
 
-    assert post(algo="news_sentiment").status_code == 400
+    assert post(algo="option_regime").status_code == 400
     assert post(algo="orb", overrides=["no equals"]).status_code == 400
     assert post(algo="orb", kind="sweep").status_code == 400
     assert post(algo="orb", hours="9-4").status_code == 422

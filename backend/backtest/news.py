@@ -18,6 +18,7 @@ resolution in UTC. A page can end in the middle of a minute, so the next
 cursor is the page's oldest minute + 1 and the overlap is deduplicated.
 """
 
+import bisect
 import json
 import os
 from collections.abc import Callable
@@ -146,3 +147,38 @@ def fetch_news(
             rows = load(folder, symbol)
             span = f"{rows[0]['time'][:10]}..{rows[-1]['time'][:10]}" if rows else "empty"
             say(f"news {symbol}: +{added}, {total} headlines {span}")
+
+
+class SimNews:
+    """The archive as the simulated backend's ``/news/headlines``: a headline
+    is visible once ``delay`` seconds have passed since its stamp (stamps are
+    whole minutes, and a story reaches the feed some time after it is
+    stamped, so serving it at the stamp would be look-ahead). Newest first,
+    like the real endpoint, with its ``provider_codes``, ``total_results``
+    and ``start`` (exclusive "before") parameters."""
+
+    def __init__(self, folder: str = NEWS_DIR, delay: float = 60.0) -> None:
+        self.folder, self.delay = folder, delay
+        self._cache: dict[str, tuple[list[float], list[dict]]] = {}
+
+    def _rows(self, symbol: str) -> tuple[list[float], list[dict]]:
+        if symbol not in self._cache:
+            rows = load(self.folder, symbol)
+            self._cache[symbol] = ([parse_time(h["time"]).timestamp() for h in rows], rows)
+        return self._cache[symbol]
+
+    def headlines(
+        self, symbol: str, now: float, total: int = 20, providers: str = "", start: str = ""
+    ) -> list[dict]:
+        stamps, rows = self._rows(symbol.upper())
+        cut = bisect.bisect_right(stamps, now - self.delay)
+        if start:
+            cut = min(cut, bisect.bisect_left(stamps, parse_time(start).timestamp()))
+        wanted = set(providers.split("+")) if providers else None
+        out: list[dict] = []
+        for row in reversed(rows[:cut]):
+            if wanted is None or row["providerCode"] in wanted:
+                out.append(dict(row))
+                if len(out) >= max(1, min(int(total), PAGE)):
+                    break
+        return out

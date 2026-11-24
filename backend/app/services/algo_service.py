@@ -118,7 +118,7 @@ ALGOS = [
     {
         "key": "news_sentiment",
         "stage": "idea",
-        "verdict": "Untested: the backtester has no news history.",
+        "verdict": "Untested: backtestable on the headline archive (fetch --news), not yet run.",
         "title": "News Sentiment",
         "script": "news_sentiment_algo.py",
         "style": "Event-driven",
