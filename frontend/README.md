@@ -93,6 +93,12 @@ standalone algos.
   algo closes only its own positions first), each behind a confirmation that
   names the PAPER/LIVE account. The card shows "Stopping…" / "Flattening…"
   until that process exits.
+  The data recorders (book, quote and scan recorders: no orders) are not
+  cards but a **Data recorders** list below them: running or stopped, their
+  own status line, when they last wrote, and Start / Stop / Log. A recorder
+  quiet for longer than its limit in a session it should record turns amber
+  ("Not recording"), and a stopped one shows red in those sessions: a missed
+  recording can't be made up later.
 - **Backtests**: every result folder of the backtester
   (`backend/backtest/results/`, whether started here or with `python -m
   backtest`), newest first. **New backtest** (or the flask button on an algo

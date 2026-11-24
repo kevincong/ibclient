@@ -379,7 +379,11 @@ contents (PR #88 wiped the backtest data this way).
   badge and Start warns for retired or untested algos), whether it's running (pid
   marker `backend/algo/logs/<key>.pid`), its active sessions, `owned` symbols
   and a summary of its latest run log (events classified as order / fill /
-  exit / risk / skip / error / info, logged realized P&L);
+  exit / risk / skip / error / info, logged realized P&L); the data
+  recorders (`trades: False`) also carry `recording` (`last_write`, `age_s`,
+  `expected`, `stale`: quiet longer than `records.stale_seconds` in a session
+  it should record, from the newest file in its latest
+  `backtest/data/<dir>/<date>/` folder);
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
   `{"sessions": [...]}` for algos with configurable sessions) launches it as a
   detached process with the algo's pinned `run_env` from `ALGOS` set (ORB: the
@@ -441,7 +445,8 @@ contents (PR #88 wiped the backtest data this way).
   source (`orderRef`) and, for options, strike / right / expiry or combo legs
 - Algo cards: status, sessions, run stats, live log tail; Start (with session
   checkboxes for top trade rate), Stop, Stop & flatten; a flask button opens
-  the new-backtest form for that algo
+  the new-backtest form for that algo; the recorders are a separate "Data
+  recorders" list (last write, amber when `recording.stale`)
 - Backtests panel (`BacktestPanel.jsx`, charts in `BacktestCharts.jsx`): run
   list, New backtest / sweep form, and per run the headline stats, equity
   curve by trade, daily P&L bars, P&L by symbol / exit type / side, the

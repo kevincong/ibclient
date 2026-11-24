@@ -23,13 +23,16 @@ import subprocess
 import sys
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.core.errors import BadRequestError, NotFoundError
+from app.core.market_calendar import NY, now_ny
+from app.core.market_calendar import session as market_session
 
 ALGO_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "algo"))
 LOG_DIR = os.path.join(ALGO_DIR, "logs")
 REPO_ROOT = os.path.dirname(os.path.dirname(ALGO_DIR))
+DATA_DIR = os.path.join(os.path.dirname(ALGO_DIR), "backtest", "data")  # the recorders' output
 
 START_CHECK_SECONDS = 1.5  # an import/config error kills the process this fast
 STOP_WAIT_SECONDS = 8.0  # plain stop: wait this long for a clean exit
@@ -205,6 +208,9 @@ ALGOS = [
         "sessions": ["RTH"],
         "horizon": "Data",
         "trades": False,
+        # Folders by NY date under backtest/data/<dir>; quiet longer than
+        # stale_seconds inside these sessions means data is being lost.
+        "records": {"dir": "book", "sessions": ["RTH"], "stale_seconds": 300},
     },
     {
         "key": "quote_recorder",
@@ -219,6 +225,8 @@ ALGOS = [
         "sessions": ["RTH", "EXT", "OVERNIGHT"],
         "horizon": "Data",
         "trades": False,
+        # A row every 5 s per symbol, even without a quote.
+        "records": {"dir": "quotes", "sessions": ["RTH", "EXT", "OVERNIGHT"], "stale_seconds": 300},
     },
     {
         "key": "scan_recorder",
@@ -233,9 +241,48 @@ ALGOS = [
         "sessions": ["RTH"],
         "horizon": "Data",
         "trades": False,
+        # HALTED every 5 min through RTH, so a write at least every 5 min.
+        "records": {"dir": "scans", "sessions": ["RTH"], "stale_seconds": 600},
     },
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
+
+
+def last_write(folder: str) -> float | None:
+    """When a recorder last wrote: the newest file time in its latest date
+    folder (``<folder>/<YYYY-MM-DD>/``), or None if it has never written."""
+    try:
+        days = sorted(e.name for e in os.scandir(folder) if e.is_dir())
+    except FileNotFoundError:
+        return None
+    for day in reversed(days):
+        times = [e.stat().st_mtime for e in os.scandir(os.path.join(folder, day)) if e.is_file()]
+        if times:
+            return max(times)
+    return None
+
+
+def recording_status(spec: dict, now: datetime, data_dir: str | None = None) -> dict:
+    """Whether a recorder should be writing now and whether it is.
+
+    ``expected``: ``now`` is in one of its sessions and has been for
+    ``stale_seconds`` (a grace period after the session opens, before the
+    first write). ``stale``: expected, but nothing written for longer than
+    ``stale_seconds``. Recordings can't be backfilled, so stale = data lost.
+    Reads the default folders only (not a recorder's ``*_DIR`` override)."""
+    grace = timedelta(seconds=spec["stale_seconds"])
+    expected = (
+        market_session(now) in spec["sessions"] and market_session(now - grace) in spec["sessions"]
+    )
+    last = last_write(os.path.join(data_dir or DATA_DIR, spec["dir"]))
+    age = None if last is None else now.timestamp() - last
+    return {
+        "last_write": None if last is None else datetime.fromtimestamp(last, NY).isoformat(),
+        "age_s": None if age is None else round(age),
+        "expected": expected,
+        "stale": expected and (age is None or age > spec["stale_seconds"]),
+    }
+
 
 # Ordered: the first matching kind wins ("filled ... | stop @" is a fill).
 _KINDS = [
@@ -484,6 +531,8 @@ class AlgoService:
                     "last_run": run,
                 }
             )
+            if "records" in algo:
+                result[-1]["recording"] = recording_status(algo["records"], now_ny())
         return result
 
     def tail(self, key: str, lines: int = 200) -> dict:
