@@ -36,6 +36,13 @@ STATUS_SECONDS = 1800
 log = make_logger("scan_recorder")
 
 
+def status_line(snapshots: int, failed: int) -> str:
+    """The periodic summary. Failures are named only when there are some: the
+    dashboard card files any line saying "failed" under errors."""
+    line = f"{snapshots} snapshots written"
+    return f"{line}, {failed} scans failed" if failed else line
+
+
 def query(job: scans.Job) -> dict:
     """``/watchlist/scan`` parameters for a job (``filter`` may repeat)."""
     params = {k: v for k, v in job.params.items() if k != "filter"}
@@ -103,7 +110,7 @@ class ScanRecorder:
             mono = clock.monotonic()
             if mono - self._status_at >= STATUS_SECONDS:
                 self._status_at = mono
-                log(f"{self.snapshots} snapshots written ({self.failed} failed scans)")
+                log(status_line(self.snapshots, self.failed))
             await asyncio.sleep(CHECK_SECONDS)
 
 

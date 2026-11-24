@@ -109,3 +109,10 @@ def test_scan_recorder_is_registered_as_a_non_trading_tool():
     entry = next(a for a in ALGOS if a["key"] == "scan_recorder")
     assert entry["script"] == "utils/scan_recorder.py"
     assert entry["trades"] is False and entry["stage"] == "tool"
+
+
+def test_status_line_is_an_error_on_the_card_only_when_scans_failed():
+    from app.services.algo_service import classify
+
+    assert classify(sr.status_line(12, 0)) == "info"
+    assert classify(sr.status_line(12, 2)) == "error"
