@@ -16,8 +16,13 @@ standalone algos.
 - **KPI strip**: net liquidation, day / unrealized / realized P&L, gross
   exposure and leverage, open risk to stops (with an unprotected-position
   count), buying power, margin cushion, fills and fees today.
-- **Watchlist**: holdings first, then the Top Trade Rate scanner in rank
-  order, plus a lookup for any symbol. A bot icon marks symbols an algo owns
+- **Watchlist**: holdings first, then a scan in rank order, plus a lookup
+  for any symbol. The scan is picked from a list (`src/lib/scans.js`,
+  remembered per browser): Top trade rate (default), Stocks in play (5-minute
+  volume vs the name's average, ORB's scan universe), Hot by volume, Gap up,
+  Gap down and Halted. All but top trade rate use the Scan Recorder's filters
+  (price > $5, average volume > 1M, market cap > $1B), so they are the lists
+  the algos are backtested on. A bot icon marks symbols an algo owns
   (from the algos' ownership ledgers).
 - **Chart**: live candles for the selected symbol from the backend's own IBKR
   bars (`LiveChart.jsx`, TradingView's open-source Lightweight Charts): no
@@ -161,7 +166,7 @@ src/
 `/positions/close/{symbol}`, `/positions/close-all`, `/orders/open`,
 `/orders/executions`, `/orders/{market,limit,stop,trailing-stop,bracket,quick}`,
 `/orders/cancel/{id}`, `/orders/cancel-all`, `/market/quote/{symbol}`,
-`/watchlist/top-trade-rate`, `/algos/`, `/algos/{key}/log`,
+`/watchlist/top-trade-rate`, `/watchlist/scan/{code}`, `/algos/`, `/algos/{key}/log`,
 `/algos/{key}/start`, `/algos/{key}/stop`, `/backtests/`, `/backtests/{id}`,
 `/backtests/bars/{symbol}`, `/backtests/run`, `/backtests/{id}/stop`,
 `DELETE /backtests/{id}`, and for options

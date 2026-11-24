@@ -2,6 +2,7 @@ import { useState } from 'react'
 import clsx from 'clsx'
 import { Bot, Radar, Search } from 'lucide-react'
 import { money, tone } from '../lib/format'
+import { SCANS } from '../lib/scans'
 import { Card, Spinner, inputClass } from './ui'
 
 function Row({ symbol, active, onSelect, rank, pos, algo }) {
@@ -29,7 +30,7 @@ function Row({ symbol, active, onSelect, rank, pos, algo }) {
   )
 }
 
-export default function Watchlist({ scanner, held, selected, onSelect, attribution }) {
+export default function Watchlist({ scanner, scan, onScan, held, selected, onSelect, attribution }) {
   const [query, setQuery] = useState('')
   const { data, isLoading, isError, error } = scanner
   const scanned = data?.symbols ?? []
@@ -72,15 +73,31 @@ export default function Watchlist({ scanner, held, selected, onSelect, attributi
             ))}
           </>
         )}
-        <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-ink-3 uppercase">
-          Top trade rate scanner
+        <div className="flex items-center gap-2 px-3 pt-3 pb-1">
+          <label htmlFor="watchlist-scan" className="text-[11px] font-medium tracking-wide text-ink-3 uppercase">
+            Scan
+          </label>
+          <select
+            id="watchlist-scan"
+            value={scan.key}
+            onChange={(e) => onScan(e.target.value)}
+            title={scan.note}
+            className="min-w-0 flex-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-xs text-ink"
+          >
+            {SCANS.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
+              </option>
+            ))}
+          </select>
         </div>
+        <p className="px-3 pb-1 text-[11px] text-ink-3">{scan.note}</p>
         {isLoading ? (
           <Spinner label="Scanning…" />
         ) : isError ? (
           <p className="px-3 py-2 text-xs text-loss">{error.message}</p>
         ) : scanOnly.length === 0 ? (
-          <p className="px-3 py-2 text-xs text-ink-3">No scanner results (market closed?).</p>
+          <p className="px-3 py-2 text-xs text-ink-3">No names right now (market closed?).</p>
         ) : (
           scanOnly.map((s) => (
             <Row

@@ -11,7 +11,8 @@ export const usePnl = () => usePoll(['pnl'], '/account/pnl', 5000)
 export const usePositions = () => usePoll(['positions'], '/positions/', 4000)
 export const useOpenOrders = () => usePoll(['orders', 'open'], '/orders/open', 4000)
 export const useExecutions = () => usePoll(['orders', 'executions'], '/orders/executions', 15000)
-export const useScanner = () => usePoll(['scanner'], '/watchlist/top-trade-rate', 60000)
+/** The watchlist's scan (an entry of `SCANS`), polled every minute. */
+export const useScanner = (scan) => usePoll(['scanner', scan.key], scan.path, 60000, { retry: false })
 export const useAlgos = () => usePoll(['algos'], '/algos/', 5000)
 export const useAlgoLog = (key, live) =>
   usePoll(['algos', key, 'log'], `/algos/${key}/log?lines=400`, live ? 3000 : false, { enabled: !!key })

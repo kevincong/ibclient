@@ -407,7 +407,8 @@ contents (PR #88 wiped the backtest data this way).
   kill switches
 - KPI strip: net liq, P&L, leverage, open risk to stops, margin cushion
   (account values in the base currency, ratios converted via `ExchangeRate`)
-- Scanner watchlist + chart + order ticket (live quote with DELAYED/FROZEN
+- Scanner watchlist (scan picker: top trade rate, stocks in play, hot by
+  volume, gap up / down, halted; the Scan Recorder's filters) + chart + order ticket (live quote with DELAYED/FROZEN
   tag, spread gate, bracket orders with risk-based sizing, one-click
   protective stop); dashboard orders are tagged `manual:dashboard`
 - Options panel for the selected symbol (`OptionsPanel.jsx`): regime read-out
