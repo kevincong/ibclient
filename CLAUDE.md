@@ -118,6 +118,7 @@ python -m backtest calibrate                       # simulated vs recorded books
 python -m backtest spreads --data backtest/data/ext  # simulated vs recorded quoted spreads, by session window
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
 python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
+python -m backtest fetch --news AAPL,NVDA,TSLA       # add headlines to backtest/data/news/<SYM>.jsonl (IB keeps ~6 months: run at least monthly)
 python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
 python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap) and checks the totals against the algo's pre-registered expectation
@@ -349,7 +350,11 @@ contents (PR #88 wiped the backtest data this way).
     positions, open orders and executions to `secType == "STK"`, so algos
     never see option rows on their symbols
 - News: providers (`GET /news/providers`), headlines (`GET /news/headlines/{symbol}`,
-  newest first, optional `provider_codes` / `total_results`), and article
+  newest first, `time` in UTC with its offset — IB stamps them in UTC —
+  optional `provider_codes` / `total_results` (≤ 300), and `start` =
+  `YYYY-MM-DD HH:MM:SS.0` UTC, an exclusive "before" cursor for paging back;
+  IB ignores `end`; Dow Jones goes back ~6 months, Briefing.com sparsely to
+  late 2023), and article
   bodies (`GET /news/article/{provider_code}/{article_id}`); needs IBKR
   news-feed subscriptions. Sentiment scoring lives in the algos
 - Algo control: `GET /algos/` lists every algo with its lifecycle stage (`stage`: idea / backtest / paper /
@@ -481,7 +486,9 @@ time (about a second per trading day). `SimHTTP` replaces
   bars, so the overnight window has a recorded side only.
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback. Not news
-  sentiment or option regime.
+  sentiment yet (the headline archive, `backtest/news.py`, is being built up:
+  `fetch --news` pages each symbol back and merges by `articleId`; the
+  simulator doesn't serve it yet) or option regime.
 - Daily strategies (`backtest/daily.py`, `python -m backtest daily`): target
   weights on daily closes over years, against SPY and 60/40 baselines, with a
   tune/judge `--split`; the strategy sees closes up to today only. Use

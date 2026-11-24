@@ -1,10 +1,20 @@
 import re
+from datetime import UTC, datetime
 
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection, ib_request
 
 # Dow Jones headlines arrive prefixed with IB metadata, e.g. "{A:800015:L:en}".
 _HEADLINE_META = re.compile(r"^\{[^}]*\}\s*")
+
+
+def _utc(t) -> str:
+    """IB stamps headlines in UTC without saying so; return them with the
+    offset (``2026-11-23 23:08:00+00:00``) so no client reads them as New
+    York time."""
+    if isinstance(t, datetime):
+        return (t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)).isoformat(sep=" ")
+    return str(t)
 
 
 class NewsService:
@@ -30,7 +40,9 @@ class NewsService:
         start: str = "",
         end: str = "",
     ) -> list[dict]:
-        """Historical headlines for a symbol, newest first.
+        """Historical headlines for a symbol, newest first, ``time`` in UTC
+        with its offset. ``start`` (``YYYY-MM-DD HH:MM:SS.0``, UTC) returns
+        the headlines before it, which is how to page back; IB ignores ``end``.
 
         ``provider_codes`` is IBKR's '+'-joined provider string (e.g.
         ``"BRFG+DJNL"``); empty means "every subscribed provider". Empty
@@ -50,7 +62,7 @@ class NewsService:
         )
         items = [
             {
-                "time": str(h.time),
+                "time": _utc(h.time),
                 "providerCode": h.providerCode,
                 "articleId": h.articleId,
                 "headline": _HEADLINE_META.sub("", h.headline or ""),
