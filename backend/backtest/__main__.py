@@ -37,6 +37,7 @@ from . import (
     reconcile,
     report,
     runner,
+    scans,
 )
 from .book import BOOK_DIR
 from .data import DataStore
@@ -93,6 +94,7 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
             "algo": args.algo,
             "data_dir": args.data,
             "news_dir": getattr(args, "news_dir", news.NEWS_DIR),
+            "scans_dir": getattr(args, "scans_dir", scans.SCAN_DIR),
             "label": label,
             "start": t0,
             "end": t1,
@@ -220,19 +222,22 @@ def cmd_fetch(args) -> None:
     symbols = [s for s in (args.symbols or "").split(",") if s.strip()]
     indexes = [s for s in (args.index or "").split(",") if s.strip()]
     headlines = [s for s in (args.news or "").split(",") if s.strip()]
-    if not symbols and not args.scanner and not indexes and not headlines:
-        raise SystemExit("fetch needs --symbols, --scanner, --index and/or --news")
+    scan_days = [s.strip() for s in (args.scans or "").split(",") if s.strip()]
+    if not symbols and not args.scanner and not indexes and not headlines and not scan_days:
+        raise SystemExit("fetch needs --symbols, --scanner, --index, --news and/or --scans")
     if indexes and not args.daily:
         raise SystemExit('--index fetches daily bars only: add --daily, e.g. --daily "20 Y"')
     if headlines:
         news.fetch_news(args.backend, args.news_dir, headlines, args.news_providers)
+    if scan_days:
+        fetch_scans(args, scan_days)
     if not symbols and not args.scanner and not indexes:
         return
     fetch.fetch(
         DataStore(args.data),
         args.backend,
         symbols,
-        args.days,
+        args.days or 20,
         ext_hours=args.ext,
         daily=args.daily,
         adjusted=args.adjusted,
@@ -240,6 +245,40 @@ def cmd_fetch(args) -> None:
         indexes=indexes,
         index_exchange=args.index_exchange,
     )
+
+
+def fetch_scans(args, days: list[str], transport=None) -> None:
+    """1-minute bars for every name a scan recorded, ending on the day it was
+    recorded (``--days`` trading days, default one request = 5 days, so the
+    day's bars come with a few days of history), daily bars once per name."""
+    store, daily_done = DataStore(args.data), set()
+    for text in days:
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            raise SystemExit(f"--scans takes YYYY-MM-DD days, got {text!r}") from None
+        names = scans.symbols_on(args.scans_dir, day)
+        if not names:
+            print(f"scans {day}: nothing recorded in {args.scans_dir}")
+            continue
+        print(f"scans {day}: {len(names)} recorded names")
+        for daily_bars, group in (
+            (args.daily, [s for s in names if s not in daily_done]),
+            (None, [s for s in names if s in daily_done]),
+        ):
+            if group:
+                fetch.fetch(
+                    store,
+                    args.backend,
+                    group,
+                    args.days or fetch.CHUNK_DAYS,
+                    ext_hours=args.ext,
+                    daily=daily_bars,
+                    adjusted=args.adjusted,
+                    end=day,
+                    transport=transport,
+                )
+        daily_done.update(names)
 
 
 def cmd_gen(args) -> None:
@@ -460,6 +499,11 @@ def main() -> None:
             default=news.NEWS_DIR,
             help="headline archive (default backtest/data/news)",
         )
+        p.add_argument(
+            "--scans-dir",
+            default=scans.SCAN_DIR,
+            help="recorded scans served as /watchlist/scan/{code} (default backtest/data/scans)",
+        )
         p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD (default: all data)")
         p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
         p.add_argument(
@@ -486,7 +530,9 @@ def main() -> None:
     common(p, algo=False)
     p.add_argument("--symbols", help="comma-separated symbols")
     p.add_argument("--scanner", action="store_true", help="add (and save) today's scanner lists")
-    p.add_argument("--days", type=int, default=20, help="trading days of 1-minute bars")
+    p.add_argument(
+        "--days", type=int, help="trading days of 1-minute bars (default 20; 5 with --scans)"
+    )
     p.add_argument("--ext", action="store_true", help="include extended-hours bars")
     p.add_argument("--daily", metavar="DURATION", help='also fetch daily bars, e.g. "2 Y"')
     p.add_argument(
@@ -507,6 +553,12 @@ def main() -> None:
         "~6 months of Dow Jones; run it at least monthly)",
     )
     p.add_argument("--news-dir", default=news.NEWS_DIR, help="(default backtest/data/news)")
+    p.add_argument(
+        "--scans",
+        metavar="DAY,...",
+        help="fetch bars for every name the Scan Recorder saved on these days, ending that day",
+    )
+    p.add_argument("--scans-dir", default=scans.SCAN_DIR, help="(default backtest/data/scans)")
     p.add_argument(
         "--news-providers", default="", help="'+'-joined provider codes (default: all subscribed)"
     )

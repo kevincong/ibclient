@@ -457,6 +457,30 @@ First run (2026-11-23, 20 symbols: the news algo's 8 plus ORB's): 33,057
 headlines in 12 s, about 31,000 of them June-November 2026, 5.9 MB. ETFs
 carry few (SPY 51, QQQ 66, IWM 53): news is per company.
 
+## Recorded scans
+
+IB keeps no scanner history, so the Scan Recorder
+(`algo/utils/scan_recorder.py`) saves the scans in `backtest.scans.JOBS` on
+every trading day to `data/scans/<date>/<CODE>.csv` (see `scans.py`). Two
+pieces turn a recorded day into a backtestable one:
+
+- `python -m backtest fetch --scans 2026-11-24,2026-11-25` fetches 1-minute
+  bars for every name recorded on each of those days, ending that day (one
+  5-day request per name and day unless `--days` says otherwise; add `--ext`
+  for extended hours and `--daily "1 Y"` for daily bars, fetched once per
+  name). Run it the same evening or any time within the months IB keeps
+  1-minute bars. `--scans-dir` reads recordings from elsewhere.
+- The simulator answers `/watchlist/scan/{code}` from the recordings
+  (`scans.SimScans`; `run` / `sweep --scans-dir`): at sim time it returns
+  the day's latest snapshot whose real recording time (`ts`) is at or before
+  it, cut to `limit`. Before the day's first snapshot, or for a day or scan
+  never recorded, it answers 404 instead of an empty list, so a gap in the
+  recordings can't pass for a day with nothing in play. Filters in the
+  request are ignored: the snapshot is what the recorder asked for.
+
+An algo that picks its universe from a scan runs unmodified this way; a
+backtest is only as wide as the recorded days.
+
 ## Getting closer to reality
 
 Beyond the edge, the model's other knobs can be calibrated too: compare a backtest of

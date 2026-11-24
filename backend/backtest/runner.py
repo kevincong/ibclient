@@ -32,6 +32,7 @@ from . import vclock
 from .broker import SimBroker, trip_row
 from .data import DataStore
 from .news import NEWS_DIR, SimNews
+from .scans import SCAN_DIR, SimScans
 from .server import SimBackend
 from .synth import MarketSim, SimParams
 
@@ -83,7 +84,10 @@ def run_window(task: dict) -> dict:
     market = MarketSim(DataStore(task["data_dir"]), params)
     broker = SimBroker(market, params)
     backend = SimBackend(
-        market, broker, SimNews(task.get("news_dir") or NEWS_DIR, params.news_delay)
+        market,
+        broker,
+        SimNews(task.get("news_dir") or NEWS_DIR, params.news_delay),
+        SimScans(task.get("scans_dir") or SCAN_DIR),
     )
 
     # The algo's state files (ownership ledger, open trades, journal) go to a

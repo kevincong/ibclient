@@ -26,6 +26,7 @@ from app.models.order_models import (
 
 from .broker import Order, SimBroker
 from .news import SimNews
+from .scans import ScanNotRecorded, SimScans
 from .synth import MarketSim
 
 WAIT_FILL_TIMEOUT = 20.0  # as app.services.order_service
@@ -80,9 +81,16 @@ def _flag(value, default: bool) -> bool:
 
 
 class SimBackend:
-    def __init__(self, market: MarketSim, broker: SimBroker, news: SimNews | None = None) -> None:
+    def __init__(
+        self,
+        market: MarketSim,
+        broker: SimBroker,
+        news: SimNews | None = None,
+        scans: SimScans | None = None,
+    ) -> None:
         self.market, self.broker = market, broker
         self.news = news or SimNews(delay=market.params.news_delay)
+        self.scans = scans or SimScans()
         self.requests = 0
 
     def client(self) -> SimHTTP:
@@ -103,6 +111,12 @@ class SimBackend:
             if head == "watchlist" and tail in (["top-trade-rate"], ["most-active"]):
                 symbols = self.market.scanner(now, int(params.get("limit", 20)))
                 return {"name": tail[0], "symbols": symbols}
+            if head == "watchlist" and tail[:1] == ["scan"] and len(tail) == 2:
+                try:
+                    symbols = self.scans.scan(tail[1], now, int(params.get("limit", 20)))
+                except ScanNotRecorded as e:
+                    raise ApiError(404, str(e)) from None
+                return {"name": tail[1], "location": "recorded", "filters": {}, "symbols": symbols}
             if path == "/positions/":
                 return self.broker.position_rows(now)
             if path == "/orders/open":

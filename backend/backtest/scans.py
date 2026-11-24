@@ -10,7 +10,9 @@ scheduled New York time the snapshot belongs to), ``rank`` (0 = first) and
 ``symbol``. A scan that answered with no rows still writes one row with rank
 -1 and no symbol, so "nothing matched" can be told from "not recorded".
 1-minute bars for the recorded names can be fetched afterwards (IB serves
-months of them), which is what makes each recorded day backtestable.
+months of them; ``fetch --scans DAY,...``), which is what makes each recorded
+day backtestable: :class:`SimScans` then serves the recordings as the
+simulated backend's ``/watchlist/scan/{code}``.
 """
 
 import csv
@@ -19,7 +21,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
-from app.core.market_calendar import close_shifted, is_trading_day
+from app.core.market_calendar import NY, close_shifted, is_trading_day
 
 from . import DATA_DIR
 
@@ -140,3 +142,44 @@ def symbols_on(folder: str, day: date | str) -> list[str]:
             for symbols in read(folder, day, name[:-4]).values():
                 seen.update(dict.fromkeys(symbols))
     return list(seen)
+
+
+class ScanNotRecorded(LookupError):
+    """No snapshot of the scan had been recorded yet on that day."""
+
+
+class SimScans:
+    """Recorded scans as the simulated backend's ``/watchlist/scan/{code}``: at
+    simulated time ``now`` it answers with the day's latest snapshot whose
+    recording time (``ts``, when the answer was really known) is at or before
+    ``now``. A day or scan never recorded, or a time before the day's first
+    snapshot, raises :class:`ScanNotRecorded` rather than answering with an
+    empty list, so a backtest can't mistake a gap in the recordings for a
+    quiet market. The snapshot is served as recorded, whatever filters the
+    caller asks for (the recorder's are in :data:`JOBS`)."""
+
+    def __init__(self, folder: str = SCAN_DIR) -> None:
+        self.folder = folder
+        self._cache: dict[tuple[str, str], list[tuple[float, list[str]]]] = {}
+
+    def _snapshots(self, day: str, code: str) -> list[tuple[float, list[str]]]:
+        key = (day, code)
+        if key not in self._cache:
+            stamps: dict[str, float] = {}
+            try:
+                with open(path(self.folder, day, code), newline="") as f:
+                    for row in csv.DictReader(f):
+                        stamps.setdefault(row["slot"], float(row["ts"]))
+            except FileNotFoundError:
+                pass
+            ranked = read(self.folder, day, code)
+            self._cache[key] = sorted((stamps[slot], ranked[slot]) for slot in ranked)
+        return self._cache[key]
+
+    def scan(self, code: str, now: float, limit: int = 50) -> list[str]:
+        day = datetime.fromtimestamp(now, NY).date().isoformat()
+        seen = [symbols for ts, symbols in self._snapshots(day, code) if ts <= now]
+        if not seen:
+            when = datetime.fromtimestamp(now, NY).strftime("%H:%M")
+            raise ScanNotRecorded(f"{code}: no recorded snapshot on {day} by {when}")
+        return seen[-1][: max(1, int(limit))]
