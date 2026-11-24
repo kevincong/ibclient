@@ -248,7 +248,7 @@ def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
     assert len(svc.ORB_FORWARD_TEST_SYMBOLS.split(",")) == 20
     listed = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
     assert listed["orb"]["run_env"]["ORB_SYMBOLS"] == svc.ORB_FORWARD_TEST_SYMBOLS
-    assert "run_env" not in listed["vwap_reversion"]
+    assert "run_env" not in listed["soxl_soxs"]
 
 
 def test_active_sessions_come_from_the_run_banner(logs):

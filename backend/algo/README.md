@@ -568,6 +568,8 @@ If you start/stop them manually:
 | `VWAP_SYMBOLS`        | `SPY,QQQ`                   | VWAP          |
 | `GAP_SYMBOLS`         | empty (the scanner's names) | gap continuation |
 | `GAP_TOP_N`           | `5` (positions a day)       | gap continuation |
+| `GAP_EXCLUDE`         | empty (never trade these)   | gap continuation |
+| `TTR_EXCLUDE`         | empty (never trade these)   | top trade rate |
 | `GAP_UNIVERSE_SCANS`  | empty (scanner / `GAP_SYMBOLS`) | gap continuation |
 | `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |

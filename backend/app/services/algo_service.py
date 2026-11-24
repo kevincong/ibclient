@@ -51,10 +51,27 @@ ORB_FORWARD_TEST_SYMBOLS = (
     "TSLA,NVDA,AMD,META,QQQ,SPY,AAPL,MSFT,AMZN,GOOGL,AVGO,MU,NFLX,ORCL,CRM,ADBE,INTC,QCOM,BA,IWM"
 )
 
+# Every algo runs on the one paper account at once (user's decision 2026-11-24)
+# and IB nets an account's shares by symbol: two algos on opposite sides of one
+# symbol would cancel out, shrink each other's ledger and leave stops behind
+# with nothing to protect. So each algo is pinned to symbols no other uses, and
+# the scanner-driven ones (top trade rate, gap continuation) exclude them all.
+PAPER_SYMBOLS = {
+    "orb": ORB_FORWARD_TEST_SYMBOLS,
+    "vwap_reversion": "IVV,DIA",
+    "order_flow_imbalance": "XLF",  # one-tick spread: where book imbalance says most
+    "news_sentiment": "JPM,LLY,UNH,WMT,XOM,COST,HD,PFE",
+    "soxl_soxs": "SOXL,SOXS",  # fixed in the algo
+    "etf_dual_momentum": "SCHX,EFA,IEF",  # IEF: its defensive leg
+    "rsi_pullback": "VTI,IJR,XLI,VEA,EWJ,EWG",
+    "pairs_stat_arb": "XLK,VUG,EWA,EWC",
+}
+PAPER_EXCLUDE = ",".join(PAPER_SYMBOLS.values())
+
 ALGOS = [
     {
         "key": "top_trade_rate",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "Lost at every simulated book edge (0-0.2); the measured edge is ~0.03, and its signal moves ~5 bps against a ~16 bps half-spread.",
         "title": "Top Trade Rate",
         "script": "top_trade_rate_algo.py",
@@ -66,6 +83,7 @@ ALGOS = [
         "configurable_sessions": ["RTH", "EXT", "OVERNIGHT"],
         "session_env": "TTR_SESSIONS",
         "horizon": "Intraday",
+        "run_env": {"TTR_EXCLUDE": PAPER_EXCLUDE, "TTR_DEPTH_LINES": "1"},
     },
     {
         "key": "orb",
@@ -84,7 +102,7 @@ ALGOS = [
     },
     {
         "key": "vwap_reversion",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "Lost in both halves of the 2025-26 backtest (-$693 / -$535).",
         "title": "VWAP Reversion",
         "script": "vwap_reversion_algo.py",
@@ -93,10 +111,11 @@ ALGOS = [
         "washed-out RSI; targets VWAP, 60-min time stop.",
         "sessions": ["RTH"],
         "horizon": "Intraday",
+        "run_env": {"VWAP_SYMBOLS": PAPER_SYMBOLS["vwap_reversion"]},
     },
     {
         "key": "gap_continuation",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "No edge in any of 4 universes tested.",
         "title": "Gap Continuation",
         "script": "gap_continuation_algo.py",
@@ -106,10 +125,14 @@ ALGOS = [
         "disaster stop; flat before the close.",
         "sessions": ["RTH"],
         "horizon": "Intraday",
+        "run_env": {
+            "GAP_EXCLUDE": PAPER_EXCLUDE,
+            "GAP_UNIVERSE_SCANS": "HIGH_OPEN_GAP,LOW_OPEN_GAP",
+        },
     },
     {
         "key": "order_flow_imbalance",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "Gross -$0.5 to +$0.5 a trade against ~$2 of fees.",
         "title": "Order Flow Imbalance",
         "script": "order_flow_imbalance_algo.py",
@@ -118,10 +141,11 @@ ALGOS = [
         "microprice; small target/stop, daily trade and loss caps.",
         "sessions": ["RTH"],
         "horizon": "Scalp",
+        "run_env": {"OFI_SYMBOLS": PAPER_SYMBOLS["order_flow_imbalance"]},
     },
     {
         "key": "news_sentiment",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "No edge on 6 months of IB headlines (2026-06..10): defaults lost after fees "
         "(-$413 on 205 trades); the best variant (RTH, company-named, deduped, $3k) made +$25 "
         "on 27 out-of-sample trades, t 0.1.",
@@ -132,10 +156,14 @@ ALGOS = [
         "trail armed once +$3/share is locked. Bearish news force-exits.",
         "sessions": ["RTH", "EXT", "OVERNIGHT"],
         "horizon": "Intraday",
+        "run_env": {
+            "NEWS_SYMBOLS": PAPER_SYMBOLS["news_sentiment"],
+            "NEWS_SESSIONS": "RTH",
+        },
     },
     {
         "key": "soxl_soxs",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "Every out-of-sample cell lost money.",
         "title": "SOXL / SOXS Momentum",
         "script": "soxl_soxs_momentum_algo.py",
@@ -147,7 +175,7 @@ ALGOS = [
     },
     {
         "key": "etf_dual_momentum",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "2017-26 replay: +79% vs +186% for holding SPY, with a lower Sharpe.",
         "title": "ETF Dual Momentum",
         "script": "etf_dual_momentum_algo.py",
@@ -156,10 +184,11 @@ ALGOS = [
         "rotates to bonds. Decided daily near the close.",
         "sessions": ["RTH"],
         "horizon": "Multi-month",
+        "run_env": {"DM_RISK_SYMBOLS": "SCHX,EFA", "DM_DEFENSIVE_SYMBOL": "IEF"},
     },
     {
         "key": "rsi_pullback",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "Failed its holdout; no better than holding on unseen symbols.",
         "title": "RSI(2) Pullback",
         "script": "rsi_pullback_algo.py",
@@ -168,10 +197,11 @@ ALGOS = [
         "200-day average near the close; sells into the bounce.",
         "sessions": ["RTH"],
         "horizon": "Multi-day",
+        "run_env": {"RSI_SYMBOLS": PAPER_SYMBOLS["rsi_pullback"]},
     },
     {
         "key": "pairs_stat_arb",
-        "stage": "retired",
+        "stage": "paper",
         "verdict": "Lost on both ETF and stock pairs.",
         "title": "Pairs Stat Arb",
         "script": "pairs_stat_arb_algo.py",
@@ -180,10 +210,11 @@ ALGOS = [
         "long the cheap leg and short the rich one; exits on convergence.",
         "sessions": ["RTH"],
         "horizon": "Multi-day",
+        "run_env": {"PAIR_SYMBOLS": "XLK:VUG,EWA:EWC"},
     },
     {
         "key": "option_regime",
-        "stage": "idea",
+        "stage": "paper",
         "verdict": "Untested: the backtester has no option history.",
         "title": "Option Regime",
         "script": "option_regime_algo.py",
@@ -212,6 +243,8 @@ ALGOS = [
         # Folders by NY date under backtest/data/<dir>; quiet longer than
         # stale_seconds inside these sessions means data is being lost.
         "records": {"dir": "book", "sessions": ["RTH"], "stale_seconds": 300},
+        # 1 of the 3 depth lines; top trade rate and order flow have one each.
+        "run_env": {"REC_DEPTH_LINES": "1"},
     },
     {
         "key": "quote_recorder",

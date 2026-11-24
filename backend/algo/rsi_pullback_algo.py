@@ -130,7 +130,8 @@ class RsiPullbackAlgo:
         return round(ref * (1 + sign * QUOTE_BUFFER_PCT), 2)
 
     async def _sell(self, symbol: str, why: str) -> bool:
-        positions = await self.backend.positions()
+        # Own shares only: another algo or a manual order may hold the symbol too.
+        positions = await self.backend.owned_positions()
         shares = int((positions.get(symbol) or {}).get("position") or 0)
         if shares <= 0:
             self.held.pop(symbol, None)

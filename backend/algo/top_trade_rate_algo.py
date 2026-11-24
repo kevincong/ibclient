@@ -151,6 +151,9 @@ DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation 
 # Price floor. Below about $2 a cent is 50+ bps, so the 0.8% minimum stop is
 # only a cent or two away from the entry.
 MIN_PRICE = float(os.environ.get("TTR_MIN_PRICE", "2"))
+# Never traded (comma-separated): names other algos trade in the same account,
+# where IB would net the two positions.
+EXCLUDE = {s.strip().upper() for s in os.environ.get("TTR_EXCLUDE", "").split(",") if s.strip()}
 # The lean must be new: an entry needs the 5-read mean to have been inside
 # +/- this (no lean) at some point while the symbol was watched, before it
 # crossed the entry threshold. A book already leaning when its turn starts
@@ -658,7 +661,8 @@ class TopTradeRateAlgo:
         data = await self.backend.get("/watchlist/top-trade-rate", params={"limit": limit})
         if not data or not data.get("success"):
             return []
-        return list(dict.fromkeys(data["data"].get("symbols", [])))
+        symbols = dict.fromkeys(data["data"].get("symbols", []))
+        return [s for s in symbols if s.upper() not in EXCLUDE]
 
     # --- gating ---
 

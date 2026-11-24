@@ -56,6 +56,9 @@ from utils import (
 
 # Fixed universe instead of the scanner (comma-separated), e.g. for testing.
 SYMBOLS = [s.strip().upper() for s in os.environ.get("GAP_SYMBOLS", "").split(",") if s.strip()]
+# Never traded (comma-separated): names other algos trade in the same account,
+# where IB would net the two positions.
+EXCLUDE = {s.strip().upper() for s in os.environ.get("GAP_EXCLUDE", "").split(",") if s.strip()}
 SCAN_LIMIT = 50  # scanner names considered when no fixed universe is set
 # Universe from IB scans instead (comma-separated scan codes; off when empty).
 UNIVERSE_SCANS: str | list[str] = os.environ.get("GAP_UNIVERSE_SCANS", "")
@@ -219,6 +222,8 @@ class GapContinuationAlgo:
         today = now_ny().strftime("%Y%m%d")
         out = []
         for symbol in await self._universe():
+            if symbol in EXCLUDE:
+                continue
             daily = await self.backend.history(symbol, "1 day", DAILY_BARS, use_rth=True)
             read = gap_and_atr(daily, today)
             if read is None:
