@@ -14,6 +14,7 @@ import BacktestPanel from './components/BacktestPanel'
 import OptionsPanel from './components/OptionsPanel'
 import ProtectCard from './components/ProtectCard'
 import { Badge, Card } from './components/ui'
+import { SCANS, scanByKey } from './lib/scans'
 import { useAccount, useAlgos, useBacktests, useExecutions, useHealth, useHedges, useOpenOrders, usePnl, usePositions, useScanner } from './lib/hooks'
 import { HEDGE_ETFS, accountTotals, algoAttribution, betaCover, holdings, optionCover, optionHoldings, pnlTotals, protectionFor, withHedges } from './lib/insights'
 import { money, price, tone } from './lib/format'
@@ -28,6 +29,15 @@ function loadChart() {
     return { ...fallback, ...JSON.parse(localStorage.getItem('chart') || '{}') }
   } catch {
     return fallback
+  }
+}
+
+/** The watchlist's scan (remembered per browser). */
+function loadScan() {
+  try {
+    return scanByKey(localStorage.getItem('scan')).key
+  } catch {
+    return SCANS[0].key
   }
 }
 
@@ -80,7 +90,17 @@ export default function App() {
   const positions = usePositions()
   const openOrders = useOpenOrders()
   const executions = useExecutions()
-  const scanner = useScanner()
+  const [scanKey, setScanKeyState] = useState(loadScan)
+  const scan = scanByKey(scanKey)
+  const scanner = useScanner(scan)
+  const setScanKey = (key) => {
+    setScanKeyState(key)
+    try {
+      localStorage.setItem('scan', key)
+    } catch {
+      // storage unavailable: the choice just won't persist
+    }
+  }
   const algos = useAlgos()
   const backtests = useBacktests()
   const [picked, setPicked] = useState(null)
@@ -180,7 +200,7 @@ export default function App() {
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:h-[640px] lg:grid-cols-[230px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)]">
           <div className="h-[320px] lg:h-full">
-            <Watchlist scanner={scanner} held={rows} selected={selected} onSelect={setPicked} attribution={attribution} />
+            <Watchlist scanner={scanner} scan={scan} onScan={setScanKey} held={rows} selected={selected} onSelect={setPicked} attribution={attribution} />
           </div>
           <Card
             title={selected}
