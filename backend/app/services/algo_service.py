@@ -59,7 +59,7 @@ ORB_FORWARD_TEST_SYMBOLS = (
 PAPER_SYMBOLS = {
     "orb": ORB_FORWARD_TEST_SYMBOLS,
     "vwap_reversion": "IVV,DIA",
-    "order_flow_imbalance": "XLF",  # one-tick spread: where book imbalance says most
+    "order_flow_imbalance": "XLF",  # liquid and free: SPY is ORB's
     "news_sentiment": "JPM,LLY,UNH,WMT,XOM,COST,HD,PFE",
     "soxl_soxs": "SOXL,SOXS",  # fixed in the algo
     "etf_dual_momentum": "SCHX,EFA,IEF",  # IEF: its defensive leg
