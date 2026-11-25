@@ -44,6 +44,7 @@ from utils import (
     BackendClient,
     close_shifted,
     fills,
+    is_flat,
     is_rth,
     make_logger,
     now_ny,
@@ -421,7 +422,7 @@ class OpeningRangeBreakoutAlgo:
             return  # unknown isn't flat: try again next tick
         log(f"end-of-day flatten: closing {len(self.active)} position(s)")
         for symbol, pos in list(self.active.items()):
-            flat = not (positions.get(symbol, {}).get("position") or 0)
+            flat = is_flat(positions.get(symbol))
             # The stop stays until the close is accepted (the backend cancels it).
             if flat or await self.backend.close_confirmed(symbol):
                 await self._handle_exit(symbol, pos)

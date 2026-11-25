@@ -48,6 +48,7 @@ from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,
+    is_flat,
     is_rth,
     make_logger,
     now_ny,
@@ -354,7 +355,7 @@ class GapContinuationAlgo:
             return  # unknown isn't flat: try again next tick
         log(f"end-of-day flatten: closing {len(self.active)} position(s)")
         for symbol, pos in list(self.active.items()):
-            flat = not (positions.get(symbol, {}).get("position") or 0)
+            flat = is_flat(positions.get(symbol))
             # The stop stays until the close is accepted: the backend cancels
             # it then, so the two can't both trade.
             if flat or await self.backend.close_confirmed(symbol):

@@ -90,6 +90,7 @@ from utils import (
     book_imbalance,
     clock,
     fills,
+    is_flat,
     make_logger,
     now_ny,
     order_flags,
@@ -1486,7 +1487,7 @@ class TopTradeRateAlgo:
         if positions is None:
             return  # unknown isn't flat: try again next tick
         for symbol, pos in list(self.active_positions.items()):
-            if (positions.get(symbol, {}).get("position") or 0) == 0:
+            if is_flat(positions.get(symbol)):
                 # Already flat (stop fired / closed elsewhere); reconcile.
                 await self._handle_exit(symbol, pos, pos.closing or self._stop_reason(pos))
                 continue

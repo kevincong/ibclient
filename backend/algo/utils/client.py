@@ -31,6 +31,12 @@ def _is_stock(row: dict) -> bool:
     return row.get("secType", "STK") == "STK"
 
 
+def is_flat(position: dict | None) -> bool:
+    """No whole share held: a fraction (bought by hand) can't be closed through
+    the API, so waiting for it to go would never end."""
+    return abs(float((position or {}).get("position") or 0)) < 1
+
+
 class BackendClient:
     """Async HTTP client for the FastAPI backend.
 
@@ -568,15 +574,16 @@ class BackendClient:
         (2026-11-24: with IB unreachable, closes were accepted, booked as exits
         and left queued for the next open). False = still held, whether the
         close was refused or just hasn't filled: try again next tick. The
-        backend cancels the resting exits, an earlier close included, only once
-        it can place the new one, so callers don't cancel the stop first and a
-        repeat can't sell twice."""
+        backend cancels the resting exits itself, so callers don't cancel the
+        stop first; it must also refuse a close beside an earlier one whose
+        cancel isn't confirmed, or a repeat could sell twice. Flat means less
+        than one share: IB takes no fractional order from the API."""
         if not await self.close_symbol(symbol):
             return False
         deadline = clock.monotonic() + timeout
         while True:
             positions = await self.positions_or_none()
-            if positions is not None and not (positions.get(symbol, {}).get("position") or 0):
+            if positions is not None and is_flat(positions.get(symbol)):
                 return True
             if clock.monotonic() >= deadline:
                 return False

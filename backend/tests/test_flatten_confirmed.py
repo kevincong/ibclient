@@ -131,3 +131,28 @@ def test_unknown_positions_are_not_flat(broker, monkeypatch):
     monkeypatch.setattr(algo.backend, "positions_or_none", unknown)
     asyncio.run(algo._flatten_all())
     assert "ABC" in active and broker.closes == [] and broker.cancelled == []
+
+
+@pytest.mark.parametrize("module, make", CASES[:2], ids=["orb", "gap"])
+def test_a_fraction_held_by_hand_doesnt_keep_the_algo_flattening(broker, monkeypatch, module, make):
+    """IB takes no fractional order from the API: a 0.5 share left in the symbol
+    never goes away, and would block the algo's whole next day."""
+    monkeypatch.setattr(module, "now_ny", lambda: MORNING)
+    algo, active = make(MORNING - timedelta(days=1))
+    algo.backend.http = broker.client()
+    broker.positions["ABC"] = {"symbol": "ABC", "position": 0.5, "marketPrice": 101.0}
+
+    async def run():
+        await algo._flatten_all()
+        assert not active and not algo._carried_over()
+        assert broker.closes == []  # nothing whole left to close
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_flat_means_no_whole_share():
+    from utils.client import is_flat
+
+    assert is_flat(None) and is_flat({"position": 0}) and is_flat({"position": -0.4})
+    assert not is_flat({"position": 1}) and not is_flat({"position": -3.5})

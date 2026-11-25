@@ -31,7 +31,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 # isort: split
-from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient
+from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient, is_flat
 from utils.indicators import book_imbalance, ema, rsi
 from utils.ledger import OwnershipLedger
 from utils.market_hours import (
@@ -59,6 +59,7 @@ __all__ = [
     "clock",
     "close_shifted",
     "ema",
+    "is_flat",
     "is_rth",
     "make_logger",
     "now_ny",
