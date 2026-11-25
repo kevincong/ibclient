@@ -15,6 +15,8 @@ Signal, computed on ~12 months of daily closes:
     the same window, otherwise rotate to the defensive ETF (IEF)
   * a hysteresis margin — the challenger must beat the incumbent by
     SWITCH_MARGIN — keeps near-ties from flip-flopping the book
+  * optionally (``DM_LOOKBACKS``) the score is the mean of returns over several
+    windows, e.g. 21,63,126 sessions (1/3/6 months), instead of 12 months
 
 The canonical GEM rebalances monthly; evaluating daily inside a late-session
 window with the hysteresis margin trades the same signal with the same (very
@@ -61,7 +63,23 @@ DECIDE_END = time(15, 55)
 # Signal
 LOOKBACK_DURATION = "1 Y"  # ~252 daily bars = the canonical 12-month window
 MIN_BARS = 200  # enough history to call it a 12-month return
-SWITCH_MARGIN = 0.005  # challenger needs +0.5% (12-month) edge to displace
+# Challenger needs this much more return (score) than the incumbent to displace it.
+SWITCH_MARGIN = float(os.environ.get("DM_MARGIN", "0.005"))
+if not 0 <= SWITCH_MARGIN < 0.2:
+    raise ValueError(f"DM_MARGIN must be 0-0.2 (a fraction), not {SWITCH_MARGIN}")
+# Sessions, comma-separated: the score is the mean return over these windows.
+# Empty: the 12-month return.
+LOOKBACKS = [int(n) for n in os.environ.get("DM_LOOKBACKS", "").split(",") if n.strip()]
+if any(not 1 <= n <= 750 for n in LOOKBACKS):
+    raise ValueError(f"DM_LOOKBACKS must be 1-750 sessions each, not {LOOKBACKS}")
+
+
+def history_duration() -> str:
+    """IB duration that covers the longest window (years of about 252 sessions)."""
+    if not LOOKBACKS:
+        return LOOKBACK_DURATION
+    return f"{max(LOOKBACKS) // 240 + 1} Y"
+
 
 # Sizing / execution
 TARGET_NOTIONAL = float(os.environ.get("DM_NOTIONAL", "2000"))
@@ -84,12 +102,17 @@ class EtfDualMomentumAlgo:
 
     # --- signal ---
 
-    async def _twelve_month_return(self, symbol: str) -> float | None:
-        bars = await self.backend.history(symbol, "1 day", LOOKBACK_DURATION, use_rth=True)
+    async def _momentum(self, symbol: str) -> float | None:
+        """The symbol's score: its 12-month return, or with DM_LOOKBACKS the mean
+        of its returns over those windows. None without enough history."""
+        bars = await self.backend.history(symbol, "1 day", history_duration(), use_rth=True)
         closes = [b["close"] for b in bars if b.get("close") and b["close"] > 0]
-        if len(closes) < MIN_BARS:
-            log(f"[{symbol}] only {len(closes)} daily bars; need {MIN_BARS} — skipping signal")
+        need = max(LOOKBACKS) + 1 if LOOKBACKS else MIN_BARS
+        if len(closes) < need:
+            log(f"[{symbol}] only {len(closes)} daily bars; need {need} — skipping signal")
             return None
+        if LOOKBACKS:
+            return sum(closes[-1] / closes[-1 - n] - 1.0 for n in LOOKBACKS) / len(LOOKBACKS)
         return closes[-1] / closes[0] - 1.0
 
     async def _pick_target(self) -> str | None:
@@ -97,7 +120,7 @@ class EtfDualMomentumAlgo:
         signal can't be computed (missing history on any leg)."""
         returns: dict[str, float] = {}
         for symbol in [*RISK_SYMBOLS, CASH_PROXY]:
-            r = await self._twelve_month_return(symbol)
+            r = await self._momentum(symbol)
             if r is None:
                 return None
             returns[symbol] = r
@@ -125,7 +148,7 @@ class EtfDualMomentumAlgo:
             target = self.holding if self.holding else DEFENSIVE_SYMBOL
 
         log(
-            "12m returns: "
+            f"{'/'.join(map(str, LOOKBACKS)) + ' session' if LOOKBACKS else '12m'} returns: "
             + " ".join(f"{s}={returns[s] * 100:+.1f}%" for s in RISK_SYMBOLS)
             + f" {CASH_PROXY}={hurdle * 100:+.1f}% -> target {target}"
         )
@@ -257,6 +280,7 @@ class EtfDualMomentumAlgo:
             f"algo running via {BACKEND_URL} | risk={','.join(RISK_SYMBOLS)} "
             f"defensive={DEFENSIVE_SYMBOL} hurdle={CASH_PROXY} "
             f"notional=${TARGET_NOTIONAL:.0f} margin={SWITCH_MARGIN * 100:.1f}% "
+            f"lookbacks={','.join(map(str, LOOKBACKS)) or '12m'} "
             f"decide {DECIDE_START}-{DECIDE_END} ET"
         )
         while self._running:
