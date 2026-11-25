@@ -2967,3 +2967,62 @@ def test_soxl_adopted_holding_gets_a_disaster_stop(broker, monkeypatch):
     asyncio.run(run())
     (stop,) = broker.orders_of("stop")
     assert (stop["quantity"], stop["stop_price"]) == (31, round(31.65 * 0.94, 2))
+
+
+def test_soxl_disaster_stop_survives_the_positions_lag_after_a_fill(broker, monkeypatch):
+    """Paper 2026-11-25: right after a fill IB's position list didn't show it
+    yet, so the stop wasn't placed. It comes from the fill now, and a stop
+    younger than a minute isn't cancelled for a position not yet visible."""
+    _, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+    real_handler = broker.handler
+
+    def lagging(request):
+        if request.url.path == "/positions/":
+            import httpx
+
+            return httpx.Response(200, json={"success": True, "data": []})
+        return real_handler(request)
+
+    broker.handler = lagging
+
+    async def run():
+        algo.backend.http = broker.client()
+        await algo._enter("SOXL", "RTH")
+        (stop,) = broker.orders_of("stop")
+        assert stop["quantity"] > 0 and algo._dstop is not None
+        await algo._ensure_disaster_stop(await algo._current_holding())  # still lagging
+        assert stop["orderId"] not in broker.cancelled and algo._dstop is not None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_startup_waits_for_a_pending_cancel(broker, monkeypatch):
+    """Paper 2026-11-25: right after the startup cancel IB listed the old stop
+    as PendingCancel; a new stop must not go out until it is gone."""
+    sx, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+    monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 5.0)
+    old = {"orderId": 7, "symbol": "SOXL", "status": "PreSubmitted", "orderType": "STP LMT"}
+    broker.open_orders = [old]
+    reads = []
+    real_handler = broker.handler
+
+    def handler(request):
+        if request.url.path == "/orders/open":
+            reads.append(1)
+            old["status"] = (
+                ("PreSubmitted", "PendingCancel", "PendingCancel")[len(reads) - 1]
+                if len(reads) < 4
+                else "Cancelled"
+            )
+        return real_handler(request)
+
+    broker.handler = handler
+
+    async def run():
+        algo.backend.http = broker.client()
+        await algo._cancel_working_orders("SOXL", "SOXS")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert 7 in broker.cancelled and len(reads) == 4  # waited, and stopped once it was gone

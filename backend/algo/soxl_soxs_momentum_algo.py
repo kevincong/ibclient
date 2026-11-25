@@ -52,7 +52,17 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from utils import BACKEND_URL, NY, BackendClient, ema, make_logger, now_ny, order_flags, run_algo
+from utils import (
+    BACKEND_URL,
+    NY,
+    BackendClient,
+    clock,
+    ema,
+    make_logger,
+    now_ny,
+    order_flags,
+    run_algo,
+)
 from utils import session as market_session
 
 LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
@@ -101,6 +111,7 @@ COOLDOWN_MINUTES = 3  # block re-entry after a stop fires
 # hand only after cancelling it, or the stop would sell shares not held.
 DISASTER_STOP_PCT = float(os.environ.get("SOXL_DISASTER_STOP_PCT", "0") or 0)
 DISASTER_LIMIT_PCT = float(os.environ.get("SOXL_DISASTER_LIMIT_PCT", "0.02") or 0.02)
+POSITION_LAG_SECONDS = 60.0  # a missing position right after a fill isn't "gone"
 CANCEL_CONFIRM_SECONDS = 5.0  # wait for a cancel to land before selling
 DONE_STATES = {"Filled", "Cancelled", "ApiCancelled", "Inactive"}
 # Orders never rest: an unfilled (or partially filled) limit is cancelled
@@ -263,8 +274,8 @@ class SoxlSoxsMomentumAlgo:
             for _ in range(
                 int(CANCEL_CONFIRM_SECONDS / 0.5)
             ):  # a new stop must not join an old one
-                if not any(
-                    o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES
+                if not any(  # PendingCancel can still fill: wait for a final state
+                    o.get("symbol") in symbols and o.get("status") not in DONE_STATES
                     for o in await self.backend.open_orders()
                 ):
                     break
@@ -355,6 +366,8 @@ class SoxlSoxsMomentumAlgo:
             )
             if same and status not in DONE_STATES:
                 return  # working, or unreadable for a moment: leave it
+            if holding is None and clock.monotonic() - self._dstop["placed"] < POSITION_LAG_SECONDS:
+                return  # a fresh fill may not show in the positions yet
             if not same and await self._cancel_disaster_stop() != "none":
                 return  # filled or still working: decide on the next cycle
             self._dstop = None
@@ -368,7 +381,12 @@ class SoxlSoxsMomentumAlgo:
         if order_id is None:
             log(f"[{holding.symbol}] disaster stop NOT placed; retrying next cycle")
             return
-        self._dstop = {"id": order_id, "symbol": holding.symbol, "shares": holding.shares}
+        self._dstop = {
+            "id": order_id,
+            "symbol": holding.symbol,
+            "shares": holding.shares,
+            "placed": clock.monotonic(),
+        }
         log(
             f"[{holding.symbol}] disaster stop {holding.shares} @ {price:.2f} "
             f"limit {limit:.2f} (GTC, 04:00-20:00)"
@@ -415,7 +433,9 @@ class SoxlSoxsMomentumAlgo:
         fill_price = float(result.get("avgFillPrice") or price)
         self._entry_time = now_ny()
         log(f"[{symbol}] entered {filled} @ {fill_price:.2f}")
-        await self._ensure_disaster_stop(await self._current_holding())
+        # From the fill, not a positions read: IB's position list lags a fill
+        # by a few seconds (seen 2026-11-25), which would leave it uncovered.
+        await self._ensure_disaster_stop(Holding(symbol, held + filled, fill_price))
 
     async def _exit(self, holding: Holding, reason: str, session: str) -> bool:
         """Sell the full real position. Returns True only when flat."""
