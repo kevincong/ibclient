@@ -5,7 +5,7 @@ from ib_async import LimitOrder, MarketOrder, Order, StopOrder
 
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
-from app.core.errors import BadRequestError, NotFoundError
+from app.core.errors import BadRequestError, NotFoundError, UpstreamTimeoutError
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 WAIT_FILL_TIMEOUT = 20.0
 WAIT_FILL_POLL = 0.15
 OPEN_ORDERS_TIMEOUT = 5.0
+OPEN_ORDERS_LOST_AFTER = 60.0  # an answer later than this isn't coming
 
 
 def _num(value) -> float | None:
@@ -85,6 +86,7 @@ def trade_info(trade) -> dict:
 
 class OrderService:
     def __init__(self) -> None:
+        self._open_orders_ib = None  # the session the lock belongs to
         self._open_orders_lock = asyncio.Lock()
 
     @staticmethod
@@ -310,15 +312,37 @@ class OrderService:
         One request at a time: ib_async keeps a single slot for this answer, so
         of two overlapping ones the first is never answered and the second can
         get only the rest of the first's list. An order missing from a list is
-        taken for gone (``_retire_foreign_orders``). The wait for the slot counts
-        toward the timeout, so a silent TWS can't build up a queue."""
+        taken for gone (``_retire_foreign_orders``). A request whose caller timed
+        out keeps its turn until TWS answers it (its late answer would end the
+        next one early), or until OPEN_ORDERS_LOST_AFTER; meanwhile callers time
+        out too. The wait for a turn counts toward the timeout."""
         ib = ib_connection.get_ib()
+        if self._open_orders_ib is not ib:  # a new session owes us no answer
+            self._open_orders_ib, self._open_orders_lock = ib, asyncio.Lock()
+        lock = self._open_orders_lock
+
+        async def answered(request):
+            try:
+                return await asyncio.wait_for(request, OPEN_ORDERS_LOST_AFTER)
+            except TimeoutError:
+                log.warning("TWS never answered an open-orders request; asking anew")
+                return None
+            finally:
+                lock.release()
 
         async def ask():
-            async with self._open_orders_lock:
-                return await ib.reqAllOpenOrdersAsync()
+            await lock.acquire()
+            try:
+                request = ib.reqAllOpenOrdersAsync()
+            except BaseException:
+                lock.release()
+                raise
+            return await asyncio.shield(asyncio.ensure_future(answered(request)))
 
-        return await ib_request(ask(), "open orders", OPEN_ORDERS_TIMEOUT)
+        live = await ib_request(ask(), "open orders", OPEN_ORDERS_TIMEOUT)
+        if live is None:
+            raise UpstreamTimeoutError("IBKR did not answer open orders")
+        return live
 
     async def refresh_open_orders(self):
         """Sync open orders from TWS (incl. ones placed outside this session);
