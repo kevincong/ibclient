@@ -10,12 +10,12 @@ from app.core.errors import (
     NotFoundError,
     UpstreamTimeoutError,
 )
-from app.core.ib_connection import ib_connection, ib_request
+from app.core.ib_connection import ib_connection
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
-from app.services.order_service import OPEN_ORDERS_TIMEOUT, order_service
+from app.services.order_service import order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.
@@ -68,6 +68,10 @@ def portfolio_items() -> list[dict]:
     return rows
 
 
+def _is_stop(trade) -> bool:
+    return str(getattr(trade.order, "orderType", "")).startswith(STOP_TYPES)
+
+
 class PositionService:
     async def get_positions(self):
         return portfolio_items()
@@ -97,8 +101,9 @@ class PositionService:
         triggers later opens a fresh short (or long) nobody asked for, and a
         second close request would double-sell. Cancelling first and waiting
         for confirmation also tells us whether one of them filled meanwhile,
-        so the close quantity is re-read afterwards. Raises when one may still
-        fill next to the new order (see ``_refuse_if_still_working``).
+        so the close quantity is re-read afterwards. Stops go last: an order
+        that may still fill next to the new one (``_refuse_if_still_working``)
+        raises while they still protect the position.
         """
         ib = ib_connection.get_ib()
         exit_action = "SELL" if position.position > 0 else "BUY"
@@ -109,33 +114,30 @@ class PositionService:
             and t.order.action == exit_action
             and (not t.order.account or t.order.account == position.account)
         ]
-        for t in resting:
-            ib.cancelOrder(t.order)
-        if resting:
-            await poll_until(lambda: all(t.isDone() for t in resting), CANCEL_CONFIRM_TIMEOUT)
-            await self._refuse_if_still_working(ib, resting)
+        stops = [t for t in resting if _is_stop(t)]
+        for batch in ([t for t in resting if not _is_stop(t)], stops):
+            for t in batch:
+                ib.cancelOrder(t.order)
+            if batch:
+                await poll_until(lambda b=batch: all(t.isDone() for t in b), CANCEL_CONFIRM_TIMEOUT)
+            if batch is not stops:
+                await self._refuse_if_still_working(ib, batch)
         return [t.order.orderId for t in resting]
 
     @staticmethod
-    async def _refuse_if_still_working(ib, resting) -> None:
-        """Refuse (504) to place a close beside one of our orders whose cancel
-        isn't confirmed and which TWS still lists: both could fill and flip the
+    async def _refuse_if_still_working(ib, others) -> None:
+        """Refuse (504) to place a close beside one of our non-stop orders whose
+        cancel isn't confirmed and which TWS still lists: both could fill and flip the
         position (2026-11-24: an outage left closes unconfirmed, and algos retry
-        every tick). Not blocked by: an order only our cache still has, a stop
-        away from the market, or another client's order (IB lets a client
-        cancel only its own, so that cancel would never confirm)."""
+        every tick). Not blocked by: an order only our cache still has, or
+        another client's order (IB lets a client cancel only its own, so that
+        cancel would never confirm)."""
         own = getattr(getattr(ib, "client", None), "clientId", None)
-        risky = [
-            t
-            for t in resting
-            if not t.isDone()
-            and getattr(t.order, "clientId", own) == own
-            and not str(getattr(t.order, "orderType", "")).startswith(STOP_TYPES)
-        ]
+        risky = [t for t in others if not t.isDone() and getattr(t.order, "clientId", own) == own]
         if not risky:
             return
         try:
-            live = await ib_request(ib.reqAllOpenOrdersAsync(), "open orders", OPEN_ORDERS_TIMEOUT)
+            live = await order_service.all_open_orders()
         except Exception:
             at_tws = None  # unknown: assume they work
         else:

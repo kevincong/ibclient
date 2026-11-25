@@ -264,6 +264,24 @@ def test_a_close_never_joins_an_earlier_close_that_may_still_fill(close_ib):
     assert [o.totalQuantity for _, o in ib.placed] == [10]
 
 
+def test_a_refused_close_keeps_the_protective_stop(close_ib):
+    """The stop is cancelled only once nothing else can block the close."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    target = _stuck_close(ib, aapl, "LMT")
+    stop = _resting(aapl, "SELL", 50)
+    stop.order.orderType, stop.order.clientId = "STP", 1
+    ib.resting.insert(0, stop)
+    with pytest.raises(UpstreamTimeoutError, match="60"):
+        asyncio.run(position_service.close_position("AAPL"))
+    assert ib.cancelled == [60] and ib.placed == []
+
+    target.orderStatus.status = "Cancelled"
+    result = asyncio.run(position_service.close_position("AAPL"))
+    assert ib.cancelled == [60, 50] and result["cancelledOrders"] == [50]
+    assert [o.totalQuantity for _, o in ib.placed] == [10]
+
+
 def test_a_failed_order_list_counts_as_still_working(close_ib):
     aapl = Stock("AAPL", "", "USD", conId=265598)
     ib = close_ib([_pos(aapl, 10)])
