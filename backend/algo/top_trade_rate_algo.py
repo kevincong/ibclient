@@ -143,7 +143,9 @@ FLIP_IMBALANCE = float(os.environ.get("TTR_FLIP_IMBALANCE", "0.5"))
 FLIP_LAST_MIN = float(os.environ.get("TTR_FLIP_LAST_MIN", "0.35"))
 FLIP_WINDOW = 3  # reads (~3 s)
 FLIP_FRESH_SECONDS = 90  # a new position is guarded at once, whatever its P&L
-# Save every book read to backtest/data/book/ (see utils/book_recorder.py).
+# Save every book read, in the book recorder's format but in a folder of its own,
+# backtest/data/book_ttr/: these are names the algo chose, and mixing them in
+# would bias the recorder's sample (and count a second twice).
 RECORD_BOOKS = os.environ.get("TTR_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_LOG_AFTER = 10  # consecutive empty reads before saying so (rotation causes a few)
 
@@ -1101,10 +1103,10 @@ class TopTradeRateAlgo:
     def _record_book(self, symbol: str, book: dict, imbalance: float) -> None:
         if not RECORD_BOOKS:
             return
-        from backtest.book import BookWriter, merge_levels
+        from backtest.book import TTR_BOOK_DIR, BookWriter, merge_levels
 
         if self._book_writer is None:
-            self._book_writer = BookWriter()
+            self._book_writer = BookWriter(TTR_BOOK_DIR)
         bids = merge_levels(book.get("bids"), True, DEPTH_LEVELS)
         asks = merge_levels(book.get("asks"), False, DEPTH_LEVELS)
         now = now_ny()
