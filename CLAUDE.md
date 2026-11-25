@@ -209,7 +209,9 @@ contents (PR #88 wiped the backtest data this way).
   errors), `config`
 - `services/`: `market_service` owns all market data (price/quote/depth/
   history/shortable/flow/RVOL/contract info); `order_service` only
-  places/tracks orders; `position_service` closes positions (first cancels
+  places/tracks orders (TWS's open-order list only through `all_open_orders`, one
+  request at a time: ib_async has one slot for the answer, so overlapping
+  requests lose orders); `position_service` closes positions (first cancels
   resting orders on the exit side — e.g. protective stops — and re-reads the
   size; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only);
