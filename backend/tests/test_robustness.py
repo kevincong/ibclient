@@ -233,6 +233,69 @@ def test_close_is_noop_when_stop_filled_during_cancel(close_ib):
     assert ib.placed == []
 
 
+def _stuck_close(ib, contract, order_type="MKT", client_id=1, at_tws=True):
+    """An earlier exit whose cancel TWS never confirms (2026-11-24)."""
+    ib.client = SimpleNamespace(clientId=1)
+    trade = _resting(contract, "SELL", 60)
+    trade.order.orderType, trade.order.clientId = order_type, client_id
+    trade.order.permId, trade.order.totalQuantity = 600, 10
+    ib.resting = [trade]
+    ib.cancelOrder = lambda order: ib.cancelled.append(order.orderId)
+
+    async def open_orders():
+        return [trade] if at_tws else []
+
+    ib.reqAllOpenOrdersAsync = open_orders
+    return trade
+
+
+def test_a_close_never_joins_an_earlier_close_that_may_still_fill(close_ib):
+    """Both would fill: 20 shares sold from a 10-share long."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    trade = _stuck_close(ib, aapl)
+    for _ in range(2):  # an algo retries every tick
+        with pytest.raises(UpstreamTimeoutError, match="60"):
+            asyncio.run(position_service.close_position("AAPL"))
+    assert ib.placed == [] and ib.cancelled == [60, 60]
+    assert asyncio.run(position_service.close_all_positions())[0]["status"] == "Error"
+    trade.orderStatus.status = "Cancelled"  # confirmed at last
+    asyncio.run(position_service.close_position("AAPL"))
+    assert [o.totalQuantity for _, o in ib.placed] == [10]
+
+
+def test_a_failed_order_list_counts_as_still_working(close_ib):
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    _stuck_close(ib, aapl)
+
+    async def down():
+        raise ConnectionError("Not connected")
+
+    ib.reqAllOpenOrdersAsync = down
+    with pytest.raises(UpstreamTimeoutError):
+        asyncio.run(position_service.close_position("AAPL"))
+    assert ib.placed == []
+
+
+@pytest.mark.parametrize(
+    "stuck",
+    [
+        {"at_tws": False},  # only in our cache: TWS no longer has it
+        {"order_type": "STP"},  # a stop away from the market: getting flat matters more
+        {"order_type": "TRAIL"},
+        {"client_id": 101},  # another client's order: we can never confirm its cancel
+    ],
+    ids=["gone at TWS", "stop", "trail", "other client"],
+)
+def test_other_unconfirmed_cancels_do_not_block_a_close(close_ib, stuck):
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    _stuck_close(ib, aapl, **stuck)
+    asyncio.run(position_service.close_position("AAPL"))
+    assert [o.totalQuantity for _, o in ib.placed] == [10]
+
+
 # --- request timeouts / error envelope ---
 
 

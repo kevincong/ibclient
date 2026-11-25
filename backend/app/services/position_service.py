@@ -4,13 +4,18 @@ from copy import copy
 from ib_async import LimitOrder, MarketOrder
 
 from app.core import market_calendar
-from app.core.errors import BadRequestError, MarketDataError, NotFoundError
-from app.core.ib_connection import ib_connection
+from app.core.errors import (
+    BadRequestError,
+    MarketDataError,
+    NotFoundError,
+    UpstreamTimeoutError,
+)
+from app.core.ib_connection import ib_connection, ib_request
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
-from app.services.order_service import order_service
+from app.services.order_service import OPEN_ORDERS_TIMEOUT, order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.
@@ -22,6 +27,10 @@ OVERNIGHT_VENUE = "OVERNIGHT"
 # How long to wait for resting exit orders to confirm cancellation before
 # re-reading the position and flattening what's left.
 CANCEL_CONFIRM_TIMEOUT = 3.0
+
+# Order types that wait for a trigger price away from the market; anything else
+# (a close still working, a take-profit) can fill beside a new close.
+STOP_TYPES = ("STP", "TRAIL", "FIX PEGGED")
 
 
 def _current_session() -> str:
@@ -88,7 +97,8 @@ class PositionService:
         triggers later opens a fresh short (or long) nobody asked for, and a
         second close request would double-sell. Cancelling first and waiting
         for confirmation also tells us whether one of them filled meanwhile,
-        so the close quantity is re-read afterwards.
+        so the close quantity is re-read afterwards. Raises when one may still
+        fill next to the new order (see ``_refuse_if_still_working``).
         """
         ib = ib_connection.get_ib()
         exit_action = "SELL" if position.position > 0 else "BUY"
@@ -103,7 +113,41 @@ class PositionService:
             ib.cancelOrder(t.order)
         if resting:
             await poll_until(lambda: all(t.isDone() for t in resting), CANCEL_CONFIRM_TIMEOUT)
+            await self._refuse_if_still_working(ib, resting)
         return [t.order.orderId for t in resting]
+
+    @staticmethod
+    async def _refuse_if_still_working(ib, resting) -> None:
+        """Refuse (504) to place a close beside one of our orders whose cancel
+        isn't confirmed and which TWS still lists: both could fill and flip the
+        position (2026-11-24: an outage left closes unconfirmed, and algos retry
+        every tick). Not blocked by: an order only our cache still has, a stop
+        away from the market, or another client's order (IB lets a client
+        cancel only its own, so that cancel would never confirm)."""
+        own = getattr(getattr(ib, "client", None), "clientId", None)
+        risky = [
+            t
+            for t in resting
+            if not t.isDone()
+            and getattr(t.order, "clientId", own) == own
+            and not str(getattr(t.order, "orderType", "")).startswith(STOP_TYPES)
+        ]
+        if not risky:
+            return
+        try:
+            live = await ib_request(ib.reqAllOpenOrdersAsync(), "open orders", OPEN_ORDERS_TIMEOUT)
+        except Exception:
+            at_tws = None  # unknown: assume they work
+        else:
+            at_tws = {id(t) for t in live}
+        ids = [
+            t.order.orderId for t in risky if not t.isDone() and (at_tws is None or id(t) in at_tws)
+        ]
+        if ids:
+            raise UpstreamTimeoutError(
+                f"{risky[0].contract.symbol}: cancel of order(s) {ids} not confirmed by IBKR; "
+                "a new close could fill as well. Try again in a moment."
+            )
 
     @staticmethod
     def live_quantity(position) -> float:

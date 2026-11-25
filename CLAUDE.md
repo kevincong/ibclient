@@ -211,7 +211,8 @@ contents (PR #88 wiped the backtest data this way).
   history/shortable/flow/RVOL/contract info); `order_service` only
   places/tracks orders; `position_service` closes positions (first cancels
   resting orders on the exit side — e.g. protective stops — and re-reads the
-  size; then RTH market order, otherwise a marketable limit off bid/ask,
+  size, refusing with a 504 while TWS still lists one of our unconfirmed
+  non-stop orders, which could fill beside the new close; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
   (algo registry, running state, run-log summaries, start/stop, owned
