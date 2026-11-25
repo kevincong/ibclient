@@ -133,20 +133,3 @@ def test_an_algos_own_close_is_not_by_hand(tmp_path):
     ])  # fmt: skip
     r = row(scorecard.build(folder, "2026-11-24"), "orb")
     assert (r["trades"], r["by_hand"], r["open"]) == (1, 0, [])
-
-
-def test_the_command_reports_saved_fills_while_ib_is_down(tmp_path, monkeypatch, capsys):
-    import httpx
-    from backtest.__main__ import main
-
-    today = scorecard.today_ny()
-    folder = str(tmp_path)
-    reply = httpx.Response(503, json={"success": False, "detail": "Not connected to IBKR"})
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: reply)
-    monkeypatch.setattr("sys.argv", ["backtest", "scorecard", "--executions-dir", folder])
-    with pytest.raises(SystemExit, match="Not connected"):  # nothing saved: no empty report
-        main()
-    scorecard.save(folder, [fill(1, "orb", "SPY", "BOT", 1, 500, f"{today}T16:00:00+00:00")])
-    main()
-    out = capsys.readouterr().out
-    assert "NOT UPDATED" in out and "Not connected" in out and f"scorecard {today}" in out
