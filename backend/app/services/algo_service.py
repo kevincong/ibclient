@@ -29,6 +29,7 @@ from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
+from app.services.data_feed import market_data_status
 
 ALGO_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "algo"))
 LOG_DIR = os.path.join(ALGO_DIR, "logs")
@@ -309,13 +310,17 @@ def last_write(folder: str) -> float | None:
     return None
 
 
-def recording_status(spec: dict, now: datetime, data_dir: str | None = None) -> dict:
+def recording_status(
+    spec: dict, now: datetime, data_dir: str | None = None, data_live: bool = True
+) -> dict:
     """Whether a recorder should be writing now and whether it is.
 
     ``expected``: ``now`` is in one of its sessions and has been for
     ``stale_seconds`` (a grace period after the session opens, before the
     first write). ``stale``: expected, but nothing written for longer than
-    ``stale_seconds``. Recordings can't be backfilled, so stale = data lost.
+    ``stale_seconds``, or market data is down (``data_down``: the quote recorder
+    still writes a row per poll then, so a fresh file alone proves nothing).
+    Recordings can't be backfilled, so stale = data lost.
     Reads the default folders only (not a recorder's ``*_DIR`` override)."""
     grace = timedelta(seconds=spec["stale_seconds"])
     expected = (
@@ -327,7 +332,8 @@ def recording_status(spec: dict, now: datetime, data_dir: str | None = None) -> 
         "last_write": None if last is None else datetime.fromtimestamp(last, NY).isoformat(),
         "age_s": None if age is None else round(age),
         "expected": expected,
-        "stale": expected and (age is None or age > spec["stale_seconds"]),
+        "data_down": not data_live,
+        "stale": expected and (not data_live or age is None or age > spec["stale_seconds"]),
     }
 
 
@@ -606,7 +612,9 @@ class AlgoService:
                 }
             )
             if "records" in algo:
-                result[-1]["recording"] = recording_status(algo["records"], now_ny())
+                result[-1]["recording"] = recording_status(
+                    algo["records"], now_ny(), data_live=market_data_status()["live"]
+                )
         return result
 
     def tail(self, key: str, lines: int = 200) -> dict:

@@ -268,8 +268,9 @@ contents (PR #88 wiped the backtest data this way).
   trade, falling back to the latest 1-min bar close, extended hours included,
   and only then to IB's close tick, which between sessions can be a session
   stale), live bid/ask quote (`GET /market/quote/{symbol}`:
-  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
-  when IB sent no prices, though `last` may still be a bar close; that
+  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `frozen` and not live
+  while TWS is cut off from IB, which keeps serving its last prices as live;
+  `data_type` is `none` when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
   history pacing), historical bars
   (`GET /market/history/{symbol}`; optional `end` = ISO date / datetime, New
@@ -390,9 +391,10 @@ contents (PR #88 wiped the backtest data this way).
   and a summary of its latest run log (events classified as order / fill /
   exit / risk / skip / error / info, logged realized P&L); the data
   recorders (`trades: False`) also carry `recording` (`last_write`, `age_s`,
-  `expected`, `stale`: quiet longer than `records.stale_seconds` in a session
-  it should record, from the newest file in its latest
-  `backtest/data/<dir>/<date>/` folder);
+  `expected`, `data_down`, `stale`: quiet longer than `records.stale_seconds`
+  in a session it should record, from the newest file in its latest
+  `backtest/data/<dir>/<date>/` folder, or market data down, when the quote
+  recorder still writes a row per poll);
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
   `{"sessions": [...]}` for algos with configurable sessions) launches it as a
   detached process with the algo's pinned `run_env` from `ALGOS` set (ORB: the

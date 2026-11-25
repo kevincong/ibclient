@@ -400,6 +400,10 @@ cd backend && python -m backtest edge     # what the recordings say
 
 ### Spreads outside the regular session
 
+`backtest/data/quotes/outages.json` (`[[start, end], ...]`, ISO times with
+offset) marks stretches whose rows are ignored whatever they say: before
+2026-11-24 evening, quotes frozen by an IB outage were recorded as live.
+
 The spread model (`synth.py`: a base, a term for the bar's range and a
 liquidity term from the day's average dollar volume) was fitted on RTH
 books. `algo/utils/quote_recorder.py` (the **Quote Recorder** dashboard

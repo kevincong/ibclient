@@ -128,3 +128,16 @@ def test_quote_recorder_is_registered_as_a_non_trading_tool():
     entry = next(a for a in ALGOS if a["key"] == "quote_recorder")
     assert entry["trades"] is False and entry["stage"] == "tool"
     assert entry["script"] == "utils/quote_recorder.py"
+
+
+def test_rows_inside_a_known_outage_are_not_market_data(tmp_path):
+    day = datetime(2026, 11, 24, 13, 0, tzinfo=NY)
+    t = day.timestamp()
+    rows = [(t, 10.0, 10.01, True), (t + 600, 10.0, 10.01, True), (t + 7200, 10.0, 10.02, True)]
+    _write(tmp_path, day.date(), "ABC", rows)
+    assert len(quotes.read(day.date(), "ABC", str(tmp_path))) == 3
+    (tmp_path / "outages.json").write_text(
+        '[["2026-11-24T13:05:20-05:00", "2026-11-24T14:00:00-05:00"]]'
+    )
+    assert [q.ts for q in quotes.read(day.date(), "ABC", str(tmp_path))] == [t, t + 7200]
+    assert quotes.recorded(str(tmp_path)) == [(day.date(), "ABC")]

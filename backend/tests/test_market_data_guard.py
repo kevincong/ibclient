@@ -135,6 +135,7 @@ def _quote_with(monkeypatch, ticker):
 
 def test_quote_reports_whether_data_is_live(monkeypatch):
     conn = IBConnection()
+    conn.server_connected = True
     conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     monkeypatch.setattr(market_mod, "ib_connection", conn)
 
@@ -621,3 +622,19 @@ def test_history_route_passes_index(monkeypatch):
     assert r.status_code == 200 and r.json()["success"]
     assert seen == {"symbol": "VIX3M", "index": "CBOE"}
     assert api_request("GET", "/market/history/vix?index=C;1").status_code == 422
+
+
+def test_a_quote_is_not_live_while_tws_is_cut_off_from_ib(monkeypatch):
+    """11-24 13:05-18:05: TWS kept serving its last prices as type 1 ("live"), and
+    every quote, algo check and recording took them for real."""
+    conn = market_mod.ib_connection
+    noted = []
+    monkeypatch.setattr(conn, "note_quote", lambda *a: noted.append(a))
+    ticker = _fake_ticker(1, 100.0, 100.1, 100.05)
+    monkeypatch.setattr(conn, "server_connected", False)
+    quote = _quote_with(monkeypatch, ticker)
+    assert quote["data_type"] == "frozen" and quote["live"] is False
+    assert noted == [], "a frozen book was taken as proof of a live feed"
+    assert quote["bid"] == 100.0  # the price itself is still shown
+    monkeypatch.setattr(conn, "server_connected", True)
+    assert _quote_with(monkeypatch, ticker)["live"] is True and len(noted) == 1

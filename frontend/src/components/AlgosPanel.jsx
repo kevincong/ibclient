@@ -191,7 +191,7 @@ function RecorderRow({ algo, onOpen, onAction, pending, busy }) {
           className={clsx('whitespace-nowrap', stale ? 'font-semibold text-warn' : 'text-ink-3')}
           title={rec?.last_write ? `Last file written ${new Date(rec.last_write).toLocaleString()}` : 'Nothing recorded yet'}
         >
-          {stale ? 'Not recording · ' : ''}wrote {ago(rec?.last_write)}
+          {stale ? (rec.data_down ? 'Market data down · ' : 'Not recording · ') : ''}wrote {ago(rec?.last_write)}
         </span>
         {status && (
           <span className="num min-w-0 truncate text-ink-2" title={status}>

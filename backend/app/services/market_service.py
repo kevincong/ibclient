@@ -239,10 +239,15 @@ class MarketService:
                 if has_prices
                 else "none"
             )
+            # Cut off from IB's servers, TWS keeps serving the last prices as
+            # type 1: on 2026-11-24 one quote read "live" for five hours.
+            if has_prices and data_type == "live" and not ib_connection.server_connected:
+                data_type = "frozen"
         # Live only with a real two-sided book from a type-1 stream.
         has_book = bid is not None and ask is not None
         live = data_type == "live" and has_book
-        ib_connection.note_quote(contract.symbol, data_type, has_book)
+        if ib_connection.server_connected:  # offline a quote proves nothing about the feed
+            ib_connection.note_quote(contract.symbol, data_type, has_book)
         if last is None:
             if bid and ask:
                 last = round((bid + ask) / 2, 4)

@@ -65,3 +65,15 @@ def test_only_recorders_report_recording(monkeypatch, tmp_path):
     recorders = {k for k, a in rows.items() if "recording" in a}
     assert recorders == {"book_recorder", "quote_recorder", "scan_recorder"}
     assert all(a["trades"] is False for k, a in rows.items() if k in recorders)
+
+
+def test_market_data_down_is_stale_even_while_rows_are_written(tmp_path):
+    """The quote recorder writes a row per poll whatever it gets: through a five
+    hour outage its file was never more than 5 s old."""
+    write(tmp_path, "2026-11-24", "HALTED.csv", at("2026-11-24", "14:00"))
+    now = at("2026-11-24", "14:01")
+    assert not svc.recording_status(SCANS, now, str(tmp_path))["stale"]
+    down = svc.recording_status(SCANS, now, str(tmp_path), data_live=False)
+    assert down["stale"] and down["data_down"]
+    night = svc.recording_status(SCANS, at("2026-11-24", "20:30"), str(tmp_path), data_live=False)
+    assert not night["stale"]  # not a session it records

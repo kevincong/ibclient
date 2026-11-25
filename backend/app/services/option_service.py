@@ -214,7 +214,8 @@ class OptionService:
             "ask": ask,
             "last": last if last and last > 0 else None,
             "volume": _num(getattr(ticker, "volume", None)),
-            "data_type": DATA_TYPES.get(getattr(ticker, "marketDataType", 1), "unknown")
+            "data_type": ("frozen" if not ib_connection.server_connected else None)
+            or DATA_TYPES.get(getattr(ticker, "marketDataType", 1), "unknown")
             if (bid is not None or ask is not None)
             else "none",
             "years": round(t, 6),

@@ -17,6 +17,7 @@ window has no simulated side: the backtester can't simulate that session.
 
 import csv
 import glob
+import json
 import os
 import statistics
 from collections import defaultdict
@@ -77,12 +78,26 @@ def recorded(root: str = QUOTE_DIR) -> list[tuple[date, str]]:
     return out
 
 
+def outages(root: str = QUOTE_DIR) -> list[tuple[float, float]]:
+    """``outages.json`` beside the recordings: ``[[start, end], ...]`` (ISO
+    times with offset), stretches whose rows are not market data whatever they
+    say. 2026-11-24 13:05-18:06 is one: TWS was cut off from IB and one quote was
+    recorded as live for five hours (quotes say so themselves since)."""
+    try:
+        with open(os.path.join(root, "outages.json")) as f:
+            rows = json.load(f)
+    except FileNotFoundError:
+        return []
+    return [tuple(datetime.fromisoformat(t).timestamp() for t in row) for row in rows]
+
+
 def read(day: date, symbol: str, root: str = QUOTE_DIR) -> list[Quote]:
     """Live, two-sided, uncrossed quotes of one recording, in time order.
 
-    Rows the recorder couldn't fill (backend down, no prices, delayed data)
-    and a torn last line are skipped."""
+    Rows the recorder couldn't fill (backend down, no prices, delayed data),
+    rows inside a known outage (``outages``) and a torn last line are skipped."""
     path = os.path.join(root, str(day), f"{symbol}.csv")
+    dead = outages(root)
     out = []
     with open(path, newline="") as f:
         for row in csv.DictReader(f):
@@ -92,7 +107,7 @@ def read(day: date, symbol: str, root: str = QUOTE_DIR) -> list[Quote]:
                 q = Quote(float(row["ts"]), float(row["bid"]), float(row["ask"]))
             except TypeError, ValueError:
                 continue
-            if 0 < q.bid < q.ask:
+            if 0 < q.bid < q.ask and not any(a <= q.ts <= b for a, b in dead):
                 out.append(q)
     out.sort(key=lambda q: q.ts)
     return out
