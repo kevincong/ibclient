@@ -112,6 +112,7 @@ cd frontend && npm run lint && npm run build
 # Backtest (from backend/; see backend/backtest/README.md)
 python -m backtest fetch --scanner --days 20      # bars from the running backend
 python -m backtest fetch --data backtest/data/adj --symbols SPY,BIL --days 1 --daily "15 Y" --adjusted  # total-return daily bars
+python -m backtest fetch --symbols SPY,QQQ --ext --quotes   # plus IB's real bid/ask bars (1min_bidask/): the simulator then quotes real spreads
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
@@ -279,7 +280,8 @@ contents (PR #88 wiped the backtest data this way).
   for dividends and splits so close-to-close is total return — TRADES bars leave
   dividends out, e.g. BIL looks flat — ending now, so not with `end`; `index=CBOE`
   = the symbol is an index such as VIX / VIX3M / VIX9D / SPX: TRADES bars, no
-  volume, not tradable), Level 2 depth (`GET /market/depth/{symbol}`,
+  volume, not tradable; `quotes=true` = IB `BID_ASK` bars: open / close = the
+  bar's average bid / ask), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
   subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated
@@ -481,6 +483,8 @@ time (about a second per trading day). `SimHTTP` replaces
   book inside each bar are modelled (`synth.py`); `sim.edge` is the assumed
   correlation between book imbalance and the coming move — results for
   book-driven entries are only as good as that assumption, so sweep it.
+- Real spreads: minutes in `1min_bidask/` (`fetch --quotes`) use IB's average
+  quoted spread; the model covers the rest and is 2-10x off in many windows.
 - Split-adjusted history: IB's bars are adjusted for later splits (SOXS reads
   at 200x its 2025 price), which breaks whole-share sizing. `splits.json` in a
   data folder puts a symbol back on its traded scale on read (`data.py`; the

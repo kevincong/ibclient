@@ -323,6 +323,7 @@ class MarketService:
         end: str | None = None,
         adjusted: bool = False,
         index: str | None = None,
+        quotes: bool = False,
     ) -> list:
         """Historical bars for a symbol, oldest first. ``end``: ISO date or
         datetime the bars end at (New York time unless it carries an offset;
@@ -335,7 +336,12 @@ class MarketService:
 
         ``index``: the exchange of an index (IB secType IND, e.g. "CBOE" for
         VIX / VIX3M / VIX9D / SPX) instead of a stock; TRADES bars with no
-        volume, so not ``adjusted``."""
+        volume, so not ``adjusted``.
+
+        ``quotes``: IB ``BID_ASK`` bars (open = average bid, close = average
+        ask, low = lowest bid, high = highest ask; no volume)."""
+        if quotes and (adjusted or index):
+            raise BadRequestError("quotes bars are of a stock's own quotes: drop adjusted / index")
         if adjusted and end:
             raise BadRequestError("adjusted bars always end now: drop end, or drop adjusted")
         if index:
@@ -349,7 +355,7 @@ class MarketService:
             bar_size,
             duration,
             use_rth,
-            what="ADJUSTED_LAST" if adjusted else "TRADES",
+            what="ADJUSTED_LAST" if adjusted else "BID_ASK" if quotes else "TRADES",
             end=_ib_end(end),
         )
 

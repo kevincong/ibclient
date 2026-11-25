@@ -28,12 +28,14 @@ def fetch(
     indexes: list[str] | None = None,
     index_exchange: str = "CBOE",
     end: date | None = None,
+    quotes: bool = False,
     say=print,
     transport: httpx.BaseTransport | None = None,
 ) -> None:
     """Pull 1-minute bars for the last ``days`` trading days up to ``end``
     (default: now; paging back with
-    the history endpoint's ``end``), contract facts, and optionally daily bars
+    the history endpoint's ``end``; ``quotes``: the same minutes' bid/ask bars
+    too, so the simulator quotes real spreads), contract facts, and optionally daily bars
     (``daily``: an IB duration such as "2 Y"; ``adjusted``: dividend-adjusted
     daily bars, so multi-day signals see total return) and today's scanner list.
 
@@ -105,6 +107,12 @@ def fetch(
                     say(f"{symbol}: {error or 'no more bars'}")
                     break
                 got = store.save(symbol, rows)
+                if quotes:
+                    real, error = get(f"/market/history/{symbol}", quotes="true", **params)
+                    if real:
+                        store.save(symbol, real, "1min_bidask")
+                    else:
+                        say(f"{symbol} quotes: {error or 'no bars'}")
                 first = datetime.fromisoformat(str(rows[0]["date"]))
                 end = first.date() - timedelta(days=1)
             if daily:

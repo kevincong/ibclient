@@ -64,6 +64,9 @@ class SimParams:
     # rounded to whole ticks. Fitted to 10,578 real NBBO quotes on 296 symbols
     # (2026-11-17): median 6.6 bps vs 7.2 real (the old 1.5 + 0.05 x range,
     # without the liquidity term, gave 3.9 and half the real width on thin names).
+    # Minutes with real quotes in the data folder (1min_bidask, see data.py) use their
+    # average spread (+ spread_bps) instead. real_spreads=0: the model everywhere.
+    real_spreads: bool = True
     spread_bps: float = 0.0
     spread_vol_k: float = 0.10
     spread_liq_k: float = 3.0
@@ -102,7 +105,15 @@ def rth_bounds(day: date) -> tuple[float, float] | None:
 class DaySeries:
     """One symbol's simulated seconds for one day (index 0 = ``t0``)."""
 
-    def __init__(self, symbol: str, bars: list[Bar], params: SimParams) -> None:
+    def __init__(
+        self,
+        symbol: str,
+        bars: list[Bar],
+        params: SimParams,
+        spreads: dict[float, float] | None = None,
+    ) -> None:
+        """``spreads``: minute -> its real average quoted spread ($); minutes
+        without one use the model."""
         day = ny_date(bars[0].ts)
         self.seed = zlib.crc32(f"{params.seed}:{symbol}:{day}".encode())
         rng = random.Random(self.seed)
@@ -122,12 +133,13 @@ class DaySeries:
         for bar in bars:
             gap = int(bar.ts) - (self.t0 + len(self.px))
             if gap > 0:  # minutes without a trade: the quote just sits there
-                self._extend([self.px[-1]] * gap, [0.0] * gap, 0.0, params, rng)
+                self._extend([self.px[-1]] * gap, [0.0] * gap, 0.0, params, rng, None)
             path = _bar_path(rng, bar, tick)
             weights = [rng.expovariate(1.0) for _ in path]
             total = sum(weights)
             volume = [bar.volume * w / total for w in weights]
-            self._extend(path, volume, (bar.high - bar.low) / bar.close, params, rng)
+            spread = (spreads or {}).get(bar.ts)
+            self._extend(path, volume, (bar.high - bar.low) / bar.close, params, rng, spread)
         self.n = len(self.px)
         self.cum = [0.0] * (self.n + 1)  # cum[i] = volume before second i
         for i, v in enumerate(self.vol):
@@ -147,11 +159,18 @@ class DaySeries:
         range_pct: float,
         params: SimParams,
         rng: random.Random,
+        spread: float | None,
     ) -> None:
         tick = self.tick
         for price in path:
-            bps = params.spread_bps + params.spread_vol_k * range_pct * 1e4 + self._liq_bps
-            ticks = max(1, round(price * bps / 1e4 / tick))
+            if spread is None:
+                bps = params.spread_bps + params.spread_vol_k * range_pct * 1e4 + self._liq_bps
+                ticks = max(1, round(price * bps / 1e4 / tick))
+                wider = 0.2 if ticks > 1 else 0.0  # flickers a tick wider
+            else:  # whole ticks that average the real spread
+                real = (spread + price * params.spread_bps / 1e4) / tick
+                ticks = max(1, math.floor(real + 1e-9))
+                wider = max(0.0, real - ticks)
             # The quote stays put while trades print inside it and is only
             # re-centred when the last price leaves the middle of it (by more
             # than half a tick and a quarter of the spread): a penny-wide
@@ -166,7 +185,7 @@ class DaySeries:
                 )
                 self._quote_ticks = ticks
             bid = self._quote_bid
-            width = ticks + (1 if rng.random() < 0.2 and ticks > 1 else 0)  # flickers a tick wider
+            width = ticks + (1 if rng.random() < wider else 0)
             self.bid.append(bid)
             self.ask.append(round(bid + width * tick, 4))
         self.px.extend(path)
@@ -268,7 +287,11 @@ class MarketSim:
             bars = self.store.between(
                 symbol, start.timestamp(), (start + timedelta(days=1)).timestamp()
             )
-            self._series[key] = DaySeries(symbol, bars, self.params) if bars else None
+            spreads = None
+            if bars and self.params.real_spreads:
+                quotes = self.store.between(symbol, bars[0].ts, bars[-1].ts + 60, "1min_bidask")
+                spreads = {q.ts: q.close - q.open for q in quotes if q.close > q.open}
+            self._series[key] = DaySeries(symbol, bars, self.params, spreads) if bars else None
         found = self._series[key]
         if found is None or found.index(t) is None:
             return None

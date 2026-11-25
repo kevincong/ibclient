@@ -240,6 +240,7 @@ def cmd_fetch(args) -> None:
         symbols,
         args.days or 20,
         ext_hours=args.ext,
+        quotes=args.quotes,
         daily=args.daily,
         adjusted=args.adjusted,
         scanner=args.scanner,
@@ -274,6 +275,7 @@ def fetch_scans(args, days: list[str], transport=None) -> None:
                     group,
                     args.days or fetch.CHUNK_DAYS,
                     ext_hours=args.ext,
+                    quotes=args.quotes,
                     daily=daily_bars,
                     adjusted=args.adjusted,
                     end=day,
@@ -559,6 +561,11 @@ def main() -> None:
         "--days", type=int, help="trading days of 1-minute bars (default 20; 5 with --scans)"
     )
     p.add_argument("--ext", action="store_true", help="include extended-hours bars")
+    p.add_argument(
+        "--quotes",
+        action="store_true",
+        help="also fetch the minutes' real bid/ask bars: the simulator then quotes their spread",
+    )
     p.add_argument("--daily", metavar="DURATION", help='also fetch daily bars, e.g. "2 Y"')
     p.add_argument(
         "--adjusted",

@@ -603,7 +603,7 @@ def test_history_route_passes_end_through(monkeypatch):
     seen = {}
 
     async def get_history(
-        symbol, bar_size, duration, use_rth, end=None, adjusted=False, index=None
+        symbol, bar_size, duration, use_rth, end=None, adjusted=False, index=None, quotes=False
     ):
         seen.update(symbol=symbol, bar_size=bar_size, end=end)
         return []

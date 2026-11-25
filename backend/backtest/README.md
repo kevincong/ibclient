@@ -46,6 +46,7 @@ folder. API: `/backtests/*` (`app/services/backtest_service.py`).
 |---|---|
 | 1-minute bars: open, high, low, close, volume | **Real** (IB history via the backend) |
 | Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range + `spread_liq_k` x √($1M / the day's dollar volume per minute) (fitted to real NBBO quotes); the quote holds still while the last price stays near its middle |
+| Quoted spread per minute | **Real** where `data/1min_bidask/` has the minute (`fetch --quotes`: IB's average bid and ask), else the model above |
 | Level 2 book | **Modelled**: levels a tick apart, sized off the day's volume, skewed by an imbalance process |
 | Scanner | **Stand-in**: the day's symbols ranked by dollar volume over the last 5 minutes |
 
@@ -63,6 +64,14 @@ cannot tell us this. So:
   entries are effectively random) and prefer settings that hold up across it.
 - Anything that depends on moves *inside* a minute (a stop a few cents away,
   a scalp target) is exposed to the modelled path, not the real one.
+
+- The spread model is only a stand-in: against 40 days of real quotes
+  (10 symbols) it was off by more than 25% in 23 of 30 symbol-windows: 4x too
+  wide on SPY / QQQ in regular hours, 2-10x too narrow on most stocks outside
+  them. Fetch with `--quotes` (`--set sim.real_spreads=0` goes back to the
+  model; `sim.spread_bps` adds to the real spread as a stress).
+- One run is one random path. SOXL/SOXS over 20 days came out between -$232 and
+  -$751 on three `sim.seed` values alone: compare settings over several seeds.
 
 The scanner universe is whatever symbols you fetched. Fetching today's active
 names and backtesting them over past weeks selects names that are hot *now*.

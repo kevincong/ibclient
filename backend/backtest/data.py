@@ -1,6 +1,8 @@
 """Bar storage for backtests.
 
     <root>/1min/<SYMBOL>.csv     1-minute bars (date,open,high,low,close,volume)
+    <root>/1min_bidask/<SYMBOL>.csv  real quotes (optional; open = the minute's average
+                                 bid, close = its average ask: the simulator's spread)
     <root>/1day/<SYMBOL>.csv     daily bars (optional; for algos that look back months)
     <root>/contracts.json        symbol -> /market/contract facts (optional)
     <root>/scanner/<date>.json   the real scanner list saved that day (optional)
@@ -176,7 +178,7 @@ class DataStore:
             writer.writerows(bar_row(b, daily) for b in bars)
         os.replace(f"{path}.tmp", path)
         self._raw[(symbol, kind)] = bars
-        for k in ("1min", "1day"):  # the scale may follow from the new last bar
+        for k in ("1min", "1day", "1min_bidask"):  # the scale may follow from the new last bar
             self._bars.pop((symbol, k), None)
             self._ts.pop((symbol, k), None)
         return len(bars)
