@@ -311,19 +311,27 @@ class BackendClient:
         return filled, avg_fill_price
 
     async def place_stop(
-        self, symbol: str, shares: int, stop_price: float, action: str = "SELL"
+        self,
+        symbol: str,
+        shares: int,
+        stop_price: float,
+        action: str = "SELL",
+        tif: str | None = None,
+        limit_price: float | None = None,
+        outside_rth: bool = False,
     ) -> int | None:
         """Protective stop (SELL for a long, BUY for a short); returns the
-        orderId or None."""
-        resp = await self.post(
-            "/orders/stop",
-            {
-                "symbol": symbol,
-                "action": action,
-                "quantity": shares,
-                "stop_price": stop_price,
-            },
-        )
+        orderId or None. ``tif`` "GTC" keeps it across days (default DAY);
+        ``limit_price`` makes it a stop-limit, the only stop IB works in
+        extended hours (with ``outside_rth``)."""
+        payload = {"symbol": symbol, "action": action, "quantity": shares, "stop_price": stop_price}
+        if tif:
+            payload["tif"] = tif
+        if limit_price is not None:
+            payload["limit_price"] = limit_price
+        if outside_rth:
+            payload["outside_rth"] = True
+        resp = await self.post("/orders/stop", payload)
         return resp["data"].get("orderId") if resp and resp.get("success") else None
 
     async def place_trailing(

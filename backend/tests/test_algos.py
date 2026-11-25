@@ -2863,3 +2863,166 @@ def test_news_sentiment_enters_only_in_entry_sessions(broker, monkeypatch):
         assert "AAPL" in algo.active  # the same kind of headline enters once RTH is allowed
 
     asyncio.run(run())
+
+
+def _soxl_with_disaster_stop(broker, monkeypatch, pct=0.06):
+    import soxl_soxs_momentum_algo as sx
+
+    monkeypatch.setattr(sx, "DISASTER_STOP_PCT", pct)
+    monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 1.0)
+    monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["SOXL"] = {"symbol": "SOXL", "bid": 30.0, "ask": 30.02, "spread_pct": 0.0007}
+    return sx, algo
+
+
+def test_soxl_disaster_stop_is_off_by_default(broker, monkeypatch):
+    import soxl_soxs_momentum_algo as sx
+
+    assert sx.DISASTER_STOP_PCT == 0
+    _, algo = _soxl_with_disaster_stop(broker, monkeypatch, pct=0)
+
+    async def run():
+        await algo._enter("SOXL", "RTH")
+        await algo._cycle()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="BUY") and not broker.orders_of("stop")
+
+
+def test_soxl_disaster_stop_rests_after_entry_and_is_cancelled_before_the_exit(broker, monkeypatch):
+    sx, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+
+    async def run():
+        await algo._enter("SOXL", "RTH")
+        (stop,) = broker.orders_of("stop")
+        entry = broker.positions["SOXL"]["avgCost"]
+        assert stop["action"] == "SELL" and stop["quantity"] == broker.positions["SOXL"]["position"]
+        assert stop["stop_price"] == round(entry * 0.94, 2)
+        assert stop["limit_price"] == round(stop["stop_price"] * (1 - sx.DISASTER_LIMIT_PCT), 2)
+        assert stop["tif"] == "GTC" and stop["outside_rth"] is True
+        # The next cycles leave the working stop alone.
+        await algo._ensure_disaster_stop(await algo._current_holding())
+        assert len(broker.orders_of("stop")) == 1
+
+        requests_before = len(broker.requests)
+        assert await algo._exit(await algo._current_holding(), "regime-flip", "RTH")
+        later = [r.url.path for r in broker.requests[requests_before:]]
+        cancel = later.index(f"/orders/cancel/{stop['orderId']}")
+        assert cancel < later.index("/orders/limit"), "sold before the stop was cancelled"
+        assert algo._dstop is None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_does_not_sell_while_the_stop_cancel_is_unconfirmed(broker, monkeypatch):
+    """Two live sells on one position could sell it twice."""
+    _, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+
+    async def stuck():
+        return "PendingCancel"
+
+    async def run():
+        await algo._enter("SOXL", "RTH")
+        monkeypatch.setattr(algo, "_stop_state", stuck)
+        sells = len(broker.orders_of("limit", action="SELL"))
+        assert not await algo._exit(await algo._current_holding(), "stop", "RTH")
+        assert len(broker.orders_of("limit", action="SELL")) == sells
+        assert algo._dstop is not None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_disaster_stop_filled_at_ib_starts_a_cooldown(broker, monkeypatch):
+    _, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+
+    async def run():
+        await algo._enter("SOXL", "RTH")
+        (stop,) = broker.orders_of("stop")
+        broker.status[stop["orderId"]] = "Filled"
+        broker.positions.pop("SOXL")
+        await algo._ensure_disaster_stop(await algo._current_holding())
+        assert algo._dstop is None and algo._in_cooldown()
+        assert len(broker.orders_of("stop")) == 1  # nothing new placed
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_adopted_holding_gets_a_disaster_stop(broker, monkeypatch):
+    """After a restart (startup cancels old orders) the held position is
+    covered again on the first cycle."""
+    _, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+    broker.positions["SOXL"] = {"symbol": "SOXL", "position": 31, "avgCost": 31.65}
+    algo.backend.ledger.add("SOXL", 31)
+
+    async def run():
+        await algo._ensure_disaster_stop(await algo._current_holding())
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (stop,) = broker.orders_of("stop")
+    assert (stop["quantity"], stop["stop_price"]) == (31, round(31.65 * 0.94, 2))
+
+
+def test_soxl_disaster_stop_survives_the_positions_lag_after_a_fill(broker, monkeypatch):
+    """Paper 2026-11-25: right after a fill IB's position list didn't show it
+    yet, so the stop wasn't placed. It comes from the fill now, and a stop
+    younger than a minute isn't cancelled for a position not yet visible."""
+    _, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+    real_handler = broker.handler
+
+    def lagging(request):
+        if request.url.path == "/positions/":
+            import httpx
+
+            return httpx.Response(200, json={"success": True, "data": []})
+        return real_handler(request)
+
+    broker.handler = lagging
+
+    async def run():
+        algo.backend.http = broker.client()
+        await algo._enter("SOXL", "RTH")
+        (stop,) = broker.orders_of("stop")
+        assert stop["quantity"] > 0 and algo._dstop is not None
+        await algo._ensure_disaster_stop(await algo._current_holding())  # still lagging
+        assert stop["orderId"] not in broker.cancelled and algo._dstop is not None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_startup_waits_for_a_pending_cancel(broker, monkeypatch):
+    """Paper 2026-11-25: right after the startup cancel IB listed the old stop
+    as PendingCancel; a new stop must not go out until it is gone."""
+    sx, algo = _soxl_with_disaster_stop(broker, monkeypatch)
+    monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 5.0)
+    old = {"orderId": 7, "symbol": "SOXL", "status": "PreSubmitted", "orderType": "STP LMT"}
+    broker.open_orders = [old]
+    reads = []
+    real_handler = broker.handler
+
+    def handler(request):
+        if request.url.path == "/orders/open":
+            reads.append(1)
+            old["status"] = (
+                ("PreSubmitted", "PendingCancel", "PendingCancel")[len(reads) - 1]
+                if len(reads) < 4
+                else "Cancelled"
+            )
+        return real_handler(request)
+
+    broker.handler = handler
+
+    async def run():
+        algo.backend.http = broker.client()
+        await algo._cancel_working_orders("SOXL", "SOXS")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert 7 in broker.cancelled and len(reads) == 4  # waited, and stopped once it was gone

@@ -239,7 +239,9 @@ contents (PR #88 wiped the backtest data this way).
 - Order placement with multiple types (market, limit, stop, trailing stop)
   - Limit orders accept `outside_rth`, `tif`, `exchange` (e.g. `OVERNIGHT`),
     `wait_fill`, and `oca_group` / `oca_type` to join an OCA group
-  - Stop / trailing-stop orders accept `tif` (e.g. `GTC`) and `outside_rth`
+  - Stop / trailing-stop orders accept `tif` (e.g. `GTC`) and `outside_rth`;
+    a stop with `limit_price` is a stop-limit (STP LMT), the only stop IB works
+    in extended hours (it ignores `outside_rth` on a plain stop, warning 2109)
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. Optional broker-side
@@ -678,7 +680,11 @@ stop is live the instant the entry fills; the stop is priced off the limit
   hold keep it from churning the spread on signal noise (the old 0.6% / 10 min
   paid more in fees than it made in backtests; the new one still lost out of
   sample, a quarter as much); the
-  software stop is exempt from both. Missing, too few or old bars (> 5 min) are
+  software stop is exempt from both. Optional resting disaster stop
+  (`SOXL_DISASTER_STOP_PCT`, off by default; e.g. 0.06): a GTC stop-limit
+  (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00,
+  so a backend / algo outage isn't uncovered; cancelled and confirmed before
+  every software exit, replaced after a restart. Missing, too few or old bars (> 5 min) are
   an unknown regime: no entry and no regime exit, only the stop (so no new
   trades overnight: IB has no overnight 1-min bars). Outside RTH it uses
   session-configured marketable limit orders (overnight routes to the

@@ -551,3 +551,35 @@ def test_an_offline_cancel_is_still_sent(fake_ib, monkeypatch):
     monkeypatch.setattr(order_mod.ib_connection, "server_connected", False)
     asyncio.run(order_service.cancel_all_orders())
     assert sent == ["all"]
+
+
+def test_stop_limit_order_maps_to_ib_stp_lmt(fake_ib, stub_contracts):
+    """IB ignores outsideRth on a plain stop; a stop-limit is the one that
+    works in extended hours (paper test 2026-11-25)."""
+    ib = fake_ib([])
+
+    result = asyncio.run(
+        order_service.place_stop_order(
+            "AAPL", "SELL", 5, 140.004, tif="GTC", outside_rth=True, limit_price=137.206
+        )
+    )
+
+    (_, stp) = ib.placed[-1]
+    assert stp.orderType == "STP LMT" and stp.auxPrice == 140.0 and stp.lmtPrice == 137.21
+    assert stp.outsideRth and stp.tif == "GTC"
+    assert result["orderType"] == "STOP_LIMIT" and result["limitPrice"] == 137.21
+
+
+def test_stop_limit_on_the_wrong_side_of_the_stop_is_refused():
+    from conftest import api_request
+
+    body = {
+        "symbol": "AAPL",
+        "action": "SELL",
+        "quantity": 1,
+        "stop_price": 140,
+        "limit_price": 141,
+    }
+    assert api_request("POST", "/orders/stop", json=body).status_code == 422
+    body |= {"action": "BUY", "limit_price": 139}
+    assert api_request("POST", "/orders/stop", json=body).status_code == 422
