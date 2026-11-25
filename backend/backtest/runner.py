@@ -134,6 +134,8 @@ def run_window(task: dict) -> dict:
                 close = difflib.get_close_matches(name, [n for n in dir(module) if n.isupper()], 3)
                 hint = f" (did you mean {', '.join(close)}?)" if close else ""
                 raise ValueError(f"{module_name} has no constant {name}{hint}")
+        if hasattr(module, "RECORD_BOOKS"):  # never simulated books in the recordings
+            constants = constants | {"RECORD_BOOKS": False}
         saved = {name: getattr(module, name) for name in constants}
         for name, value in constants.items():
             setattr(module, name, value)

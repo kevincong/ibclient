@@ -83,7 +83,11 @@ ALGOS = [
         "configurable_sessions": ["RTH", "EXT", "OVERNIGHT"],
         "session_env": "TTR_SESSIONS",
         "horizon": "Intraday",
-        "run_env": {"TTR_EXCLUDE": PAPER_EXCLUDE, "TTR_DEPTH_LINES": "1"},
+        "run_env": {
+            "TTR_EXCLUDE": PAPER_EXCLUDE,
+            "TTR_DEPTH_LINES": "1",
+            "TTR_RECORD_BOOKS": "1",  # the books it really traded on
+        },
     },
     {
         "key": "orb",

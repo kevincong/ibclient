@@ -651,8 +651,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   it at once if that keeps more than `TTR_FLIP_MIN_PROFIT` after fees. In
   backtests it about doubled the loss at book edges from 0 to 0.2 (many $2
   wins, twice the commissions).
-  `TTR_RECORD_BOOKS=1` saves every book the algo reads in the recorder's
-  format. Size and loss limit are settable per run (`TTR_RISK_PER_TRADE`,
+  `TTR_RECORD_BOOKS=1` (pinned in its `run_env`) saves every book the algo
+  reads in the recorder's format to `backtest/data/book_ttr/` (off in
+  backtests). Size and loss limit are settable per run (`TTR_RISK_PER_TRADE`,
   `TTR_MAX_NOTIONAL`, `TTR_DAILY_LOSS_LIMIT`). On restart an IB
   adjustable stop already converted to a trail (reported as `FIX PEGGED`) is
   adopted as the position's trail.

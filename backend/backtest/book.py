@@ -24,6 +24,7 @@ from typing import NamedTuple
 from . import DATA_DIR
 
 BOOK_DIR = os.path.join(DATA_DIR, "book")
+TTR_BOOK_DIR = os.path.join(DATA_DIR, "book_ttr")  # what top trade rate itself read
 FIELDS = ["ts", "bid", "ask", "imbalance", "bids", "asks"]
 Level = tuple[float, float]  # price, size
 

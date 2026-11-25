@@ -602,7 +602,7 @@ If you start/stop them manually:
 | `TTR_FLIP_LAST_MIN`   | `0.35`                      | top trade rate|
 | `TTR_FLIP_LINES`      | `2` (depth lines for held positions) | top trade rate|
 | `TTR_FLIP_MIN_PROFIT` | `0` ($ kept after fees)     | top trade rate|
-| `TTR_RECORD_BOOKS`    | `0` (`1`: save every book read) | top trade rate|
+| `TTR_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ttr/`; the dashboard's Start sets it) | top trade rate|
 | `TTR_MIN_PRICE`       | `2`                         | top trade rate|
 | `TTR_RANK`            | `1` (`0`: plain rotation)   | top trade rate|
 | `TTR_RANK_TOP`        | `6` (names that get depth)  | top trade rate|
