@@ -69,3 +69,67 @@ def test_an_options_fill_is_not_a_stock_trade(tmp_path):
     leg = fill(1, "option_regime", "SPY", "SLD", 1, 2.0, "2026-11-24T15:00:00+00:00")
     scorecard.save(str(tmp_path), [leg | {"secType": "OPT"}])
     assert row(scorecard.build(str(tmp_path), "2026-11-24"), "option_regime")["open"] == []
+
+
+def hand(n, symbol, side, shares, price, time, fee=1.0, ref=None):
+    return fill(n, "x", symbol, side, shares, price, time, fee) | {"orderRef": ref}
+
+
+T = "2026-11-24T1{}:00:00+00:00"
+
+
+@pytest.mark.parametrize("ref", [None, "", "manual:dashboard"])
+def test_a_close_by_hand_closes_the_algos_lot(tmp_path, ref):
+    folder = str(tmp_path)
+    scorecard.save(folder, [
+        fill(1, "gap_continuation", "ADI", "SLD", 4, 320, T.format(5)),  # a short
+        hand(2, "ADI", "BOT", 4, 317, T.format(8), ref=ref),
+        # The next day's entry is a new trade, not a cover of the old lot.
+        fill(3, "gap_continuation", "ADI", "BOT", 4, 310, "2026-11-25T15:00:00+00:00"),
+    ])  # fmt: skip
+    r = row(scorecard.build(folder, "2026-11-24"), "gap_continuation")
+    assert (r["trades"], r["net"], r["fees"], r["open"]) == (1, 10.0, 2.0, [])
+    assert (r["by_hand"], r["by_hand_net"]) == (1, 10.0)
+    assert "(1 closed by hand +10.00)" in scorecard.format_report("2026-11-24", [r], 1)
+    r = row(scorecard.build(folder, "2026-11-25"), "gap_continuation")
+    assert (r["trades"], [(o["side"], o["shares"]) for o in r["open"]]) == (0, [("long", 4.0)])
+
+
+def test_shares_held_by_hand_go_first_and_fees_are_split(tmp_path):
+    """6 bought by hand + 10 by the algo, 12 sold by hand: 6 were the algo's."""
+    folder = str(tmp_path)
+    scorecard.save(folder, [
+        hand(1, "SPY", "BOT", 6, 500, T.format(4)),
+        fill(2, "orb", "SPY", "BOT", 10, 500, T.format(5), fee=2.0),
+        hand(3, "SPY", "SLD", 12, 501, T.format(6), fee=4.0),
+        hand(4, "QQQ", "SLD", 5, 400, T.format(6)),  # nothing of an algo's here
+        hand(5, "SPY", "SLD", 4, 502, T.format(7), fee=None) | {"secType": "OPT"},
+    ])  # fmt: skip
+    r = row(scorecard.build(folder, "2026-11-24"), "orb")
+    # 6 x $1, less 6/10 of the $2 entry and 6/12 of the $4 exit.
+    assert (r["trades"], r["net"], r["fees"]) == (1, 2.8, 3.2)
+    assert [(o["shares"], o["entry_price"]) for o in r["open"]] == [(4.0, 500.0)]
+
+
+def test_a_close_in_several_fills_is_one_trade_and_never_closes_more_than_is_held(tmp_path):
+    folder = str(tmp_path)
+    parts = [hand(n, "SPY", "SLD", 3, 501, T.format(6)) | {"permId": 77} for n in (2, 3, 4)]
+    scorecard.save(folder, [
+        fill(1, "orb", "SPY", "BOT", 8, 500, T.format(5)), *parts,
+        # The ninth share went short by hand; buying it back isn't the algo's.
+        hand(5, "SPY", "BOT", 1, 490, T.format(7)),
+    ])  # fmt: skip
+    r = row(scorecard.build(folder, "2026-11-24"), "orb")
+    assert (r["trades"], r["by_hand"], r["open"]) == (1, 1, [])
+    assert r["net"] == pytest.approx(8 - 1 - 8 / 3, abs=0.01)
+
+
+def test_an_algos_own_close_is_not_by_hand(tmp_path):
+    folder = str(tmp_path)
+    scorecard.save(folder, [
+        fill(1, "orb", "SPY", "BOT", 8, 500, T.format(5)),
+        fill(2, "orb", "SPY", "SLD", 8, 501, T.format(6)),
+        hand(3, "SPY", "SLD", 8, 501, T.format(7)),  # a short by hand, after it was flat
+    ])  # fmt: skip
+    r = row(scorecard.build(folder, "2026-11-24"), "orb")
+    assert (r["trades"], r["by_hand"], r["open"]) == (1, 0, [])

@@ -42,8 +42,9 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
         sign = 1 if str(e["side"]).upper() in ("BOT", "BUY") else -1
         o = orders.setdefault(
             key,
-            {"symbol": e["symbol"], "sign": sign, "shares": 0.0, "value": 0.0, "fees": 0.0},
-        )
+            {"symbol": e["symbol"], "sign": sign, "shares": 0.0, "value": 0.0, "fees": 0.0,
+             "by_hand": bool(e.get("by_hand"))},
+        )  # fmt: skip
         shares = float(e["shares"])
         o["shares"] += shares
         o["value"] += shares * float(e["price"])
@@ -72,6 +73,7 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
                     "exit_price": price,
                     "pnl": round(gross - fees, 2),
                     "fees": round(fees, 2),
+                    "by_hand": o["by_hand"],  # set by scorecard.attribute_hand_closes
                 }
             )
             lot["shares"] -= qty

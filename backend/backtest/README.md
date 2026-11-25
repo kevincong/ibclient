@@ -352,7 +352,10 @@ commissions, what it still holds, its totals over the saved days, and anything
 outside the expectation written down for it (`reconcile.EXPECTATIONS`). Trips
 are built over all saved days, so multi-day positions count once, on the day
 they close; days are New York dates. The saved file also feeds `reconcile
---executions` later. A position closed by hand stays open here.
+--executions` later. A fill without an algo's tag (a close by hand) trades
+against shares held by hand first, as the ownership ledger has it, and what is
+left closes the algo's lot: those trades count in its totals and checks, and
+are reported as closed by hand. (`reconcile` still lists such a lot as open.)
 
 ## How it fits together
 
