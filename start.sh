@@ -72,6 +72,22 @@ stop_algos() {
     echo "Some algos are still exiting; check the dashboard."
 }
 
+wait_port_free() {
+    # A killed server finishes its open requests first and keeps its port
+    # meanwhile. Starting the next one then fails ("Address already in use")
+    # and leaves no backend at all, so the algos' software stops go blind.
+    # 20 s covers an order waiting for its fill; then force it.
+    local port=$1 wait=${STOP_WAIT:-20} pids
+    for _ in $(seq 1 $((wait * 2))); do
+        [ -z "$(lsof -ti "tcp:$port" -sTCP:LISTEN)" ] && return
+        sleep 0.5
+    done
+    pids=$(lsof -ti "tcp:$port" -sTCP:LISTEN)
+    echo "Port $port still in use after $wait s; force-killing" $pids
+    kill -9 $pids 2>/dev/null
+    sleep 0.5
+}
+
 stop() {
     echo "Stopping all services..."
 
@@ -93,6 +109,8 @@ stop() {
     lsof -ti tcp:8000 -sTCP:LISTEN | xargs kill 2>/dev/null && echo "Killed process on port 8000"
     # Frontend (port 5173)
     lsof -ti tcp:5173 -sTCP:LISTEN | xargs kill 2>/dev/null && echo "Killed process on port 5173"
+    wait_port_free 8000
+    wait_port_free 5173
 
     echo "All services stopped."
 }
