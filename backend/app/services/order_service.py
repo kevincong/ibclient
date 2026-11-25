@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from ib_async import LimitOrder, MarketOrder, Order, StopOrder
@@ -83,6 +84,9 @@ def trade_info(trade) -> dict:
 
 
 class OrderService:
+    def __init__(self) -> None:
+        self._open_orders_lock = asyncio.Lock()
+
     @staticmethod
     def _order_result(trade, **extra) -> dict:
         """Common response fields for a just-placed order."""
@@ -300,12 +304,28 @@ class OrderService:
 
     # --- order tracking ---
 
+    async def all_open_orders(self) -> list:
+        """TWS's own list of every open order in the account, asked for now.
+
+        One request at a time: ib_async keeps a single slot for this answer, so
+        of two overlapping ones the first is never answered and the second can
+        get only the rest of the first's list. An order missing from a list is
+        taken for gone (``_retire_foreign_orders``). The wait for the slot counts
+        toward the timeout, so a silent TWS can't build up a queue."""
+        ib = ib_connection.get_ib()
+
+        async def ask():
+            async with self._open_orders_lock:
+                return await ib.reqAllOpenOrdersAsync()
+
+        return await ib_request(ask(), "open orders", OPEN_ORDERS_TIMEOUT)
+
     async def refresh_open_orders(self):
         """Sync open orders from TWS (incl. ones placed outside this session);
         on failure fall back to ib_async's cached view."""
         ib = ib_connection.get_ib()
         try:
-            live = await ib_request(ib.reqAllOpenOrdersAsync(), "open orders", OPEN_ORDERS_TIMEOUT)
+            live = await self.all_open_orders()
         except Exception as e:
             log.warning("reqAllOpenOrders failed; using cached open orders: %s", e)
         else:
