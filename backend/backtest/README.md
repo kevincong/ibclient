@@ -48,7 +48,7 @@ folder. API: `/backtests/*` (`app/services/backtest_service.py`).
 | Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range + `spread_liq_k` x √($1M / the day's dollar volume per minute) (fitted to real NBBO quotes); the quote holds still while the last price stays near its middle |
 | Quoted spread per minute | **Real** where `data/1min_bidask/` has the minute (`fetch --quotes`: IB's average bid and ask), else the model above |
 | Level 2 book | **Modelled**: levels a tick apart, sized off the day's volume, skewed by an imbalance process |
-| Scanner | **Stand-in**: the day's symbols ranked by dollar volume over the last 5 minutes |
+| Top-trade-rate screener | **Real**, minute by minute, on days with a `TOP_TRADE_RATE` recording (Scan Recorder); else a **stand-in**: the day's symbols ranked by dollar volume over the last 5 minutes (the run prints a warning) |
 
 The book is the weak link, and one number decides how much it is worth:
 **`sim.edge`**, the assumed correlation between book imbalance and the price
@@ -73,7 +73,13 @@ cannot tell us this. So:
 - One run is one random path. SOXL/SOXS over 20 days came out between -$232 and
   -$751 on three `sim.seed` values alone: compare settings over several seeds.
 
-The scanner universe is whatever symbols you fetched. Fetching today's active
+On a recorded day the simulator serves the latest list known at that second;
+none in the last 2.5 minutes (recorder or IB down) is an empty list, never an
+old one, and names without bars are left out (the run prints how many had
+bars). Fetch them after the close: `fetch --scans DAY --scan-codes
+TOP_TRADE_RATE --ext --quotes --data backtest/data/ttr_dyn`.
+
+Elsewhere the scanner universe is whatever symbols you fetched. Fetching today's active
 names and backtesting them over past weeks selects names that are hot *now*.
 `fetch --scanner` saves that day's real scanner list
 (`data/scanner/<date>.json`), and a backtest of that day uses it — run it

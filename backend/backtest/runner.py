@@ -161,6 +161,7 @@ def run_window(task: dict) -> dict:
         "open": [trip_row(t, unrealized) for t, unrealized in broker.open_trips(task["end"])],
         "executions": len(broker.executions),
         "requests": backend.requests,
+        "screener": backend.screener,
         "journal": journal,
         "error": error,
     }

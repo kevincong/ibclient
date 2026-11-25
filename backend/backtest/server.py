@@ -26,7 +26,7 @@ from app.models.order_models import (
 
 from .broker import Order, SimBroker
 from .news import SimNews
-from .scans import ScanNotRecorded, SimScans
+from .scans import TOP_TRADE_RATE_MAX_AGE, ScanNotRecorded, SimScans
 from .synth import MarketSim
 
 WAIT_FILL_TIMEOUT = 20.0  # as app.services.order_service
@@ -92,6 +92,26 @@ class SimBackend:
         self.news = news or SimNews(delay=market.params.news_delay)
         self.scans = scans or SimScans()
         self.requests = 0
+        # Top-trade-rate lists served: from the recording (of which empty for a
+        # gap in it, and names listed / with bars), or the day's fixed names.
+        self.screener = {"recorded": 0, "gaps": 0, "listed": 0, "priced": 0, "fixed": 0}
+
+    def _screener(self, name: str, now: float, limit: int) -> list[str]:
+        """The recorded top-trade-rate list of that minute when the day has one
+        (names without bars left out: nothing can be simulated on them), else
+        the stand-in of :meth:`MarketSim.scanner`."""
+        if name == "top-trade-rate":
+            listed = self.scans.recent("TOP_TRADE_RATE", now, TOP_TRADE_RATE_MAX_AGE)
+            if listed is not None:
+                listed = listed[:limit]
+                priced = [s for s in listed if self.market.series(s, now) is not None]
+                self.screener["recorded"] += 1
+                self.screener["gaps"] += not listed
+                self.screener["listed"] += len(listed)
+                self.screener["priced"] += len(priced)
+                return priced
+            self.screener["fixed"] += 1
+        return self.market.scanner(now, limit)
 
     def client(self) -> SimHTTP:
         return SimHTTP(self)
@@ -109,7 +129,7 @@ class SimBackend:
             if head == "market" and len(tail) == 2:
                 return self._market(tail[0], tail[1].upper(), params, now)
             if head == "watchlist" and tail in (["top-trade-rate"], ["most-active"]):
-                symbols = self.market.scanner(now, int(params.get("limit", 20)))
+                symbols = self._screener(tail[0], now, int(params.get("limit", 20)))
                 return {"name": tail[0], "symbols": symbols}
             if head == "watchlist" and tail[:1] == ["scan"] and len(tail) == 2:
                 try:
