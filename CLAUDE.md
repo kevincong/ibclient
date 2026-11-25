@@ -533,7 +533,8 @@ time (about a second per trading day). `SimHTTP` replaces
   HIGH/LOW_OPEN_GAP 09:31-10:31 every 15 min, SCAN_stVolumeVsAvg5min_DESC
   (common stock only) and HOT_BY_VOLUME 09:30-11:30 every 5 min, buy/sell
   closing imbalance 15:45-16:00 every minute (moves with an early close),
-  HALTED every 5 min, into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
+  HALTED every 5 min, TOP_TRADE_RATE every
+  minute (as the algo asks it: no filters, 20 rows), into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
   slot, rank, symbol; rank -1 = scanned, nothing matched). Each slot is
   recorded once and never backfilled. `scans.read` / `scans.symbols_on` give
   the snapshots and every name seen. `fetch --scans DAY,...` pulls 1-minute
@@ -542,7 +543,10 @@ time (about a second per trading day). `SimHTTP` replaces
   `/watchlist/scan/{code}` (`scans.SimScans`, `--scans-dir`): the day's latest
   snapshot whose recording time is at or before sim now, as recorded whatever
   filters are asked; a 404 before the day's first snapshot or on an
-  unrecorded day/scan, so a gap in the recordings never reads as a quiet day.
+  unrecorded day/scan, so a gap in the recordings never reads as a quiet day. The
+  simulated `/watchlist/top-trade-rate` serves the TOP_TRADE_RATE recording too
+  (empty after 2.5 min without a list; a fixed stand-in with a warning on
+  unrecorded days: don't quote those as top trade rate's results).
 - Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback, news
   sentiment (continuous run; `/news/headlines` is served from the headline

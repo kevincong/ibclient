@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import time as wall
+from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY
@@ -112,8 +113,14 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
 def _combine(results: list[dict]) -> dict:
     trades = [t for r in results for t in r["trades"]]
     open_rows = [t for r in results for t in r["open"]]
+    summary = report.summarize(trades, open_rows)
+    screener = Counter()
+    for r in results:
+        screener.update(r.get("screener") or {})
+    if screener["recorded"] or screener["fixed"]:
+        summary["screener"] = dict(screener)
     return {
-        "summary": report.summarize(trades, open_rows),
+        "summary": summary,
         "trades": trades,
         "open": open_rows,
         "journal": [row for r in results for row in r["journal"]],
@@ -254,12 +261,13 @@ def fetch_scans(args, days: list[str], transport=None) -> None:
     recorded (``--days`` trading days, default one request = 5 days, so the
     day's bars come with a few days of history), daily bars once per name."""
     store, daily_done = DataStore(args.data), set()
+    codes = [c.strip() for c in (args.scan_codes or "").split(",") if c.strip()]
     for text in days:
         try:
             day = date.fromisoformat(text)
         except ValueError:
             raise SystemExit(f"--scans takes YYYY-MM-DD days, got {text!r}") from None
-        names = scans.symbols_on(args.scans_dir, day)
+        names = scans.symbols_on(args.scans_dir, day, codes)
         if not names:
             print(f"scans {day}: nothing recorded in {args.scans_dir}")
             continue
@@ -591,6 +599,12 @@ def main() -> None:
         help="fetch bars for every name the Scan Recorder saved on these days, ending that day",
     )
     p.add_argument("--scans-dir", default=scans.SCAN_DIR, help="(default backtest/data/scans)")
+    p.add_argument(
+        "--scan-codes",
+        metavar="CODE,...",
+        help="with --scans: only these scans' names (default all; TOP_TRADE_RATE alone lists "
+        "hundreds a day)",
+    )
     p.add_argument(
         "--news-providers", default="", help="'+'-joined provider codes (default: all subscribed)"
     )

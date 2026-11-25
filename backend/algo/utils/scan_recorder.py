@@ -2,12 +2,13 @@
 
 It places no orders. IB keeps no scanner history, so a universe picked by a
 scanner can only be backtested from recordings: on every trading day this
-snapshots the scans in ``backtest.scans.JOBS`` (the day's gap lists,
+snapshots the scans in ``backtest.scans.JOBS`` (top trade rate's list every
+minute, unfiltered as the algo asks it; the day's gap lists,
 market-wide stocks in play through ORB's entry window, closing auction
 imbalances, halts), filtered to tradable names (price > $5, average volume
 > 1M, market cap > $1B), into ``backend/backtest/data/scans/<NY date>/<CODE>.csv``
 (see ``backtest/scans.py``). Scans are cheap (about 0.3 s, no market-data
-lines); the busiest minute runs 4.
+lines); the busiest minute runs 5.
 
 A slot is recorded once, within its interval; a restarted recorder skips
 slots already in the file and never backfills ones it missed. A failed scan

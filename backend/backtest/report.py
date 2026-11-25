@@ -130,6 +130,17 @@ def format_summary(summary: dict) -> str:
             f"  WARNING    median shares per trade < {THIN_SHARES}: {names}; sizes, fees and spreads "
             "are distorted (split-adjusted prices? see splits.json in the backtest README)"
         )
+    screener = summary.get("screener")
+    if screener and screener.get("recorded"):
+        lines.append(
+            f"  {'screener':<10} recorded lists: {screener['recorded']} read, "
+            f"{screener['gaps']} empty, {screener['priced']} of {screener['listed']} names had bars"
+        )
+    if screener and screener.get("fixed"):
+        lines.append(
+            f"  WARNING    top trade rate: {screener['fixed']} list(s) came from the day's fixed "
+            "names, not the real screener (no TOP_TRADE_RATE recording for that day)"
+        )
     lines.append(
         f"  {'long/short':<10} {summary['long']['trades']} ({summary['long']['pnl']:+.2f}) / "
         f"{summary['short']['trades']} ({summary['short']['pnl']:+.2f})"

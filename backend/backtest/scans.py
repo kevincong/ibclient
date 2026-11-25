@@ -73,6 +73,9 @@ JOBS = [
     # Closing auction imbalance, the last 15 minutes before the close.
     Job("TOP_STOCK_BUY_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),
     Job("TOP_STOCK_SELL_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),
+    # Top trade rate's own universe, asked exactly as the algo asks it
+    # (``/watchlist/top-trade-rate``), every minute.
+    Job("TOP_TRADE_RATE", "09:30", "16:00", 1, {"location": "STK.US"}, limit=20),
     # Halts, to count how often the algos' names are hit.
     Job("HALTED", "09:30", "16:00", 5, CORE, close_anchored=False),
 ]
@@ -131,17 +134,22 @@ def read(folder: str, day: date | str, code: str) -> dict[str, list[str]]:
     return {slot: [s for _, s in sorted(rows)] for slot, rows in sorted(out.items())}
 
 
-def symbols_on(folder: str, day: date | str) -> list[str]:
-    """Every symbol any scan recorded on ``day`` (for fetching their bars)."""
+def symbols_on(folder: str, day: date | str, codes: list[str] | None = None) -> list[str]:
+    """Every symbol any scan (of ``codes``) recorded on ``day``, for fetching
+    their bars."""
     seen: dict[str, None] = {}
     folder_day = os.path.join(folder, str(day))
     if not os.path.isdir(folder_day):
         return []
     for name in sorted(os.listdir(folder_day)):
-        if name.endswith(".csv"):
+        if name.endswith(".csv") and (not codes or name[:-4] in codes):
             for symbols in read(folder, day, name[:-4]).values():
                 seen.update(dict.fromkeys(symbols))
     return list(seen)
+
+
+# A list older than this is a gap in the recording (the recorder or IB was down).
+TOP_TRADE_RATE_MAX_AGE = 150.0
 
 
 class ScanNotRecorded(LookupError):
@@ -175,6 +183,17 @@ class SimScans:
             ranked = read(self.folder, day, code)
             self._cache[key] = sorted((stamps[slot], ranked[slot]) for slot in ranked)
         return self._cache[key]
+
+    def recent(self, code: str, now: float, max_age: float) -> list[str] | None:
+        """The latest snapshot known at ``now``; empty when it is older than
+        ``max_age`` or the day's first is still to come; None when that day
+        never recorded the scan."""
+        day = datetime.fromtimestamp(now, NY).date().isoformat()
+        snapshots = self._snapshots(day, code)
+        if not snapshots:
+            return None
+        known = [(ts, symbols) for ts, symbols in snapshots if ts <= now]
+        return known[-1][1] if known and now - known[-1][0] <= max_age else []
 
     def scan(self, code: str, now: float, limit: int = 50) -> list[str]:
         day = datetime.fromtimestamp(now, NY).date().isoformat()
