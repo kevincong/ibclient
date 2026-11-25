@@ -8,8 +8,12 @@ built from every saved day, so a position opened on one day and closed on
 another is one trade on the day it closed, not a fresh short. Days are New York
 dates: an overnight fill at 21:00 belongs to that evening.
 
-Fills carry the algo's ``orderRef``; a position an algo opened but a person
-closed (dashboard, Claude app) stays "open" here.
+Fills carry the algo's ``orderRef``. A fill without one (a close by hand from
+the dashboard, the Claude app or TWS) is matched the way the ownership ledger
+does it: it trades against shares held by hand first, and what is left closes
+the algo's lot. Such trades count in the algo's totals and checks (leaving them
+out would hide whichever trades a person chose to cut) and are reported as
+closed by hand.
 """
 
 import json
@@ -71,6 +75,46 @@ def saved_days(folder: str, upto: str) -> list[str]:
     return sorted(f[:-5] for f in os.listdir(folder) if f.endswith(".json") and f[:-5] <= upto)
 
 
+def attribute_hand_closes(fills: list[dict]) -> list[dict]:
+    """The fills, plus a copy under the algo's orderRef (``by_hand``) of each
+    part of a fill by hand that closed an algo's shares. Positions opened
+    before the first saved day aren't known."""
+    algo_net: dict[tuple[str, str], float] = {}  # (symbol, orderRef) -> signed shares
+    hand_net: dict[str, float] = {}
+    out = []
+    for e in sorted(fills, key=lambda e: (_when(e["time"]), e["execId"])):
+        out.append(e)
+        if e.get("secType", "STK") != "STK":
+            continue
+        symbol, ref, shares = e["symbol"], e.get("orderRef") or "", float(e["shares"])
+        sign = 1 if str(e["side"]).upper() in ("BOT", "BUY") else -1
+        if ref.startswith(PREFIX):
+            key = (symbol, ref)
+            algo_net[key] = algo_net.get(key, 0.0) + sign * shares
+            continue
+        left = shares - min(shares, max(0.0, -sign * hand_net.get(symbol, 0.0)))
+        taken = 0.0
+        for key, net in algo_net.items():
+            qty = min(left, max(0.0, -sign * net)) if key[0] == symbol else 0.0
+            if qty <= 1e-9:
+                continue
+            algo_net[key] += sign * qty
+            left -= qty
+            part = {
+                **e,
+                "orderRef": key[1],
+                "orderId": f"{e.get('orderId')}:{key[1]}",
+                "shares": qty,
+                "by_hand": True,
+            }
+            if e.get("commission") is not None:
+                part["commission"] = float(e["commission"]) * qty / shares
+            out.append(part)
+            taken += qty
+        hand_net[symbol] = hand_net.get(symbol, 0.0) + sign * (shares - taken)
+    return out
+
+
 def build(folder: str, day: str) -> list[dict]:
     """Per algo: the day's closed trades, all closed trades so far, what it
     still holds, and the checks against its expectation."""
@@ -79,12 +123,14 @@ def build(folder: str, day: str) -> list[dict]:
     for d in days:
         # permId is unique for good; an orderId can come back after a restart.
         fills += [{**e, "orderId": e.get("permId") or e.get("orderId")} for e in load(folder, d)]
+    fills = attribute_hand_closes(fills)
     refs = {e.get("orderRef") or "" for e in fills}
     algos = sorted({r[len(PREFIX) :] for r in refs if r.startswith(PREFIX)} | set(EXPECTATIONS))
     out = []
     for algo in algos:
         closed, still_open = round_trips(fills, PREFIX + algo)
         today = [t for t in closed if ny_day(t["exit_time"]) == day]
+        by_hand = [t for t in closed if t["by_hand"]]
         net = sum(t["pnl"] for t in closed)
         totals = {
             "days": len(days),
@@ -108,6 +154,8 @@ def build(folder: str, day: str) -> list[dict]:
                 "fees": round(sum(t["fees"] for t in today), 2),
                 "all_trades": len(closed),
                 "all_net": round(net, 2),
+                "by_hand": len(by_hand),
+                "by_hand_net": round(sum(t["pnl"] for t in by_hand), 2),
                 "open": still_open,
                 "no_commission": missing,
                 "checks": check(totals, today, exp) if exp else [],
@@ -125,6 +173,7 @@ def format_report(day: str, rows: list[dict], days: int) -> str:
         lines.append(
             f"  {r['algo']:<22}{r['trades']:>7}{r['net']:>+9.2f}{r['fees']:>8.2f}"
             f"{len(r['open']):>6}  | {r['all_trades']} trades {r['all_net']:+.2f}"
+            + (f" ({r['by_hand']} closed by hand {r['by_hand_net']:+.2f})" if r["by_hand"] else "")
         )
     lines.append(
         f"  {'total':<22}{sum(r['trades'] for r in rows):>7}"

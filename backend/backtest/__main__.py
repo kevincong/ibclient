@@ -466,11 +466,18 @@ def cmd_scorecard(args) -> None:
 
     day = args.date or scorecard.today_ny()
     if not args.date or args.date == scorecard.today_ny():
-        body = httpx.get(f"{args.backend}/orders/executions", timeout=30).json()
-        if not body.get("success"):
-            raise SystemExit(f"/orders/executions: {body.get('detail')}")
-        saved = scorecard.save(args.executions_dir, body["data"])
-        print("saved " + (", ".join(f"{d}: {n} fills" for d, n in saved.items()) or "no fills"))
+        try:
+            body = httpx.get(f"{args.backend}/orders/executions", timeout=30).json()
+            error = None if body.get("success") else body.get("detail")
+        except httpx.HTTPError as e:
+            error = f"{type(e).__name__}: {e}"
+        if error is None:
+            saved = scorecard.save(args.executions_dir, body["data"])
+            print("saved " + (", ".join(f"{d}: {n} fills" for d, n in saved.items()) or "no fills"))
+        elif day in scorecard.saved_days(args.executions_dir, day):
+            print(f"NOT UPDATED (/orders/executions: {error}); the fills saved earlier:")
+        else:
+            raise SystemExit(f"/orders/executions: {error}")
     rows = scorecard.build(args.executions_dir, day)
     print(scorecard.format_report(day, rows, len(scorecard.saved_days(args.executions_dir, day))))
     if args.json:
