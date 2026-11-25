@@ -19,6 +19,9 @@ Signal, computed on ~12 months of daily closes:
 The canonical GEM rebalances monthly; evaluating daily inside a late-session
 window with the hysteresis margin trades the same signal with the same (very
 low) turnover while reacting to regime breaks without waiting for month-end.
+``DM_DECIDE=monthly`` is the canonical cadence instead: the same decision once
+a month, in the window of the month's first session (or the next one, if it
+couldn't be made that day while the algo kept running).
 There is no protective stop by design: the absolute-momentum filter *is* the
 risk control (it's what cut the 2008-style drawdowns in the published
 backtests), and multi-month holds don't survive DAY stops anyway.
@@ -32,13 +35,14 @@ Run (backend must be up):
 
 import asyncio
 import os
-from datetime import date, time
+from datetime import date, time, timedelta
 
 from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,
     is_rth,
+    is_trading_day,
     make_logger,
     now_ny,
     run_algo,
@@ -57,6 +61,9 @@ CASH_PROXY = os.environ.get("DM_CASH_PROXY", "BIL").upper()  # signal only, neve
 CYCLE_SECONDS = 60
 DECIDE_START = time(15, 40)  # decide near the close, on nearly-final daily bars
 DECIDE_END = time(15, 55)
+DECIDE = os.environ.get("DM_DECIDE", "daily").strip().lower()  # daily | monthly
+if DECIDE not in ("daily", "monthly"):
+    raise ValueError(f"DM_DECIDE must be daily or monthly, not {DECIDE!r}")
 
 # Signal
 LOOKBACK_DURATION = "1 Y"  # ~252 daily bars = the canonical 12-month window
@@ -72,11 +79,21 @@ MAX_SPREAD_PCT = 0.0015  # these books are penny-wide; wider means bad data
 log = make_logger("etf_dual_momentum")
 
 
+def month_of(day: date) -> tuple[int, int]:
+    return day.year, day.month
+
+
+def is_first_session(day: date) -> bool:
+    """No session of ``day``'s month before it."""
+    return not any(is_trading_day(day - timedelta(days=n)) for n in range(1, day.day))
+
+
 class EtfDualMomentumAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="etf_dual_momentum")
         self.holding: str | None = None
         self._decided_day: date | None = None
+        self._decided_month: tuple[int, int] | None = None  # DM_DECIDE=monthly only
         self._running = False
 
     async def close(self) -> None:
@@ -210,6 +227,9 @@ class EtfDualMomentumAlgo:
         start, end = close_shifted(DECIDE_START, now), close_shifted(DECIDE_END, now)
         return now.weekday() < 5 and start <= now.time() < end
 
+    def _decision_due(self) -> bool:
+        return DECIDE == "daily" or self._decided_month != month_of(now_ny().date())
+
     # --- startup reconciliation ---
 
     async def _reconcile(self) -> None:
@@ -224,19 +244,24 @@ class EtfDualMomentumAlgo:
             held.sort(key=lambda sp: sp[1].get("marketValue") or 0, reverse=True)
             self.holding = held[0][0]
             log(f"adopted existing holding: {self.holding} x{int(held[0][1]['position'])}")
+            # A restart must not add a decision day: mid-month, wait for the next one.
+            today = now_ny().date()
+            if not is_first_session(today):
+                self._decided_month = month_of(today)
 
     # --- main loop ---
 
     async def _cycle(self) -> None:
         # First allocation happens on the next RTH cycle after startup instead
-        # of waiting for the decision window; after that, once a day near the
-        # close (where the daily-bar signal is nearly final).
+        # of waiting for the decision window; after that, once a day (or once a
+        # month, DM_DECIDE) near the close, where the daily-bar signal is nearly
+        # final.
         today = now_ny().date()
         if self._decided_day == today:
             return
         if not is_rth(now_ny()):
             return
-        if self.holding is not None and not self._in_decision_window():
+        if self.holding is not None and not (self._decision_due() and self._in_decision_window()):
             return
 
         target = await self._pick_target()
@@ -244,6 +269,8 @@ class EtfDualMomentumAlgo:
             return
         self._decided_day = today
         await self._rebalance(target)
+        if self.holding == target:  # otherwise it stays due: not done, retry
+            self._decided_month = month_of(today)
 
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
@@ -257,7 +284,7 @@ class EtfDualMomentumAlgo:
             f"algo running via {BACKEND_URL} | risk={','.join(RISK_SYMBOLS)} "
             f"defensive={DEFENSIVE_SYMBOL} hurdle={CASH_PROXY} "
             f"notional=${TARGET_NOTIONAL:.0f} margin={SWITCH_MARGIN * 100:.1f}% "
-            f"decide {DECIDE_START}-{DECIDE_END} ET"
+            f"decide {DECIDE} {DECIDE_START}-{DECIDE_END} ET"
         )
         while self._running:
             try:

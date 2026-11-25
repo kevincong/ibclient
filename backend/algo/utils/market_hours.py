@@ -7,7 +7,15 @@ only through ``clock`` / ``now_ny`` so the backtester can drive it.
 """
 
 from app.core import clock
-from app.core.market_calendar import NY, close_shifted, is_rth, now_ny, session, session_end
+from app.core.market_calendar import (
+    NY,
+    close_shifted,
+    is_rth,
+    is_trading_day,
+    now_ny,
+    session,
+    session_end,
+)
 
 __all__ = [
     "NY",
@@ -15,6 +23,7 @@ __all__ = [
     "clock",
     "close_shifted",
     "is_rth",
+    "is_trading_day",
     "now_ny",
     "order_flags",
     "session",

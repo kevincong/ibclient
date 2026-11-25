@@ -506,6 +506,133 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     asyncio.run(run())
 
 
+@pytest.fixture
+def dual_momentum(broker, monkeypatch):
+    """(module, algo, clock): monthly dual momentum over a two-fund history, SPY
+    ahead of EFA. Set clock["now"] to move the time; EFA is flipped ahead with
+    clock["flip"]()."""
+    import etf_dual_momentum_algo as dm
+
+    monkeypatch.setattr(dm, "DECIDE", "monthly")
+    clock = {"now": datetime(2026, 7, 1, 10, 0, tzinfo=NY)}  # first session of July
+    monkeypatch.setattr(dm, "now_ny", lambda: clock["now"])
+
+    def history(spy, efa):
+        for symbol, last in (("SPY", spy), ("EFA", efa), ("BIL", 100.0)):
+            broker.history[symbol] = [
+                {"date": f"2026-{i}", "close": 100.0 + (last - 100.0) * i / 219} for i in range(220)
+            ]
+
+    history(120.0, 110.0)
+    clock["flip"] = lambda: history(110.0, 130.0)
+    for symbol in ("SPY", "EFA", "IEF"):
+        broker.quotes[symbol] = {
+            "symbol": symbol,
+            "bid": 99.99,
+            "ask": 100.01,
+            "last": 100.0,
+            "spread_pct": 0.0002,
+        }
+    algo = dm.EtfDualMomentumAlgo()
+    algo.backend.http = broker.client()
+    return dm, algo, clock
+
+
+def test_dual_momentum_monthly_decides_on_the_first_session_only(dual_momentum):
+    _, algo, clock = dual_momentum
+
+    async def run():
+        await algo._cycle()  # flat: buys at once, in or out of the window
+        assert algo.holding == "SPY"
+        clock["flip"]()
+        # Every other July session, in the window: nothing.
+        for day in range(2, 32):
+            clock["now"] = datetime(2026, 7, day, 15, 45, tzinfo=NY)
+            await algo._cycle()
+        assert algo.holding == "SPY"
+        clock["now"] = datetime(2026, 8, 3, 15, 30, tzinfo=NY)  # August 1 is a Saturday
+        await algo._cycle()
+        assert algo.holding == "SPY", "decided before the window"
+        clock["now"] = datetime(2026, 8, 3, 15, 45, tzinfo=NY)
+        await algo._cycle()
+        assert algo.holding == "EFA"
+
+    asyncio.run(run())
+
+
+def test_dual_momentum_monthly_retries_a_decision_that_did_not_complete(dual_momentum, monkeypatch):
+    _, algo, clock = dual_momentum
+    live = {"ok": True}
+
+    async def market_data_live():
+        return live["ok"]
+
+    monkeypatch.setattr(algo.backend, "market_data_live", market_data_live)
+
+    async def run():
+        await algo._cycle()
+        clock["flip"]()
+        live["ok"] = False  # the first session of August can't trade
+        clock["now"] = datetime(2026, 8, 3, 15, 45, tzinfo=NY)
+        await algo._cycle()
+        assert algo.holding == "SPY"
+        live["ok"] = True
+        clock["now"] = datetime(2026, 8, 4, 15, 45, tzinfo=NY)
+        await algo._cycle()
+        assert algo.holding == "EFA", "the missed decision was lost"
+        assert algo._decided_month == (2026, 8)
+
+    asyncio.run(run())
+
+
+def test_dual_momentum_monthly_restart_adds_no_decision_day(dual_momentum):
+    dm, algo, clock = dual_momentum
+
+    async def run():
+        await algo._cycle()
+        clock["flip"]()
+        restarted = dm.EtfDualMomentumAlgo()
+        restarted.backend.http = algo.backend.http
+        clock["now"] = datetime(2026, 7, 15, 12, 0, tzinfo=NY)
+        await restarted._reconcile()
+        assert restarted.holding == "SPY"
+        clock["now"] = datetime(2026, 7, 15, 15, 45, tzinfo=NY)
+        await restarted._cycle()
+        assert restarted.holding == "SPY"
+        # Restarted on the first session itself: still due that day.
+        again = dm.EtfDualMomentumAlgo()
+        again.backend.http = algo.backend.http
+        clock["now"] = datetime(2026, 8, 3, 12, 0, tzinfo=NY)
+        await again._reconcile()
+        clock["now"] = datetime(2026, 8, 3, 15, 45, tzinfo=NY)
+        await again._cycle()
+        assert again.holding == "EFA"
+
+    asyncio.run(run())
+
+
+def test_dual_momentum_daily_is_the_default_and_decides_every_day(dual_momentum, monkeypatch):
+    dm, algo, clock = dual_momentum
+    monkeypatch.setattr(dm, "DECIDE", "daily")
+
+    async def run():
+        await algo._cycle()
+        clock["flip"]()
+        clock["now"] = datetime(2026, 7, 2, 15, 45, tzinfo=NY)
+        await algo._cycle()
+        assert algo.holding == "EFA"
+
+    asyncio.run(run())
+
+
+def test_dual_momentum_first_session_skips_weekends_and_holidays():
+    import etf_dual_momentum_algo as dm
+
+    assert dm.is_first_session(datetime(2026, 8, 3).date())  # 1-2 August are a weekend
+    assert not dm.is_first_session(datetime(2026, 8, 4).date())
+    assert dm.is_first_session(datetime(2027, 1, 4).date())  # 1 January is a holiday
+
+
 def test_rsi_pullback_buys_a_dip_in_an_uptrend_and_sells_the_bounce(broker, monkeypatch):
     """Inside the late-session window: a sharp 2-day drop above the 200-day
     average buys; a close back above the 5-day average sells. A dip below the

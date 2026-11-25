@@ -370,6 +370,13 @@ with the best 12-month return while that return beats T-bills (BIL), else
 rotate to the defensive ETF (IEF). One position (~$2,000), decided daily in
 the 15:40–15:55 window (first allocation happens immediately on startup when
 flat), a 0.5% hysteresis margin keeps near-ties from paying two spreads.
+`DM_DECIDE=monthly` (default `daily`) decides once a month instead, on its
+first session; a decision that couldn't complete that day stays due while the
+algo keeps running, and a restart mid-month with a holding waits for the next
+month. On 14 ETF pairs of daily bars (2008/2018–2026, after costs at $2k) the
+monthly rule's Sharpe beat the daily one in 11, median +0.07, but not on the
+pair it trades here (SCHX/EFA −0.05), and simply holding the first fund
+(US stocks in most pairs) had the higher Sharpe in all 14.
 **No stop by design** — the absolute-momentum filter is the risk control, and
 holds span months. This algo holds through sessions; do not flatten it at the
 close.
@@ -581,6 +588,7 @@ If you start/stop them manually:
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
 | `DM_NOTIONAL`         | `2000`                      | dual momentum |
+| `DM_DECIDE`           | `daily` (or `monthly`)      | dual momentum |
 | `RSI_SYMBOLS`         | `SPY,QQQ,IWM,XLK,EFA,EWA,EWC` | RSI pullback |
 | `RSI_ENTRY`           | `10` (RSI2 below this buys) | RSI pullback  |
 | `RSI_NOTIONAL`        | `2000` ($ per position)     | RSI pullback  |
