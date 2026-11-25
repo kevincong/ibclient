@@ -506,6 +506,89 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     asyncio.run(run())
 
 
+def _dual_momentum_history(broker, spy, efa, bil):
+    broker.history["SPY"], broker.history["EFA"], broker.history["BIL"] = (
+        daily_bars(spy),
+        daily_bars(efa),
+        daily_bars(bil),
+    )
+
+
+def test_dual_momentum_lookbacks_rank_on_the_mean_of_several_returns(broker, monkeypatch):
+    """EFA leads over 12 months (1 -> 1.4) but SPY over the recent windows: the
+    default buys EFA, the mean of the last 1/3/6 months buys SPY."""
+    import etf_dual_momentum_algo as dm
+
+    spy = [100.0] * 170 + [100.0 * 1.002**i for i in range(1, 131)]  # rising late only
+    efa = [100.0 * 1.0013**i for i in range(1, 301)]  # rising all along
+    bil = [100.0] * 300
+    _dual_momentum_history(broker, spy, efa, bil)
+
+    async def target():
+        algo = dm.EtfDualMomentumAlgo()
+        algo.backend.http = broker.client()
+        out = await algo._pick_target()
+        await algo.backend.aclose()
+        return out
+
+    assert asyncio.run(target()) == "EFA"
+    monkeypatch.setattr(dm, "LOOKBACKS", [21, 63, 126])
+    assert asyncio.run(target()) == "SPY"
+
+
+def test_dual_momentum_lookback_score_is_the_mean_return(broker, monkeypatch):
+    import etf_dual_momentum_algo as dm
+
+    closes = [100.0 + i for i in range(300)]
+    broker.history["SPY"] = daily_bars(closes)
+    monkeypatch.setattr(dm, "LOOKBACKS", [10, 20])
+
+    async def run():
+        algo = dm.EtfDualMomentumAlgo()
+        algo.backend.http = broker.client()
+        score = await algo._momentum("SPY")
+        assert score == pytest.approx((closes[-1] / closes[-11] + closes[-1] / closes[-21]) / 2 - 1)
+        monkeypatch.setattr(dm, "LOOKBACKS", [300])
+        assert await algo._momentum("SPY") is None  # 300 bars hold 299 sessions of return
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_dual_momentum_history_covers_the_longest_lookback(monkeypatch):
+    import etf_dual_momentum_algo as dm
+
+    assert dm.history_duration() == "1 Y"
+    for lookbacks, want in (([21, 63, 126], "1 Y"), ([252], "2 Y"), ([239], "1 Y"), ([500], "3 Y")):
+        monkeypatch.setattr(dm, "LOOKBACKS", lookbacks)
+        assert dm.history_duration() == want
+
+
+def test_dual_momentum_margin_keeps_the_held_fund_until_beaten_by_more(broker, monkeypatch):
+    import etf_dual_momentum_algo as dm
+
+    # SPY +10.0%, EFA +10.8% over the year: 0.8% ahead.
+    n = 300
+    _dual_momentum_history(
+        broker,
+        [100 + 10 * i / n for i in range(n)],
+        [100 + 10.8 * i / n for i in range(n)],
+        [100.0] * n,
+    )
+
+    async def target(margin):
+        monkeypatch.setattr(dm, "SWITCH_MARGIN", margin)
+        algo = dm.EtfDualMomentumAlgo()
+        algo.backend.http = broker.client()
+        algo.holding = "SPY"
+        out = await algo._pick_target()
+        await algo.backend.aclose()
+        return out
+
+    assert asyncio.run(target(0.005)) == "EFA"
+    assert asyncio.run(target(0.02)) == "SPY"
+
+
 def test_rsi_pullback_buys_a_dip_in_an_uptrend_and_sells_the_bounce(broker, monkeypatch):
     """Inside the late-session window: a sharp 2-day drop above the 200-day
     average buys; a close back above the 5-day average sells. A dip below the

@@ -739,6 +739,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ~$2k position decided daily in the last 20 minutes before the close with a
   hysteresis margin; a handful of trades a year, no stop by design (the
   absolute-momentum filter is the risk control). Holds across sessions.
+  `DM_LOOKBACKS` (e.g. `21,63,126` sessions) ranks on the mean of several
+  returns and `DM_MARGIN` sets the switching margin; the defaults are 12
+  months and 0.5%.
 - `rsi_pullback_algo.py` — Connors RSI(2) mean reversion on index ETFs
   (`RSI_SYMBOLS`, default SPY/QQQ/IWM/XLK/EFA/EWA/EWC): in 15:50–15:57, buys
   ~$2k of a symbol above its 200-day average whose 2-day RSI (today's price
