@@ -200,7 +200,7 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     def set_closes(closes):
         broker.history["SOXL"] = [
             {
-                "date": f"{DAY} 09:{30 + i // 60:02d}:{i % 60:02d}-04:00",
+                "date": str(FAKE_NOW - timedelta(minutes=len(closes) - 1 - i)),
                 "open": c,
                 "high": c,
                 "low": c,
@@ -257,6 +257,73 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
         assert not broker.orders_of("limit", action="SELL"), (
             "min-hold failed to defer the regime flip"
         )
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("bars", "age_min", "stale"),
+    [
+        (0, 0, True),  # a failed read: [] (2026-11-24: sold a position in an IB outage)
+        (27, 0, True),  # 04:00-04:26: too few bars yet
+        (40, 6, True),  # overnight: IB has no bars, so the last one is from 19:59
+        (40, 4, False),
+    ],
+)
+def test_soxl_missing_or_old_bars_are_not_a_signal(broker, monkeypatch, bars, age_min, stale):
+    """Unknown holds: no entry, no regime exit. The stop still works."""
+    import soxl_soxs_momentum_algo as sx
+
+    clock = [FAKE_NOW]
+    monkeypatch.setattr(sx, "now_ny", lambda: clock[0])
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo.backend.http = broker.client()
+    good = [100.0] * 40  # flat prices: a real NEUTRAL, which exits
+    broker.history["SOXL"] = [
+        {"date": str(FAKE_NOW - timedelta(minutes=age_min + bars - 1 - i)), "close": c}
+        for i, c in enumerate(good[:bars])
+    ]
+    quote = {"symbol": "SOXL", "bid": 30.0, "ask": 30.02, "last": 30.01, "spread_pct": 0.0007}
+    broker.quotes["SOXL"] = quote
+
+    async def run():
+        broker.positions["SOXL"] = {"symbol": "SOXL", "position": 29, "avgCost": 30.0}
+        algo.backend.ledger.add("SOXL", 29)
+        algo._entry_time = FAKE_NOW - timedelta(hours=1)  # past the minimum hold
+        for _ in range(4):
+            await algo._cycle()
+        assert bool(broker.orders_of("limit", action="SELL")) is not stale
+        if stale:
+            assert await algo._signal(None) is None
+            broker.quotes["SOXL"] = {**quote, "bid": 29.0, "ask": 29.02, "last": 29.01}  # -3.3%
+            await algo._cycle()
+            assert len(broker.orders_of("limit", action="SELL")) == 1  # the stop
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_an_unknown_read_restarts_the_confirmation(broker, monkeypatch):
+    """One bad read between two good ones: the flip needs two good ones in a row."""
+    import soxl_soxs_momentum_algo as sx
+
+    monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo.backend.http = broker.client()
+    broker.positions["SOXL"] = {"symbol": "SOXL", "position": 29, "avgCost": 30.0}
+    algo.backend.ledger.add("SOXL", 29)
+    algo._entry_time = FAKE_NOW - timedelta(hours=1)
+    broker.quotes["SOXL"] = {"symbol": "SOXL", "bid": 30.0, "ask": 30.02, "last": 30.01}
+    good = [{"date": str(FAKE_NOW - timedelta(minutes=39 - i)), "close": 100.0} for i in range(40)]
+
+    async def run():
+        for bars in (good, [], good):
+            broker.history["SOXL"] = bars
+            await algo._cycle()
+        assert not broker.orders_of("limit", action="SELL")
+        await algo._cycle()
+        assert broker.orders_of("limit", action="SELL")
         await algo.backend.aclose()
 
     asyncio.run(run())

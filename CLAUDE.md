@@ -669,9 +669,11 @@ stop is live the instant the entry fills; the stop is priced off the limit
   hold keep it from churning the spread on signal noise (the old 0.6% / 10 min
   paid more in fees than it made in backtests; the new one still lost out of
   sample, a quarter as much); the
-  software stop is exempt from both. Outside RTH it uses session-configured marketable limit
-  orders (overnight routes to the `OVERNIGHT` venue and requires overnight
-  permission).
+  software stop is exempt from both. Missing, too few or old bars (> 5 min) are
+  an unknown regime: no entry and no regime exit, only the stop (so no new
+  trades overnight: IB has no overnight 1-min bars). Outside RTH it uses
+  session-configured marketable limit orders (overnight routes to the
+  `OVERNIGHT` venue and requires overnight permission).
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
   high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
   first volume-confirmed breakout above the range high, sizes off fixed dollar

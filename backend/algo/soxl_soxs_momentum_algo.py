@@ -38,6 +38,10 @@ Profitability controls (from the 2026-06-26 run review):
     regime-flip exits are deferred for MIN_HOLD_MINUTES. The stop-loss is
     exempt from both. This stops the algo paying the spread to trade noise —
     on 06-26 the one held trade made all the money and every whipsaw lost.
+  * Missing data is not a signal: when the bars can't be read, are too few or
+    are old (IB has no overnight 1-minute bars, so that session has no signal),
+    the regime is unknown, and nothing is opened or flipped. Only the stop acts.
+    On 2026-11-24 failed reads counted as NEUTRAL and sent 14 sell orders.
 
 Run (backend must be up):
     python backend/algo/soxl_soxs_momentum_algo.py
@@ -47,7 +51,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from utils import BACKEND_URL, BackendClient, ema, make_logger, now_ny, order_flags, run_algo
+from utils import BACKEND_URL, NY, BackendClient, ema, make_logger, now_ny, order_flags, run_algo
 from utils import session as market_session
 
 LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
@@ -71,6 +75,7 @@ ROC_LOOKBACK = 6  # bars (~6 min on 1-min bars)
 # entries lost a quarter as much out of sample.
 ENTER_ROC_THRESHOLD = 0.015  # 1.5% directional move to open a regime
 EXIT_ROC_THRESHOLD = 0.002  # held regime survives until momentum < 0.2% against it
+SIGNAL_MAX_AGE_MINUTES = 5  # older bars are no signal (extended-hours bars have no gaps > 1 min)
 SIGNAL_CONFIRM_CYCLES = 2  # regime must persist 2 cycles (~30s) before acting
 MIN_HOLD_MINUTES = 30  # no regime-flip exit before this age (stop-loss exempt)
 
@@ -102,6 +107,7 @@ class SoxlSoxsMomentumAlgo:
         self.backend = BackendClient(log=log, owner="soxl_soxs")
         self._pending_target: str | None = None  # "SOXL" | "SOXS" | None
         self._pending_count = 0
+        self._signal_known = True  # to log only the changes
         self._cooldown_until: datetime | None = None
         self._entry_time: datetime | None = None  # for the min-hold gate
         self._running = False
@@ -161,8 +167,16 @@ class SoxlSoxsMomentumAlgo:
 
     # --- momentum signal ---
 
-    async def _signal(self, current: str | None) -> str:
-        """Compute regime from SOXL: BULL | BEAR | NEUTRAL.
+    @staticmethod
+    def _bar_age_minutes(bar: dict) -> float:
+        start = datetime.fromisoformat(str(bar["date"]))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=NY)
+        return (now_ny() - start).total_seconds() / 60.0
+
+    async def _signal(self, current: str | None) -> str | None:
+        """Compute regime from SOXL: BULL | BEAR | NEUTRAL, or None = unknown
+        (bars missing, too few or old), which must never open or close anything.
 
         Hysteresis: opening a regime requires the strong ENTER threshold, but a
         regime we're already holding persists until momentum reverses past the
@@ -172,7 +186,13 @@ class SoxlSoxsMomentumAlgo:
         bars = await self.backend.history(LONG_SYMBOL, BAR_SIZE, BAR_DURATION, use_rth=False)
         closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + ROC_LOOKBACK + 1:
-            return "NEUTRAL"
+            return self._unknown(f"{len(closes)} usable bars")
+        age = self._bar_age_minutes(bars[-1])
+        if age > SIGNAL_MAX_AGE_MINUTES:
+            return self._unknown(f"last bar {age:.0f} min old")
+        if not self._signal_known:
+            self._signal_known = True
+            log("signal known again")
 
         fast = ema(closes, EMA_FAST)
         slow = ema(closes, EMA_SLOW)
@@ -196,6 +216,11 @@ class SoxlSoxsMomentumAlgo:
         if fast < slow and roc < -ENTER_ROC_THRESHOLD:
             return "BEAR"
         return "NEUTRAL"
+
+    def _unknown(self, why: str) -> None:
+        if self._signal_known:
+            self._signal_known = False
+            log(f"signal unknown ({why}): no entries or regime exits; the stop still works")
 
     @staticmethod
     def _target_for(signal: str) -> str | None:
@@ -362,6 +387,9 @@ class SoxlSoxsMomentumAlgo:
             return
 
         signal = await self._signal(holding.symbol if holding else None)
+        if signal is None:
+            self._pending_target, self._pending_count = None, 0  # confirm afresh later
+            return
         target = self._target_for(signal)
         current = holding.symbol if holding else None
         if current == target:
