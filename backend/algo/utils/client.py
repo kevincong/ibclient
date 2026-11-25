@@ -16,6 +16,8 @@ from utils.ledger import OwnershipLedger
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
+CLOSE_CONFIRM_SECONDS = 10.0  # how long close_confirmed waits for the fill
+CLOSE_POLL_SECONDS = 0.5
 KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
 
 
@@ -558,6 +560,27 @@ class BackendClient:
     async def close_symbol(self, symbol: str) -> bool:
         resp = await self.post(f"/positions/close/{symbol}")
         return bool(resp and resp.get("success"))
+
+    async def close_confirmed(self, symbol: str, timeout: float = CLOSE_CONFIRM_SECONDS) -> bool:
+        """Close the symbol and wait for the account to be flat in it.
+
+        True only once the position is gone: an accepted order is not an exit
+        (2026-11-24: with IB unreachable, closes were accepted, booked as exits
+        and left queued for the next open). False = still held, whether the
+        close was refused or just hasn't filled: try again next tick. The
+        backend cancels the resting exits, an earlier close included, only once
+        it can place the new one, so callers don't cancel the stop first and a
+        repeat can't sell twice."""
+        if not await self.close_symbol(symbol):
+            return False
+        deadline = clock.monotonic() + timeout
+        while True:
+            positions = await self.positions_or_none()
+            if positions is not None and not (positions.get(symbol, {}).get("position") or 0):
+                return True
+            if clock.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(CLOSE_POLL_SECONDS)
 
     # Deliberately no close_all(): several algos share one account, so an
     # algo must only ever close the symbols it owns.

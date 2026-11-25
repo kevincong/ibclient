@@ -92,11 +92,11 @@ def test_enters_the_biggest_gaps_in_their_direction_and_flattens(broker, monkeyp
         assert "DOWN" not in algo.active
         assert abs(algo.daily_pnl - (-2.0 * down.shares)) < 0.01
 
-        # 15:55: the stop is cancelled, then the position closed.
+        # 15:55: the position is closed, then its stop cleaned up.
         monkeypatch.setattr(gap, "now_ny", lambda: NOW.replace(hour=15, minute=56))
         await algo._cycle()
         assert not algo.active and "UP" not in broker.positions
-        assert up.stop_id is None and broker.cancelled
+        assert up.stop_id in broker.cancelled
         await algo.backend.aclose()
 
     asyncio.run(run())

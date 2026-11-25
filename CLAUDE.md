@@ -598,6 +598,11 @@ All algos price marketable limits off the live bid/ask (`/market/quote`), skip
 entries when the spread is too wide to pay for, pause entries (and software
 stops) while market data isn't live, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position).
+End-of-day flattens go the other way: `BackendClient.close_confirmed` closes
+first (the backend cancels the exits once the close can be placed) and returns
+True only when the account is flat, so a refused or unfilled close keeps its
+stop and stays tracked; ORB and gap continuation close a position carried over
+from an earlier day at the next open.
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
 `close_shifted`. The RTH entry algos (ORB, VWAP, gap continuation, top trade rate, order flow)
 enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective

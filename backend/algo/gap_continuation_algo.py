@@ -349,16 +349,23 @@ class GapContinuationAlgo:
     async def _flatten_all(self) -> None:
         if not self.active:
             return
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            return  # unknown isn't flat: try again next tick
         log(f"end-of-day flatten: closing {len(self.active)} position(s)")
         for symbol, pos in list(self.active.items()):
-            # Cancel-then-close: a live stop next to the closing order could
-            # trade twice and flip the position.
-            await self.backend.cancel(pos.stop_id)
-            pos.stop_id = None
-            if await self.backend.close_symbol(symbol):
+            flat = not (positions.get(symbol, {}).get("position") or 0)
+            # The stop stays until the close is accepted: the backend cancels
+            # it then, so the two can't both trade.
+            if flat or await self.backend.close_confirmed(symbol):
                 await self._handle_exit(pos, "eod-flatten")
             else:
-                log(f"[{symbol}] EOD close failed; will retry next tick")
+                log(f"[{symbol}] EOD close not confirmed; still held, will retry next tick")
+
+    def _carried_over(self) -> bool:
+        """A position from an earlier day (its flatten couldn't be filled)."""
+        today = now_ny().date()
+        return any(p.entry_time.date() < today for p in self.active.values())
 
     # --- startup reconciliation ---
 
@@ -414,7 +421,7 @@ class GapContinuationAlgo:
         self._reset_day_if_needed()
         if not is_rth(now_ny()):
             return
-        if self._time_to_flatten():
+        if self._time_to_flatten() or self._carried_over():
             await self._flatten_all()
             return
 

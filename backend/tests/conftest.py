@@ -45,6 +45,8 @@ class MockBroker:
         self.contracts = {}  # symbol -> /market/contract data (default: COMMON stock)
         self.executions = []  # /orders/executions rows
         self.open_orders = []  # /orders/open rows
+        self.closes = []  # symbols asked to close
+        self.close_mode = "fill"  # or "accept" (working, unfilled) / "refuse" (503)
         self.report_oca = True  # TWS echoes (and renames) bracket OCA groups
         self.flow = {}  # symbol -> /market/flow data (absent: endpoint fails)
         self.rvol = {}  # symbol -> rvol value (absent: endpoint fails)
@@ -97,8 +99,12 @@ class MockBroker:
             return ok(list(self.positions.values()))
         if path.startswith("/positions/close/"):
             sym = path.rsplit("/", 1)[1]
-            self.positions.pop(sym, None)
-            return ok({"closed": sym})
+            self.closes.append(sym)
+            if self.close_mode == "refuse":  # IB's servers unreachable
+                return httpx.Response(503, json={"success": False, "detail": "offline"})
+            if self.close_mode == "fill":
+                self.positions.pop(sym, None)
+            return ok({"closed": sym})  # "accept": working, not filled yet
         if path == "/positions/close-all":
             self.positions.clear()
             return ok({"closed": "all"})

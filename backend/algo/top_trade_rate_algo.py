@@ -364,6 +364,7 @@ class ActivePosition:
     adjust_trigger: float = 0.0  # price at which IB converts the stop to a trail
     # Software-managed protection (outside RTH): no broker stop is working.
     soft: bool = False
+    closing: str = ""  # why a flatten is closing it, until the account is flat
     soft_stop: float = 0.0
     features: dict | None = None  # entry signal snapshot for the journal
     exit_at: datetime | None = None  # last exit fill, set when the trade is settled
@@ -1487,12 +1488,8 @@ class TopTradeRateAlgo:
         for symbol, pos in list(self.active_positions.items()):
             if (positions.get(symbol, {}).get("position") or 0) == 0:
                 # Already flat (stop fired / closed elsewhere); reconcile.
-                await self._handle_exit(symbol, pos, self._stop_reason(pos))
+                await self._handle_exit(symbol, pos, pos.closing or self._stop_reason(pos))
                 continue
-
-            # Cancel our protective stops first so the closing order doesn't
-            # collide with a live stop (which would flip the position).
-            await self._cancel_exits(pos)
 
             session = market_session(now_ny())
             reason = "flatten" if self._flatten_requested else None
@@ -1503,16 +1500,19 @@ class TopTradeRateAlgo:
             if session != "RTH":
                 # Market orders aren't accepted outside RTH: cross the touch and
                 # keep what doesn't fill (retried next tick) — never abandon it.
+                await self._cancel_exits(pos)  # software protects it from here
                 pos.soft = True
                 if await self._soft_sell(pos, pos.shares, "session-end", session):
                     await self._handle_exit(
                         symbol, pos, reason or "session-end", wait_for_fills=True
                     )
                 continue
-            if not await self.backend.close_symbol(symbol):
-                log(f"[{symbol}] end-of-day close failed; will retry next tick")
+            # Our exits stay until the close is accepted (the backend cancels them).
+            pos.closing = reason or "eod"
+            if not await self.backend.close_confirmed(symbol):
+                log(f"[{symbol}] close not confirmed; still held, will retry next tick")
                 continue
-            await self._handle_exit(symbol, pos, reason or "eod", wait_for_fills=True)
+            await self._handle_exit(symbol, pos, pos.closing, wait_for_fills=True)
 
     async def _cancel_exits(self, pos: ActivePosition) -> None:
         """Cancel every broker exit order of a position (take-profit, stop,
