@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from ib_async import LimitOrder, MarketOrder, Order, StopOrder
+from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
@@ -158,13 +158,27 @@ class OrderService:
         stop_price: float,
         tif: str = "DAY",
         outside_rth: bool = False,
+        limit_price: float | None = None,
     ):
+        """A plain stop, or with ``limit_price`` a stop-limit: IB ignores
+        outsideRth on a plain stop (warning 2109, it waits for the next
+        regular session), while a stop-limit triggers and fills in extended
+        hours (paper, 2026-11-25)."""
         ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol)
         stop_price = round_to_tick(stop_price)
-        order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
+        if limit_price is None:
+            order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
+            trade = ib.placeOrder(contract, tagged(order))
+            return self._order_result(trade, orderType="STOP", stopPrice=stop_price, tif=tif)
+        limit_price = round_to_tick(limit_price)
+        order = StopLimitOrder(
+            action, quantity, limit_price, stop_price, tif=tif, outsideRth=outside_rth
+        )
         trade = ib.placeOrder(contract, tagged(order))
-        return self._order_result(trade, orderType="STOP", stopPrice=stop_price, tif=tif)
+        return self._order_result(
+            trade, orderType="STOP_LIMIT", stopPrice=stop_price, limitPrice=limit_price, tif=tif
+        )
 
     async def place_trailing_stop_order(
         self,

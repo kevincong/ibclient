@@ -49,6 +49,25 @@ class StopOrderRequest(SizedOrderRequest):
     stop_price: float = Field(..., gt=0, description="Stop price")
     tif: Tif = Field("DAY", description="Time in force (GTC to keep the stop across days)")
     outside_rth: bool = Field(False, description="Allow the stop to trigger outside RTH")
+    limit_price: float | None = Field(
+        None,
+        gt=0,
+        description="Makes it a stop-limit (STP LMT): at the stop price a limit at this price "
+        "goes out. IB ignores outside_rth on a plain stop, so only a stop-limit works in "
+        "extended hours. At or below the stop for a SELL, at or above it for a BUY",
+    )
+
+    @model_validator(mode="after")
+    def _limit_beyond_stop(self):
+        if self.limit_price is not None:
+            sell = self.action == "SELL"
+            if (sell and self.limit_price > self.stop_price) or (
+                not sell and self.limit_price < self.stop_price
+            ):
+                raise ValueError(
+                    "limit_price must be at or below stop_price for a SELL, at or above for a BUY"
+                )
+        return self
 
 
 class TrailingStopOrderRequest(SizedOrderRequest):

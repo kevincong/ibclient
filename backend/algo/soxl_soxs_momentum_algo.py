@@ -48,6 +48,7 @@ Run (backend must be up):
 """
 
 import asyncio
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -86,6 +87,22 @@ QUOTE_BUFFER_PCT = 0.001  # buffer past the touch when pricing off live bid/ask
 MAX_SPREAD_PCT = 0.003  # skip NEW entries when spread/mid exceeds this (0.3%)
 STOP_LOSS_PCT = 0.03  # software stop (-3%); works in every session
 COOLDOWN_MINUTES = 3  # block re-entry after a stop fires
+# Optional resting disaster stop at IB (SOXL_DISASTER_STOP_PCT, e.g. 0.06; 0 =
+# off): a GTC stop-limit that much below the entry, working in regular AND
+# extended hours (04:00-20:00), so the position is covered while this process
+# or the backend is down. A stop-limit because IB ignores outsideRth on a plain
+# stop (tested 2026-11-25); its limit is SOXL_DISASTER_LIMIT_PCT (2%) under the
+# trigger, so a gap through both leaves it unfilled. Not the overnight session
+# (20:00-04:00, OVERNIGHT venue). Replayed on 2026-04..11 with real quotes, 6%
+# fired on 0 of ~900 trades (5%: 3) while a 5 h outage's 1st-percentile loss
+# fell from -13..-20% to -6%. In one thin-evening paper test the stop-limit
+# triggered 71 s after a trade at the trigger (research log 2026-11-25).
+# Left at IB when the algo stops without flattening: close the position by
+# hand only after cancelling it, or the stop would sell shares not held.
+DISASTER_STOP_PCT = float(os.environ.get("SOXL_DISASTER_STOP_PCT", "0") or 0)
+DISASTER_LIMIT_PCT = float(os.environ.get("SOXL_DISASTER_LIMIT_PCT", "0.02") or 0.02)
+CANCEL_CONFIRM_SECONDS = 5.0  # wait for a cancel to land before selling
+DONE_STATES = {"Filled", "Cancelled", "ApiCancelled", "Inactive"}
 # Orders never rest: an unfilled (or partially filled) limit is cancelled
 # immediately so it can't fill later as an orphan and accumulate the position.
 WORKING_ORDER_STATES = {"Submitted", "PreSubmitted", "PendingSubmit", "ApiPending"}
@@ -114,6 +131,8 @@ class SoxlSoxsMomentumAlgo:
         # Last good price per symbol — fail-safe so a transient price-feed
         # outage neither blinds the exit logic nor disables the software stop.
         self._last_price: dict[str, float] = {}
+        # The resting disaster stop: {"id", "symbol", "shares"} or None.
+        self._dstop: dict | None = None
 
     async def close(self) -> None:
         await self.backend.aclose()
@@ -241,6 +260,15 @@ class SoxlSoxsMomentumAlgo:
                 cancelled += 1
         if cancelled:
             log(f"reconciled {cancelled} stray working order(s) for {','.join(symbols)}")
+            for _ in range(
+                int(CANCEL_CONFIRM_SECONDS / 0.5)
+            ):  # a new stop must not join an old one
+                if not any(
+                    o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES
+                    for o in await self.backend.open_orders()
+                ):
+                    break
+                await asyncio.sleep(0.5)
         return cancelled
 
     async def _trade(
@@ -275,6 +303,75 @@ class SoxlSoxsMomentumAlgo:
         # position.
         return await self.backend.fill_limit(
             symbol, action, shares, limit_price, **order_flags(session)
+        )
+
+    # --- disaster stop (resting at IB, optional) ---
+
+    async def _stop_state(self) -> str | None:
+        """The disaster stop's IB status, or None when it can't be read."""
+        info = await self.backend.order_status(self._dstop["id"]) if self._dstop else None
+        return (info or {}).get("status")
+
+    async def _cancel_disaster_stop(self) -> str:
+        """Cancel the resting stop and wait until IB confirms it. Returns
+        "none" (there was none / it's gone), "filled" (it sold the position
+        first) or "working" (the cancel didn't land: don't sell, or two sells
+        could go out)."""
+        if not self._dstop:
+            return "none"
+        await self.backend.cancel(self._dstop["id"])
+        status = None
+        for _ in range(int(CANCEL_CONFIRM_SECONDS / 0.5)):
+            status = await self._stop_state()
+            if status in DONE_STATES:
+                break
+            await asyncio.sleep(0.5)
+        if status == "Filled":
+            log(f"[{self._dstop['symbol']}] disaster stop filled before its cancel")
+            self._dstop = None
+            return "filled"
+        if status in DONE_STATES:
+            self._dstop = None
+            return "none"
+        log(f"[{self._dstop['symbol']}] disaster stop cancel not confirmed ({status}); not selling")
+        return "working"
+
+    async def _ensure_disaster_stop(self, holding: Holding | None) -> None:
+        """Keep exactly one resting stop for the current holding (off when
+        DISASTER_STOP_PCT is 0). A stop that filled is reported here: the
+        holding is gone and a cooldown starts."""
+        if DISASTER_STOP_PCT <= 0:
+            return
+        if self._dstop:
+            status = await self._stop_state()
+            if status == "Filled":
+                log(f"[{self._dstop['symbol']}] disaster stop FILLED at IB")
+                self._dstop = None
+                self._start_cooldown()
+                return
+            same = holding and (holding.symbol, holding.shares) == (
+                self._dstop["symbol"],
+                self._dstop["shares"],
+            )
+            if same and status not in DONE_STATES:
+                return  # working, or unreadable for a moment: leave it
+            if not same and await self._cancel_disaster_stop() != "none":
+                return  # filled or still working: decide on the next cycle
+            self._dstop = None
+        if not holding or holding.entry_price <= 0:
+            return
+        price = round(holding.entry_price * (1 - DISASTER_STOP_PCT), 2)
+        limit = round(price * (1 - DISASTER_LIMIT_PCT), 2)
+        order_id = await self.backend.place_stop(
+            holding.symbol, holding.shares, price, tif="GTC", limit_price=limit, outside_rth=True
+        )
+        if order_id is None:
+            log(f"[{holding.symbol}] disaster stop NOT placed; retrying next cycle")
+            return
+        self._dstop = {"id": order_id, "symbol": holding.symbol, "shares": holding.shares}
+        log(
+            f"[{holding.symbol}] disaster stop {holding.shares} @ {price:.2f} "
+            f"limit {limit:.2f} (GTC, 04:00-20:00)"
         )
 
     # --- position transitions ---
@@ -318,9 +415,16 @@ class SoxlSoxsMomentumAlgo:
         fill_price = float(result.get("avgFillPrice") or price)
         self._entry_time = now_ny()
         log(f"[{symbol}] entered {filled} @ {fill_price:.2f}")
+        await self._ensure_disaster_stop(await self._current_holding())
 
     async def _exit(self, holding: Holding, reason: str, session: str) -> bool:
         """Sell the full real position. Returns True only when flat."""
+        state = await self._cancel_disaster_stop()
+        if state == "working":
+            return False
+        if state == "filled":
+            self._start_cooldown()
+            return await self._current_holding() is None
         result = await self._trade(holding.symbol, "SELL", holding.shares, session)
         filled = int(result.get("filled", 0)) if result else 0
         if filled < holding.shares:
@@ -378,6 +482,7 @@ class SoxlSoxsMomentumAlgo:
         if not holding:
             self._entry_time = None
 
+        await self._ensure_disaster_stop(holding)
         # Software stop first — protects in every session (no native stops outside RTH).
         if holding and await self._stop_breached(holding):
             await self._exit(holding, "stop", session)
@@ -429,7 +534,8 @@ class SoxlSoxsMomentumAlgo:
         self._running = True
         log(
             f"algo running via {BACKEND_URL} | pair={LONG_SYMBOL}/{SHORT_SYMBOL} "
-            f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT * 100:.1f}% cooldown={COOLDOWN_MINUTES}m"
+            f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT * 100:.1f}% cooldown={COOLDOWN_MINUTES}m "
+            f"disaster stop={f'{DISASTER_STOP_PCT * 100:.1f}% (limit -{DISASTER_LIMIT_PCT * 100:.0f}%)' if DISASTER_STOP_PCT > 0 else 'off'}"
         )
         # Start clean: clear any leftover resting orders from a prior run.
         await self._cancel_working_orders(LONG_SYMBOL, SHORT_SYMBOL)

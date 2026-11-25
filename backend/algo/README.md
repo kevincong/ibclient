@@ -280,6 +280,22 @@ position stays until the stop or the next known signal. IB has no overnight
 session routes to the `OVERNIGHT` venue and needs overnight trading
 permission).
 
+Disaster stop (off by default; `SOXL_DISASTER_STOP_PCT=0.06` turns it on): a
+GTC stop-limit resting at IB 6% under the entry, its limit 2% further down
+(`SOXL_DISASTER_LIMIT_PCT`). It covers the position while this process or the
+backend is down, 04:00-20:00 (IB ignores `outsideRth` on a plain stop, so it is
+a stop-limit; not the overnight session). It is cancelled, and the cancel
+confirmed, before every software exit; if the cancel doesn't land the algo
+doesn't sell (two sells could go out) and retries. A stop filled at IB starts
+the cooldown. After a restart the startup cancel clears the old one and the
+first cycle places a new one. Evidence (2026-11-25): replayed on
+2026-04..11 with real quotes, 6% fired on 0 of ~900 trades; a 5-hour outage's
+1st-percentile loss fell from -13..-20% to about -6%. One paper test: the
+stop-limit triggered 71 s after a trade at its trigger on a thin evening, and
+a fall through both prices leaves it unfilled. When the algo stops without
+flattening the stop stays at IB: cancel it before closing the position by
+hand, or it would sell shares that aren't held.
+
 ### `opening_range_breakout_algo.py` — ORB (RTH, morning only)
 
 Builds each symbol's 9:30–9:45 opening range (`ORB_SYMBOLS`, default

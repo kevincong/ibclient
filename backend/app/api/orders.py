@@ -47,6 +47,7 @@ async def place_stop_order(req: StopOrderRequest):
             req.stop_price,
             tif=req.tif,
             outside_rth=req.outside_rth,
+            limit_price=req.limit_price,
         )
     )
 
