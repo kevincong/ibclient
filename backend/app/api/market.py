@@ -61,13 +61,16 @@ async def get_history(
     end: str | None = None,
     adjusted: bool = False,
     index: str | None = Query(None, pattern=r"^[A-Za-z]{2,10}$"),
+    quotes: bool = False,
 ):
     """``end`` (ISO date / datetime, New York time) pages back through history.
     ``adjusted``: dividend- and split-adjusted bars (total return), ending now.
     ``index``: the symbol is an index on that exchange (e.g. ``index=CBOE`` for
-    VIX, VIX3M, VIX9D, SPX): TRADES bars, volume 0."""
+    VIX, VIX3M, VIX9D, SPX): TRADES bars, volume 0.
+    ``quotes``: bid/ask bars instead of trades: ``open`` / ``close`` are the
+    bar's average bid / ask, ``low`` / ``high`` its lowest bid / highest ask."""
     return ok(
         await market_service.get_history(
-            symbol, bar_size, duration, use_rth, end, adjusted, index=index
+            symbol, bar_size, duration, use_rth, end, adjusted, index=index, quotes=quotes
         )
     )

@@ -7,6 +7,8 @@ import asyncio
 import contextlib
 from types import SimpleNamespace
 
+import pytest
+
 from app.core.ib_connection import IBConnection
 from app.services import market_service as market_mod
 from app.services.market_service import market_service
@@ -535,6 +537,32 @@ def test_adjusted_history_asks_ib_for_adjusted_last(monkeypatch):
     assert seen["what"] == "TRADES"
 
 
+def test_quote_history_asks_ib_for_bid_ask(monkeypatch):
+    from app.core.errors import BadRequestError
+
+    service, seen = market_mod.MarketService(), {}
+
+    async def stock(symbol):
+        return SimpleNamespace(symbol=symbol, conId=1)
+
+    async def history(contract, bar_size, duration, use_rth, what="TRADES", end=""):
+        seen.update(what=what, end=end)
+        return []
+
+    monkeypatch.setattr(market_mod.contracts, "stock", stock)
+    monkeypatch.setattr(service, "get_contract_history", history)
+    monkeypatch.setattr(market_service, "get_history", service.get_history)
+    assert api_request("GET", "/market/history/spy?quotes=true").status_code == 200
+    assert seen == {"what": "BID_ASK", "end": ""}
+    api_request("GET", "/market/history/spy")
+    assert seen["what"] == "TRADES"
+    asyncio.run(service.get_history("SPY", "1 min", "5 D", False, end="2026-11-20", quotes=True))
+    assert seen["what"] == "BID_ASK" and seen["end"]  # unlike adjusted bars, these page back
+    for extra in ({"adjusted": True}, {"index": "CBOE"}):
+        with pytest.raises(BadRequestError):
+            asyncio.run(service.get_history("SPY", quotes=True, **extra))
+
+
 def test_adjusted_history_cannot_page_back():
     from app.core.errors import BadRequestError
 
@@ -546,7 +574,9 @@ def test_adjusted_history_cannot_page_back():
 def test_history_route_passes_adjusted(monkeypatch):
     seen = {}
 
-    async def get_history(symbol, bar_size, duration, use_rth, end, adjusted, index=None):
+    async def get_history(
+        symbol, bar_size, duration, use_rth, end, adjusted, index=None, quotes=False
+    ):
         seen.update(symbol=symbol, adjusted=adjusted, end=end)
         return []
 
@@ -612,7 +642,9 @@ def test_index_contract_is_qualified_on_its_exchange_and_cached(monkeypatch):
 def test_history_route_passes_index(monkeypatch):
     seen = {}
 
-    async def get_history(symbol, bar_size, duration, use_rth, end, adjusted, index=None):
+    async def get_history(
+        symbol, bar_size, duration, use_rth, end, adjusted, index=None, quotes=False
+    ):
         seen.update(symbol=symbol, index=index)
         return []
 
