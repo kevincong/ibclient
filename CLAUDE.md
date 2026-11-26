@@ -601,7 +601,11 @@ never a POST — market data, positions, orders incl.
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`), `make_logger` (console +
-per-run file logs), `fills.realized_today` (today's after-fee P&L from the
+per-run file logs), `breakeven_stop` / `half_spread` (`app/core/costs.py`:
+a break-even stop is where a stop-out nets >= 0 after both IBKR Pro
+commissions, the exit's half-spread and 2 bp slippage — never the raw entry;
+the backend's hedge commissions use the same `commission`),
+`fills.realized_today` (today's after-fee P&L from the
 fills, for daily loss limits), the `ema`/`rsi` indicator math, and the clock/session
 helpers (`now_ny`, `session`, `session_end`, `close_shifted`). Strategy logic,
 session gating, and position management stay in each algo file.
@@ -635,13 +639,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   width (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,
   ≤$1.5k). Exits are the same for both sides, mirrored (`ActivePosition.side`),
   and broker-managed by default (`TTR_NATIVE_EXITS`): an IB adjustable stop that
-  IB converts at +0.5×stop into a trail from entry (1×stop behind the best
-  price); software widens the trail in tiers. The whole position rides it:
+  IB converts at +0.5×stop into a trail from break-even after all costs
+  (1×stop behind the best price); software widens the trail in tiers. The whole position rides it:
   the mini-profit scale-out is off by default (`SCALE_OUT_FRACTION = 0`; it
   lost more in backtests, its order fee being a third of its gain at this
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
-  stop's OCA group after the fill. The software ladder (breakeven at +0.5×stop,
-  trail at +1×stop) is the fallback.
+  stop's OCA group after the fill. The software ladder (all-cost break-even
+  at +0.5×stop, trail at +1×stop) is the fallback.
   No time stop; cooldown 10 min after losers, 5 min after winners
   (in memory: a restart clears them). The lean must be new
   (`TTR_FRESH_LEAN_BELOW`: the 5-read mean seen inside ±0.25 during the
@@ -692,7 +696,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
   high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
   first volume-confirmed breakout above the range high, sizes off fixed dollar
-  risk with the stop at the range midpoint, ratchets to breakeven at +1R and
+  risk with the stop at the range midpoint, ratchets to break-even after all
+  costs at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
   before the close. Research option `ORB_UNIVERSE_SCAN` (off by default): the
   day's universe is the top `ORB_UNIVERSE_TOP` (20) of an IB scan (e.g.

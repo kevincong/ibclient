@@ -88,8 +88,10 @@ from utils import (
     BACKEND_URL,
     BackendClient,
     book_imbalance,
+    breakeven_stop,
     clock,
     fills,
+    half_spread,
     make_logger,
     now_ny,
     order_flags,
@@ -348,7 +350,8 @@ class ActivePosition:
     trailing_id: int | None = None
     trailing_placed: bool = False
     trail_pct: float = 0.0  # currently-placed trail width; widened as profit grows
-    breakeven_moved: bool = False  # hard stop already ratcheted to entry price
+    breakeven_moved: bool = False  # hard stop already at break-even (after all costs)
+    half_spread: float = 0.0  # $ half the quoted spread at entry, for break-even
     scaled_out: bool = False  # mini profit already banked on half the position
     scale_skipped: bool = False  # too small to scale out of: rides the trail whole
     # Journal bookkeeping
@@ -376,6 +379,21 @@ class ActivePosition:
         self.initial_shares = self.initial_shares or self.shares
         self.high_price = self.high_price or self.entry_price
         self.low_price = self.low_price or self.entry_price
+
+    def breakeven_level(self) -> float:
+        """Where a stop-out nets >= 0 after both commissions, the exit's
+        half-spread and slippage: the floor of every break-even / trail stop."""
+        return breakeven_stop(self.entry_price, self.side, self.shares, self.half_spread)
+
+    def stop_floor(self, price: float) -> float | None:
+        """The best floor a trailing stop may sit at with the price at
+        ``price``: break-even after all costs once the price is beyond it,
+        else the entry once the price is beyond that, else none (a floor on
+        the wrong side of the price would sell at once)."""
+        for level in (self.breakeven_level(), self.entry_price):
+            if self.side * (price - level) > 0:
+                return level
+        return None
 
     @property
     def exit_action(self) -> str:
@@ -1249,12 +1267,13 @@ class TopTradeRateAlgo:
 
     @staticmethod
     def _native_exits(
-        shares: int, limit_price: float, stop_price: float, side: int = 1
+        shares: int, limit_price: float, stop_price: float, side: int = 1, spread_half: float = 0.0
     ) -> tuple[dict | None, float, int, float]:
         """Bracket fields for broker-managed exits, priced off the entry limit
         (the worst-case fill): take profit on half at +BREAKEVEN_FRACTION R,
         and at that same price IB turns the stop into a trail that starts at
-        the entry and trails TRAIL_TIERS[0] R behind the high. Returns
+        break-even after all costs (never the raw entry) and trails
+        TRAIL_TIERS[0] R behind the high. Returns
         (exits | None, take-profit price, take-profit shares, trigger)."""
         if not NATIVE_EXITS:
             return None, 0.0, 0, 0.0
@@ -1263,10 +1282,13 @@ class TopTradeRateAlgo:
         trail = max(0.01, round(TRAIL_TIERS[0][1] * r, 2))
         if trigger == limit_price:  # sub-tick R: nothing sensible to adjust
             return None, 0.0, 0, 0.0
+        start = breakeven_stop(limit_price, side, shares, spread_half)
+        if side * (trigger - start) <= 0:  # the costs reach past it: convert later
+            trigger = round(start + side * 0.01, 2)
         exits = {
             "oca_type": 2,  # a take-profit fill shrinks the stop instead of cancelling it
             "stop_adjust_trigger_price": trigger,
-            "stop_adjust_stop_price": limit_price,
+            "stop_adjust_stop_price": start,
             "stop_adjust_trailing_amount": trail,
         }
         # A position too small to scale out of just rides the adjustable stop.
@@ -1344,7 +1366,9 @@ class TopTradeRateAlgo:
         # marketable entry fills at or better than it, so the stop is never
         # looser than the vol-scaled width (at most QUOTE_BUFFER_PCT tighter).
         stop_price = round(limit_price * (1 - side * stop_pct), 2)
-        exits, tp_price, tp_qty, trigger = self._native_exits(shares, limit_price, stop_price, side)
+        exits, tp_price, tp_qty, trigger = self._native_exits(
+            shares, limit_price, stop_price, side, half_spread(quote)
+        )
         action, exit_action = ("BUY", "SELL") if side > 0 else ("SELL", "BUY")
         log(
             f"[{symbol}] {action} {shares} marketable-limit @ {limit_price:.2f} "
@@ -1406,6 +1430,7 @@ class TopTradeRateAlgo:
             tp_price=tp_price if native else 0.0,
             tp_remaining=tp_qty,
             adjust_trigger=trigger if native else 0.0,
+            half_spread=half_spread(quote),
             features={**(features or {}), "spread_pct": round(spread * 100, 3) if spread else None},
         )
         return True
@@ -1468,6 +1493,7 @@ class TopTradeRateAlgo:
             category=category,
             soft=True,
             soft_stop=soft_stop,
+            half_spread=half_spread(quote),
             features={
                 **(features or {}),
                 "spread_pct": round(spread * 100, 3),
@@ -1640,9 +1666,10 @@ class TopTradeRateAlgo:
         if pos.trailing_placed:
             trail = pos.trail_pct / 100 if pos.trail_pct else TRAIL_TIERS[0][1] * pos.stop_pct
             level = pos.best_price * (1 - pos.side * trail)
-            return round(
-                max(pos.entry_price, level) if pos.side > 0 else min(pos.entry_price, level), 2
-            )
+            floor = pos.stop_floor(pos.last_market_price or pos.best_price)
+            if floor is not None:
+                level = max(floor, level) if pos.side > 0 else min(floor, level)
+            return round(level, 2)
         return self._protective_stop_price(pos)
 
     async def _soften(self, pos: ActivePosition, session: str) -> None:
@@ -1721,11 +1748,9 @@ class TopTradeRateAlgo:
         if armed:
             width_mult = trail_width_mult(pos.gain(pos.best_price) / r)
             trail_stop = pos.best_price - pos.side * width_mult * r
-            trail_stop = (
-                max(pos.entry_price, trail_stop)
-                if pos.side > 0
-                else min(pos.entry_price, trail_stop)
-            )
+            floor = pos.stop_floor(price)
+            if floor is not None:
+                trail_stop = max(floor, trail_stop) if pos.side > 0 else min(floor, trail_stop)
             if pos.side * (trail_stop - pos.soft_stop) > 0:
                 pos.soft_stop = round(trail_stop, 2)
                 pos.breakeven_moved = True
@@ -2017,8 +2042,16 @@ class TopTradeRateAlgo:
                 log(f"[{pos.symbol}] scale-out unfilled; re-armed stop @ {fallback:.2f}")
                 return
 
-        # Breakeven stop under whatever remains.
-        stop_price = round(pos.entry_price, 2)
+        # Break-even stop (after all costs) under whatever remains; if the
+        # price is already back inside the costs, keep the original stop.
+        stop_price = pos.breakeven_level()
+        if pos.last_market_price and pos.side * (pos.last_market_price - stop_price) <= 0:
+            fallback = pos.stop_level()
+            pos.hard_stop_id = await self.backend.place_stop(
+                pos.symbol, pos.shares, fallback, pos.exit_action
+            )
+            log(f"[{pos.symbol}] inside the costs; break-even later, stop @ {fallback:.2f}")
+            return
         new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price, pos.exit_action)
         if new_id is None:
             fallback = pos.stop_level()
@@ -2036,7 +2069,7 @@ class TopTradeRateAlgo:
         """Hard-stop level for a position: breakeven once ratcheted, else the
         original vol-scaled stop off entry."""
         if pos.breakeven_moved:
-            return round(pos.entry_price, 2)
+            return pos.breakeven_level()
         return pos.stop_level()
 
     async def _rearm_hard_stop(self, pos: ActivePosition, reason: str) -> None:
