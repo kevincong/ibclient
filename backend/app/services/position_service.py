@@ -10,7 +10,7 @@ from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
-from app.services.order_service import order_service
+from app.services.order_service import foreign_order_text, is_foreign, order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.
@@ -99,6 +99,16 @@ class PositionService:
             and t.order.action == exit_action
             and (not t.order.account or t.order.account == position.account)
         ]
+        foreign = [t for t in resting if is_foreign(ib, t.order)]
+        if foreign:
+            # IB won't take our cancel for another client's order (error
+            # 10147) and it keeps working: closing anyway would leave e.g. a
+            # TWS stop that opens a fresh position when it triggers.
+            raise BadRequestError(
+                f"{position.contract.symbol}: not closed, "
+                + foreign_order_text(foreign[0].order, "cancel it")
+                + ", then close again"
+            )
         for t in resting:
             ib.cancelOrder(t.order)
         if resting:

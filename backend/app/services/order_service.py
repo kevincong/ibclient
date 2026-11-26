@@ -83,6 +83,26 @@ def trade_info(trade) -> dict:
     }
 
 
+def own_client_id(ib) -> int | None:
+    """This process's IB client id, or None if unknown (not connected)."""
+    return getattr(getattr(ib, "client", None), "clientId", None)
+
+
+def is_foreign(ib, order) -> bool:
+    """An order another IB client placed (TWS is client 0): we can't cancel
+    or modify it, IB only lets its own client do that."""
+    own = own_client_id(ib)
+    return own is not None and order.clientId is not None and order.clientId != own
+
+
+def foreign_order_text(order, what: str) -> str:
+    who = "TWS" if order.clientId == 0 else f"API client {order.clientId}"
+    return (
+        f"order {order.orderId} (permId {order.permId}) was placed by {who}; IB lets only "
+        f"that client cancel it: {what} there or in TWS, or use cancel-all"
+    )
+
+
 class OrderService:
     def __init__(self) -> None:
         self._open_orders_lock = asyncio.Lock()
@@ -393,12 +413,23 @@ class OrderService:
         return trade_info(trade)
 
     async def cancel_order(self, order_id: int):
-        """Cancel a live order by its orderId."""
+        """Cancel a live order by its orderId.
+
+        IB order ids belong to the client that placed the order, and a client
+        can cancel only its own: a cancel for another client's id is refused
+        by IB (error 10147) while the order keeps working (paper test
+        2026-11-26), and would hit our own order if it had the same id. So
+        only our own orders are cancelled here; another client's order (TWS,
+        an MCP server, the backend for an MCP server) is a 400 naming who
+        placed it."""
         ib = await self.refresh_open_orders()
-        for t in ib.openTrades():
-            if t.order.orderId == order_id:
-                ib.cancelOrder(t.order)
-                return {"orderId": order_id, "cancelled": True}
+        matches = [t for t in ib.openTrades() if t.order.orderId == order_id]
+        own = [t for t in matches if not is_foreign(ib, t.order)]
+        if own:
+            ib.cancelOrder(own[0].order)
+            return {"orderId": order_id, "cancelled": True}
+        if matches:
+            raise BadRequestError(foreign_order_text(matches[0].order, "cancel it"))
         return {"orderId": order_id, "cancelled": False, "reason": "not found in open orders"}
 
     async def cancel_all_orders(self):

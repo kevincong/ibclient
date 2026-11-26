@@ -583,3 +583,84 @@ def test_stop_limit_on_the_wrong_side_of_the_stop_is_refused():
     assert api_request("POST", "/orders/stop", json=body).status_code == 422
     body |= {"action": "BUY", "limit_price": 139}
     assert api_request("POST", "/orders/stop", json=body).status_code == 422
+
+
+def _client_ib(fake_ib, positions, client_id=1):
+    """A FakeIB that knows its own client id, as the real session does."""
+    ib = fake_ib(positions)
+    ib.client = SimpleNamespace(clientId=client_id)
+
+    async def all_open():  # TWS lists every resting order, any client's
+        return list(ib.resting)
+
+    ib.reqAllOpenOrdersAsync = all_open
+    ib.fills = lambda: []
+    return ib
+
+
+def _order(order_id, client_id, action="SELL", perm_id=0):
+    return SimpleNamespace(
+        orderId=order_id, clientId=client_id, permId=perm_id, action=action, account=""
+    )
+
+
+def test_cancel_refuses_another_clients_order(fake_ib):
+    """Paper 2026-11-26: the backend's cancel of an MCP client's order 101855
+    answered 'cancelled' while IB replied 10147 and the order kept working.
+    Another client's order is a 400 naming who placed it; nothing is sent."""
+    ko = Stock("KO", "SMART", "USD", conId=8894)
+    ib = _client_ib(fake_ib, [])
+    ib.resting = [FakeTrade(ko, _order(101855, 150, "BUY", 449333729))]
+
+    with pytest.raises(BadRequestError, match="API client 150"):
+        asyncio.run(order_service.cancel_order(101855))
+    assert ib.cancelled == []
+
+    ib.resting = [FakeTrade(ko, _order(7, 0, "BUY"))]
+    with pytest.raises(BadRequestError, match="placed by TWS"):
+        asyncio.run(order_service.cancel_order(7))
+    assert ib.cancelled == []
+
+
+def test_cancel_with_a_shared_id_cancels_only_our_own_order(fake_ib):
+    """Ids are per client: the same number can be ours and an MCP server's.
+    IB would cancel ours, so that's the one we cancel and report."""
+    ko = Stock("KO", "SMART", "USD", conId=8894)
+    ib = _client_ib(fake_ib, [])
+    theirs, ours = FakeTrade(ko, _order(42, 101)), FakeTrade(ko, _order(42, 1))
+    ib.resting = [theirs, ours]
+
+    assert asyncio.run(order_service.cancel_order(42))["cancelled"] is True
+    assert ours.orderStatus.status == "Cancelled"
+    assert theirs.orderStatus.status == "Submitted"
+
+
+def test_close_refuses_while_another_clients_exit_order_works(fake_ib):
+    """Our cancel can't remove a stop placed in TWS or by an MCP server, so
+    closing anyway would leave it working: when it triggered it would open
+    a fresh short. The close is refused before anything is cancelled."""
+    aapl = Stock("AAPL", "", "USD", conId=8)
+    ib = _client_ib(fake_ib, [_pos(aapl, 10)])
+    ours, theirs = FakeTrade(aapl, _order(5, 1)), FakeTrade(aapl, _order(9, 0))
+    ib.resting = [ours, theirs]
+
+    with pytest.raises(BadRequestError, match=r"AAPL: not closed.*TWS"):
+        asyncio.run(position_service.close_position("AAPL"))
+    assert ib.placed == [] and ib.cancelled == []
+
+    ib.resting = [ours]  # cancelled in TWS: now it closes, cancelling our own stop first
+    result = asyncio.run(position_service.close_position("AAPL"))
+    assert ib.cancelled == [5] and ib.placed[0][1].totalQuantity == 10
+    assert result["cancelledOrders"] == [5]
+
+
+def test_close_all_reports_the_refused_symbol_and_closes_the_rest(fake_ib):
+    aapl, msft = Stock("AAPL", "", "USD", conId=8), Stock("MSFT", "", "USD", conId=9)
+    ib = _client_ib(fake_ib, [_pos(aapl, 10), _pos(msft, 3)])
+    ib.resting = [FakeTrade(aapl, _order(9, 150))]
+
+    results = asyncio.run(position_service.close_all_positions())
+
+    by = {r["symbol"]: r for r in results}
+    assert by["AAPL"]["status"] == "Error" and "API client 150" in by["AAPL"]["error"]
+    assert [c.symbol for c, _ in ib.placed] == ["MSFT"]
