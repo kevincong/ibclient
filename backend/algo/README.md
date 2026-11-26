@@ -280,7 +280,7 @@ position stays until the stop or the next known signal. IB has no overnight
 session routes to the `OVERNIGHT` venue and needs overnight trading
 permission).
 
-Disaster stop (off by default; `SOXL_DISASTER_STOP_PCT=0.06` turns it on): a
+Disaster stop (off in the script; on at 6% in the dashboard's pinned `run_env`, `SOXL_DISASTER_STOP_PCT=0.06`): a
 GTC stop-limit resting at IB 6% under the entry, its limit 2% further down
 (`SOXL_DISASTER_LIMIT_PCT`). It covers the position while this process or the
 backend is down, 04:00-20:00 (IB ignores `outsideRth` on a plain stop, so it is
