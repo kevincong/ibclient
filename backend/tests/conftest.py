@@ -339,3 +339,12 @@ def ib_servers_up(monkeypatch):
     from app.core.ib_connection import ib_connection
 
     monkeypatch.setattr(ib_connection, "server_connected", True)
+
+
+@pytest.fixture(autouse=True)
+def no_fetch_retry_pause(monkeypatch):
+    """The fetcher asks an empty history page again after a pause; tests
+    don't wait for it."""
+    from backtest import fetch
+
+    monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
