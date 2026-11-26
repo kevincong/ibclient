@@ -176,6 +176,9 @@ ALGOS = [
         "flat), with hysteresis and a minimum hold to avoid churn.",
         "sessions": ["RTH", "EXT", "OVERNIGHT"],
         "horizon": "Intraday",
+        # Resting 6% stop-limit at IB, 04:00-20:00: covers an algo / backend
+        # outage (replay 2026-04..11: fired on 0 of ~900 trades; PR #135).
+        "run_env": {"SOXL_DISASTER_STOP_PCT": "0.06"},
     },
     {
         "key": "etf_dual_momentum",

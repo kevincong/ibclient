@@ -248,7 +248,25 @@ def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
     assert len(svc.ORB_FORWARD_TEST_SYMBOLS.split(",")) == 20
     listed = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
     assert listed["orb"]["run_env"]["ORB_SYMBOLS"] == svc.ORB_FORWARD_TEST_SYMBOLS
-    assert "run_env" not in listed["soxl_soxs"]
+    assert "run_env" not in listed["option_regime"]
+    assert listed["soxl_soxs"]["run_env"] == {"SOXL_DISASTER_STOP_PCT": "0.06"}
+
+
+def test_soxl_run_env_turns_its_disaster_stop_on():
+    """The dashboard's Start passes run_env as environment variables; the
+    algo reads the stop at import, so check it in a fresh interpreter."""
+    import subprocess
+    import sys
+
+    soxl = next(a for a in algo_module.ALGOS if a["key"] == "soxl_soxs")
+    env = {**os.environ, **soxl["run_env"]}
+    code = (
+        "import soxl_soxs_momentum_algo as sx; print(sx.DISASTER_STOP_PCT, sx.DISASTER_LIMIT_PCT)"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=REAL_ALGO_DIR, env=env, capture_output=True, text=True
+    )
+    assert out.stdout.split() == ["0.06", "0.02"], out.stderr
 
 
 def test_active_sessions_come_from_the_run_banner(logs):

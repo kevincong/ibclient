@@ -681,7 +681,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   paid more in fees than it made in backtests; the new one still lost out of
   sample, a quarter as much); the
   software stop is exempt from both. Optional resting disaster stop
-  (`SOXL_DISASTER_STOP_PCT`, off by default; e.g. 0.06): a GTC stop-limit
+  (`SOXL_DISASTER_STOP_PCT`; off in the script, 6% in its paper `run_env`): a GTC stop-limit
   (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00,
   so a backend / algo outage isn't uncovered; cancelled and confirmed before
   every software exit, replaced after a restart. Missing, too few or old bars (> 5 min) are
