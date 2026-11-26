@@ -7,7 +7,7 @@ itself — the initial stop sits at the range midpoint, so position size is
 derived from a fixed dollar risk per trade rather than a fixed notional.
 
 Management mirrors the top-trade-rate algo's asymmetric ladder:
-    +1R  -> hard stop ratchets to breakeven (worst case becomes a scratch)
+    +1R  -> hard stop ratchets to break-even after all costs (worst case a scratch)
     +2R  -> graduate to a trailing stop sized off the range (let it run)
 
 Edges that make ORB pay are concentrated early — entries are only taken until
@@ -42,8 +42,10 @@ from datetime import date, datetime, time
 from utils import (
     BACKEND_URL,
     BackendClient,
+    breakeven_stop,
     close_shifted,
     fills,
+    half_spread,
     is_rth,
     make_logger,
     now_ny,
@@ -136,6 +138,7 @@ class ActivePosition:
     trailing_id: int | None = None
     trailing_placed: bool = False
     breakeven_moved: bool = False
+    breakeven_price: float = 0.0  # break-even after all costs, once ratcheted
 
     @property
     def r_per_share(self) -> float:
@@ -351,11 +354,17 @@ class OpeningRangeBreakoutAlgo:
                 await self._ratchet_to_breakeven(pos, r_multiple)
 
     async def _ratchet_to_breakeven(self, pos: ActivePosition, r_multiple: float) -> None:
+        # Break-even after ALL costs (both commissions, the exit's half-spread,
+        # slippage), not the raw entry: a stop there would lose the fees.
+        stop_price = breakeven_stop(
+            pos.entry_price, 1, pos.shares, half_spread(await self.backend.quote(pos.symbol))
+        )
+        if pos.last_market_price and stop_price >= pos.last_market_price:
+            return  # not past the costs yet: keep the current stop, retry next pass
         # Cancel-then-place (brief unprotected window) — two live SELL stops
         # would over-sell.
         await self.backend.cancel(pos.hard_stop_id)
         pos.hard_stop_id = None
-        stop_price = round(pos.entry_price, 2)
         new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
         if new_id is None:
             fallback = pos.stop_price
@@ -363,7 +372,7 @@ class OpeningRangeBreakoutAlgo:
             log(f"[{pos.symbol}] breakeven ratchet failed; re-armed stop @ {fallback:.2f}")
             return
         pos.hard_stop_id = new_id
-        pos.breakeven_moved = True
+        pos.breakeven_moved, pos.breakeven_price = True, stop_price
         log(f"[{pos.symbol}] +{r_multiple:.1f}R -> stop ratcheted to breakeven @ {stop_price:.2f}")
 
     async def _graduate_to_trailing(self, pos: ActivePosition, r_multiple: float) -> None:
@@ -376,7 +385,9 @@ class OpeningRangeBreakoutAlgo:
         trail_id = await self.backend.place_trailing(pos.symbol, pos.shares, round(trail_pct, 2))
         if trail_id is None:
             pos.hard_stop_id = await self.backend.place_stop(
-                pos.symbol, pos.shares, round(pos.entry_price, 2)
+                pos.symbol,
+                pos.shares,
+                pos.breakeven_price or breakeven_stop(pos.entry_price, 1, pos.shares),
             )
             log(f"[{pos.symbol}] trailing placement failed; re-armed breakeven stop")
             return

@@ -8,6 +8,8 @@ history rows), oldest first.
 import itertools
 import math
 
+from app.core import costs
+
 TRADING_DAYS = 252
 Z_95 = 1.645  # one-sided 95% normal quantile
 MIN_RETURNS = 60  # fewer common daily returns than this: no beta
@@ -74,7 +76,7 @@ def annual_vol(r: list[float]) -> float | None:
 
 def commission(shares: float) -> float:
     """IBKR Pro fixed: $0.005 a share, $1 minimum, per order."""
-    return max(1.0, 0.005 * abs(shares))
+    return costs.commission(shares)
 
 
 def beta_hedge(quantity: float, price: float, beta: float, etf_price: float) -> int:

@@ -225,11 +225,16 @@ distance, capped at $1,500 notional:
 - **+0.5× stop — the trade can no longer lose**: the position is protected
   from breakeven. By default IB does this itself: the entry bracket's stop is
   an IB *adjustable stop* that IB converts at +0.5× stop into a trailing stop
-  starting at the entry and trailing 1× stop width behind the high. No
+  starting at break-even **after all costs** (both commissions, half the
+  quoted spread at entry, 2 bp slippage; `app/core/costs.breakeven_stop`) and
+  trailing 1× stop width behind the high. When the costs reach past +0.5×
+  stop (a 1-share position), IB converts later, just past them. No
   5-second polling delay and no cancel/replace window without a stop.
   `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
-  back to the software ladder: ratchet to breakeven, graduate to a trail at
-  +1× stop.
+  back to the software ladder: ratchet to the same all-cost break-even,
+  graduate to a trail at +1× stop. A trail never sits worse than that
+  break-even once the price is past it (before that: never worse than the
+  entry).
 - **Scale-out (off by default)**: `SCALE_OUT_FRACTION = 0.5` also banks half
   at +0.5× stop — a resting take-profit limit joining the stop's
   reduce-on-fill OCA group once the entry fills (it can't be a bracket child:
@@ -302,7 +307,9 @@ Builds each symbol's 9:30–9:45 opening range (`ORB_SYMBOLS`, default
 TSLA/NVDA/AMD/META/QQQ/SPY), then buys the first close above the range high
 confirmed by volume (≥1.2× the range's average bar volume). Sizing is from
 fixed dollar risk (default $15) with the stop at the range midpoint, capped
-at $1,500 notional. Ladder: breakeven at +1R, trailing (one R wide) at +2R.
+at $1,500 notional. Ladder: break-even at +1R (after all costs: both
+commissions, the exit's half-spread and 2 bp, `app/core/costs.breakeven_stop`;
+it waits while the price hasn't cleared them), trailing (one R wide) at +2R.
 One attempt per symbol per day; entries end 11:30; flat by 15:55. Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
 The paper forward test runs 20 symbols; the dashboard's Start sets them

@@ -13,7 +13,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.core.costs import commission
 from conftest import bars_for
+
+
+def _covers_costs(stop: float, entry: float, side: int, shares: int) -> bool:
+    """A stop-out there nets >= 0 after both commissions (break-even means
+    after all costs, never the raw entry)."""
+    return side * (stop - entry) * shares >= 2 * commission(shares, entry) - 1e-9
+
 
 NY = ZoneInfo("America/New_York")
 FAKE_NOW = datetime(2026, 7, 2, 10, 0, 0, tzinfo=NY)  # Thursday 10:00 ET
@@ -65,7 +73,8 @@ def test_orb_full_lifecycle(broker, monkeypatch):
         await algo._cycle()
         assert pos.breakeven_moved
         assert broker.cancelled, "old stop was not cancelled"
-        assert broker.orders_of("stop")[-1]["stop_price"] == round(pos.entry_price, 2)
+        be = broker.orders_of("stop")[-1]["stop_price"]
+        assert be == pos.breakeven_price and _covers_costs(be, pos.entry_price, 1, pos.shares)
 
         # +2R -> trailing graduation
         broker.positions["TSLA"]["marketPrice"] = pos.entry_price + 2.1 * r
@@ -379,7 +388,8 @@ def test_top_trade_rate_mini_profit_ladder_and_no_time_stop(broker, monkeypatch)
         assert sells[-1]["limit_price"] == sell_px
         assert abs(algo.daily_pnl - (sell_px - 100.0) * 3) < 1e-6, "banked P&L not realized"
         be_stop = broker.orders_of("stop")[-1]
-        assert be_stop["stop_price"] == 100.0 and be_stop["quantity"] == 4
+        assert be_stop["quantity"] == 4 and be_stop["stop_price"] == pos.breakeven_level()
+        assert _covers_costs(be_stop["stop_price"], 100.0, 1, 4)
         banked = algo.daily_pnl
 
         # No time stop: 50 min old and barely up, it keeps riding its stop.
@@ -1710,7 +1720,8 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
         stop = broker.orders_of("stop")[-1]
         assert stop["quantity"] == 10
         assert stop["stop_adjust_trigger_price"] == round(limit + 0.5 * r, 2)
-        assert stop["stop_adjust_stop_price"] == limit  # breakeven (worst-case fill)
+        start = stop["stop_adjust_stop_price"]  # break-even after all costs, not the entry
+        assert _covers_costs(start, limit, 1, 10) and start < stop["stop_adjust_trigger_price"]
         assert stop["stop_adjust_trailing_amount"] == round(0.66 * r, 2)
         tp = broker.orders_of("limit", "SELL")[-1]
         assert (tp["quantity"], tp["limit_price"]) == (5, stop["stop_adjust_trigger_price"])
@@ -1762,7 +1773,7 @@ def test_top_trade_rate_default_exits_ride_the_whole_position(broker, monkeypatc
         r = limit - round(limit * 0.98, 2)
         stop = broker.orders_of("stop")[-1]
         assert stop["stop_adjust_trigger_price"] == round(limit + 0.5 * r, 2)
-        assert stop["stop_adjust_stop_price"] == limit
+        assert _covers_costs(stop["stop_adjust_stop_price"], limit, 1, 10)
         assert stop["stop_adjust_trailing_amount"] == round(1.0 * r, 2)
         assert not broker.orders_of("limit", "SELL")  # no take-profit
         pos = algo.active_positions["ABC"]
@@ -2015,8 +2026,13 @@ def test_top_trade_rate_scales_out_only_when_it_pays(broker, monkeypatch):
     assert tt.scale_out_qty(10, 0.20) == 5
     _, _, tp_qty, _ = tt.TopTradeRateAlgo._native_exits(10, 100.0, 99.6)  # +0.20/share
     assert tp_qty == 5
-    _, _, tp_qty, _ = tt.TopTradeRateAlgo._native_exits(10, 100.0, 99.7)  # +0.15/share
-    assert tp_qty == 0
+    # +0.15/share would not cover the costs (break-even 100.23), so IB's
+    # trail starts past them, and a half there pays its fee.
+    exits, _, tp_qty, trigger = tt.TopTradeRateAlgo._native_exits(10, 100.0, 99.7)
+    assert trigger > exits["stop_adjust_stop_price"] and _covers_costs(
+        exits["stop_adjust_stop_price"], 100.0, 1, 10
+    )
+    assert tp_qty == 5
 
 
 def test_top_trade_rate_no_entries_just_before_a_session_change(broker, monkeypatch):
@@ -2115,7 +2131,7 @@ def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     stop = broker.orders_of("stop", "BUY")[-1]
     assert stop["stop_price"] == round(entry["limit_price"] * (1 + pos.stop_pct), 2)
     assert stop["stop_adjust_trigger_price"] < entry["limit_price"]
-    assert stop["stop_adjust_stop_price"] == entry["limit_price"]
+    assert _covers_costs(stop["stop_adjust_stop_price"], entry["limit_price"], -1, pos.shares)
     tp = broker.orders_of("limit", "BUY")[-1]
     assert tp["limit_price"] == stop["stop_adjust_trigger_price"]
     assert (tp["quantity"], tp["oca_group"]) == (pos.shares // 2, stop["_oca_group"])
@@ -2413,8 +2429,8 @@ def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
         assert buy["limit_price"] == round(49.45 * (1 + tt.QUOTE_BUFFER_PCT), 2)
         assert pos.shares == 5 and pos.scaled_out and pos.booked_pnl > 0
         stop = broker.orders_of("stop")[-1]
-        assert (stop["action"], stop["stop_price"]) == ("BUY", 50.0)
-        assert pos.breakeven_moved
+        assert stop["action"] == "BUY" and stop["stop_price"] == pos.breakeven_level()
+        assert _covers_costs(stop["stop_price"], 50.0, -1, 5) and pos.breakeven_moved
 
         broker.positions["ABC"]["marketPrice"] = 48.9  # past +1R
         await algo.monitor_positions()
@@ -2423,7 +2439,8 @@ def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
-    assert pos.stop_level() == 51.0 and tt.TopTradeRateAlgo._protective_stop_price(pos) == 50.0
+    assert pos.stop_level() == 51.0
+    assert tt.TopTradeRateAlgo._protective_stop_price(pos) == pos.breakeven_level() < 50.0
 
 
 @pytest.mark.usefixtures("scale_out")
@@ -2437,14 +2454,16 @@ def test_top_trade_rate_short_software_stop_outside_rth(broker, monkeypatch):
         # In profit past the trigger: half bought back, trail from the entry.
         broker.quotes["ABC"] = {"symbol": "ABC", "bid": 49.3, "ask": 49.3, "last": 49.3}
         await algo._manage_soft(pos, "EXT", 10)
-        assert pos.soft_stop == 49.96  # low 49.30 + 0.66 x $1 R
+        # The trail (low 49.30 + 0.66 x $1 R = 49.96) is capped at break-even
+        # after all costs: 50 - 2 x $1 / 10 shares - 2 bp = 49.79.
+        assert pos.soft_stop == 49.79
         assert broker.orders_of("limit", "BUY")[-1]["quantity"] == 5
         assert pos.shares == 5
 
         # A falling price never loosens it; the ask through it covers the rest.
         broker.quotes["ABC"].update(bid=49.5, ask=50.0)
         await algo._manage_soft(pos, "EXT", 5)
-        assert pos.soft_stop == 49.96
+        assert pos.soft_stop == 49.79
         assert broker.orders_of("limit", "BUY")[-1]["quantity"] == 5
         assert "ABC" not in algo.active_positions
         await algo.backend.aclose()
@@ -2457,7 +2476,7 @@ def test_top_trade_rate_short_protection_hands_over_at_session_change(broker, mo
     pos = _ttr_short(tt, hard_stop_id=7, trailing_placed=True, trailing_id=9, trail_pct=1.0)
     pos.low_price = 49.0
     assert algo._current_protection(pos) == round(49.0 * 1.01, 2)
-    pos.low_price = 49.9
+    pos.low_price, pos.last_market_price = 49.9, 49.9  # past the entry, inside the costs
     assert algo._current_protection(pos) == 50.0  # never worse than the entry
 
     async def run():
