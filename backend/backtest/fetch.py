@@ -3,6 +3,7 @@ history), or generated (for trying the tooling without IB)."""
 
 import math
 import random
+import time
 import zlib
 from datetime import date, datetime, timedelta
 
@@ -14,6 +15,13 @@ from .daily import classify_move
 from .data import DataStore
 
 CHUNK_DAYS = 5  # trading days of 1-minute bars per IB request
+# IB sometimes answers a history page with nothing (a timeout, a page ending on
+# a weekend or holiday). Ending a symbol there silently dropped 8 months of
+# SOXS (2026-11-26), so an empty page is asked again, then the page end steps
+# back a week, before the symbol is given up.
+EMPTY_RETRIES = 2  # asks again with the same end
+EMPTY_STEPS = 3  # then steps the end back a week, this many times in a row
+RETRY_PAUSE = 3.0  # seconds between the asks
 
 
 def fetch(
@@ -93,8 +101,8 @@ def fetch(
         contracts = store._json("contracts.json") or {}
         last = end
         for symbol in symbols:
-            end, got = last, 0
-            for _ in range(math.ceil(days / CHUNK_DAYS)):
+            end, got, pages, misses = last, 0, 0, 0
+            while pages < math.ceil(days / CHUNK_DAYS):
                 params = {
                     "bar_size": "1 min",
                     "duration": f"{CHUNK_DAYS} D",
@@ -102,10 +110,22 @@ def fetch(
                 }
                 if end:
                     params["end"] = str(end)
-                rows, error = get(f"/market/history/{symbol}", **params)
-                if error or not rows:
-                    say(f"{symbol}: {error or 'no more bars'}")
-                    break
+                for attempt in range(EMPTY_RETRIES + 1):
+                    rows, error = get(f"/market/history/{symbol}", **params)
+                    if rows:
+                        break
+                    if attempt < EMPTY_RETRIES:
+                        time.sleep(RETRY_PAUSE)
+                if not rows:
+                    misses += 1
+                    if misses > EMPTY_STEPS:
+                        say(f"{symbol}: {error or 'no more bars'}")
+                        break
+                    end = (end or datetime.now(NY).date()) - timedelta(days=7)
+                    say(f"{symbol}: nothing up to {params.get('end', 'now')}; trying up to {end}")
+                    continue
+                misses = 0
+                pages += 1
                 got = store.save(symbol, rows)
                 if quotes:
                     real, error = get(f"/market/history/{symbol}", quotes="true", **params)

@@ -13,6 +13,10 @@ cd backend
 python -m backtest fetch --scanner --days 20            # today's scanner names
 python -m backtest fetch --symbols SPY,QQQ,NVDA --days 20
 python -m backtest info
+# `fetch` pages back 5 trading days a request. IB sometimes answers a page with
+# nothing (a timeout, an end on a holiday): the page is asked again twice, then
+# its end steps back a week (up to 3 times) before the symbol is given up, and
+# each step is printed. Still check `info`'s first dates after a long fetch.
 
 # 2. One backtest
 python -m backtest run top_trade_rate

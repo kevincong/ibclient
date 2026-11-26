@@ -761,3 +761,58 @@ def test_fetch_index_saves_daily_bars_only(tmp_path):
         transport=httpx.MockTransport(handler),
     )  # fmt: skip
     assert not calls and "needs --daily" in said[-1]
+
+
+def test_fetch_steps_over_an_empty_page_instead_of_ending_the_symbol(tmp_path, monkeypatch):
+    """2026-11-26: one empty answer from IB ended SOXS at 2026-07-08 and
+    silently dropped 8 months. An empty page is asked again, then the end
+    steps back a week; only a run of empty weeks ends the symbol."""
+    import httpx
+
+    monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        if request.url.path.startswith("/market/contract/"):
+            return httpx.Response(200, json={"success": True, "data": {}})
+        end = params.get("end")
+        asked.append(end)
+        if end == "2026-11-08":  # a hole: this page never answers
+            return httpx.Response(200, json={"success": True, "data": []})
+        day = {None: "2026-11-09", "2026-11-01": "2026-10-26", "2026-10-25": "2026-10-19"}.get(end)
+        bars = [] if day is None else [
+            {"date": f"{day} 09:30:00-05:00", "open": 5, "high": 6, "low": 4, "close": 5, "volume": 1}
+        ]  # fmt: skip
+        return httpx.Response(200, json={"success": True, "data": bars})
+
+    store = DataStore(str(tmp_path / "f"))
+    said = []
+    fetch.fetch(
+        store, "http://b", ["SOXS"], days=15, say=said.append,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert [str(d) for d in store.days(["SOXS"])] == ["2026-10-19", "2026-10-26", "2026-11-09"]
+    assert asked[:4] == [None, "2026-11-08", "2026-11-08", "2026-11-08"]  # asked again twice
+    assert "2026-11-01" in asked and any("trying up to 2026-11-01" in s for s in said)
+
+
+def test_fetch_gives_up_after_a_run_of_empty_weeks(tmp_path, monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/market/contract/"):
+            return httpx.Response(200, json={"success": True, "data": {}})
+        asked.append(dict(request.url.params).get("end"))
+        return httpx.Response(200, json={"success": True, "data": []})
+
+    said = []
+    fetch.fetch(
+        DataStore(str(tmp_path / "f")), "http://b", ["NEW"], days=100, say=said.append,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert len(asked) == (fetch.EMPTY_RETRIES + 1) * (fetch.EMPTY_STEPS + 1)
+    assert any(s.startswith("NEW: no more bars") for s in said)
