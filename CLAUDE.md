@@ -214,7 +214,8 @@ contents (PR #88 wiped the backtest data this way).
   request at a time: ib_async has one slot for the answer, so overlapping
   requests lose orders); `position_service` closes positions (first cancels
   resting orders on the exit side — e.g. protective stops — and re-reads the
-  size; then RTH market order, otherwise a marketable limit off bid/ask,
+  size; refused with a 400 while another client's exit-side order works,
+  since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
   (algo registry, running state, run-log summaries, start/stop, owned
@@ -258,7 +259,10 @@ contents (PR #88 wiped the backtest data this way).
 - Order tracking: open orders (`GET /orders/open`), one order's status /
   fills / rejection messages (`GET /orders/{order_id}`), today's executions
   with commissions (`GET /orders/executions`), cancel by id
-  (`POST /orders/cancel/{order_id}`), and a global kill switch
+  (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
+  are per client and IB refuses, error 10147, a cancel of another client's
+  order while it keeps working, so a TWS / MCP-server order is a 400 naming
+  its client), and a global kill switch
   (`POST /orders/cancel-all`)
 - Positions with single and bulk exit
 - Hedge suggestions (`GET /positions/hedge/{symbol}?quantity=` signed,
