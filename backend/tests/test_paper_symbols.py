@@ -20,7 +20,10 @@ TRADED = {
     "soxl_soxs": ("soxl_soxs_momentum_algo", "[m.LONG_SYMBOL, m.SHORT_SYMBOL]"),
     "etf_dual_momentum": ("etf_dual_momentum_algo", "[*m.RISK_SYMBOLS, m.DEFENSIVE_SYMBOL]"),
     "rsi_pullback": ("rsi_pullback_algo", "m.SYMBOLS"),
-    "pairs_stat_arb": ("pairs_stat_arb_algo", "[s for p in m.PAIRS for s in p]"),
+    "pairs_stat_arb": (
+        "pairs_stat_arb_algo",
+        "[s for p in m.PAIRS for s in p] + sorted({*m.RES_UNIVERSE, *m.RES_UNIVERSE.values()})",
+    ),
 }
 
 
@@ -85,3 +88,10 @@ def test_gap_continuation_never_ranks_an_excluded_name(monkeypatch):
 
     monkeypatch.setattr(algo.backend, "history", history)
     assert [c.symbol for c in asyncio.run(algo._candidates())] == ["PLTR"]
+
+
+def test_the_pairs_residual_default_is_the_pinned_universe():
+    """A hand-run pairs algo trades what the dashboard start pins."""
+    sys.path.insert(0, ALGO_DIR)
+    ps = importlib.import_module("pairs_stat_arb_algo")
+    assert _env("pairs_stat_arb")["PAIR_RESIDUAL_UNIVERSE"] == ps.RES_DEFAULT_UNIVERSE

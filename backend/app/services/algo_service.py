@@ -56,6 +56,17 @@ ORB_FORWARD_TEST_SYMBOLS = (
 # symbol would cancel out, shrink each other's ledger and leave stops behind
 # with nothing to protect. So each algo is pinned to symbols no other uses, and
 # the scanner-driven ones (top trade rate, gap continuation) exclude them all.
+# pairs_stat_arb's residual book (stocks vs their sector ETF): sector ETF: stocks.
+# Same as the algo's default; every name here is free of the other paper algos.
+PAIR_RESIDUAL_UNIVERSE = (
+    "XLF:BAC|WFC|C|GS|MS|AXP|USB|PNC|SCHW,"
+    "XLE:CVX|COP|SLB|EOG|OXY|HAL|VLO|APA|DVN,"
+    "XLV:JNJ|MRK|ABT|AMGN|GILD|BMY|MDT,"
+    "XLY:LOW|MCD|NKE|SBUX|TGT|F|EBAY|BKNG,"
+    "XLP:PG|KO|PEP|MO|CL|KMB|GIS|SYY,"
+    "XLU:DUK|SO|NEE|D|AEP|EXC|SRE|XEL|ED|PEG,"
+    "XLB:LIN|DD|NEM|FCX|NUE|APD|ECL|IP|VMC|MLM"
+)
 PAPER_SYMBOLS = {
     "orb": ORB_FORWARD_TEST_SYMBOLS,
     "vwap_reversion": "IVV,DIA",
@@ -67,7 +78,18 @@ PAPER_SYMBOLS = {
     "soxl_soxs": "SOXL,SOXS",  # fixed in the algo
     "etf_dual_momentum": "SCHX,EFA,IEF",  # IEF: its defensive leg
     "rsi_pullback": "VTI,IJR,XLI,VEA,EWJ,EWG",
-    "pairs_stat_arb": "XLK,VUG,EWA,EWC",
+    # its ETF pairs, then the residual book: 7 sector ETFs and their stocks
+    # (pairs_stat_arb_algo.RES_DEFAULT_UNIVERSE, pinned in its run_env)
+    "pairs_stat_arb": "XLK,VUG,EWA,EWC,"
+    + ",".join(
+        sorted(
+            {
+                x
+                for part in PAIR_RESIDUAL_UNIVERSE.split(",")
+                for x in part.replace(":", "|").split("|")
+            }
+        )
+    ),
 }
 PAPER_EXCLUDE = ",".join(PAPER_SYMBOLS.values())
 
@@ -223,10 +245,15 @@ ALGOS = [
         "script": "pairs_stat_arb_algo.py",
         "style": "Market neutral",
         "summary": "Trades z-score divergences of cointegrated ETF pairs, "
-        "long the cheap leg and short the rich one; exits on convergence.",
+        "long the cheap leg and short the rich one; exits on convergence. "
+        "Residual book: stocks vs their sector ETF (Avellaneda-Lee s-score), "
+        "decided daily near the close, hedged by beta.",
         "sessions": ["RTH"],
         "horizon": "Multi-day",
-        "run_env": {"PAIR_SYMBOLS": "XLK:VUG,EWA:EWC"},
+        "run_env": {
+            "PAIR_SYMBOLS": "XLK:VUG,EWA:EWC",
+            "PAIR_RESIDUAL_UNIVERSE": PAIR_RESIDUAL_UNIVERSE,
+        },
     },
     {
         "key": "option_regime",

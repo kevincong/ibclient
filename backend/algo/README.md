@@ -449,6 +449,22 @@ unwound immediately — the algo never sits one-legged. **Needs a margin
 account that can short the B-side ETFs** (defaults are easy borrows). Holds
 ride overnight by design and are re-adopted on restart.
 
+Residual book (on by default, `PAIR_RESIDUAL=0` off): Avellaneda & Lee's
+stock-vs-sector-ETF s-score. Once a day in 15:50-15:57 (moved by early
+closes) each stock of `PAIR_RESIDUAL_UNIVERSE` (`ETF:S1|S2,...`; default 61
+large caps under XLF / XLE / XLV / XLY / XLP / XLU / XLB, free of the other
+paper algos' symbols) is fitted on its last 60 daily (adjusted) returns vs its
+ETF's: beta, cumulative residual X, AR(1) of X, usable only if it reverts
+within ~30 days; s = (X - m) / sigma_eq with today's quote mid as the close.
+|s| > `PAIR_RESIDUAL_ENTRY_S` (1.5) opens the stock against its residual
+(`PAIR_RESIDUAL_NOTIONAL`, $2,000), a long closes above s -0.5, a short below
++0.75, either on an unusable fit; each ETF hedge is -sum(beta x stock $) of
+the stocks held after the day's orders, re-sized past 5%. The book is the
+algo's owned positions, so a restart resumes it. Evidence
+(`backtest/results/al1`, 20 y daily, 90 names): the pre-registered tune pick
+(k 1.5, 2007-2016 net Sharpe +0.29, mostly 2008) FAILED its 2017-2025 judge
+(Sharpe -0.37, 4 of 9 years positive); on paper at the user's request. The residual book shorts large-cap stocks too.
+
 ### `order_flow_imbalance_algo.py` — Level 2 microstructure scalper (RTH)
 
 Cont, Kukanov & Stoikov (2014): short-horizon price moves follow the

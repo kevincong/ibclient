@@ -18,6 +18,25 @@ Per pair (default XLK:QQQ and EWA:EWC), computed on daily closes:
     convergence inside a few weeks; a spread still wide after MAX_HOLD_DAYS
     has probably broken)
 
+Second book, the residual book (Avellaneda & Lee 2010, section 4: stocks vs
+their sector ETF; on by default, ``PAIR_RESIDUAL=0`` turns it off). Once a day
+just before the close (RES_DECIDE_START..RES_DECIDE_END, moved by early
+closes) each stock of ``PAIR_RESIDUAL_UNIVERSE`` (sector ETF: stocks) gets an
+s-score from its last RES_WINDOW daily returns against its ETF's: OLS beta,
+cumulative residual X, AR(1) fit of X; usable only if it mean-reverts within
+~30 days (kappa = -ln(b) x 252 > 252/30); s = (X_last - m) / sigma_eq.
+  * open long stock / short beta x ETF when s < -RES_ENTRY_S, short stock /
+    long ETF when s > +RES_ENTRY_S; close a long when s > RES_EXIT_LONG, a
+    short when s < RES_EXIT_SHORT, either when the fit becomes unusable
+  * RES_LEG_NOTIONAL per stock; the ETF hedges are netted per ETF and
+    re-sized daily from the stocks actually held (beta x stock dollars)
+  * the book is the algo's own positions (ledger), so a restart resumes it
+Backtest (backtest/results/al1, daily adjusted closes, 9 sectors x 10 large
+caps, 5 bp per unit turnover): the configuration is the pre-registered tune
+pick (2007-2016: net Sharpe +0.29, almost all of it 2008); it FAILED its
+judge (2017-2025-10: Sharpe -0.37, 4 of 9 years positive). It runs on paper
+at the user's request (2026-11-26) to be judged on real fills.
+
 Requirements: a margin account that can short the B-side ETFs (all defaults
 are easy borrows). Holds span days, so this algo does NOT flatten at the
 close — positions ride overnight by design and are re-adopted on restart.
@@ -30,6 +49,7 @@ Run (backend must be up):
 """
 
 import asyncio
+import itertools
 import math
 import os
 from dataclasses import dataclass
@@ -80,7 +100,98 @@ QUOTE_BUFFER_PCT = 0.0005
 LIMIT_SLIPPAGE_PCT = 0.002
 MAX_SPREAD_PCT = 0.0015  # per leg; wide books make the hedge legs slip apart
 
+# --- residual book (Avellaneda-Lee: stock vs its sector ETF) ---
+# Default universe: the backtest's 9 SPDR sectors x 10 large caps minus every
+# symbol another paper algo trades (IB nets an account's shares): no XLK
+# (this algo's ETF pair) or XLI (rsi_pullback) sector, no JPM / XOM / PFE /
+# LLY / UNH / HD / WMT / COST (news_sentiment) or AMZN (ORB).
+RES_DEFAULT_UNIVERSE = (
+    "XLF:BAC|WFC|C|GS|MS|AXP|USB|PNC|SCHW,"
+    "XLE:CVX|COP|SLB|EOG|OXY|HAL|VLO|APA|DVN,"
+    "XLV:JNJ|MRK|ABT|AMGN|GILD|BMY|MDT,"
+    "XLY:LOW|MCD|NKE|SBUX|TGT|F|EBAY|BKNG,"
+    "XLP:PG|KO|PEP|MO|CL|KMB|GIS|SYY,"
+    "XLU:DUK|SO|NEE|D|AEP|EXC|SRE|XEL|ED|PEG,"
+    "XLB:LIN|DD|NEM|FCX|NUE|APD|ECL|IP|VMC|MLM"
+)
+
+
+def parse_universe(spec: str) -> dict[str, str]:
+    """``"ETF:S1|S2,ETF2:S3"`` -> {stock: its ETF}."""
+    out: dict[str, str] = {}
+    for part in spec.split(","):
+        if ":" not in part:
+            continue
+        etf, stocks = part.split(":", 1)
+        for stock in stocks.split("|"):
+            if stock.strip():
+                out[stock.strip().upper()] = etf.strip().upper()
+    return out
+
+
+RES_ENABLED = os.environ.get("PAIR_RESIDUAL", "1") != "0"
+RES_UNIVERSE = parse_universe(os.environ.get("PAIR_RESIDUAL_UNIVERSE", RES_DEFAULT_UNIVERSE))
+RES_WINDOW = 60  # daily returns in each fit
+RES_KAPPA_MIN = 252 / 30  # must revert within ~30 sessions
+RES_ENTRY_S = float(os.environ.get("PAIR_RESIDUAL_ENTRY_S", "1.5"))  # tune pick of 1.0..2.0
+RES_EXIT_LONG = -0.5  # A-L's close levels
+RES_EXIT_SHORT = 0.75
+RES_LEG_NOTIONAL = float(os.environ.get("PAIR_RESIDUAL_NOTIONAL", "2000"))  # per stock
+RES_DECIDE_START = time(15, 50)  # decide on (nearly) the close, as the backtest did
+RES_DECIDE_END = time(15, 57)
+RES_HEDGE_MIN_CHANGE = 0.05  # re-size a hedge only past 5% of its target (or to/from 0)
+
 log = make_logger("pairs_stat_arb")
+
+
+def residual_sscore(stock: list[float], etf: list[float]) -> tuple[float, float] | None:
+    """(s, beta) from aligned closes (oldest first, RES_WINDOW + 1 of them),
+    or None when the residual does not mean-revert fast enough to trade."""
+    if len(stock) != len(etf) or len(stock) < 3 or min(stock + etf) <= 0:
+        return None
+    rs = [math.log(b / a) for a, b in itertools.pairwise(stock)]
+    re_ = [math.log(b / a) for a, b in itertools.pairwise(etf)]
+    n = len(rs)
+    me, mr = sum(re_) / n, sum(rs) / n
+    ve = sum((x - me) ** 2 for x in re_)
+    if ve <= 0:
+        return None
+    beta = sum((x - me) * (y - mr) for x, y in zip(re_, rs, strict=True)) / ve
+    alpha = mr - beta * me
+    cum, xs = 0.0, []
+    for x, y in zip(re_, rs, strict=True):
+        cum += y - alpha - beta * x
+        xs.append(cum)
+    x0, x1 = xs[:-1], xs[1:]
+    m0, m1 = sum(x0) / len(x0), sum(x1) / len(x1)
+    v0 = sum((x - m0) ** 2 for x in x0)
+    if v0 <= 0:
+        return None
+    b = sum((x - m0) * (y - m1) for x, y in zip(x0, x1, strict=True)) / v0
+    a = m1 - b * m0
+    if not 0 < b < 1 or -math.log(b) * 252 <= RES_KAPPA_MIN:
+        return None
+    res = [y - a - b * x for x, y in zip(x0, x1, strict=True)]
+    if len(res) <= 2:
+        return None
+    var = sum(r * r for r in res) / (len(res) - 2)
+    sigma_eq = math.sqrt(var / (1 - b * b))
+    if sigma_eq <= 0:
+        return None
+    return (xs[-1] - a / (1 - b)) / sigma_eq, beta
+
+
+def residual_side(held: int, s: float | None) -> int:
+    """The stock side to hold after today's s-score: +1 long, -1 short, 0 flat.
+    ``held`` is the side held now; None = the fit is unusable today."""
+    if s is None:
+        return 0
+    if held > 0 and s <= RES_EXIT_LONG:
+        return 1
+    if held < 0 and s >= RES_EXIT_SHORT:
+        return -1
+    # flat, or just closed: the same day's score may open a new side (as backtested)
+    return 1 if s < -RES_ENTRY_S else -1 if s > RES_ENTRY_S else 0
 
 
 @dataclass
@@ -107,6 +218,11 @@ class PairsStatArbAlgo:
         self.open_pairs: dict[tuple[str, str], OpenPair] = {}
         self.cooldowns: dict[tuple[str, str], datetime] = {}
         self._running = False
+        # residual book: prior sessions' closes (fetched once a day), last fits
+        self.res_closes: dict[str, dict[str, float]] = {}
+        self.res_closes_day: str | None = None
+        self.res_decided_day: str | None = None
+        self.res_betas: dict[str, float] = {}
 
     async def close(self) -> None:
         await self.backend.aclose()
@@ -238,6 +354,174 @@ class PairsStatArbAlgo:
         self.open_pairs.pop(key, None)
         self.cooldowns[key] = now_ny()
 
+    # --- residual book ---
+
+    @staticmethod
+    def _res_symbols() -> list[str]:
+        return sorted(set(RES_UNIVERSE) | set(RES_UNIVERSE.values()))
+
+    async def _res_load_closes(self) -> bool:
+        """Prior sessions' dividend-adjusted daily closes, once a day (today's
+        bar is dropped: today's price is the live quote at decision time)."""
+        today = str(now_ny().date())
+        if self.res_closes_day == today:
+            return True
+        closes: dict[str, dict[str, float]] = {}
+        for sym in self._res_symbols():
+            bars = await self.backend.history(sym, "1 day", "6 M", use_rth=True, adjusted=True)
+            by_day = {
+                str(b["date"])[:10]: float(b["close"])
+                for b in bars
+                if b.get("close") and b["close"] > 0
+            }
+            by_day.pop(today, None)
+            if by_day:
+                closes[sym] = by_day
+        missing = [sym for sym in self._res_symbols() if sym not in closes]
+        if len(missing) > len(self._res_symbols()) // 10:  # backend trouble: try again later
+            log(f"residual: daily closes missing for {len(missing)} symbols; retrying")
+            return False
+        if missing:
+            log(f"residual: no daily closes for {','.join(missing)}: skipped today")
+        self.res_closes, self.res_closes_day = closes, today
+        return True
+
+    async def _res_price(self, symbol: str) -> float | None:
+        """Today's price for the fit: the quote's mid, else its last."""
+        quote = await self.backend.quote(symbol)
+        if not quote:
+            return None
+        bid, ask = quote.get("bid"), quote.get("ask")
+        if bid and ask and 0 < bid <= ask:
+            return (bid + ask) / 2
+        last = quote.get("last")
+        return float(last) if last and last > 0 else None
+
+    def _res_window(self) -> bool:
+        now = now_ny()
+        return (
+            close_shifted(RES_DECIDE_START, now) <= now.time() < close_shifted(RES_DECIDE_END, now)
+        )
+
+    async def _res_decide(self) -> None:
+        """Once a day in the decision window: score every stock, close and
+        open stock legs, then re-size each sector ETF hedge to the stocks held."""
+        today = str(now_ny().date())
+        if self.res_decided_day == today or not self._res_window():
+            return
+        if not await self.backend.market_data_live():
+            return  # no decisions on delayed / frozen prices; retried next cycle
+        if not await self._res_load_closes():
+            return
+        owned = await self.backend.owned_positions()
+        prices: dict[str, float | None] = {}
+        # Stock shares held after today's orders, from the fills themselves:
+        # IB's position list lags a fresh fill (seen in the 11-27 e2e: the
+        # hedge read no BAC and stayed 0).
+        book: dict[str, int] = {}
+        opened = closed = 0
+        for stock, etf in sorted(RES_UNIVERSE.items()):
+            held_sh = int(float(owned.get(stock, {}).get("position") or 0))
+            book[stock] = held_sh
+            held = (held_sh > 0) - (held_sh < 0)
+            cs, ce = self.res_closes.get(stock), self.res_closes.get(etf)
+            days = sorted(set(cs or {}) & set(ce or {}))[-RES_WINDOW:]
+            if len(days) < RES_WINDOW:
+                continue  # not enough data: leave the stock as it is
+            for sym in (stock, etf):
+                if sym not in prices:
+                    prices[sym] = await self._res_price(sym)
+            if not prices[stock] or not prices[etf]:
+                continue
+            fit = residual_sscore(
+                [cs[d] for d in days] + [prices[stock]], [ce[d] for d in days] + [prices[etf]]
+            )
+            s, beta = fit if fit else (None, None)
+            if beta is not None:
+                self.res_betas[stock] = beta
+            side = residual_side(held, s)
+            if side == held:
+                continue
+            score = "unusable fit" if s is None else f"s={s:+.2f}"
+            if held:
+                action = "SELL" if held > 0 else "BUY"
+                filled = await self._marketable_leg(stock, action, abs(held_sh), gate_spread=False)
+                book[stock] -= held * int(filled)
+                closed += 1
+                log(
+                    f"[{stock}] residual close {'long' if held > 0 else 'short'} ({score}): "
+                    f"{action} {filled}/{abs(held_sh)}"
+                )
+            if side:
+                shares = int(RES_LEG_NOTIONAL // prices[stock])
+                if shares >= 1:
+                    action = "BUY" if side > 0 else "SELL"
+                    filled = await self._marketable_leg(stock, action, shares, gate_spread=True)
+                    book[stock] += side * int(filled)
+                    opened += filled > 0
+                    log(
+                        f"[{stock}] residual open {'long' if side > 0 else 'short'} vs {etf} "
+                        f"({score}, beta {beta:.2f}): {action} {filled}/{shares}"
+                    )
+        await self._res_hedge(prices, book)
+        self.res_decided_day = today
+        held = sum(1 for sh in book.values() if sh)
+        log(f"residual: decided ({opened} opened, {closed} closed, {held} stocks held)")
+
+    async def _res_hedge(self, prices: dict[str, float | None], book: dict[str, int]) -> None:
+        """Each sector ETF short / long = -sum(beta x stock dollars held) / ETF
+        price, from the stock shares held after today's orders (``book``, from
+        the fills: the position list lags them)."""
+        owned = await self.backend.owned_positions()
+        for etf in sorted(set(RES_UNIVERSE.values())):
+            dollars = 0.0
+            for stock, e in RES_UNIVERSE.items():
+                shares = float(book.get(stock, 0))
+                if e != etf or not shares:
+                    continue
+                px = prices.get(stock) or await self._res_price(stock)
+                if not px:
+                    log(f"[{etf}] hedge skipped: no price for {stock}")
+                    break
+                dollars += self.res_betas.get(stock, 1.0) * shares * px
+            else:
+                held = int(float(owned.get(etf, {}).get("position") or 0))
+                etf_px = prices.get(etf) or await self._res_price(etf)
+                if not etf_px:
+                    if dollars or held:
+                        log(f"[{etf}] hedge skipped: no price")
+                    continue
+                target = -round(dollars / etf_px)
+                delta = target - held
+                if not delta:
+                    continue
+                if target and held and abs(delta) < max(1.0, RES_HEDGE_MIN_CHANGE * abs(target)):
+                    continue
+                action = "BUY" if delta > 0 else "SELL"
+                filled = await self._marketable_leg(etf, action, abs(delta), gate_spread=False)
+                log(f"[{etf}] residual hedge {held} -> {target}: {action} {filled}/{abs(delta)}")
+
+    async def _res_flatten(self) -> None:
+        owned = await self.backend.owned_positions()
+        for sym in self._res_symbols():
+            shares = int(float(owned.get(sym, {}).get("position") or 0))
+            if shares:
+                action = "SELL" if shares > 0 else "BUY"
+                await self._marketable_leg(sym, action, abs(shares), gate_spread=False)
+
+    def _sleep_seconds(self) -> float:
+        """CYCLE_SECONDS, but wake for the residual decision window."""
+        if not RES_ENABLED:
+            return CYCLE_SECONDS
+        now = now_ny()
+        if self.res_decided_day == str(now.date()):
+            return CYCLE_SECONDS
+        start = datetime.combine(now.date(), close_shifted(RES_DECIDE_START, now), now.tzinfo)
+        wait = (start - now).total_seconds()
+        return (
+            CYCLE_SECONDS if wait > CYCLE_SECONDS or wait <= -420 else max(5.0, min(wait + 1, 60.0))
+        )
+
     # --- management ---
 
     def _pair_unrealized(self, pair: OpenPair, positions: dict[str, dict]) -> float | None:
@@ -332,6 +616,14 @@ class PairsStatArbAlgo:
             return
         positions = await self.backend.positions()
         await self._monitor(positions)
+        if RES_ENABLED:
+            try:
+                now = now_ny()
+                if now.time() >= close_shifted(time(15, 0), now):
+                    await self._res_load_closes()  # ahead of the decision window
+                await self._res_decide()
+            except Exception as e:
+                log(f"residual book error: {e}")
 
         if not self._entry_window():
             return
@@ -354,6 +646,8 @@ class PairsStatArbAlgo:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         for pair in list(self.open_pairs.values()):
             await self._close_pair(pair, "flatten")
+        if RES_ENABLED:
+            await self._res_flatten()
 
     async def run(self) -> None:
         await self._reconcile()
@@ -363,13 +657,20 @@ class PairsStatArbAlgo:
             + ",".join(f"{a}:{b}" for a, b in PAIRS)
             + f" leg=${LEG_NOTIONAL:.0f} enter@|z|>={ENTRY_Z} exit@|z|<={EXIT_Z} "
             f"stop@|z|>={STOP_Z} time-stop={MAX_HOLD_DAYS}d"
+            + (
+                f" | residual book: {len(RES_UNIVERSE)} stocks vs "
+                f"{','.join(sorted(set(RES_UNIVERSE.values())))} enter@|s|>{RES_ENTRY_S} "
+                f"exit long@s>{RES_EXIT_LONG} short@s<{RES_EXIT_SHORT} leg=${RES_LEG_NOTIONAL:.0f}"
+                if RES_ENABLED
+                else " | residual book off"
+            )
         )
         while self._running:
             try:
                 await self._cycle()
             except Exception as e:
                 log(f"cycle error: {e}")
-            await asyncio.sleep(CYCLE_SECONDS)
+            await asyncio.sleep(self._sleep_seconds())
 
 
 def main() -> None:
