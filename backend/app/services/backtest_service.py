@@ -23,7 +23,9 @@ from collections import deque
 from datetime import date, datetime
 
 from backtest import BACKEND_DIR, DATA_DIR, RESULTS_DIR
+from backtest import scorecard as paper_scorecard
 from backtest.data import DataStore
+from backtest.reconcile import EXPECTATIONS
 from backtest.runner import ALGOS, MULTI_DAY
 
 from app.core.errors import BadRequestError, NotFoundError
@@ -104,6 +106,46 @@ class BacktestService:
             "runs": self.list_runs(),
             "algos": [{"key": k, "multi_day": k in MULTI_DAY} for k in ALGOS],
             "data": self.data_info(),
+        }
+
+    # --- paper scorecard (read only: the saved fills, never IB) ---
+
+    def scorecard(self, day: str | None = None) -> dict:
+        """Every algo's real paper trades from the fills `python -m backtest
+        scorecard` saved in ``data/executions`` (IB keeps today's fills only, so
+        a day shows up here once that ran after its close): the day's closed
+        trades, all closed trades so far, open lots and the checks against the
+        algo's expectation. ``day`` defaults to the latest saved day."""
+        folder = os.path.join(self.data_dir, "executions")
+        days = paper_scorecard.saved_days(folder, "9999-12-31")
+        if day is not None and day not in days:
+            raise NotFoundError(
+                f"no saved fills for {day}: saved days are {', '.join(days) or 'none'}"
+            )
+        day = day or (days[-1] if days else None)
+        if day is None:
+            return {"day": None, "days": [], "rows": []}
+        rows = paper_scorecard.build(folder, day)
+        for r in rows:
+            exp = EXPECTATIONS.get(r["algo"])
+            r["expectation"] = (
+                {
+                    "net_per_trade": exp.net_per_trade,
+                    "sd_per_trade": exp.sd_per_trade,
+                    "trades_per_day": list(exp.trades_per_day),
+                    "min_trades": exp.min_trades,
+                    "min_days": exp.min_days,
+                    "source": exp.source,
+                }
+                if exp
+                else None
+            )
+            r["checks"] = [{"status": st, "text": text} for st, text in r["checks"]]
+        return {
+            "day": day,
+            "days": days,
+            "upto": paper_scorecard.saved_days(folder, day),
+            "rows": rows,
         }
 
     # --- result folders ---

@@ -11,6 +11,7 @@ import ExposureChart from './components/ExposureChart'
 import OrdersPanel from './components/OrdersPanel'
 import AlgosPanel from './components/AlgosPanel'
 import BacktestPanel from './components/BacktestPanel'
+import ScorecardCard from './components/ScorecardCard'
 import OptionsPanel from './components/OptionsPanel'
 import ProtectCard from './components/ProtectCard'
 import { Badge, Card } from './components/ui'
@@ -258,6 +259,8 @@ export default function App() {
             document.getElementById('backtests')?.scrollIntoView({ behavior: 'smooth' })
           }}
         />
+
+        <ScorecardCard titles={algoTitles} />
 
         <div id="backtests" className="scroll-mt-4">
           <BacktestPanel query={backtests} titles={algoTitles} draft={backtestDraft} onDraft={setBacktestDraft} />

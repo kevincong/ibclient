@@ -423,6 +423,11 @@ contents (PR #88 wiped the backtest data this way).
   CLI as a detached process group writing `meta.json` + `console.log` into
   its folder (one at a time; 400 if it exits at once, e.g. no bars);
   `POST /backtests/{id}/stop`, `DELETE /backtests/{id}`
+  `GET /backtests/scorecard?day=` is the paper scorecard (`backtest.scorecard`)
+  read from the fills already saved in `backtest/data/executions` (no IB
+  request; `day` = a saved day, default the latest, 404 otherwise): per algo
+  the day's and all closed trades with net / fees, open lots, the
+  expectation and its checks (OK / OUTSIDE / WAIT)
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
@@ -466,6 +471,10 @@ contents (PR #88 wiped the backtest data this way).
   checkboxes for top trade rate), Stop, Stop & flatten; a flask button opens
   the new-backtest form for that algo; the recorders are a separate "Data
   recorders" list (last write, amber when `recording.stale`)
+- Paper scorecard card (`ScorecardCard.jsx`, below the algo cards): every
+  algo's real paper trades after commissions per saved day and so far, net
+  per trade vs its expectation and the check badges; a day picker; today
+  appears once `python -m backtest scorecard` saved it after the close
 - Backtests panel (`BacktestPanel.jsx`, charts in `BacktestCharts.jsx`): run
   list, New backtest / sweep form, and per run the headline stats, equity
   curve by trade, daily P&L bars, P&L by symbol / exit type / side, the
