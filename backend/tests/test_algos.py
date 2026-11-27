@@ -3248,3 +3248,49 @@ def test_pairs_residual_book_opens_hedged_and_closes_on_reversion(broker, monkey
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_pairs_residual_hedge_uses_the_fills_when_positions_lag(broker, monkeypatch):
+    """Paper e2e 2026-11-27: right after the BAC fill IB's position list didn't
+    show it, so the hedge read no stock and stayed 0. It is sized from this
+    pass's fills now."""
+    import httpx
+    import pairs_stat_arb_algo as ps
+
+    monkeypatch.setattr(ps, "PAIRS", [])
+    monkeypatch.setattr(ps, "RES_UNIVERSE", {"AAA": "XLF"})
+    stock, etf = _residual_market()
+    broker.history["AAA"] = daily_bars(stock[:-1])
+    broker.history["XLF"] = daily_bars(etf[:-1])
+    cheap = stock[-1] * 0.97
+    for sym, px in (("AAA", cheap), ("XLF", etf[-1])):
+        broker.quotes[sym] = {
+            "symbol": sym,
+            "bid": round(px - 0.01, 2),
+            "ask": round(px + 0.01, 2),
+            "last": px,
+            "spread_pct": 0.0004,
+        }
+    _, beta = ps.residual_sscore([*stock[:-1], cheap], etf)
+    monkeypatch.setattr(ps, "now_ny", lambda: datetime(2026, 7, 2, 15, 52, tzinfo=NY))
+    real_handler = broker.handler
+
+    def lagging(request):  # the stock leg never shows up in /positions/ during this pass
+        response = real_handler(request)
+        if request.url.path == "/positions/":
+            rows = [p for p in response.json()["data"] if p.get("symbol") != "AAA"]
+            return httpx.Response(200, json={"success": True, "data": rows})
+        return response
+
+    broker.handler = lagging
+
+    async def run():
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        await algo._cycle()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    shares = int(ps.RES_LEG_NOTIONAL // cheap)
+    assert broker.positions["AAA"]["position"] == shares
+    assert broker.positions["XLF"]["position"] == -round(beta * shares * cheap / etf[-1]) < 0

@@ -415,9 +415,14 @@ class PairsStatArbAlgo:
             return
         owned = await self.backend.owned_positions()
         prices: dict[str, float | None] = {}
+        # Stock shares held after today's orders, from the fills themselves:
+        # IB's position list lags a fresh fill (seen in the 11-27 e2e: the
+        # hedge read no BAC and stayed 0).
+        book: dict[str, int] = {}
         opened = closed = 0
         for stock, etf in sorted(RES_UNIVERSE.items()):
             held_sh = int(float(owned.get(stock, {}).get("position") or 0))
+            book[stock] = held_sh
             held = (held_sh > 0) - (held_sh < 0)
             cs, ce = self.res_closes.get(stock), self.res_closes.get(etf)
             days = sorted(set(cs or {}) & set(ce or {}))[-RES_WINDOW:]
@@ -441,6 +446,7 @@ class PairsStatArbAlgo:
             if held:
                 action = "SELL" if held > 0 else "BUY"
                 filled = await self._marketable_leg(stock, action, abs(held_sh), gate_spread=False)
+                book[stock] -= held * int(filled)
                 closed += 1
                 log(
                     f"[{stock}] residual close {'long' if held > 0 else 'short'} ({score}): "
@@ -451,25 +457,26 @@ class PairsStatArbAlgo:
                 if shares >= 1:
                     action = "BUY" if side > 0 else "SELL"
                     filled = await self._marketable_leg(stock, action, shares, gate_spread=True)
+                    book[stock] += side * int(filled)
                     opened += filled > 0
                     log(
                         f"[{stock}] residual open {'long' if side > 0 else 'short'} vs {etf} "
                         f"({score}, beta {beta:.2f}): {action} {filled}/{shares}"
                     )
-        await self._res_hedge(prices)
+        await self._res_hedge(prices, book)
         self.res_decided_day = today
-        held_now = await self.backend.owned_positions()
-        book = sum(1 for st in RES_UNIVERSE if float(held_now.get(st, {}).get("position") or 0))
-        log(f"residual: decided ({opened} opened, {closed} closed, {book} stocks held)")
+        held = sum(1 for sh in book.values() if sh)
+        log(f"residual: decided ({opened} opened, {closed} closed, {held} stocks held)")
 
-    async def _res_hedge(self, prices: dict[str, float | None]) -> None:
+    async def _res_hedge(self, prices: dict[str, float | None], book: dict[str, int]) -> None:
         """Each sector ETF short / long = -sum(beta x stock dollars held) / ETF
-        price, from the positions actually held after today's stock orders."""
+        price, from the stock shares held after today's orders (``book``, from
+        the fills: the position list lags them)."""
         owned = await self.backend.owned_positions()
         for etf in sorted(set(RES_UNIVERSE.values())):
             dollars = 0.0
             for stock, e in RES_UNIVERSE.items():
-                shares = float(owned.get(stock, {}).get("position") or 0)
+                shares = float(book.get(stock, 0))
                 if e != etf or not shares:
                     continue
                 px = prices.get(stock) or await self._res_price(stock)
