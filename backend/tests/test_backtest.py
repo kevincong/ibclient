@@ -731,6 +731,31 @@ def test_penny_wide_quote_holds_still_between_trade_throughs(tmp_path):
     assert all(b <= p <= a for p, b, a in zip(series.px, series.bid, series.ask, strict=True))
 
 
+def test_quote_hold_lets_a_multi_tick_quote_follow_the_last(tmp_path):
+    """sim.quote_hold < 1 re-centres an unconstrained name's quote sooner (the
+    real mid moves in ~half the seconds); the default is today's quote exactly,
+    and a penny-wide (tick-constrained) name keeps holding still."""
+    busy = [
+        (m, 300.0 + m * 0.05, 300.6 + m * 0.05, 299.6 + m * 0.05, 300.1 + m * 0.05, 80000)
+        for m in range(30)
+    ]
+    quiet = [(m, 10.00, 10.01, 10.00, 10.01, 60000) for m in range(30)]
+    store = make_store(tmp_path, {"BIG": busy, "XYZ": quiet})
+
+    def moves(symbol, **params):
+        series = MarketSim(store, SimParams(**params)).series(symbol, OPEN)
+        mids = [(b + a) / 2 for b, a in zip(series.bid, series.ask, strict=True)]
+        return sum(1 for a, b in itertools.pairwise(mids) if a != b) / len(mids), series
+
+    default, d_series = moves("BIG")
+    same, s_series = moves("BIG", quote_hold=1.0)
+    assert same == default and s_series.bid == d_series.bid  # 1.0 = today's behaviour
+    looser, series = moves("BIG", quote_hold=0.25)
+    assert looser > default * 1.3
+    assert all(b <= p <= a for p, b, a in zip(series.px, series.bid, series.ask, strict=True))
+    assert moves("XYZ", quote_hold=0.25)[0] < 0.02  # constrained: unchanged
+
+
 def test_fetch_index_saves_daily_bars_only(tmp_path):
     import httpx
 

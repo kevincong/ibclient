@@ -49,7 +49,7 @@ folder. API: `/backtests/*` (`app/services/backtest_service.py`).
 | Layer | Source |
 |---|---|
 | 1-minute bars: open, high, low, close, volume | **Real** (IB history via the backend) |
-| Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range + `spread_liq_k` x √($1M / the day's dollar volume per minute) (fitted to real NBBO quotes); the quote holds still while the last price stays near its middle |
+| Per-second last price, bid and ask | **Modelled**: a path through each bar that starts at its open, touches its high and low and ends at its close; spread = `spread_bps` + `spread_vol_k` x the bar's range + `spread_liq_k` x √($1M / the day's dollar volume per minute) (fitted to real NBBO quotes); the quote holds still while the last price stays near its middle (`quote_hold` scales how near, for names that aren't tick-constrained) |
 | Quoted spread per minute | **Real** where `data/1min_bidask/` has the minute (`fetch --quotes`: IB's average bid and ask), else the model above |
 | Level 2 book | **Modelled**: levels a tick apart, sized off the day's volume, skewed by an imbalance process |
 | Top-trade-rate screener | **Real**, minute by minute, on days with a `TOP_TRADE_RATE` recording (Scan Recorder); else a **stand-in**: the day's symbols ranked by dollar volume over the last 5 minutes (the run prints a warning) |
@@ -134,6 +134,7 @@ Simulation parameters:
 | `imb_slow`, `imb_slow_rho` | 0.15, 0.9999 | share of the noise that is a slow, standing lean, and its per-second persistence |
 | `imb_tick_bps` | 6 | a stock is fully "tick-constrained" when its tick is this many bps of its price; the `*_tick` values below apply in proportion |
 | `imb_rho_tick`, `imb_slow_tick`, `level_noise_tick` | 0.93, 0.6, 0.15 | for tick-constrained stocks: smoother fast noise, this much more standing lean, less per-level size noise |
+| `quote_hold` | 1.0 | how far the last may wander from the standing quote's middle before it re-centres, x max(half a tick, a quarter of the spread); unconstrained names only (1.0 fits penny-wide names; calibrate 11-23/24 prefers 0.25: mid moves in 50% of seconds vs 47% real, 26% at 1.0) |
 | `level_noise`, `depth_scale` | 0.25, 1.0 | per-level size noise; multiplies all sizes |
 | `spread_bps`, `spread_vol_k`, `spread_liq_k` | 0, 0.10, 3.0 | quoted spread model, fitted 2026-11-17 to 10,578 real quotes on 296 symbols (median 6.6 bps vs 7.2 real; the old 1.5 + 0.05 x range gave 3.9). `sim.spread_bps=1.5 sim.spread_vol_k=0.05 sim.spread_liq_k=0` reproduces the old model |
 | `latency` | 0.3 | seconds from an order request to its arrival |

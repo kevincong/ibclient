@@ -56,6 +56,13 @@ class SimParams:
     imb_slow: float = 0.15
     imb_slow_tick: float = 0.6
     imb_slow_rho: float = 0.9999  # per-second persistence of the slow lean
+    # How far the last price may wander from the middle of the standing quote
+    # before the quote re-centres, as a multiple of max(half a tick, a quarter
+    # of the spread). 1.0 fits penny-wide (tick-constrained) names, whose real
+    # quote sits still while trades bounce inside it; on multi-tick names it
+    # froze the quote (calibrate 11-23..25: mid moves in 24% of seconds vs 47%
+    # real). Applies in full to unconstrained names, not at all to constrained.
+    quote_hold: float = 1.0
     level_noise: float = 0.25  # log-normal noise on each level's size
     level_noise_tick: float = 0.15
     depth_scale: float = 1.0  # multiplies every level's size
@@ -126,6 +133,8 @@ class DaySeries:
         tick = tick_size(bars[0].close)
         self.tick = tick
         self._quote_bid, self._quote_ticks = 0.0, 0  # the standing quote (see _extend)
+        unconstrained = 1.0 - tick_constrained(tick, bars[0].close, params)
+        self._hold = 1.0 - (1.0 - params.quote_hold) * unconstrained
         dollars_per_min = sum(b.volume * b.close for b in bars) / len(bars)
         self._liq_bps = min(
             LIQ_BPS_CAP, params.spread_liq_k * math.sqrt(1e6 / max(dollars_per_min, 1.0))
@@ -178,7 +187,7 @@ class DaySeries:
             mid = self._quote_bid + self._quote_ticks * tick / 2
             if (
                 self._quote_ticks != ticks
-                or abs(price - mid) > max(tick / 2, ticks * tick / 4) + 1e-9
+                or abs(price - mid) > self._hold * max(tick / 2, ticks * tick / 4) + 1e-9
             ):
                 self._quote_bid = round(
                     math.floor((price - ticks * tick / 2) / tick + 0.5) * tick, 4
