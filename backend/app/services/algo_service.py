@@ -112,6 +112,9 @@ ALGOS = [
             "TTR_EXCLUDE": PAPER_EXCLUDE,
             "TTR_DEPTH_LINES": "1",
             "TTR_RECORD_BOOKS": "1",  # the books it really traded on
+            # ST10 forward test from 2026-11-30 (user 11-27): close a short
+            # that hasn't reached the break-even arm within 10 min.
+            "TTR_SHORT_TIME_STOP": "600",
         },
     },
     {
