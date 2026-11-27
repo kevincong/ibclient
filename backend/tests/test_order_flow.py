@@ -69,3 +69,55 @@ def test_relative_volume_compares_same_time_of_day():
     assert rv["rvol"] == 3.0 and rv["days"] == 2
     assert rv["today_volume"] == 18000 and rv["avg_volume_to_time"] == 6000
     assert relative_volume(_bars("2026-10-29", 60, 300)) is None  # no prior session
+
+
+def test_order_flow_can_end_at_a_past_moment(monkeypatch):
+    """Research on past entries: ``end`` (New York time) asks IB for the ticks
+    before that moment and ends the window there, not at now."""
+    import asyncio
+
+    from app.services import market_service as ms
+
+    ny = ZoneInfo("America/New_York")
+    at = datetime(2026, 11, 25, 10, 5, 8, tzinfo=ny).astimezone(UTC)
+    asked = []
+
+    def ticks(contract, start, end, n, what, useRth):
+        asked.append((end, what))
+        attrib = SimpleNamespace(unreported=False)
+        if what == "TRADES":
+            rows = [
+                SimpleNamespace(
+                    time=at - timedelta(seconds=s), price=10.02, size=100, tickAttribLast=attrib
+                )
+                for s in (30, 10)
+            ]
+        else:
+            rows = [
+                SimpleNamespace(time=at - timedelta(seconds=s), priceBid=10.0, priceAsk=10.02)
+                for s in (31, 11)
+            ]
+
+        async def done():
+            return rows
+
+        return done()
+
+    async def stock(symbol):
+        return SimpleNamespace(symbol=symbol)
+
+    async def passthrough(coro, what, timeout=None):
+        return await coro
+
+    monkeypatch.setattr(ms.contracts, "stock", stock)
+    monkeypatch.setattr(
+        ms.ib_connection, "get_ib", lambda: SimpleNamespace(reqHistoricalTicksAsync=ticks)
+    )
+    monkeypatch.setattr(ms, "ib_request", passthrough)
+    service = ms.MarketService()
+    out = asyncio.run(service.get_order_flow("ANT", 60, end="2026-11-25T10:05:08"))
+    assert {e for e, _ in asked} == {at}
+    assert out["window_end"] == at.isoformat() and out["buy_ratio"] == 1.0 and out["trades"] == 2
+    assert out["last_trade_age_s"] == 10.0
+    with __import__("pytest").raises(ms.BadRequestError):
+        ms._flow_end("yesterday")

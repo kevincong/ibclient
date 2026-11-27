@@ -297,7 +297,9 @@ contents (PR #88 wiped the backtest data this way).
   fallback) from IB historical TRADES + BID_ASK ticks, unreported prints
   excluded; Level 1 data only. One request covers at most 1000 trades (~15 s
   on a mega-cap mid-session; `span_s` reports the coverage); cached 5 s.
-  `anchor=last` ends the window at the last trade (closed markets)
+  `anchor=last` ends the window at the last trade (closed markets); `end`
+  (ISO datetime, New York time) ends it at a past moment (research on past
+  entries; IB keeps historical ticks for months; page back for busy names)
 - Relative volume: `GET /market/rvol/{symbol}` — today's volume so far vs the
   average up to the same time of day over the prior sessions of the last week
   (1-min RTH bars; `use_rth=false` includes extended hours); cached 60 s

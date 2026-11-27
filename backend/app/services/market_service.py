@@ -60,6 +60,19 @@ def _ib_end(end: str | None) -> str:
     return when.astimezone(UTC).strftime("%Y%m%d-%H:%M:%S")
 
 
+def _flow_end(end: str | None) -> datetime | None:
+    """An order-flow window end as an aware UTC datetime; naive = New York."""
+    if not end:
+        return None
+    try:
+        when = datetime.fromisoformat(end)
+    except ValueError:
+        raise BadRequestError(f"end must be an ISO datetime, got {end!r}") from None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=NY)
+    return when.astimezone(UTC)
+
+
 def _ticker_price(ticker):
     """Mid or last trade. Not IB's ``close`` tick: between sessions that can
     be a session older than the latest trade (a Sunday TSLA read Thursday's
@@ -76,23 +89,31 @@ class MarketService:
         self._rvol_cache: dict[tuple, tuple[float, dict]] = {}
         self._last_close: dict[object, tuple[float, asyncio.Future]] = {}
 
-    async def get_order_flow(self, symbol: str, seconds: float = 60.0, anchor: str = "now") -> dict:
+    async def get_order_flow(
+        self, symbol: str, seconds: float = 60.0, anchor: str = "now", end: str | None = None
+    ) -> dict:
         """Who is initiating trades: buy- vs sell-initiated volume over the
         last ``seconds`` (Lee-Ready, from IB historical TRADES + BID_ASK ticks;
         late/unreported prints excluded). ``span_s`` is how much of the window
         the last FLOW_MAX_TICKS trades actually cover. ``anchor="last"`` ends
-        the window at the latest trade instead of now (for closed markets)."""
-        key = (symbol, seconds, anchor)
+        the window at the latest trade instead of now (for closed markets).
+        ``end`` (ISO datetime, New York time when naive) ends it at that moment
+        instead: research on past entries (IB keeps historical ticks for months;
+        each request still returns at most FLOW_MAX_TICKS trades / quotes
+        before it)."""
+        at = _flow_end(end)
+        key = (symbol, seconds, anchor, at)
         cached = self._flow_cache.get(key)
         if cached and time.monotonic() - cached[0] < FLOW_CACHE_SECONDS:
             return cached[1]
         contract = await contracts.stock(symbol)
         ib = ib_connection.get_ib()
         now = datetime.now(UTC)
+        until = at or now
 
         def ticks(what: str):
             return ib_request(
-                ib.reqHistoricalTicksAsync(contract, "", now, FLOW_MAX_TICKS, what, useRth=False),
+                ib.reqHistoricalTicksAsync(contract, "", until, FLOW_MAX_TICKS, what, useRth=False),
                 f"{what.lower()} ticks for {symbol}",
             )
 
@@ -104,12 +125,12 @@ class MarketService:
         ]
         quotes = [Quote(q.time, q.priceBid, q.priceAsk) for q in raw_quotes or []]
         last = max((t.time for t in trades), default=None)
-        end = last if anchor == "last" and last else now
+        end = at or (last if anchor == "last" and last else now)
         result = {
             "symbol": symbol,
             "window_s": seconds,
             **flow_stats(trades, quotes, end, seconds),
-            "last_trade_age_s": round((now - last).total_seconds(), 1) if last else None,
+            "last_trade_age_s": round((until - last).total_seconds(), 1) if last else None,
         }
         self._flow_cache[key] = (time.monotonic(), result)
         return result

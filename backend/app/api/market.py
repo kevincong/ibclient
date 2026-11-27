@@ -31,10 +31,12 @@ async def get_order_flow(
     symbol: Symbol,
     seconds: float = Query(60.0, gt=0, le=3600),
     anchor: Literal["now", "last"] = "now",
+    end: str | None = None,
 ):
     """Buy- vs sell-initiated volume over the last ``seconds`` (Lee-Ready on
-    IB historical ticks). Needs only Level 1 data, unlike /depth."""
-    return ok(await market_service.get_order_flow(symbol, seconds, anchor))
+    IB historical ticks). Needs only Level 1 data, unlike /depth. ``end``
+    (ISO datetime, New York time) ends the window at a past moment."""
+    return ok(await market_service.get_order_flow(symbol, seconds, anchor, end))
 
 
 @router.get("/rvol/{symbol}")
