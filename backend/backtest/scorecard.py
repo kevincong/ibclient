@@ -19,14 +19,28 @@ Test fills are left out: an end-to-end test of an algo's order path on paper
 trades under that algo's tag, but isn't one of its trades. ``excluded.json`` in
 the same folder lists them as ``[{"execId": ..., "reason": ...}]``; each algo's
 row reports how many of its fills were left out.
+
+A day saved before its last session ended (20:00, 17:00 on an early close) is
+incomplete: the fills after the save are lost, since IB keeps today's only.
+A lot still open at the end of such a day may have been closed in the missing
+window, and pairing a later day's fills with it misprices both (11-25's SOXL
+lot made soxl's 11-27 read +163 instead of +47). Those lots are dropped from
+the algo's trades and reported (``dropped``). The save time of each day is kept
+in ``saved.json`` (the file's modification time for days saved before it).
 """
 
 import json
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime, time
 
-from app.core.market_calendar import NY
+from app.core.market_calendar import (
+    EARLY_CLOSES,
+    EARLY_EXT_POST_CLOSE,
+    EXT_POST_CLOSE,
+    NY,
+    is_trading_day,
+)
 
 from . import DATA_DIR
 from .reconcile import EXPECTATIONS, _when, check, round_trips
@@ -34,6 +48,7 @@ from .reconcile import EXPECTATIONS, _when, check, round_trips
 EXECUTIONS_DIR = os.path.join(DATA_DIR, "executions")
 PREFIX = "algo:"
 EXCLUDED = "excluded.json"
+SAVED = "saved.json"
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 
 
@@ -74,7 +89,106 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
             json.dump(rows, f, indent=1)
         os.replace(tmp, _path(folder, day))
         out[day] = len(rows)
+    if out:
+        stamps = _saved_at(folder)
+        now = datetime.now(NY).isoformat(timespec="seconds")
+        stamps.update({day: now for day in out})
+        with open(os.path.join(folder, SAVED) + ".tmp", "w") as f:
+            json.dump(stamps, f, indent=1, sort_keys=True)
+        os.replace(os.path.join(folder, SAVED) + ".tmp", os.path.join(folder, SAVED))
     return out
+
+
+def _saved_at(folder: str) -> dict[str, str]:
+    try:
+        with open(os.path.join(folder, SAVED)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def last_session_end(day: str) -> datetime | None:
+    """When the day's last session the algos trade in (after-hours) ends;
+    None on a non-trading day."""
+    d = date.fromisoformat(day)
+    if not is_trading_day(d):
+        return None
+    end: time = EARLY_EXT_POST_CLOSE if d in EARLY_CLOSES else EXT_POST_CLOSE
+    return datetime.combine(d, end, NY)
+
+
+def incomplete_days(folder: str, days: list[str]) -> list[str]:
+    """Saved days whose last save came before their last session ended."""
+    stamps = _saved_at(folder)
+    out = []
+    for day in days:
+        end = last_session_end(day)
+        if end is None:
+            continue
+        if day in stamps:
+            saved = datetime.fromisoformat(stamps[day])
+        else:
+            saved = datetime.fromtimestamp(os.path.getmtime(_path(folder, day)), NY)
+        if saved < end:
+            out.append(day)
+    return out
+
+
+def drop_open_lots(fills: list[dict], day: str) -> tuple[list[dict], list[dict]]:
+    """Remove the lots still open at the end of ``day`` (per symbol and
+    orderRef, the latest fills on the side of the open position, FIFO as the
+    trips are built); returns (kept fills, dropped lots)."""
+    net: dict[tuple[str, str], float] = {}
+    for e in fills:
+        if ny_day(e["time"]) > day or e.get("secType", "STK") != "STK":
+            continue
+        sign = 1 if str(e["side"]).upper() in ("BOT", "BUY") else -1
+        key = (e["symbol"], e.get("orderRef") or "")
+        net[key] = net.get(key, 0.0) + sign * float(e["shares"])
+    kept = list(fills)
+    dropped = []
+    for (symbol, ref), left in net.items():
+        if abs(left) < 1e-9 or not ref.startswith(PREFIX):
+            continue
+        sign = 1 if left > 0 else -1
+        later = [
+            e
+            for e in fills
+            if ny_day(e["time"]) > day
+            and e["symbol"] == symbol
+            and (e.get("orderRef") or "") == ref
+        ]
+        # Only when the algo's next fill opens the same side again: none of the
+        # algos adds to a position, so the old lot was closed in the gap. A lot
+        # that is still held (a multi-day hold) is closed by its next fill.
+        if not later or (1 if str(later[0]["side"]).upper() in ("BOT", "BUY") else -1) != sign:
+            continue
+        need = abs(left)
+        for i in range(len(kept) - 1, -1, -1):
+            e = kept[i]
+            if need <= 1e-9:
+                break
+            if (
+                e["symbol"] != symbol
+                or (e.get("orderRef") or "") != ref
+                or ny_day(e["time"]) > day
+                or (1 if str(e["side"]).upper() in ("BOT", "BUY") else -1) != sign
+            ):
+                continue
+            qty = min(need, float(e["shares"]))
+            need -= qty
+            dropped.append({"symbol": symbol, "orderRef": ref, "shares": sign * qty, "day": day,
+                            "time": e["time"], "price": e.get("price")})  # fmt: skip
+            if qty >= float(e["shares"]) - 1e-9:
+                kept.pop(i)
+            else:
+                part = {**e, "shares": float(e["shares"]) - qty}
+                if e.get("commission") is not None:
+                    part["commission"] = (
+                        float(e["commission"]) * part["shares"] / float(e["shares"])
+                    )
+                kept[i] = part
+    return kept, dropped
 
 
 def saved_days(folder: str, upto: str) -> list[str]:
@@ -143,7 +257,14 @@ def build(folder: str, day: str) -> list[dict]:
             # permId is unique for good; an orderId can come back after a restart.
             e = {**e, "orderId": e.get("permId") or e.get("orderId")}
             (left_out if str(e.get("execId")) in excluded else fills).append(e)
-    fills = attribute_hand_closes(fills)
+    # Hand closes first: they are part of an algo's lot, so a lot closed by
+    # hand is not open at a gap.
+    fills = sorted(attribute_hand_closes(fills), key=lambda e: (_when(e["time"]), e["execId"]))
+    gaps = [d for d in incomplete_days(folder, days) if d < day]  # today may still be trading
+    dropped: list[dict] = []
+    for d in gaps:
+        fills, lots = drop_open_lots(fills, d)
+        dropped += lots
     refs = {e.get("orderRef") or "" for e in fills + left_out}
     algos = sorted({r[len(PREFIX) :] for r in refs if r.startswith(PREFIX)} | set(EXPECTATIONS))
     out = []
@@ -180,6 +301,9 @@ def build(folder: str, day: str) -> list[dict]:
                 "open": still_open,
                 "no_commission": missing,
                 "excluded": sum(1 for e in left_out if e.get("orderRef") == PREFIX + algo),
+                # Lots open when an incomplete day's save stopped (their close is lost).
+                "dropped": [lot for lot in dropped if lot["orderRef"] == PREFIX + algo],
+                "incomplete_days": gaps,
                 "checks": check(totals, today, exp) if exp else [],
             }
         )
@@ -203,6 +327,17 @@ def format_report(day: str, rows: list[dict], days: int) -> str:
         f"{sum(r['net'] for r in rows):>+9.2f}{sum(r['fees'] for r in rows):>8.2f}"
     )
     waiting = sum(status == "WAIT" for r in rows for status, _ in r["checks"])
+    gaps = rows[0]["incomplete_days"] if rows else []
+    if gaps:
+        lines.append(
+            f"  NOTE    saved before the after-hours close (later fills lost): {', '.join(gaps)}"
+        )
+    for r in rows:
+        for lot in r["dropped"]:
+            lines.append(
+                f"  NOTE    {r['algo']}: dropped {lot['symbol']} {lot['shares']:+g} opened "
+                f"{lot['day']} (its close is in the lost fills)"
+            )
     for r in rows:
         for status, line in r["checks"]:
             if status == "OUTSIDE":
