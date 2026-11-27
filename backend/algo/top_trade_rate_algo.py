@@ -1824,12 +1824,38 @@ class TopTradeRateAlgo:
             t = datetime.fromisoformat(e["time"])
             return t if t.tzinfo else t.replace(tzinfo=UTC)
 
-        mine = [e for e in execs if e.get("symbol") == symbol and e.get("time") and at(e) >= since]
+        def ours(e):
+            # Our own fills, and untagged ones (a close by hand in TWS / the
+            # dashboard). Never another algo's: on 2026-11-27 order flow's
+            # SOXX fills were booked as this algo's 3-share exit (+1269.83).
+            ref = e.get("orderRef") or ""
+            return ref == ORDER_REF or not ref.startswith("algo:")
+
+        mine = [
+            e
+            for e in execs
+            if e.get("symbol") == symbol and e.get("time") and at(e) >= since and ours(e)
+        ]
         exit_side = "SLD" if pos.side > 0 else "BOT"
-        exits = [e for e in mine if e.get("side") == exit_side]
+        exits = []
+        left = pos.initial_shares
+        for e in sorted((e for e in mine if e.get("side") == exit_side), key=at):
+            if left <= 0:
+                break  # later fills on this side aren't this trade's exit
+            qty = min(float(e["shares"]), left)
+            fee = e.get("commission")
+            exits.append(
+                {
+                    **e,
+                    "shares": qty,
+                    "commission": None if fee is None else fee * qty / float(e["shares"]),
+                }
+            )
+            left -= qty
         sold = sum(e["shares"] for e in exits)
         if sold <= 0:
             return None
+        entries = [e for e in mine if e.get("side") != exit_side]
         proceeds = sum(e["shares"] * e["price"] for e in exits)
         last_exit = max(exits, key=at)
         return {
@@ -1837,10 +1863,11 @@ class TopTradeRateAlgo:
             "manual": "orderRef" in last_exit and last_exit["orderRef"] != ORDER_REF,
             "exit_price": proceeds / sold,
             "gross": pos.side * (proceeds - pos.entry_price * sold),
-            "commission": sum(e.get("commission") or 0.0 for e in mine),
+            # Entry fills and the exit fills taken above (pro rata when capped).
+            "commission": sum(e.get("commission") or 0.0 for e in [*entries, *exits]),
             "exit_at": max(at(e) for e in exits).astimezone(pos.entry_time.tzinfo),
             "complete": sold >= pos.initial_shares
-            and all(e.get("commission") is not None for e in mine),
+            and all(e.get("commission") is not None for e in [*entries, *exits]),
         }
 
     async def _settle(
