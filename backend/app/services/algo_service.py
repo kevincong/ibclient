@@ -59,7 +59,10 @@ ORB_FORWARD_TEST_SYMBOLS = (
 PAPER_SYMBOLS = {
     "orb": ORB_FORWARD_TEST_SYMBOLS,
     "vwap_reversion": "IVV,DIA",
-    "order_flow_imbalance": "XLF",  # liquid and free: SPY is ORB's
+    # SOXX, not XLF: ofi holds ~1 min, and on XLF the median 1-min mid move (2.7 bp) is below one
+    # round trip's cost (1.8 bp spread + ~4 bp fees at $5k), so even a perfect call loses; SOXX moves
+    # 9.6 bp a minute for 5.5 bp of cost (5 RTH days of BID_ASK bars, 2026-11-26). SPY / QQQ / IWM are ORB's.
+    "order_flow_imbalance": "SOXX",
     "news_sentiment": "JPM,LLY,UNH,WMT,XOM,COST,HD,PFE",
     "soxl_soxs": "SOXL,SOXS",  # fixed in the algo
     "etf_dual_momentum": "SCHX,EFA,IEF",  # IEF: its defensive leg
