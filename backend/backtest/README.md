@@ -135,6 +135,7 @@ Simulation parameters:
 | `imb_tick_bps` | 6 | a stock is fully "tick-constrained" when its tick is this many bps of its price; the `*_tick` values below apply in proportion |
 | `imb_rho_tick`, `imb_slow_tick`, `level_noise_tick` | 0.93, 0.6, 0.15 | for tick-constrained stocks: smoother fast noise, this much more standing lean, less per-level size noise |
 | `quote_hold` | 1.0 | how far the last may wander from the standing quote's middle before it re-centres, x max(half a tick, a quarter of the spread); unconstrained names only (1.0 fits penny-wide names; calibrate 11-23/24 prefers 0.25: mid moves in 50% of seconds vs 47% real, 26% at 1.0) |
+| `path_wiggle` | 0.1 | amplitude of the per-second path's wiggle between a bar's open, high, low and close, x the bar's range, for names that aren't tick-constrained (those keep 0.1); the path stays inside the bar |
 | `level_noise`, `depth_scale` | 0.25, 1.0 | per-level size noise; multiplies all sizes |
 | `spread_bps`, `spread_vol_k`, `spread_liq_k` | 0, 0.10, 3.0 | quoted spread model, fitted 2026-11-17 to 10,578 real quotes on 296 symbols (median 6.6 bps vs 7.2 real; the old 1.5 + 0.05 x range gave 3.9). `sim.spread_bps=1.5 sim.spread_vol_k=0.05 sim.spread_liq_k=0` reproduces the old model |
 | `latency` | 0.3 | seconds from an order request to its arrival |

@@ -63,6 +63,12 @@ class SimParams:
     # froze the quote (calibrate 11-23..25: mid moves in 24% of seconds vs 47%
     # real). Applies in full to unconstrained names, not at all to constrained.
     quote_hold: float = 1.0
+    # Amplitude of the smooth wiggle the per-second path adds between a bar's
+    # open, high, low and close, as a fraction of the bar's range (the path is
+    # clipped to the range, so the bar itself never changes), for names that
+    # aren't tick-constrained (constrained ones keep 0.1: their simulated mid is
+    # already livelier than recorded). 0.1 = the original.
+    path_wiggle: float = 0.1
     level_noise: float = 0.25  # log-normal noise on each level's size
     level_noise_tick: float = 0.15
     depth_scale: float = 1.0  # multiplies every level's size
@@ -143,7 +149,7 @@ class DaySeries:
             gap = int(bar.ts) - (self.t0 + len(self.px))
             if gap > 0:  # minutes without a trade: the quote just sits there
                 self._extend([self.px[-1]] * gap, [0.0] * gap, 0.0, params, rng, None)
-            path = _bar_path(rng, bar, tick)
+            path = _bar_path(rng, bar, tick, 0.1 + (params.path_wiggle - 0.1) * unconstrained)
             weights = [rng.expovariate(1.0) for _ in path]
             total = sum(weights)
             volume = [bar.volume * w / total for w in weights]
@@ -208,7 +214,7 @@ class DaySeries:
         return self.rth[0] <= t < self.rth[1]
 
 
-def _bar_path(rng: random.Random, bar: Bar, tick: float) -> list[float]:
+def _bar_path(rng: random.Random, bar: Bar, tick: float, wiggle: float = 0.1) -> list[float]:
     """60 last prices: open first, close last, high and low each touched."""
     o, h, low, c = bar.open, bar.high, bar.low, bar.close
     h, low = max(h, o, c), min(low, o, c)
@@ -219,7 +225,7 @@ def _bar_path(rng: random.Random, bar: Bar, tick: float) -> list[float]:
     first, second = (low, h) if low_first else (h, low)
     points = [(0, o), (rng.randint(4, 26), first), (rng.randint(32, 55), second), (59, c)]
     out = [o] * 60
-    amp, noise = 0.1 * (h - low), 0.0
+    amp, noise = wiggle * (h - low), 0.0
     for (t1, p1), (t2, p2) in pairwise(points):
         for k in range(t2 - t1):
             u = k / (t2 - t1)
