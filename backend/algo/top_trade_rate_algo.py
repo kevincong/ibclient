@@ -139,15 +139,15 @@ ENTER_LAST_MIN = float(os.environ.get("TTR_ENTER_LAST_MIN", "0.45"))
 # go to held positions (those in profit first, least recently read first);
 # the rest scan for entries.
 FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") != "0"
-# Short time stop (off by default; seconds, e.g. TTR_SHORT_TIME_STOP=600): a
+# Short time stop (seconds, default 600; TTR_SHORT_TIME_STOP=0 turns it off): a
 # short that hasn't reached the break-even arm (+BREAKEVEN_FRACTION x stop) by
 # then is closed. The book lean has no measurable direction past ~10 min for
 # either side, and shorts held against the universe's up-drift ran into their
 # stops (paper 11-24/25: 1 win in 28; 5-s replay of the rule +$171 on 27 shorts,
 # every day positive; longs worse with it). Pre-registered ST10: judged on the
-# first 5 RTH days from 2026-11-30; on in the paper run_env as its forward test.
-# If it passes, the default here becomes 600 (the code holds the best config).
-SHORT_TIME_STOP = int(os.environ.get("TTR_SHORT_TIME_STOP", "0"))
+# first 5 RTH days from 2026-11-30. Default 600 at the user's request (11-27)
+# ahead of that judge; if ST10 fails it, the default goes back to 0 (off).
+SHORT_TIME_STOP = int(os.environ.get("TTR_SHORT_TIME_STOP", "600"))
 FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
 FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
 FLIP_IMBALANCE = float(os.environ.get("TTR_FLIP_IMBALANCE", "0.5"))

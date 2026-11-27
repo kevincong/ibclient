@@ -2463,9 +2463,10 @@ def test_top_trade_rate_short_time_stop_closes_a_short_that_never_got_going(brok
     assert {8, 10, 11}.isdisjoint(broker.cancelled)
 
 
-def test_top_trade_rate_short_time_stop_is_off_by_default(broker, monkeypatch):
+def test_top_trade_rate_short_time_stop_defaults_on_and_zero_turns_it_off(broker, monkeypatch):
     tt, algo = _ttr_algo(broker, monkeypatch)
-    assert tt.SHORT_TIME_STOP == 0
+    assert tt.SHORT_TIME_STOP == 600  # the default since 11-27 (back to 0 if ST10 fails)
+    monkeypatch.setattr(tt, "SHORT_TIME_STOP", 0)
     pos = _ttr_short(
         tt,
         entry_time=FAKE_NOW - timedelta(hours=1),
