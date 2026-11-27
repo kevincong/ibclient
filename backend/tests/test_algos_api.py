@@ -372,3 +372,53 @@ def test_run_env_stale_is_unknown_for_a_process_this_backend_did_not_start(tmp_p
     }
     (tmp_path / "orb.run_env.json").write_text("not json")
     assert service.run_env_stale("orb", 1) is None
+
+
+def _order(oid, symbol, action, kind, qty, ref, status="PreSubmitted"):
+    return {
+        "orderId": oid,
+        "symbol": symbol,
+        "action": action,
+        "orderType": kind,
+        "quantity": qty,
+        "status": status,
+        "orderRef": ref,
+    }
+
+
+def test_protection_flags_doubled_and_missing_stops(tmp_path):
+    """Paper 2026-11-27: ORB's restart left AVGO / TSLA / QCOM with two live
+    SELL stops each (found by hand). /algos/ now says so per owned symbol."""
+    _ledger(tmp_path, "orb", {"AVGO": 3, "TSLA": 1, "QCOM": 4, "META": 2})
+    _ledger(tmp_path, "top_trade_rate", {"SOXX": 3, "SNDK": -6})
+    _ledger(tmp_path, "etf_dual_momentum", {"SCHX": 72})
+    held = {"AVGO": 3, "TSLA": 1, "QCOM": 4, "META": 2, "SOXX": 41, "SNDK": -6, "SCHX": 72}
+    orders = [
+        _order(1, "AVGO", "SELL", "STP", 3, "algo:orb"),
+        _order(2, "AVGO", "SELL", "STP", 3, "algo:orb"),  # the doubled stop
+        _order(3, "TSLA", "SELL", "TRAIL", 1, "algo:orb"),
+        _order(4, "QCOM", "SELL", "STP", 4, "algo:orb", status="Cancelled"),  # gone
+        _order(5, "QCOM", "SELL", "LMT", 4, "algo:orb"),  # a take-profit protects nothing
+        _order(6, "META", "SELL", "STP", 1, "algo:orb"),
+        _order(7, "SOXX", "SELL", "STP", 3, "algo:top_trade_rate"),
+        _order(8, "SOXX", "SELL", "STP", 38, "algo:order_flow_imbalance"),  # another algo's
+        _order(9, "SNDK", "BUY", "STP LMT", 6, "algo:top_trade_rate"),
+    ]
+    service = AlgoService(log_dir=str(tmp_path))
+    by = {a["key"]: a for a in service.list_algos(held=held, orders=orders)}
+    p = by["orb"]["protection"]
+    assert {s: v["status"] for s, v in p.items()} == {
+        "AVGO": "over",
+        "TSLA": "ok",
+        "QCOM": "none",
+        "META": "under",
+    }
+    assert p["AVGO"]["covered"] == 6 and [o["orderId"] for o in p["AVGO"]["orders"]] == [1, 2]
+    assert p["QCOM"]["expected"] is True
+    t = by["top_trade_rate"]["protection"]
+    assert t["SOXX"]["status"] == "ok" and t["SOXX"]["covered"] == 3  # ofi's stop isn't ttr's
+    assert t["SNDK"]["status"] == "ok"  # a short is covered by BUY stops
+    dm = by["etf_dual_momentum"]["protection"]["SCHX"]
+    assert (dm["status"], dm["expected"]) == ("none", False)  # no stop by design
+    assert by["book_recorder"]["protection"] is None  # records only
+    assert all(a["protection"] is None for a in service.list_algos(held=held))  # no IB: unknown

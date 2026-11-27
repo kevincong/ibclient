@@ -79,6 +79,8 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
         </p>
       ))}
 
+      <ProtectionWarning algo={algo} />
+
       <div className="flex flex-wrap items-center gap-1">
         {(algo.configurable_sessions ?? sessions).map((s) => {
           const on = sessions.includes(s)
@@ -360,6 +362,26 @@ function StaleEnvBadge({ algo }) {
     <Badge tone="warn" title={title}>
       restart to apply
     </Badge>
+  )
+}
+
+// Owned positions whose working stops don't cover them exactly once: two live
+// stops over-sell into the other side; none (where the algo uses broker stops)
+// leaves the position exposed to an outage.
+function ProtectionWarning({ algo }) {
+  const bad = Object.entries(algo.protection ?? {}).filter(
+    ([, p]) => p.status === 'over' || (p.expected && p.status !== 'ok'),
+  )
+  if (bad.length === 0) return null
+  const text = { over: 'stops cover more than held', under: 'stops cover part', none: 'no stop' }
+  return (
+    <p className="rounded-md bg-loss/10 px-2 py-1.5 text-xs text-loss">
+      {bad.map(([symbol, p]) => (
+        <span key={symbol} className="block" title={p.orders.map((o) => `${o.orderType} #${o.orderId}`).join(', ')}>
+          <b>{symbol}</b> {Math.abs(p.shares)} sh: {text[p.status]} ({p.covered} in {p.orders.length} order{p.orders.length === 1 ? '' : 's'})
+        </span>
+      ))}
+    </p>
   )
 }
 

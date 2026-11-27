@@ -412,6 +412,13 @@ contents (PR #88 wiped the backtest data this way).
   An algo reads its env once, so e.g. a new `PAPER_SYMBOLS` split reaches
   top trade rate's `TTR_EXCLUDE` only after a restart; the card shows
   "restart to apply" and `./start.sh deploy` prints those algos.
+  `protection` per owned symbol: the shares the algo's own (`algo:<key>`)
+  working exit-side stops / trails cover, from the IB session's open trades
+  (no request), with `status` ok / over (more than held: two live stops
+  would over-sell into the other side) / under / none, and `expected` false
+  for the algos without broker stops by design (`NO_BROKER_STOPS`: dm, rsi,
+  pairs, news, options); null while IB is disconnected. The card shows a red
+  line for over, and for under / none where a stop is expected.
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
   `{"sessions": [...]}` for algos with configurable sessions) launches it as a
   detached process with the algo's pinned `run_env` from `ALGOS` set (ORB: the
