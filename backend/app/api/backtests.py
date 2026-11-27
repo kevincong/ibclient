@@ -24,6 +24,15 @@ async def backtest_bars(symbol: str, start: datetime, end: datetime):
     return ok(await asyncio.to_thread(backtest_service.bars, symbol.upper(), start, end))
 
 
+@router.get("/scorecard")
+async def paper_scorecard(day: date | None = None):
+    """Every algo's real paper trades after commissions, from the fills saved
+    after each close (`python -m backtest scorecard`), against its expectation.
+    ``day`` = a saved day (default the latest). Read only; no IB request.
+    Declared before ``/{run_id}``, which would otherwise take the path."""
+    return ok(await asyncio.to_thread(backtest_service.scorecard, str(day) if day else None))
+
+
 class BacktestRequest(BaseModel):
     algo: str
     kind: Literal["run", "sweep"] = "run"

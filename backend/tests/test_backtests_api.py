@@ -184,3 +184,42 @@ def test_one_backtest_at_a_time_and_stop(service):
         assert service.list_runs()[0]["status"] == "stopped"
     finally:
         proc.kill()
+
+
+def _fill(n, algo, symbol, side, shares, price, time, fee=1.0):
+    return {
+        "execId": f"x{n}", "permId": 9000 + n, "orderId": n, "symbol": symbol, "side": side,
+        "shares": shares, "price": price, "time": time, "orderRef": f"algo:{algo}",
+        "commission": fee, "secType": "STK",
+    }  # fmt: skip
+
+
+def test_scorecard_reads_the_saved_fills_only(service):
+    """GET /backtests/scorecard: per algo, the day's and all closed trades with
+    fees, open lots, the expectation and its checks, from data/executions.
+    Not shadowed by /{run_id}; an unsaved day is a 404."""
+    from backtest import scorecard
+
+    empty = api_request("GET", "/backtests/scorecard").json()["data"]
+    assert empty == {"day": None, "days": [], "rows": []}
+    folder = service.data_dir + "/executions"
+    scorecard.save(folder, [
+        _fill(1, "orb", "AAA", "BOT", 10, 100.0, "2026-11-23T15:00:00+00:00"),
+        _fill(2, "orb", "AAA", "SLD", 10, 101.0, "2026-11-23T16:00:00+00:00"),
+        _fill(3, "orb", "BBB", "BOT", 5, 50.0, "2026-11-24T15:00:00+00:00"),
+        _fill(4, "orb", "BBB", "SLD", 5, 49.0, "2026-11-24T15:30:00+00:00"),
+        _fill(5, "gap_continuation", "CCC", "BOT", 3, 20.0, "2026-11-24T15:00:00+00:00"),
+    ])  # fmt: skip
+    data = api_request("GET", "/backtests/scorecard").json()["data"]
+    assert data["day"] == "2026-11-24" and data["days"] == ["2026-11-23", "2026-11-24"]
+    orb = next(r for r in data["rows"] if r["algo"] == "orb")
+    assert (orb["trades"], orb["net"], orb["fees"]) == (1, -7.0, 2.0)
+    assert (orb["all_trades"], orb["all_net"], orb["all_fees"]) == (2, 1.0, 4.0)
+    assert orb["expectation"]["min_trades"] > 0 and orb["checks"][0]["status"] == "WAIT"
+    gap = next(r for r in data["rows"] if r["algo"] == "gap_continuation")
+    assert gap["all_trades"] == 0 and gap["open"][0]["symbol"] == "CCC"
+    first = api_request("GET", "/backtests/scorecard?day=2026-11-23").json()["data"]
+    assert first["upto"] == ["2026-11-23"]
+    assert next(r for r in first["rows"] if r["algo"] == "orb")["all_trades"] == 1
+    missing = api_request("GET", "/backtests/scorecard?day=2026-11-25")
+    assert missing.status_code == 404 and "2026-11-23, 2026-11-24" in missing.json()["detail"]

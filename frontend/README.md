@@ -99,6 +99,12 @@ standalone algos.
   quiet for longer than its limit in a session it should record turns amber
   ("Not recording"), and a stopped one shows red in those sessions: a missed
   recording can't be made up later.
+- **Paper scorecard**: every algo's real paper trades after commissions, from
+  the fills `python -m backtest scorecard` saves after each close (IB keeps only
+  today's): the picked day's trades and net, all trades, net and fees so far,
+  net per trade against the expectation the algo was given before its paper
+  run, open lots, and the forward-test checks (in range / outside / wait;
+  hover a badge for its numbers).
 - **Backtests**: every result folder of the backtester
   (`backend/backtest/results/`, whether started here or with `python -m
   backtest`), newest first. **New backtest** (or the flask button on an algo

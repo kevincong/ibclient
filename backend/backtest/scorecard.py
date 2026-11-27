@@ -154,6 +154,7 @@ def build(folder: str, day: str) -> list[dict]:
                 "fees": round(sum(t["fees"] for t in today), 2),
                 "all_trades": len(closed),
                 "all_net": round(net, 2),
+                "all_fees": round(sum(t["fees"] for t in closed), 2),
                 "by_hand": len(by_hand),
                 "by_hand_net": round(sum(t["pnl"] for t in by_hand), 2),
                 "open": still_open,
