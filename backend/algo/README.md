@@ -392,9 +392,10 @@ Moskowitz, Ooi & Pedersen (JFE 2012): hold the risk ETF (default SPY vs EFA)
 with the best 12-month return while that return beats T-bills (BIL), else
 rotate to the defensive ETF (IEF). One position (~$2,000), decided daily in
 the 15:40–15:55 window (first allocation happens immediately on startup when
-flat), a 0.5% hysteresis margin (`DM_MARGIN`) keeps near-ties from paying two
-spreads. `DM_LOOKBACKS` (sessions, e.g. `21,63,126`; default the 12-month
-return) ranks on the mean return over several windows instead. In backtests of
+flat), a 1% hysteresis margin (`DM_MARGIN`) keeps near-ties from paying two
+spreads. The score is the mean return over `DM_LOOKBACKS` (sessions; default
+`42,126,252` = 2 / 6 / 12 months, the best tested so far; empty = the classic
+12-month return, with `DM_MARGIN=0.005`). In backtests of
 daily closes both `21,63,126` at 0.5% and `42,126,252` at 1% beat the 12-month
 rule on the pair traded here (Sharpe 0.54 → 0.61 / 0.68; 40 → 80 / 31 switches
 in 8 years), the first by trading about twice as often; **holding the first
@@ -610,8 +611,8 @@ If you start/stop them manually:
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
 | `DM_NOTIONAL`         | `2000`                      | dual momentum |
-| `DM_LOOKBACKS`        | empty (12-month return; or sessions, `21,63,126`) | dual momentum |
-| `DM_MARGIN`           | `0.005` (score edge to switch) | dual momentum |
+| `DM_LOOKBACKS`        | `42,126,252` (sessions; empty = 12-month return) | dual momentum |
+| `DM_MARGIN`           | `0.01` (score edge to switch) | dual momentum |
 | `RSI_SYMBOLS`         | `SPY,QQQ,IWM,XLK,EFA,EWA,EWC` | RSI pullback |
 | `RSI_ENTRY`           | `10` (RSI2 below this buys) | RSI pullback  |
 | `RSI_NOTIONAL`        | `2000` ($ per position)     | RSI pullback  |

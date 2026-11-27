@@ -15,8 +15,9 @@ Signal, computed on ~12 months of daily closes:
     the same window, otherwise rotate to the defensive ETF (IEF)
   * a hysteresis margin — the challenger must beat the incumbent by
     SWITCH_MARGIN — keeps near-ties from flip-flopping the book
-  * optionally (``DM_LOOKBACKS``) the score is the mean of returns over several
-    windows, e.g. 21,63,126 sessions (1/3/6 months), instead of 12 months
+  * the score is the mean of returns over several windows (``DM_LOOKBACKS``,
+    default 42,126,252 sessions = 2 / 6 / 12 months: the best tested so far);
+    empty = the classic 12-month return
 
 The canonical GEM rebalances monthly; evaluating daily inside a late-session
 window with the hysteresis margin trades the same signal with the same (very
@@ -64,12 +65,17 @@ DECIDE_END = time(15, 55)
 LOOKBACK_DURATION = "1 Y"  # ~252 daily bars = the canonical 12-month window
 MIN_BARS = 200  # enough history to call it a 12-month return
 # Challenger needs this much more return (score) than the incumbent to displace it.
-SWITCH_MARGIN = float(os.environ.get("DM_MARGIN", "0.005"))
+# Defaults = the best configuration tested so far (results/dm_cadence, 2026-11-25 #83):
+# mean of 2 / 6 / 12-month returns with a 1% margin beat the 12-month / 0.5% rule in the
+# 2008-16 tune (mean Sharpe over 10 pairs 0.506 vs 0.433) and the 2017-26 judge (7 of 10
+# unseen pairs up, median +0.087; SCHX/EFA 0.54 -> 0.68). DM_LOOKBACKS= (empty) and
+# DM_MARGIN=0.005 give the classic 12-month rule back.
+SWITCH_MARGIN = float(os.environ.get("DM_MARGIN", "0.01"))
 if not 0 <= SWITCH_MARGIN < 0.2:
     raise ValueError(f"DM_MARGIN must be 0-0.2 (a fraction), not {SWITCH_MARGIN}")
 # Sessions, comma-separated: the score is the mean return over these windows.
 # Empty: the 12-month return.
-LOOKBACKS = [int(n) for n in os.environ.get("DM_LOOKBACKS", "").split(",") if n.strip()]
+LOOKBACKS = [int(n) for n in os.environ.get("DM_LOOKBACKS", "42,126,252").split(",") if n.strip()]
 if any(not 1 <= n <= 750 for n in LOOKBACKS):
     raise ValueError(f"DM_LOOKBACKS must be 1-750 sessions each, not {LOOKBACKS}")
 

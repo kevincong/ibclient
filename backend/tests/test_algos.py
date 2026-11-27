@@ -458,6 +458,7 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
 
     clock = {"now": FAKE_NOW}
     monkeypatch.setattr(dm, "now_ny", lambda: clock["now"])
+    monkeypatch.setattr(dm, "LOOKBACKS", [])  # the classic 12-month score
 
     n = 220
     # SPY +15% > EFA +8%, both above BIL +4% -> hold SPY.
@@ -516,6 +517,14 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_dual_momentum_defaults_are_the_best_tested_configuration():
+    """2 / 6 / 12-month mean score with a 1% margin (results/dm_cadence, #83):
+    it beat the 12-month / 0.5% rule in the tune and the judge."""
+    import etf_dual_momentum_algo as dm
+
+    assert dm.LOOKBACKS == [42, 126, 252] and dm.SWITCH_MARGIN == 0.01
+
+
 def _dual_momentum_history(broker, spy, efa, bil):
     broker.history["SPY"], broker.history["EFA"], broker.history["BIL"] = (
         daily_bars(spy),
@@ -526,8 +535,10 @@ def _dual_momentum_history(broker, spy, efa, bil):
 
 def test_dual_momentum_lookbacks_rank_on_the_mean_of_several_returns(broker, monkeypatch):
     """EFA leads over 12 months (1 -> 1.4) but SPY over the recent windows: the
-    default buys EFA, the mean of the last 1/3/6 months buys SPY."""
+    12-month score buys EFA, the mean of the last 1/3/6 months buys SPY."""
     import etf_dual_momentum_algo as dm
+
+    monkeypatch.setattr(dm, "LOOKBACKS", [])
 
     spy = [100.0] * 170 + [100.0 * 1.002**i for i in range(1, 131)]  # rising late only
     efa = [100.0 * 1.0013**i for i in range(1, 301)]  # rising all along
@@ -568,6 +579,8 @@ def test_dual_momentum_lookback_score_is_the_mean_return(broker, monkeypatch):
 def test_dual_momentum_history_covers_the_longest_lookback(monkeypatch):
     import etf_dual_momentum_algo as dm
 
+    assert dm.history_duration() == "2 Y"  # the default's 252-session window
+    monkeypatch.setattr(dm, "LOOKBACKS", [])
     assert dm.history_duration() == "1 Y"
     for lookbacks, want in (([21, 63, 126], "1 Y"), ([252], "2 Y"), ([239], "1 Y"), ([500], "3 Y")):
         monkeypatch.setattr(dm, "LOOKBACKS", lookbacks)
@@ -576,6 +589,8 @@ def test_dual_momentum_history_covers_the_longest_lookback(monkeypatch):
 
 def test_dual_momentum_margin_keeps_the_held_fund_until_beaten_by_more(broker, monkeypatch):
     import etf_dual_momentum_algo as dm
+
+    monkeypatch.setattr(dm, "LOOKBACKS", [])
 
     # SPY +10.0%, EFA +10.8% over the year: 0.8% ahead.
     n = 300
