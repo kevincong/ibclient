@@ -502,6 +502,7 @@ class AlgoService:
                 env=env,
             )
         self._procs[key] = proc
+        self._save_launch(key, proc.pid, algo.get("run_env", {}))
         deadline = time.monotonic() + START_CHECK_SECONDS
         while time.monotonic() < deadline and proc.poll() is None:
             time.sleep(0.1)
@@ -517,6 +518,41 @@ class AlgoService:
             "status": "started",
             "sessions": env.get(algo.get("session_env") or "", "").split(",") if sessions else None,
             "run_env": algo.get("run_env", {}),
+        }
+
+    def _launch_path(self, key: str) -> str:
+        return os.path.join(self.log_dir, f"{key}.run_env.json")
+
+    def _save_launch(self, key: str, pid: int, run_env: dict) -> None:
+        """Remember the pinned configuration this process was started with:
+        an algo reads its env once, so a later registry change (a new
+        PAPER_SYMBOLS split, say) only applies after a restart."""
+        try:
+            with open(self._launch_path(key), "w") as f:
+                json.dump({"pid": pid, "run_env": run_env}, f)
+        except OSError:
+            pass
+
+    def run_env_stale(self, key: str, pid: int | None) -> dict | None:
+        """For a running algo: the run_env variables whose value in the
+        registry differs from what its process was started with, as
+        {name: {"running": old, "current": new}} ({} = up to date). None when
+        that's unknown (not running, or not started by this backend)."""
+        if pid is None:
+            return None
+        try:
+            with open(self._launch_path(key)) as f:
+                launch = json.load(f)
+        except OSError, ValueError:
+            return None
+        if not isinstance(launch, dict) or launch.get("pid") != pid:
+            return None
+        old = launch.get("run_env") or {}
+        new = self._algo(key).get("run_env", {})
+        return {
+            name: {"running": old.get(name), "current": new.get(name)}
+            for name in sorted(set(old) | set(new))
+            if old.get(name) != new.get(name)
         }
 
     def stop(self, key: str, flatten: bool = False) -> dict:
@@ -618,6 +654,8 @@ class AlgoService:
                     "owned": owned,
                     # Ledger symbols the account no longer holds (stopped algo).
                     "owned_stale": stale,
+                    # Pinned run_env changed since this process started (restart to apply).
+                    "run_env_stale": self.run_env_stale(algo["key"], pid),
                     "last_run": run,
                 }
             )

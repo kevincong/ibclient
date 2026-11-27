@@ -211,7 +211,29 @@ deploy() {
     sleep 1
     start
     wait_healthy || return 1
+    stale_algos
     echo "MCP servers still run the old code: reopen the Claude app or run /mcp."
+}
+
+stale_algos() {
+    # Running algos whose pinned run_env changed in this deploy keep the old
+    # values until they restart (an algo reads its env once).
+    curl -s --max-time 10 "http://localhost:8000/algos/" | "$PROJECT_DIR/.venv/bin/python" -c '
+import json, sys
+try:
+    algos = json.load(sys.stdin)["data"]
+except Exception:
+    sys.exit()
+for a in algos:
+    for name, v in (a.get("run_env_stale") or {}).items():
+        old, new = v.get("running") or "", v.get("current") or ""
+        if "," in old + new:  # symbol lists: just what changed
+            o, n = set(old.split(",")) - {""}, set(new.split(",")) - {""}
+            change = " ".join(["+" + s for s in sorted(n - o)] + ["-" + s for s in sorted(o - n)])
+        else:
+            change = "%s -> %s" % (old or "(unset)", new or "(unset)")
+        print("RESTART TO APPLY: %s %s %s" % (a.get("key"), name, change))
+' 2>/dev/null
 }
 
 remote() {
