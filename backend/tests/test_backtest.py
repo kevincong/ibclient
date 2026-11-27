@@ -756,6 +756,30 @@ def test_quote_hold_lets_a_multi_tick_quote_follow_the_last(tmp_path):
     assert moves("XYZ", quote_hold=0.25)[0] < 0.02  # constrained: unchanged
 
 
+def test_path_wiggle_moves_an_unconstrained_mid_more_and_keeps_the_bars(tmp_path):
+    """sim.path_wiggle > 0.1 adds within-bar movement to names that aren't
+    tick-constrained only; 0.1 is today's path, and every second stays inside
+    its bar's range (the bars themselves never change)."""
+    busy = [
+        (m, 300.0 + m * 0.05, 300.6 + m * 0.05, 299.6 + m * 0.05, 300.1 + m * 0.05, 80000)
+        for m in range(30)
+    ]
+    quiet = [(m, 10.00, 10.01, 10.00, 10.01, 60000) for m in range(30)]
+    store = make_store(tmp_path, {"BIG": busy, "XYZ": quiet})
+
+    def vol(symbol, **params):
+        series = MarketSim(store, SimParams(**params)).series(symbol, OPEN)
+        return sum(abs(b - a) for a, b in itertools.pairwise(series.px)), series
+
+    base, b_series = vol("BIG")
+    assert vol("BIG", path_wiggle=0.1)[1].px == b_series.px
+    more, series = vol("BIG", path_wiggle=0.25)
+    assert more > base * 1.2
+    for m, (_, _o, h, lo, _c, _) in enumerate(busy):
+        assert all(lo - 1e-9 <= p <= h + 1e-9 for p in series.px[m * 60 : (m + 1) * 60])
+    assert vol("XYZ", path_wiggle=0.25)[1].px == vol("XYZ")[1].px  # constrained: unchanged
+
+
 def test_fetch_index_saves_daily_bars_only(tmp_path):
     import httpx
 
