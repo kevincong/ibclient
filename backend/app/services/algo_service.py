@@ -194,7 +194,13 @@ ALGOS = [
         "rotates to bonds. Decided daily near the close.",
         "sessions": ["RTH"],
         "horizon": "Multi-month",
-        "run_env": {"DM_RISK_SYMBOLS": "SCHX,EFA", "DM_DEFENSIVE_SYMBOL": "IEF"},
+        "run_env": {
+            "DM_RISK_SYMBOLS": "SCHX,EFA",
+            "DM_DEFENSIVE_SYMBOL": "IEF",
+            # best tested so far (#83): 2 / 6 / 12-month mean score, 1% margin
+            "DM_LOOKBACKS": "42,126,252",
+            "DM_MARGIN": "0.01",
+        },
     },
     {
         "key": "rsi_pullback",
