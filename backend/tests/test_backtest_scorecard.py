@@ -133,3 +133,37 @@ def test_an_algos_own_close_is_not_by_hand(tmp_path):
     ])  # fmt: skip
     r = row(scorecard.build(folder, "2026-11-24"), "orb")
     assert (r["trades"], r["by_hand"], r["open"]) == (1, 0, [])
+
+
+def test_test_fills_listed_in_excluded_json_are_left_out(tmp_path):
+    """Paper 2026-11-27: the ORB adoption e2e (F) and the pairs residual e2e
+    (BAC / XLF) traded under algo:orb / algo:pairs_stat_arb and counted as
+    their trades. Listed in excluded.json, they are left out and reported."""
+    import json
+
+    folder = str(tmp_path)
+    t = "2026-11-27T17:%02d:00+00:00"
+    scorecard.save(
+        folder,
+        [
+            fill(1, "orb", "AVGO", "BOT", 3, 300, t % 1),
+            fill(2, "orb", "AVGO", "SLD", 3, 302, t % 2),
+            fill(3, "orb", "F", "BOT", 1, 12.27, t % 3),
+            fill(4, "orb", "F", "SLD", 1, 12.26, t % 4),
+            fill(5, "pairs_stat_arb", "BAC", "SLD", 4, 48.95, t % 5),
+            fill(6, "pairs_stat_arb", "BAC", "BOT", 4, 48.99, t % 6),
+        ],
+    )
+    rows = scorecard.build(folder, "2026-11-27")
+    assert row(rows, "orb")["trades"] == 2 and row(rows, "pairs_stat_arb")["trades"] == 1
+    reason = "e2e 11-27"
+    (tmp_path / "excluded.json").write_text(
+        json.dumps([{"execId": x, "reason": reason} for x in ("x3", "x4", "x5", "x6")])
+    )
+    assert scorecard.saved_days(folder, "9999-12-31") == ["2026-11-27"]  # not a day file
+    rows = scorecard.build(folder, "2026-11-27")
+    orb, pairs = row(rows, "orb"), row(rows, "pairs_stat_arb")
+    assert (orb["trades"], orb["net"], orb["excluded"]) == (1, 4.0, 2)
+    assert (pairs["trades"], pairs["excluded"], pairs["open"]) == (0, 2, [])
+    report = scorecard.format_report("2026-11-27", rows, 1)
+    assert "2 test fill(s) left out" in report

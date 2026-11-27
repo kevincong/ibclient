@@ -378,6 +378,11 @@ against shares held by hand first, as the ownership ledger has it, and what is
 left closes the algo's lot: those trades count in its totals and checks, and
 are reported as closed by hand. (`reconcile` still lists such a lot as open.)
 
+End-to-end tests of an algo's order path on paper trade under that algo's tag.
+List their fills in `backtest/data/executions/excluded.json`
+(`[{"execId": "...", "reason": "orb adoption e2e"}]`) and the scorecard leaves
+them out of every total; each row says how many were left out.
+
 ## How it fits together
 
 - `vclock.py` — an asyncio loop whose clock jumps to the next timer, wired

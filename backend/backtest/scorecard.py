@@ -14,10 +14,16 @@ does it: it trades against shares held by hand first, and what is left closes
 the algo's lot. Such trades count in the algo's totals and checks (leaving them
 out would hide whichever trades a person chose to cut) and are reported as
 closed by hand.
+
+Test fills are left out: an end-to-end test of an algo's order path on paper
+trades under that algo's tag, but isn't one of its trades. ``excluded.json`` in
+the same folder lists them as ``[{"execId": ..., "reason": ...}]``; each algo's
+row reports how many of its fills were left out.
 """
 
 import json
 import os
+import re
 from datetime import datetime
 
 from app.core.market_calendar import NY
@@ -27,6 +33,8 @@ from .reconcile import EXPECTATIONS, _when, check, round_trips
 
 EXECUTIONS_DIR = os.path.join(DATA_DIR, "executions")
 PREFIX = "algo:"
+EXCLUDED = "excluded.json"
+_DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 
 
 def ny_day(text: str) -> str:
@@ -72,7 +80,16 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
 def saved_days(folder: str, upto: str) -> list[str]:
     if not os.path.isdir(folder):
         return []
-    return sorted(f[:-5] for f in os.listdir(folder) if f.endswith(".json") and f[:-5] <= upto)
+    return sorted(f[:-5] for f in os.listdir(folder) if _DAY_FILE.match(f) and f[:-5] <= upto)
+
+
+def load_excluded(folder: str) -> dict[str, str]:
+    """execId -> reason, from ``excluded.json`` (none if the file is missing)."""
+    try:
+        with open(os.path.join(folder, EXCLUDED)) as f:
+            return {str(r["execId"]): str(r.get("reason") or "") for r in json.load(f)}
+    except FileNotFoundError:
+        return {}
 
 
 def attribute_hand_closes(fills: list[dict]) -> list[dict]:
@@ -119,12 +136,15 @@ def build(folder: str, day: str) -> list[dict]:
     """Per algo: the day's closed trades, all closed trades so far, what it
     still holds, and the checks against its expectation."""
     days = saved_days(folder, day)
-    fills = []
+    excluded = load_excluded(folder)
+    fills, left_out = [], []
     for d in days:
-        # permId is unique for good; an orderId can come back after a restart.
-        fills += [{**e, "orderId": e.get("permId") or e.get("orderId")} for e in load(folder, d)]
+        for e in load(folder, d):
+            # permId is unique for good; an orderId can come back after a restart.
+            e = {**e, "orderId": e.get("permId") or e.get("orderId")}
+            (left_out if str(e.get("execId")) in excluded else fills).append(e)
     fills = attribute_hand_closes(fills)
-    refs = {e.get("orderRef") or "" for e in fills}
+    refs = {e.get("orderRef") or "" for e in fills + left_out}
     algos = sorted({r[len(PREFIX) :] for r in refs if r.startswith(PREFIX)} | set(EXPECTATIONS))
     out = []
     for algo in algos:
@@ -159,6 +179,7 @@ def build(folder: str, day: str) -> list[dict]:
                 "by_hand_net": round(sum(t["pnl"] for t in by_hand), 2),
                 "open": still_open,
                 "no_commission": missing,
+                "excluded": sum(1 for e in left_out if e.get("orderRef") == PREFIX + algo),
                 "checks": check(totals, today, exp) if exp else [],
             }
         )
@@ -175,6 +196,7 @@ def format_report(day: str, rows: list[dict], days: int) -> str:
             f"  {r['algo']:<22}{r['trades']:>7}{r['net']:>+9.2f}{r['fees']:>8.2f}"
             f"{len(r['open']):>6}  | {r['all_trades']} trades {r['all_net']:+.2f}"
             + (f" ({r['by_hand']} closed by hand {r['by_hand_net']:+.2f})" if r["by_hand"] else "")
+            + (f" ({r['excluded']} test fill(s) left out)" if r.get("excluded") else "")
         )
     lines.append(
         f"  {'total':<22}{sum(r['trades'] for r in rows):>7}"
