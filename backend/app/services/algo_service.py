@@ -297,6 +297,69 @@ ALGOS = [
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
 
+# Algos that hold positions without a resting broker stop, by design (daily
+# rebalancers, the hedged pairs book, a software-stop news trader, options).
+NO_BROKER_STOPS = {
+    "etf_dual_momentum",
+    "rsi_pullback",
+    "pairs_stat_arb",
+    "news_sentiment",
+    "option_regime",
+}
+_PROTECTIVE_TYPES = {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"}
+_DONE = {"Cancelled", "ApiCancelled", "Filled", "Inactive"}
+
+
+def protection(
+    owned: dict[str, float], orders: list[dict], key: str, broker_stops: bool = True
+) -> dict:
+    """Per owned symbol: how many of its shares the algo's own (``algo:<key>``)
+    working exit-side stops / trails cover. ``status``: ok (covered once), over (more than the position:
+    two live stops would over-sell into the other side; seen on ORB's restart
+    2026-11-27), under, none (no stop; ``expected`` False for algos without
+    broker stops by design). ``orders``: dicts with symbol, action, orderType,
+    quantity, status, orderRef."""
+    out = {}
+    for symbol, shares in owned.items():
+        if not shares:
+            continue
+        exit_action = "SELL" if shares > 0 else "BUY"
+        mine = [
+            o
+            for o in orders
+            if o.get("symbol") == symbol
+            and o.get("orderRef") == f"algo:{key}"
+            and str(o.get("action", "")).upper() == exit_action
+            and str(o.get("orderType", "")).upper() in _PROTECTIVE_TYPES
+            and o.get("status") not in _DONE
+        ]
+        covered = sum(float(o.get("quantity") or 0) for o in mine)
+        size = abs(shares)
+        status = (
+            "none"
+            if not mine
+            else "over"
+            if covered > size
+            else "under"
+            if covered < size
+            else "ok"
+        )
+        out[symbol] = {
+            "shares": shares,
+            "covered": covered,
+            "orders": [
+                {
+                    "orderId": o.get("orderId"),
+                    "orderType": o.get("orderType"),
+                    "orderRef": o.get("orderRef"),
+                }
+                for o in mine
+            ],
+            "status": status,
+            "expected": broker_stops,
+        }
+    return out
+
 
 def held_part(owned: dict[str, float], held: dict[str, float]) -> tuple[dict, list[str]]:
     """``owned`` cut to the shares ``held`` still has on the same side (the
@@ -448,6 +511,28 @@ class AlgoService:
             if p.contract.secType == "STK" and p.position:
                 held[p.contract.symbol] = held.get(p.contract.symbol, 0.0) + float(p.position)
         return held
+
+    @staticmethod
+    def working_orders() -> list[dict] | None:
+        """This IB session's open orders (no request: ib_async's own state;
+        the algos' orders all go through this backend's client), or None
+        while not connected."""
+        if not ib_connection.connected:
+            return None
+        return [
+            {
+                "orderId": t.order.orderId,
+                "symbol": t.contract.symbol,
+                "secType": t.contract.secType,
+                "action": t.order.action,
+                "orderType": t.order.orderType,
+                "quantity": float(t.order.totalQuantity),
+                "status": t.orderStatus.status,
+                "orderRef": t.order.orderRef,
+            }
+            for t in ib_connection.get_ib().openTrades()
+            if t.contract.secType == "STK"
+        ]
 
     def _running_pid(self, key: str) -> int | None:
         proc = self._procs.get(key)
@@ -625,7 +710,9 @@ class AlgoService:
         self._summary_cache[path] = (sig, summary)
         return summary
 
-    def list_algos(self, held: dict[str, float] | None = None) -> list[dict]:
+    def list_algos(
+        self, held: dict[str, float] | None = None, orders: list[dict] | None = None
+    ) -> list[dict]:
         """``held``: the account's signed stock positions (default: read from
         the IB session). A stopped algo's ledger only shrinks when it runs
         again, so its ``owned`` is cut to what the account still holds on the
@@ -634,6 +721,8 @@ class AlgoService:
         no position data nothing is cut."""
         if held is None:
             held = self.held_stock()
+        if orders is None:
+            orders = self.working_orders()
         result = []
         for algo in ALGOS:
             path = self._latest_log(algo["key"])
@@ -654,6 +743,10 @@ class AlgoService:
                     "owned": owned,
                     # Ledger symbols the account no longer holds (stopped algo).
                     "owned_stale": stale,
+                    # Per owned symbol: shares covered by working exit stops (None: no IB).
+                    "protection": None
+                    if orders is None or not algo.get("trades", True)
+                    else protection(owned, orders, algo["key"], algo["key"] not in NO_BROKER_STOPS),
                     # Pinned run_env changed since this process started (restart to apply).
                     "run_env_stale": self.run_env_stale(algo["key"], pid),
                     "last_run": run,
