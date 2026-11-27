@@ -32,6 +32,7 @@ from . import (
     daily,
     daily_strategies,
     edge,
+    exits,
     fetch,
     news,
     quotes,
@@ -488,6 +489,24 @@ def cmd_scorecard(args) -> None:
             json.dump(rows, f, indent=1, default=str)
 
 
+def cmd_exits(args) -> None:
+    days = [d.strip() for d in args.days.split(",") if d.strip()]
+    dirs = {"five_sec_dir": args.five_sec_dir, "minute_dir": args.minute_dir}
+    if args.action == "fetch":
+        if args.dry:
+            reqs = exits.fetch_requests(exits.fetch_windows(days, args.logs_dir))
+            print(f"{len(reqs)} requests (~{len(reqs) * 11 / 60:.0f} min)")
+            return
+        exits.fetch(days, args.backend, args.five_sec_dir, args.logs_dir)
+        return
+    ladder = exits.Ladder.parse(args.ladder) if args.ladder else exits.Ladder()
+    res = exits.compare(days, ladder, args.logs_dir, **dirs)
+    print(exits.format_report(days, ladder, res))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(res, f, indent=1, default=str)
+
+
 def cmd_calibrate(args) -> None:
     _, sim, _ = runner.split_overrides(_assignments(args.set, many=False))
     fixed = SimParams(**sim)
@@ -689,6 +708,22 @@ def main() -> None:
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_scorecard)
+
+    p = sub.add_parser(
+        "exits", help="top_trade_rate exits on 5-second bars: fetch, or replay vs the real exits"
+    )
+    p.add_argument("action", choices=("fetch", "replay"))
+    p.add_argument("--days", required=True, help="YYYY-MM-DD[,...] (journal days)")
+    p.add_argument(
+        "--ladder", help="challenger exit, e.g. be=0.05,lock=0.5:0.25,trail=1.5,w=0.5 (replay)"
+    )
+    p.add_argument("--five-sec-dir", default=exits.FIVE_SEC_DIR)
+    p.add_argument("--minute-dir", default=exits.MINUTE_DIR, help="1-min fallback (ttr_dyn)")
+    p.add_argument("--logs-dir", default=exits.LOGS_DIR, help="journal + run logs (read only)")
+    p.add_argument("--dry", action="store_true", help="fetch: only count the requests")
+    p.add_argument("--json", metavar="FILE", help="replay: also write the numbers as JSON")
+    p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    p.set_defaults(func=cmd_exits)
 
     p = sub.add_parser("calibrate", help="simulated vs recorded books")
     common(p, algo=False)
