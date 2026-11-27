@@ -8,6 +8,7 @@ stops, ratchets, graduations, gates, and exit accounting.
 import asyncio
 import contextlib
 import json
+import math
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -3147,3 +3148,103 @@ def test_orb_restart_cancels_duplicate_stops_and_ignores_other_owners(broker, mo
     (placed,) = broker.orders_of("stop")
     assert broker.cancelled == [] and placed["stop_price"] == round(180.0 * 0.99, 2)
     assert pos.hard_stop_id == placed["orderId"]
+
+
+def test_pairs_residual_side_rules():
+    """A-L levels: open beyond +-RES_ENTRY_S, close a long above RES_EXIT_LONG and a
+    short below RES_EXIT_SHORT, close on an unusable fit, and the same day's score
+    may open the other side right after a close (as backtested)."""
+    import pairs_stat_arb_algo as ps
+
+    k = ps.RES_ENTRY_S
+    assert ps.residual_side(0, -k - 0.01) == 1 and ps.residual_side(0, k + 0.01) == -1
+    assert ps.residual_side(0, -k + 0.01) == 0 and ps.residual_side(0, None) == 0
+    assert ps.residual_side(1, ps.RES_EXIT_LONG - 0.01) == 1  # still cheap: keep
+    assert ps.residual_side(1, ps.RES_EXIT_LONG + 0.01) == 0  # reverted: close
+    assert ps.residual_side(-1, ps.RES_EXIT_SHORT + 0.01) == -1
+    assert ps.residual_side(-1, ps.RES_EXIT_SHORT - 0.01) == 0
+    assert ps.residual_side(1, None) == 0  # fit no longer mean-reverting: close
+    assert ps.residual_side(1, k + 0.01) == -1  # closed and opened short the same day
+
+
+def _residual_market(seed=3, n=61):
+    """An ETF random walk and a stock = ETF x exp(X), X an AR(1) with b 0.7: a
+    residual that mean-reverts in a couple of days (a usable fit)."""
+    import random
+
+    rnd = random.Random(seed)
+    etf, x, stock = [50.0], 0.0, []
+    for _ in range(n - 1):
+        etf.append(etf[-1] * (1 + rnd.gauss(0, 0.01)))
+    for e in etf:
+        x = 0.7 * x + rnd.gauss(0, 0.005)
+        stock.append(e * 2 * math.exp(x))
+    return stock, etf
+
+
+def test_pairs_residual_book_opens_hedged_and_closes_on_reversion(broker, monkeypatch):
+    """At 15:52 a stock 3% below what its ETF implies (s << -RES_ENTRY_S) opens
+    long RES_LEG_NOTIONAL with a beta x dollars ETF short; the next day a
+    restarted algo (the book is its owned positions) sees the residual back
+    above RES_EXIT_LONG and closes the stock, then flattens the hedge.
+    Nothing is decided outside the window, and the sleep wakes for it."""
+    import pairs_stat_arb_algo as ps
+
+    monkeypatch.setattr(ps, "PAIRS", [])
+    monkeypatch.setattr(ps, "RES_UNIVERSE", {"AAA": "XLF"})
+    stock, etf = _residual_market()
+    broker.history["AAA"] = daily_bars(stock[:-1])
+    broker.history["XLF"] = daily_bars(etf[:-1])
+
+    def quote(sym, px):
+        broker.quotes[sym] = {
+            "symbol": sym,
+            "bid": round(px - 0.01, 2),
+            "ask": round(px + 0.01, 2),
+            "last": px,
+            "spread_pct": 0.0004,
+        }
+
+    cheap = stock[-1] * 0.97  # a one-day shock is in the fit too, which caps |s| near 2
+    quote("AAA", cheap)
+    quote("XLF", etf[-1])
+    s, beta = ps.residual_sscore([*stock[:-1], cheap], etf)
+    assert s < -ps.RES_ENTRY_S, f"fixture s={s:.2f}"
+
+    day1 = datetime(2026, 7, 2, 15, 52, tzinfo=NY)
+    now = {"t": datetime(2026, 7, 2, 15, 47, tzinfo=NY)}
+    monkeypatch.setattr(ps, "now_ny", lambda: now["t"])
+
+    async def run():
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        await algo._cycle()  # 15:47: before the window
+        assert not broker.orders
+        assert algo._sleep_seconds() == 60  # wakes each minute until 15:50
+
+        now["t"] = day1
+        await algo._cycle()
+        shares = int(ps.RES_LEG_NOTIONAL // cheap)
+        assert broker.positions["AAA"]["position"] == shares
+        hedge = -round(beta * shares * cheap / etf[-1])
+        assert hedge < 0 and broker.positions["XLF"]["position"] == hedge
+        n = len(broker.orders)
+        await algo._cycle()  # decided once a day
+        assert len(broker.orders) == n
+        assert algo._sleep_seconds() == ps.CYCLE_SECONDS
+        await algo.backend.aclose()
+
+        # Next session (Mon; Fri 07-03 is a holiday), a fresh process: reverted -> close both.
+        now["t"] = day1 + timedelta(days=4)
+        quote("AAA", stock[-1] * 1.01)
+        assert ps.residual_sscore([*stock[:-1], stock[-1] * 1.01], etf)[0] > ps.RES_EXIT_LONG
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        await algo._cycle()
+        assert "AAA" not in broker.positions and "XLF" not in broker.positions
+        sells = broker.orders_of("limit", action="SELL")
+        assert sells[-1]["symbol"] == "AAA" and sells[-1]["quantity"] == shares
+        assert broker.orders_of("limit", action="BUY")[-1]["symbol"] == "XLF"
+        await algo.backend.aclose()
+
+    asyncio.run(run())
