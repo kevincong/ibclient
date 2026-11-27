@@ -553,3 +553,32 @@ a day the live algo traded with that day's `top_trade_rate_journal.csv`
 Real historical depth (e.g. Databento MBP-10) or the recorder's files (they
 hold the book itself, not only its imbalance) could later replace the
 modelled book behind the same `MarketSim.book()` call.
+
+## top_trade_rate exits on 5-second bars (`exits.py`)
+
+Minute bars hide what an exit needs: a gain that lasts 20 seconds. `python -m
+backtest exits fetch --days DAY,...` pulls IB's 5-second `BID_ASK` and `TRADES`
+bars for every journal trade's window (entry to exit + 60 min, capped at 15:56,
+merged per symbol-day; 11 s apart for IB's pacing) into `data/ttr_5s/<day>/`.
+`python -m backtest exits replay --days ... [--ladder ...]` replays each real
+trade from its real entry along those bars (1-minute `ttr_dyn` bars where they
+end), with the stop, trail trigger and trail start the algo really placed (read
+from its run logs: the stop is priced off the entry limit, not fill +- R) and
+trade prints clipped to the bid / ask range. It prints:
+
+- **validity**: the shipped exit as logged vs the journal's real R (11-24 / 11-25:
+  corr +0.99, mean gap -0.024 R, mean |gap| 0.051 R over 54 trades). Trust a
+  ladder's numbers only on days where this holds.
+- per exit: mean / median R, **failure** (never above entry + all costs: the
+  entry's doing), **give-back** (above the cost line, then a loss), **capture**
+  (net / peak gain of the trades that got above the cost line).
+- the challenger minus the shipped ladder per trade, without its largest
+  difference, paired t, and per day.
+
+`--ladder` fields: `be` (R past the cost line that moves the stop to the cost
+line; `be_entry` counts from entry, as the shipped exit), `lock=AT:LOCK` (lock
+entry + LOCK R once the best is AT R past entry; repeatable), `trail` (R where
+the trail starts), `w` (its width in R below the third tier; the algo's tiers
+above). Limits: fills are modelled (stop or gapped open, less the half spread),
+manual / outage exits are not modelled (`stop`, `trail`, `eod` only).
+
