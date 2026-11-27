@@ -383,6 +383,14 @@ List their fills in `backtest/data/executions/excluded.json`
 (`[{"execId": "...", "reason": "orb adoption e2e"}]`) and the scorecard leaves
 them out of every total; each row says how many were left out.
 
+A day saved before its after-hours close (20:00, 17:00 on an early close) is
+incomplete: IB has dropped the fills after the save. A lot still open at the
+end of such a day whose algo's next fill opens the same side again was closed
+in the lost window (no algo adds to a position), so it is dropped from the
+trips and reported; a lot the next fill closes (a multi-day hold) is kept.
+Save times are in `executions/saved.json` (file times for older days). Run it
+after 20:00 (the 20:07 evening save) so no day is incomplete.
+
 ## How it fits together
 
 - `vclock.py` — an asyncio loop whose clock jumps to the next timer, wired

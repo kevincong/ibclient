@@ -167,3 +167,63 @@ def test_test_fills_listed_in_excluded_json_are_left_out(tmp_path):
     assert (pairs["trades"], pairs["excluded"], pairs["open"]) == (0, 2, [])
     report = scorecard.format_report("2026-11-27", rows, 1)
     assert "2 test fill(s) left out" in report
+
+
+def _stamp(tmp_path, stamps):
+    import json
+
+    (tmp_path / "saved.json").write_text(json.dumps(stamps))
+
+
+def test_a_lot_open_when_an_early_save_stopped_is_dropped(tmp_path):
+    """Paper 11-25: the fills were saved at 16:06, before the after-hours close;
+    soxl's 16:00 SOXL lot was sold that evening and the sale is lost. On 11-27
+    its next fill opened SOXL again, and the scorecard paired 11-27's sales
+    with the old lot (+163 instead of +47). The lot is dropped and reported."""
+    folder = str(tmp_path)
+    scorecard.save(
+        folder,
+        [
+            fill(1, "soxl_soxs", "SOXL", "BOT", 31, 31.62, "2026-11-25T21:00:28+00:00"),
+            fill(2, "soxl_soxs", "SOXL", "BOT", 29, 33.46, "2026-11-27T15:12:12+00:00"),
+            fill(3, "soxl_soxs", "SOXL", "SLD", 29, 34.47, "2026-11-27T15:42:20+00:00"),
+        ],
+    )
+    _stamp(
+        tmp_path,
+        {"2026-11-25": "2026-11-25T16:06:08-05:00", "2026-11-27": "2026-11-27T20:37:00-05:00"},
+    )
+    assert scorecard.incomplete_days(folder, ["2026-11-25", "2026-11-27"]) == ["2026-11-25"]
+    r = row(scorecard.build(folder, "2026-11-27"), "soxl_soxs")
+    assert r["trades"] == 1 and r["net"] == round(29 * (34.47 - 33.46) - 2, 2) and r["open"] == []
+    assert [(d["symbol"], d["shares"], d["day"]) for d in r["dropped"]] == [
+        ("SOXL", 31, "2026-11-25")
+    ]
+    report = scorecard.format_report("2026-11-27", scorecard.build(folder, "2026-11-27"), 2)
+    assert "2026-11-25" in report and "dropped SOXL +31" in report
+
+
+def test_a_multi_day_hold_across_an_early_save_is_kept(tmp_path):
+    """dm holds for weeks: a lot open at an incomplete day whose next fill
+    closes it is the same lot, not a lost one. A hand close counts as a close."""
+    folder = str(tmp_path)
+    hand = {**fill(3, "x", "XLK", "SLD", 10, 108, "2026-11-25T21:30:00+00:00"), "orderRef": ""}
+    scorecard.save(
+        folder,
+        [
+            fill(1, "etf_dual_momentum", "SPY", "BOT", 3, 600, "2026-11-24T20:45:00+00:00"),
+            fill(2, "etf_dual_momentum", "SPY", "SLD", 3, 606, "2026-11-27T17:45:00+00:00"),
+            fill(4, "pairs_stat_arb", "XLK", "BOT", 10, 100, "2026-11-25T15:00:00+00:00"),
+            hand,
+            fill(5, "pairs_stat_arb", "XLK", "BOT", 10, 101, "2026-11-27T15:00:00+00:00"),
+        ],
+    )
+    _stamp(
+        tmp_path,
+        {"2026-11-24": "2026-11-24T16:30:00-05:00", "2026-11-25": "2026-11-25T16:30:00-05:00"},
+    )
+    rows = scorecard.build(folder, "2026-11-27")
+    dm, pairs = row(rows, "etf_dual_momentum"), row(rows, "pairs_stat_arb")
+    assert dm["trades"] == 1 and dm["dropped"] == []
+    assert pairs["all_trades"] == 1 and pairs["dropped"] == []  # closed by hand on 11-25
+    assert len(pairs["open"]) == 1  # 11-27's lot is still held
