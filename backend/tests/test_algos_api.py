@@ -333,3 +333,42 @@ def test_a_running_algos_ledger_and_unknown_positions_are_left_alone(tmp_path):
     service.held_stock = lambda: None  # IB not connected: nobody can tell
     unknown = {a["key"]: a for a in service.list_algos()}
     assert unknown["top_trade_rate"]["owned"] == {"MU": 6}
+
+
+def test_a_running_algo_with_an_outdated_run_env_is_flagged(controls, monkeypatch):
+    """An algo reads its env once: after a registry change (e.g. a new
+    PAPER_SYMBOLS split) the running process keeps the old values until it is
+    restarted, and /algos/ says so (11-27: ttr kept excluding XLF, not SOXX)."""
+    from app.services import algo_service as svc
+
+    service, marks, _ = controls
+    started = api_request("POST", "/algos/orb/start").json()
+    assert started["success"], started
+    assert _wait_for(lambda: "running" in marks())
+    listed = lambda: {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}  # noqa: E731
+    assert listed()["orb"]["run_env_stale"] == {}
+    assert listed()["vwap_reversion"]["run_env_stale"] is None  # not running: unknown
+
+    monkeypatch.setitem(svc._BY_KEY["orb"]["run_env"], "ORB_SYMBOLS", "AAA,BBB")
+    stale = listed()["orb"]["run_env_stale"]
+    assert stale == {"ORB_SYMBOLS": {"running": svc.ORB_FORWARD_TEST_SYMBOLS, "current": "AAA,BBB"}}
+
+    # A restart picks the new values up.
+    api_request("POST", "/algos/orb/stop")
+    assert _wait_for(lambda: service._running_pid("orb") is None)
+    assert listed()["orb"]["run_env_stale"] is None
+    api_request("POST", "/algos/orb/start")
+    assert _wait_for(lambda: marks().count("running") == 2)
+    assert listed()["orb"]["run_env_stale"] == {}
+    api_request("POST", "/algos/orb/stop")
+
+
+def test_run_env_stale_is_unknown_for_a_process_this_backend_did_not_start(tmp_path):
+    service = AlgoService(log_dir=str(tmp_path))
+    (tmp_path / "orb.run_env.json").write_text('{"pid": 1, "run_env": {"ORB_SYMBOLS": "OLD"}}')
+    assert service.run_env_stale("orb", 2) is None  # another process wrote the record
+    assert service.run_env_stale("orb", 1) == {
+        "ORB_SYMBOLS": {"running": "OLD", "current": algo_module.ORB_FORWARD_TEST_SYMBOLS}
+    }
+    (tmp_path / "orb.run_env.json").write_text("not json")
+    assert service.run_env_stale("orb", 1) is None

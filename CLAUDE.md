@@ -97,7 +97,7 @@ fastapi dev backend/main.py
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
-./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health
+./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health; lists running algos whose pinned run_env changed (restart them)
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest
@@ -405,6 +405,13 @@ contents (PR #88 wiped the backtest data this way).
   `expected`, `stale`: quiet longer than `records.stale_seconds` in a session
   it should record, from the newest file in its latest
   `backtest/data/<dir>/<date>/` folder);
+  `run_env_stale` for a running algo: the pinned `run_env` variables the
+  registry has changed since this backend started that process, as
+  `{name: {running, current}}` (`{}` = up to date, null = unknown: not running
+  or started elsewhere; the launch is saved in `logs/<key>.run_env.json`).
+  An algo reads its env once, so e.g. a new `PAPER_SYMBOLS` split reaches
+  top trade rate's `TTR_EXCLUDE` only after a restart; the card shows
+  "restart to apply" and `./start.sh deploy` prints those algos.
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
   `{"sessions": [...]}` for algos with configurable sessions) launches it as a
   detached process with the algo's pinned `run_env` from `ALGOS` set (ORB: the

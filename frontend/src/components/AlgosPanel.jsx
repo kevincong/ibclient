@@ -48,6 +48,7 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
           <h3 className="truncate text-sm font-semibold">{algo.title}</h3>
           <p className="flex items-center gap-1.5 text-[11px] text-ink-3">
             <StageBadge algo={algo} />
+            <StaleEnvBadge algo={algo} />
             {algo.style} · {algo.horizon}
           </p>
         </div>
@@ -343,6 +344,21 @@ function StageBadge({ algo }) {
   return (
     <Badge tone={STAGE_TONE[algo.stage] ?? 'neutral'} title={algo.verdict}>
       {algo.stage}
+    </Badge>
+  )
+}
+
+// The registry's pinned run_env changed since this process started: the algo
+// reads its env once, so the change applies only after a restart.
+function StaleEnvBadge({ algo }) {
+  const stale = algo.run_env_stale
+  if (!stale || Object.keys(stale).length === 0) return null
+  const title = Object.entries(stale)
+    .map(([name, v]) => `${name}: running ${v.running ?? '(unset)'} → ${v.current ?? '(unset)'}`)
+    .join('\n')
+  return (
+    <Badge tone="warn" title={title}>
+      restart to apply
     </Badge>
   )
 }
