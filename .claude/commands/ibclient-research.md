@@ -18,6 +18,7 @@ Keep it in memory, and read it first every time:
 Each stage has a gate. Promote only through the gate, and demote when the evidence says so.
 1. **Idea.** Grounded in research or the platform's own journals. It doesn't duplicate an existing algo's signal or style; if it overlaps, it is an improvement to that algo.
 2. **Backtest.** Pre-register the metric, the split and the pass rule before looking. Tune on the earlier part and judge on the later part. Keep the latest stretch as a holdout, used once, to confirm a change about to ship. Count fees and realistic fills, sweep `sim.edge` for book-driven entries, and check for look-ahead and data quirks. The pass rule: profitable out of sample after fees, better than the baseline (including simply holding the asset), stable across neighbouring parameter values, and enough trades.
+   For a change to an algo that already runs (a new configuration, or a new method from new research), the bar is relative: the challenger must consistently beat the shipped configuration on the same data and costs, even if its absolute result is still negative. Consistently means better in both the tune and the judge part, stable across neighbouring values, and not carried by one trade or one year. Each algo's code always holds the best configuration found so far.
 3. **Paper forward test.** Run on paper with its backtest expectation written down. Compare the real fills with the simulator on the same days. Promote only when results stay within the expectation's range over enough trades.
 4. **Running.** Monitor it against its expectation. When reality leaves the range, find out why: the market, the simulator or a bug.
 5. **Retired.** Stopped when the evidence says it has no edge, with the reason recorded. It can be revived only by new evidence.
@@ -40,6 +41,7 @@ Live trading is never a stage this process can reach. That decision is the user'
    - Research follows the lifecycle gates.
    - Engineering happens in a git worktree, because the live backend reloads from the main checkout. Each PR is focused, with tests, `pytest`, `ruff`, the frontend lint and build when relevant, and updated docs.
    - PRs carry measured evidence and their limitations.
+   - When a challenger consistently beats an algo's shipped configuration, open the PR. It is a necessary one. State the relative evidence and the absolute result.
 4. **Record** the outcome in the research log and the register, and update the backlog.
 5. **Retrospect** briefly: what slowed this iteration, what went wrong, and what tool, data or check would have made it faster or more trustworthy. Add that to the backlog. Changes to this process itself go to the user as a proposal; never edit this file yourself.
 
