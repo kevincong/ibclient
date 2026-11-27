@@ -3060,3 +3060,90 @@ def test_soxl_startup_waits_for_a_pending_cancel(broker, monkeypatch):
 
     asyncio.run(run())
     assert 7 in broker.cancelled and len(reads) == 4  # waited, and stopped once it was gone
+
+
+def _orb_restart(broker, monkeypatch, symbol, shares, avg_cost, orders):
+    import opening_range_breakout_algo as orb
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=11, minute=32))
+    broker.positions.clear()
+    broker.orders.clear()
+    broker.cancelled.clear()
+    broker.positions[symbol] = {
+        "symbol": symbol,
+        "position": shares,
+        "avgCost": avg_cost,
+        "marketPrice": avg_cost,
+    }
+    broker.open_orders = orders
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    algo.backend.ledger.add(symbol, shares)
+
+    async def run():
+        await algo._reconcile()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    return algo.active[symbol]
+
+
+def _stop(oid, symbol, price, kind="STP", ref="algo:orb"):
+    return {
+        "orderId": oid,
+        "symbol": symbol,
+        "action": "SELL",
+        "orderType": kind,
+        "quantity": 4,
+        "auxPrice": price,
+        "orderRef": ref,
+        "status": "PreSubmitted",
+    }
+
+
+def test_orb_restart_keeps_the_working_stop_instead_of_adding_one(broker, monkeypatch):
+    """Paper 2026-11-27 11:32: the restart placed a 1% stop next to the
+    working one, so AVGO / TSLA / QCOM each had two live SELL stops (an
+    over-sell into a short if both fire). The working stop is adopted, and its
+    price restores the state: below entry it is the initial stop (R)."""
+    pos = _orb_restart(broker, monkeypatch, "META", 4, 175.50, [_stop(41, "META", 172.35)])
+    assert broker.orders_of("stop") == [] and broker.cancelled == []
+    assert (pos.hard_stop_id, pos.stop_price, pos.breakeven_moved) == (41, 172.35, False)
+
+
+def test_orb_restart_adopts_a_ratcheted_stop_and_a_trail(broker, monkeypatch):
+    pos = _orb_restart(broker, monkeypatch, "META", 4, 175.50, [_stop(41, "META", 176.10)])
+    assert broker.orders_of("stop") == []
+    assert pos.hard_stop_id == 41 and (pos.breakeven_moved, pos.breakeven_price) == (True, 176.10)
+
+    pos = _orb_restart(
+        broker, monkeypatch, "TSLA", 1, 398.76, [_stop(42, "TSLA", None, kind="TRAIL")]
+    )
+    assert broker.orders_of("stop") == [] and broker.orders_of("trailing-stop") == []
+    assert (pos.trailing_id, pos.trailing_placed, pos.hard_stop_id) == (42, True, None)
+
+
+def test_orb_restart_cancels_duplicate_stops_and_ignores_other_owners(broker, monkeypatch):
+    """A position left with two stops (the old bug) keeps the most protective
+    one; a stop that isn't this algo's is neither adopted nor cancelled, and
+    with none of its own the algo places its 1% stop."""
+    pos = _orb_restart(
+        broker,
+        monkeypatch,
+        "AMD",
+        3,
+        311.39,
+        [
+            _stop(51, "AMD", 307.03),
+            _stop(52, "AMD", 308.28),
+            _stop(53, "AMD", 300.0, ref="manual:mcp"),
+        ],
+    )
+    assert broker.cancelled == [51] and pos.hard_stop_id == 52 and broker.orders_of("stop") == []
+
+    pos = _orb_restart(
+        broker, monkeypatch, "NVDA", 2, 180.0, [_stop(61, "NVDA", 170.0, ref="manual:mcp")]
+    )
+    (placed,) = broker.orders_of("stop")
+    assert broker.cancelled == [] and placed["stop_price"] == round(180.0 * 0.99, 2)
+    assert pos.hard_stop_id == placed["orderId"]

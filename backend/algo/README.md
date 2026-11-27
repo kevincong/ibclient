@@ -328,6 +328,11 @@ $5, average volume > 1M, market cap > $1B, common stock), on the
 "stocks in play" finding (Zarattini/Barbon/Aziz 2024). 09:46 so the live
 list and a backtest on the recorder's 09:45 snapshot agree. No entries until
 the list is in; a restart adopts every long the ledger says ORB owns.
+On a restart each adopted long keeps the stop or trail ORB already has working
+at IB (a trail first, else the highest stop; any other ORB exit stop on it is
+cancelled), and its price restores the ladder state: below the entry it is the
+initial stop (R), at or above it the break-even ratchet is done. Only a
+position with none gets a new stop, 1% under its average cost.
 Backtest it on recorded days (`--set UNIVERSE_SCAN=...`, bars from `fetch
 --scans`); its test is pre-registered in the research log and needs about 15
 recorded days.
