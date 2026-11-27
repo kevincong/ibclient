@@ -532,7 +532,7 @@ time (about a second per trading day). `SimHTTP` replaces
   simulator's book with the recorded ones at the same seconds (imbalance
   spread, standing lean, persistence, signals per hour, quote moves); the
   book model's `sim.imb_*` defaults and the quote that holds still between
-  trade-throughs come from it. Depth is not fitted: the depth feed shows
+  trade-throughs (`sim.quote_hold`, for multi-tick names) come from it. Depth is not fitted: the depth feed shows
   only part of the market.
 - Spreads outside RTH: `algo/utils/quote_recorder.py` (dashboard card "Quote
   Recorder", `trades: False`) saves `/market/quote` every 5 s for
