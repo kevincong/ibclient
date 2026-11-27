@@ -442,8 +442,12 @@ class OpeningRangeBreakoutAlgo:
 
     async def _reconcile(self) -> None:
         """Adopt existing long positions in our universe so a restart doesn't
-        double-buy; ensure each has a protective stop."""
+        double-buy; ensure each has exactly one protective order. The stop or
+        trail this algo already has working is kept (a fresh one next to it
+        would leave two live SELL stops: an over-sell into a short if both
+        fire); extra ones are cancelled, keeping the most protective."""
         positions = await self.backend.owned_positions()
+        orders = (await self.backend.open_orders()) if positions else []
         for symbol, item in positions.items():
             # A scan universe isn't known until 09:46, so every owned long is
             # adopted (the ledger holds only this algo's own fills).
@@ -453,19 +457,52 @@ class OpeningRangeBreakoutAlgo:
             entry = float(item.get("avgCost") or item.get("marketPrice") or 0.0)
             if entry <= 0:
                 continue
-            stop_price = round(entry * 0.99, 2)
-            stop_id = await self.backend.place_stop(symbol, shares, stop_price)
-            self.active[symbol] = ActivePosition(
+            pos = ActivePosition(
                 symbol=symbol,
                 shares=shares,
                 entry_price=entry,
-                stop_price=stop_price,
+                stop_price=round(entry * 0.99, 2),  # R when the initial stop is unknown
                 entry_time=now_ny(),
                 last_market_price=float(item.get("marketPrice") or entry),
-                hard_stop_id=stop_id,
             )
+            kept = await self._adopt_exit_orders(pos, orders)
+            if kept is None:
+                pos.hard_stop_id = await self.backend.place_stop(symbol, shares, pos.stop_price)
+                kept = f"stop @ {pos.stop_price:.2f}"
+            self.active[symbol] = pos
             self.traded_today.add(symbol)
-            log(f"[{symbol}] adopted {shares} @ {entry:.2f}; stop @ {stop_price:.2f}")
+            log(f"[{symbol}] adopted {shares} @ {entry:.2f}; {kept}")
+
+    async def _adopt_exit_orders(self, pos: ActivePosition, orders: list[dict]) -> str | None:
+        """Take over this algo's working SELL stop / trail on ``pos.symbol``
+        (a trail first, else the highest stop) and cancel any others. Returns
+        what was kept, or None when nothing is working."""
+        mine = [
+            o
+            for o in orders
+            if o.get("symbol") == pos.symbol
+            and str(o.get("action", "")).upper() == "SELL"
+            and o.get("orderRef") == ORDER_REF
+            and str(o.get("orderType", "")).upper() in ("STP", "STP LMT", "TRAIL")
+        ]
+        if not mine:
+            return None
+        trails = [o for o in mine if str(o["orderType"]).upper() == "TRAIL"]
+        keep = trails[0] if trails else max(mine, key=lambda o: float(o.get("auxPrice") or 0.0))
+        for o in mine:
+            if o is not keep:
+                await self.backend.cancel(o.get("orderId"))
+                log(f"[{pos.symbol}] cancelled duplicate exit order {o.get('orderId')}")
+        if keep in trails:
+            pos.trailing_id, pos.trailing_placed = keep.get("orderId"), True
+            return f"existing trail {keep.get('orderId')}"
+        price = float(keep.get("auxPrice") or 0.0)
+        pos.hard_stop_id = keep.get("orderId")
+        if price >= pos.entry_price:  # already ratcheted to break-even after costs
+            pos.breakeven_moved, pos.breakeven_price = True, price
+        elif price > 0:
+            pos.stop_price = price  # the initial stop: R as entered
+        return f"existing stop @ {price:.2f}"
 
     # --- main loop ---
 
