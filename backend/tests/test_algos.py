@@ -2413,6 +2413,77 @@ def test_top_trade_rate_short_native_exit_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_top_trade_rate_short_time_stop_closes_a_short_that_never_got_going(broker, monkeypatch):
+    """ST10 (paper 11-24/25: 1 short in 28 won; the lean has no direction past
+    ~10 min): with TTR_SHORT_TIME_STOP a short past it that never reached the
+    break-even arm is closed; one younger, one that reached it, and longs ride."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "SHORT_TIME_STOP", 600)
+    old = FAKE_NOW - timedelta(minutes=11)
+    stale = _ttr_short(tt, entry_time=old, native=True, hard_stop_id=7, adjust_trigger=49.5)
+    young = _ttr_short(tt, symbol="YNG", native=True, hard_stop_id=8, adjust_trigger=49.5)
+    # reached +0.4% = less than the +1% arm (0.5 x 2%): still closed
+    near = _ttr_short(
+        tt,
+        symbol="NEAR",
+        entry_time=old,
+        native=True,
+        hard_stop_id=9,
+        adjust_trigger=49.5,
+        low_price=49.8,
+    )
+    ran = _ttr_short(
+        tt,
+        symbol="RAN",
+        entry_time=old,
+        native=True,
+        hard_stop_id=10,
+        adjust_trigger=49.5,
+        low_price=49.5,
+    )
+    long_ = _ttr_short(
+        tt, symbol="LNG", side=1, entry_time=old, native=True, hard_stop_id=11, adjust_trigger=50.5
+    )
+    for p in (stale, young, near, ran, long_):
+        algo.active_positions[p.symbol] = p
+        broker.positions[p.symbol] = {
+            "symbol": p.symbol,
+            "position": p.side * 10,
+            "marketPrice": 50.1,
+        }
+
+    async def run():
+        await algo.monitor_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert set(algo.active_positions) == {"YNG", "RAN", "LNG"}
+    assert 7 in broker.cancelled and 9 in broker.cancelled  # stops cancelled before the close
+    assert "ABC" not in broker.positions and "NEAR" not in broker.positions
+    assert {8, 10, 11}.isdisjoint(broker.cancelled)
+
+
+def test_top_trade_rate_short_time_stop_is_off_by_default(broker, monkeypatch):
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    assert tt.SHORT_TIME_STOP == 0
+    pos = _ttr_short(
+        tt,
+        entry_time=FAKE_NOW - timedelta(hours=1),
+        native=True,
+        hard_stop_id=7,
+        adjust_trigger=49.5,
+    )
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {"symbol": "ABC", "position": -10, "marketPrice": 50.1}
+
+    async def run():
+        await algo.monitor_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert "ABC" in algo.active_positions and not broker.cancelled
+
+
 def test_top_trade_rate_short_price_rise_does_not_trigger(broker, monkeypatch):
     """A long's profit trigger is a short's loss: nothing may fire on the way up."""
     tt, algo = _ttr_algo(broker, monkeypatch)

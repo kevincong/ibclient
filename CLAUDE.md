@@ -677,7 +677,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
   stop's OCA group after the fill. The software ladder (all-cost break-even
   at +0.5×stop, trail at +1×stop) is the fallback.
-  No time stop; cooldown 10 min after losers, 5 min after winners
+  No time stop by default; `TTR_SHORT_TIME_STOP` (seconds; 600 in its paper
+  `run_env` from 2026-11-30, the ST10 forward test) closes a short that hasn't
+  reached the break-even arm by then. Cooldown 10 min after losers, 5 min after winners
   (in memory: a restart clears them). The lean must be new
   (`TTR_FRESH_LEAN_BELOW`: the 5-read mean seen inside ±0.25 during the
   symbol's turn before it crosses the threshold), so a book that has been

@@ -262,6 +262,14 @@ distance, capped at $1,500 notional:
   The lines it uses are taken from the scan.
 - **No time stop**: a position rides its stop / trail however long it takes,
   until the end-of-day flatten.
+- **Short time stop (ST10, `TTR_SHORT_TIME_STOP`, off in the script, 600 s in
+  the paper `run_env`):** a short that hasn't reached the break-even arm
+  (+0.5 x stop) within the limit is closed (journal reason `time`). Why: the
+  book lean shows no direction past ~10 min for either side, and shorts held
+  against the scanner names' up-drift ran into their stops (11-24/25: 1 win in
+  28 shorts). A 5-s replay of the rule on the real shorts: +$171 on 27 trades,
+  positive on each day, stable at 5-20 min; on longs it loses. Judged once on
+  the first 5 RTH days from 2026-11-30; if it passes, 600 becomes the default.
 - Cooldowns are asymmetric: 10 min after a losing exit (regime likely
   turned), 5 min after a winner (trends that paid once often continue).
   They are kept in memory, so a restart clears them.

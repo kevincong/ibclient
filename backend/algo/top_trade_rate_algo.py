@@ -139,6 +139,15 @@ ENTER_LAST_MIN = float(os.environ.get("TTR_ENTER_LAST_MIN", "0.45"))
 # go to held positions (those in profit first, least recently read first);
 # the rest scan for entries.
 FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") != "0"
+# Short time stop (off by default; seconds, e.g. TTR_SHORT_TIME_STOP=600): a
+# short that hasn't reached the break-even arm (+BREAKEVEN_FRACTION x stop) by
+# then is closed. The book lean has no measurable direction past ~10 min for
+# either side, and shorts held against the universe's up-drift ran into their
+# stops (paper 11-24/25: 1 win in 28; 5-s replay of the rule +$171 on 27 shorts,
+# every day positive; longs worse with it). Pre-registered ST10: judged on the
+# first 5 RTH days from 2026-11-30; on in the paper run_env as its forward test.
+# If it passes, the default here becomes 600 (the code holds the best config).
+SHORT_TIME_STOP = int(os.environ.get("TTR_SHORT_TIME_STOP", "0"))
 FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
 FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
 FLIP_IMBALANCE = float(os.environ.get("TTR_FLIP_IMBALANCE", "0.5"))
@@ -1176,16 +1185,34 @@ class TopTradeRateAlgo:
                 f"[{symbol}] flip exit: book {mean:+.2f} against the "
                 f"{'long' if pos.side > 0 else 'short'} with ~{net:+.2f} to keep"
             )
-            await self._cancel_exits(pos)
-            pos.native = False  # broker exits are gone; software manages what's left
-            if not await self.backend.close_symbol(symbol):
-                log(f"[{symbol}] flip close failed; re-placing protective stop")
-                pos.hard_stop_id = await self.backend.place_stop(
-                    symbol, pos.shares, self._protective_stop_price(pos), pos.exit_action
-                )
-                return
-            self.guarding.pop(symbol, None)
-            await self._handle_exit(symbol, pos, "flip", wait_for_fills=True)
+            await self._close_now(pos, "flip")
+
+    async def _close_now(self, pos: ActivePosition, reason: str) -> None:
+        """Close a position at once (caller holds the manage lock): cancel its
+        broker exits, then close the symbol; if the close fails, put the
+        protective stop back."""
+        symbol = pos.symbol
+        await self._cancel_exits(pos)
+        pos.native = False  # broker exits are gone; software manages what's left
+        if not await self.backend.close_symbol(symbol):
+            log(f"[{symbol}] {reason} close failed; re-placing protective stop")
+            pos.hard_stop_id = await self.backend.place_stop(
+                symbol, pos.shares, self._protective_stop_price(pos), pos.exit_action
+            )
+            return
+        self.guarding.pop(symbol, None)
+        await self._handle_exit(symbol, pos, reason, wait_for_fills=True)
+
+    def _short_time_up(self, pos: ActivePosition) -> bool:
+        """ST10: a short past SHORT_TIME_STOP that never reached the break-even
+        arm (no trail, no break-even move, no scale-out)."""
+        if SHORT_TIME_STOP <= 0 or pos.side > 0 or pos.soft:
+            return False
+        if pos.trailing_placed or pos.breakeven_moved or pos.scaled_out:
+            return False
+        if (now_ny() - pos.entry_time).total_seconds() < SHORT_TIME_STOP:
+            return False
+        return pos.gain(pos.best_price) < BREAKEVEN_FRACTION * pos.stop_pct * pos.entry_price
 
     async def poll_depth(self) -> None:
         """One read of every watched book; enter on the strongest signal."""
@@ -1590,6 +1617,15 @@ class TopTradeRateAlgo:
                 continue
             if pos.soft:
                 await self._harden(pos)
+
+            if self._short_time_up(pos):
+                held = (now_ny() - pos.entry_time).total_seconds() / 60
+                log(
+                    f"[{symbol}] short time stop: {held:.0f} min without reaching "
+                    f"+{BREAKEVEN_FRACTION:g}x stop (best {pos.best_price:.2f}); closing"
+                )
+                await self._close_now(pos, "time")
+                continue
 
             # P&L from our recorded entry, not IBKR's blended avg cost.
             unrealized = pos.gain(market_price) * pos.shares
