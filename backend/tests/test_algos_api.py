@@ -302,10 +302,12 @@ def test_every_algo_carries_its_lifecycle_stage(logs):
     assert algos["orb"]["stage"] == "paper"
 
 
-def _ledger(folder, key: str, shares: dict[str, float]) -> None:
+def _ledger(
+    folder, key: str, shares: dict[str, float], updated: dict[str, float] | None = None
+) -> None:
     import json
 
-    entries = {s: {"shares": n} for s, n in shares.items()}
+    entries = {s: {"shares": n, "updated": (updated or {}).get(s, 0.0)} for s, n in shares.items()}
     (folder / f"{key}.owned.json").write_text(json.dumps(entries))
 
 
@@ -323,7 +325,9 @@ def test_a_stopped_algos_ledger_is_cut_to_what_the_account_holds(tmp_path):
 
 
 def test_a_running_algos_ledger_and_unknown_positions_are_left_alone(tmp_path):
-    _ledger(tmp_path, "orb", {"AAPL": 5})
+    import time
+
+    _ledger(tmp_path, "orb", {"AAPL": 5}, {"AAPL": time.time() - 5})
     (tmp_path / "orb.pid").write_text(str(os.getpid()))  # running
     _ledger(tmp_path, "top_trade_rate", {"MU": 6})
     service = AlgoService(log_dir=str(tmp_path))
@@ -422,3 +426,31 @@ def test_protection_flags_doubled_and_missing_stops(tmp_path):
     assert (dm["status"], dm["expected"]) == ("none", False)  # no stop by design
     assert by["book_recorder"]["protection"] is None  # records only
     assert all(a["protection"] is None for a in service.list_algos(held=held))  # no IB: unknown
+
+
+def test_a_running_algos_settled_ledger_is_cut_to_the_account(tmp_path):
+    """Paper 2026-11-27: ORB flattened AVGO / TSLA at 12:55 and then sat idle,
+    so its ledger (shrunk only on its own positions reads) kept them and
+    /algos/ showed them owned at 13:06, which blocked a guarded restart. A
+    running algo's entries older than the fresh-fill window are cut like a
+    stopped one's; a fresh one stays; the file is left to the algo."""
+    import time
+
+    old, fresh = time.time() - 600, time.time() - 5
+    _ledger(
+        tmp_path,
+        "orb",
+        {"AVGO": 3, "TSLA": 1, "QCOM": 4, "META": 2},
+        {"AVGO": old, "TSLA": old, "QCOM": old, "META": fresh},
+    )
+    (tmp_path / "orb.pid").write_text(str(os.getpid()))  # running
+    service = AlgoService(log_dir=str(tmp_path))
+    algos = service.list_algos(held={"QCOM": 2, "SPY": 10}, orders=[])
+    orb = next(a for a in algos if a["key"] == "orb")
+    assert orb["running"]
+    assert orb["owned"] == {"QCOM": 2, "META": 2}  # QCOM cut to the holding, META a fresh fill
+    assert sorted(orb["owned_stale"]) == ["AVGO", "TSLA"]
+    # #149's stop check sees the cut ledger: no "unprotected" alarm for the
+    # flat AVGO / TSLA (shown on paper 11-27 14:20 before this change).
+    assert set(orb["protection"]) == {"QCOM", "META"}
+    assert "AVGO" in (tmp_path / "orb.owned.json").read_text()

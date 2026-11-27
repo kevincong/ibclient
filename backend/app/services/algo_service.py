@@ -361,6 +361,11 @@ def protection(
     return out
 
 
+# Mirrors algo/utils/ledger.py: a fill this recent may not be in the account's
+# positions yet, so a running algo's ledger entry that new is never cut.
+OWNED_SETTLE_SECONDS = 60.0
+
+
 def held_part(owned: dict[str, float], held: dict[str, float]) -> tuple[dict, list[str]]:
     """``owned`` cut to the shares ``held`` still has on the same side (the
     ledger's own shrink rule), and the symbols dropped entirely."""
@@ -488,13 +493,17 @@ class AlgoService:
     def owned(self, key: str) -> dict[str, float]:
         """Symbols -> shares the algo opened and still holds (its ownership
         ledger, logs/<key>.owned.json, kept by algo/utils/ledger.py)."""
+        return {s: shares for s, (shares, _) in self._ledger(key).items()}
+
+    def _ledger(self, key: str) -> dict[str, tuple[float, float]]:
+        """Symbols -> (shares, last update as a unix time) from the ledger."""
         try:
             with open(os.path.join(self.log_dir, f"{key}.owned.json")) as f:
                 data = json.load(f)
         except OSError, ValueError:
             return {}
         return {
-            s: float(e.get("shares") or 0)
+            s: (float(e.get("shares") or 0), float(e.get("updated") or 0))
             for s, e in data.items()
             if isinstance(e, dict) and e.get("shares")
         }
@@ -717,8 +726,10 @@ class AlgoService:
         the IB session). A stopped algo's ledger only shrinks when it runs
         again, so its ``owned`` is cut to what the account still holds on the
         same side; entries dropped that way are listed in ``owned_stale``. A
-        running algo's ledger is its own (it protects fresh fills), and with
-        no position data nothing is cut."""
+        running algo's entries are cut the same way once they are older than
+        OWNED_SETTLE_SECONDS (younger ones are fresh fills the positions may not
+        show yet). With no position data nothing is cut. The file is never
+        changed here: the algo shrinks its own ledger."""
         if held is None:
             held = self.held_stock()
         if orders is None:
@@ -728,10 +739,22 @@ class AlgoService:
             path = self._latest_log(algo["key"])
             pid = self._running_pid(algo["key"])
             run = self._summarize(path) if path else None
-            owned = self.owned(algo["key"])
+            ledger = self._ledger(algo["key"])
+            owned = {s: sh for s, (sh, _) in ledger.items()}
             stale: list[str] = []
-            if pid is None and held is not None:
-                owned, stale = held_part(owned, held)
+            if held is not None:
+                # A stopped algo's ledger only shrinks when it runs again; a
+                # running one's only when it next reads positions, which an idle
+                # algo may not do for hours (ORB after its 12:55 flatten, 11-27).
+                # Fresh fills stay as they are: the account's positions lag them.
+                now = time.time()
+                settled = {
+                    s: sh
+                    for s, (sh, upd) in ledger.items()
+                    if pid is None or now - upd >= OWNED_SETTLE_SECONDS
+                }
+                cut, stale = held_part(settled, held)
+                owned = {**{s: sh for s, sh in owned.items() if s not in settled}, **cut}
             result.append(
                 {
                     **algo,

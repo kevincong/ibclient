@@ -395,9 +395,11 @@ contents (PR #88 wiped the backtest data this way).
   running / retired / tool, and a one-line `verdict`, kept in
   `algo_service.ALGOS` in step with the research register; the card shows a
   badge and Start warns for retired or untested algos), whether it's running (pid
-  marker `backend/algo/logs/<key>.pid`), its active sessions, `owned` symbols (for a stopped algo cut to what
+  marker `backend/algo/logs/<key>.pid`), its active sessions, `owned` symbols (cut to what
   the account still holds on the same side, from the IB session's positions:
-  its ledger only shrinks while it runs; dropped symbols in `owned_stale`, the
+  a ledger only shrinks when its algo reads positions, which a stopped or idle
+  one doesn't; for a running algo only entries older than the 60 s
+  fresh-fill window are cut; dropped symbols in `owned_stale`, the
   ledger file untouched; uncut while IB is disconnected)
   and a summary of its latest run log (events classified as order / fill /
   exit / risk / skip / error / info, logged realized P&L); the data
