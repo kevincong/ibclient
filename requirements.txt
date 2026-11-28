@@ -1,5 +1,5 @@
 ib_async>=2.1.0
-fastapi[standard]>=0.162
+fastapi[standard]>=0.165
 mcp>=2.3,<3
-httpx>=0.28
-python-dotenv>=1.2
+httpx>=0.29
+python-dotenv>=1.2.4
