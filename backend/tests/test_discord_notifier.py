@@ -67,7 +67,9 @@ def test_each_fill_is_posted_once_and_the_first_run_skips_history(dn, broker):
     assert len([1 for ch, _ in n.sent_messages if ch == "fills"]) == 1
 
 
-def test_alerts_fire_on_change_and_not_every_poll(dn):
+def test_alerts_fire_on_change_and_not_every_poll(dn, monkeypatch):
+    from utils import discord_notifier as mod
+
     _, n = dn
     algos = [{"key": "orb", "trades": True, "running": True,
               "protection": {"AVGO": {"shares": 3, "status": "over", "expected": True},
@@ -85,9 +87,37 @@ def test_alerts_fire_on_change_and_not_every_poll(dn):
     assert (
         run(n.check_alerts(health, algos)) == []
     )  # still open: no repeat before the re-alert time
+    # Restart-like outages wait out the grace period before they alert.
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
     algos[0]["running"] = False
-    assert any("orb stopped running" in x for x in run(n.check_alerts(health, algos)))
-    assert any("disconnected" in x for x in run(n.check_alerts({"ib_connected": False}, algos)))
+    down = {"ib_connected": False}
+    assert not any("stopped" in x or "disconnected" in x for x in run(n.check_alerts(down, algos)))
+    t["now"] += mod.GRACE_SECONDS + 1
+    lines = run(n.check_alerts(down, algos))
+    assert any("orb stopped running" in x for x in lines)
+    assert any("disconnected" in x for x in lines)
+
+
+def test_a_restart_inside_the_grace_period_never_alerts(dn, monkeypatch):
+    from utils import discord_notifier as mod
+
+    _, n = dn
+    t = {"now": 5000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
+    ok = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+    algos = [{"key": "orb", "trades": True, "running": True, "protection": {}}]
+    assert run(n.check_alerts(ok, algos)) == []
+    # backend down, then up again in 20 s; the algo restarted meanwhile
+    algos[0]["running"] = False
+    assert run(n.check_alerts(None, None)) == []
+    t["now"] += 20
+    assert run(n.check_alerts(ok, algos)) == []
+    algos[0]["running"] = True
+    t["now"] += 20
+    assert run(n.check_alerts(ok, algos)) == []
+    t["now"] += mod.GRACE_SECONDS * 2
+    assert run(n.check_alerts(ok, algos)) == [] and n.sent_messages == []
 
 
 def test_hourly_highlight_reports_pnl_positions_and_stops(dn, broker):
@@ -137,8 +167,12 @@ def test_fill_kinds_tell_entries_from_exits():
     # e3: a new short; e4: a carried-in position, known from IB's realized P&L
 
 
-def test_a_failing_channel_pauses_and_nothing_is_lost(dn, broker):
+def test_a_failing_channel_pauses_and_nothing_is_lost(dn, broker, monkeypatch):
+    from utils import discord_notifier as mod
+
     _, n = dn
+    t = {"now": 100.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
     calls = []
 
     async def down(channel, text):
@@ -153,6 +187,8 @@ def test_a_failing_channel_pauses_and_nothing_is_lost(dn, broker):
     assert "e2" not in n.sent and n.failures["fills"] == 1
     run(n.poll_fills())  # paused: no second try right away
     assert calls == ["fills"]
+    run(n.check_alerts({"ib_connected": False}, []))  # seen: inside the grace period
+    t["now"] += mod.GRACE_SECONDS + 1
     lines = run(n.check_alerts({"ib_connected": False}, []))
     assert lines == [] and n.pending_alerts  # the alert waits, it isn't dropped
 
