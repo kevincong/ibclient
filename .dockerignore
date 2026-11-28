@@ -48,9 +48,15 @@ htmlcov/
 Dockerfile*
 .dockerignore
 
-# Documentation
+# Documentation and project files the image doesn't run
 README.md
 *.md
+docs/
+scripts/
+frontend/
+.github/
+.claude/
+start.sh
 
 # Logs
 *.log
@@ -66,3 +72,11 @@ Thumbs.db
 # Environment files (security)
 .env
 .env.local
+
+# Local state and data (GBs; never belongs in an image)
+logs/
+backend/algo/logs/
+backend/algo/private/
+backend/backtest/data/
+backend/backtest/results/
+node_modules/
