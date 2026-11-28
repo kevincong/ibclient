@@ -65,6 +65,7 @@ backend/
   │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
+  │   ├── private/        # (git-ignored) your own algos + registry.json, never published
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
   │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
@@ -77,6 +78,9 @@ backend/
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
+docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md
+.github/workflows/     # CI: ruff, pytest, frontend lint + build, Docker image build
+Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); deploy; remote (phone)
 scripts/               # after_close.sh (daily after-close data routine), pnl_check.py (scorecard vs algo logs)
 .mcp.json              # MCP server for Claude Code sessions in this repo
@@ -99,7 +103,7 @@ fastapi dev backend/main.py
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
-scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (README Runbook)
+scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health; lists running algos whose pinned run_env changed (restart them)
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
@@ -787,8 +791,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   extended, and overnight. Opt-in filters (off by default): `NEWS_SESSIONS`
   (entry sessions), `REQUIRE_NAME` (the headline must name the company: IB
   files peer stories under a symbol) and `DEDUPE_JACCARD` (skip retellings of
-  a story scored in the last 24 h). **Retired 2026-11-23**: no edge in
-  backtests on 6 months of IB headlines (Jun-Aug tune: defaults -$413 after
+  a story scored in the last 24 h). **No edge** (2026-11-23; kept running on
+  paper so the platform keeps exercising it): backtests on 6 months of IB headlines (Jun-Aug tune: defaults -$413 after
   fees on 205 trades; the filtered $3k variant +$25 on 27 Sep-Oct trades,
   t 0.1).
 - `etf_dual_momentum_algo.py` — Antonacci-style dual momentum (GEM) on the

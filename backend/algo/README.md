@@ -14,7 +14,8 @@ vwap_reversion ────────┼─────│ FastAPI      │─
 gap_continuation ──────┤     │              │        │             │
 news_sentiment ────────┤HTTP │ backend      │  API   └─────────────┘
 etf_dual_momentum ─────┤     │ (1 session)  │
-pairs_stat_arb ────────┤     └──────────────┘
+rsi_pullback ──────────┤     └──────────────┘
+pairs_stat_arb ────────┤
 order_flow_imbalance ──┤
 option_regime ─────────┘
 ```
@@ -34,8 +35,8 @@ All algos follow the same execution rules (mechanics in `utils/`):
   `MAX_SPREAD_PCT` — the round-trip cost would eat the edge. Exits never gate.
 - **Orders never rest**: an unfilled or partially filled limit is cancelled
   immediately, so it can't fill later as an orphan and grow the position.
-- **Entries carry their stop**: the RTH entry algos (ORB, VWAP reversion, top
-  trade rate, order-flow imbalance) enter via `BackendClient.buy_with_stop`, an
+- **Entries carry their stop**: the RTH entry algos (ORB, VWAP reversion, gap
+  continuation, top trade rate, order-flow imbalance) enter via `BackendClient.buy_with_stop`, an
   IB bracket whose protective stop is live at the broker the instant the entry
   fills. The stop is priced before the fill, off the limit (the worst-case
   fill). A partial fill swaps the full-size attached stop for one sized to the
@@ -64,11 +65,14 @@ python backend/algo/vwap_reversion_algo.py
 python backend/algo/gap_continuation_algo.py
 python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
+python backend/algo/rsi_pullback_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # records Level 2 books; never trades
 python backend/algo/utils/quote_recorder.py     # records bid/ask in every session; never trades
+python backend/algo/utils/scan_recorder.py      # records IB scanner results; never trades
+python backend/algo/utils/discord_notifier.py   # fills, hourly highlights, alerts to Discord; never trades
 ```
 
 Or from the dashboard: each algo card has **Start**, and while running
@@ -367,7 +371,7 @@ fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
 and everything is closed at 15:55. One entry pass a day: started after 10:30
 it does nothing until tomorrow.
 
-Scan universe (research option, off by default; the algo is retired):
+Scan universe (research option, off by default; the algo has no edge in its backtests):
 `GAP_UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP` (any IB scan codes) replaces
 the scanner names with the top `GAP_UNIVERSE_TOP` (20) of each scan,
 market-wide and filtered like the Scan Recorder's gap jobs (price > $5,
@@ -378,7 +382,7 @@ gap_continuation --set UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP --scans-dir
 backtest: wasn't recorded that day) there is no universe and no trade; a scan
 that answered with no names is a real empty list. The algo's own daily-bar
 gap still ranks and gates the names. This is the pre-registered revival test
-of the retired algo on market-wide gappers (research log 2026-11-24 05:40),
+of the algo on market-wide gappers (research log 2026-11-24 05:40),
 due once 15 days are recorded.
 
 The stop is a disaster stop, not trade management. Tighter stops and trails

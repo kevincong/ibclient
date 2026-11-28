@@ -1,0 +1,206 @@
+# Runbook
+
+Commands for operating the platform day to day, and for moving work between machines. Back to the [README](../README.md).
+
+Commands used to operate the platform day to day, grouped by job. Run them
+from the repo root unless a block says otherwise. `jq` is optional (`brew
+install jq`); every check below also works without it by reading the JSON.
+
+## Before acting on the account: is this paper?
+
+```bash
+curl -s localhost:8000/health | jq '{mode, accounts, session, ib_connected, ib_server_connected, live: .market_data.live}'
+```
+
+Anything that places, cancels or starts something needs `mode` =
+`paper_trading` **and** an account starting with `DU`. If either is not so,
+stop.
+
+## Daily checks (any time)
+
+```bash
+# Every algo: running?, stale settings?, what it owns, stop coverage of each owned symbol
+curl -s localhost:8000/algos/ | jq '.data[] | {key, running, run_env_stale, owned, owned_stale, protection}'
+# Positions and working orders
+curl -s localhost:8000/positions/ | jq '.data[] | {symbol, position, avgCost}'
+curl -s localhost:8000/orders/open | jq '.data[] | {orderId, symbol, action, orderType, auxPrice, orderRef, status}'
+# Today's fills, P&L
+curl -s localhost:8000/orders/executions | jq '.data | length'
+curl -s localhost:8000/account/pnl | jq .data
+# One algo's latest run log
+curl -s 'localhost:8000/algos/top_trade_rate/log?lines=40' | jq -r '.data.lines[] | "\(.time) \(.text)"'
+tail -f logs/backend.log                    # the backend's own output (./start.sh logs follows both servers)
+```
+
+What to look for:
+- `protection` status `none` / `over` / `under` with `expected: true`: a
+  position without exactly one stop. `owned_stale`: symbols the algo's ledger
+  still lists but the account no longer holds.
+- `run_env_stale` not `{}`: the algo runs with old pinned settings; restart it
+  (below).
+- The dashboard shows the same: algo cards, the Positions table ("No stop (by
+  design)" for algos that hold without a broker stop), the paper scorecard.
+
+## Start / stop algos (paper only)
+
+```bash
+curl -s -X POST localhost:8000/algos/top_trade_rate/start -H 'content-type: application/json' -d '{}'
+curl -s -X POST localhost:8000/algos/top_trade_rate/stop                 # SIGINT: positions keep their broker stops
+curl -s -X POST 'localhost:8000/algos/top_trade_rate/stop?flatten=true'  # closes only this algo's positions, then exits
+```
+
+Restart an algo (stop, wait ~10 s, start) after a PR that changes it or its
+`run_env`, ideally while it holds nothing (`owned` = `{}`); a restart adopts
+open positions, and after any restart with positions check its `protection`.
+
+## Pick up merged PRs (deploy)
+
+```bash
+./start.sh deploy-check   # what a pull would change; refuses ignored paths, symlinks, local edits to incoming files
+./start.sh deploy         # fast-forward main, restart backend + frontend, /health; prints RESTART TO APPLY lines
+git log --oneline origin/main..origin/<branch>   # before deploying: commits of the merged branch left behind (should be empty)
+```
+
+Running algos keep running across a deploy and reconnect. Restart those listed
+as `RESTART TO APPLY` and those whose code changed. MCP servers keep the old
+code: reopen the Claude app (⌘Q) or run `/mcp`.
+
+## After the close
+
+```bash
+scripts/after_close.sh                 # once per trading day, 16:05+ (13:05+ on an early close); ~20-40 min
+scripts/after_close.sh 2026-11-27      # a given day; FORCE=1 to rerun (reconcile adds a tally row each run)
+cd backend && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python -m backtest scorecard   # again after 20:00: saves after-hours fills
+```
+
+`after_close.sh` checks paper first (writes `ABORT.txt` otherwise), then saves
+today's fills (IB keeps today's only), ORB's reconcile row, the bars of every
+name top trade rate ranked, the 5-second bars of its trade windows, the book
+recorder's names and the recorded scans, and finally runs `scripts/pnl_check.py`
+(the scorecard vs each algo's own logged P&L; `CHECK` lines need a look).
+Output: `backend/backtest/results/after_close/<day>/`. Run the scorecard again
+after 20:00 so after-hours fills (soxl) are saved: a day saved before its
+after-hours close is flagged and its open lots are dropped from the trips.
+
+```bash
+curl -s 'localhost:8000/backtests/scorecard?day=2026-11-27' | jq '.data.rows[] | {algo, trades, net, fees, excluded, dropped}'
+```
+
+End-to-end tests on paper trade under the algo's tag: list their fills'
+`execId`s in `backend/backtest/data/executions/excluded.json`
+(`[{"execId": "...", "reason": "..."}]`) so the scorecard leaves them out.
+
+## Phone: notifications and the conversation
+
+```bash
+python backend/algo/utils/discord_notifier.py note "text"   # one note to #claude-updates
+./start.sh remote                                           # a Claude Code session the Claude phone app drives
+```
+
+The Discord Notifier (start it from the Data recorders list) posts every fill,
+an hourly highlight (04:00-20:59 ET, trading days) and alerts; webhooks in
+`.env` (see `.env.example`). To make an already running Claude Code session
+reachable from the phone, type `/remote-control <name>` in it; the session
+then appears in the Claude app's Code tab. Keep the Mac awake
+(`caffeinate -ims`).
+
+## Backtests and research data
+
+```bash
+cd backend
+python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
+python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
+python -m backtest reconcile orb --data backtest/data/orbtoday --fetch   # today's sim vs real ORB fills
+python -m backtest exits fetch --days 2026-11-27                          # 5-s bars of top trade rate's trade windows
+python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5
+python -m backtest fetch --scans 2026-11-27 --ext --quotes --data backtest/data/scans_bars
+python -m backtest fetch --news AAPL,NVDA,TSLA     # IB keeps ~6 months of headlines: run at least monthly
+python -m backtest edge                            # the book's measured edge, from the recordings
+python -m backtest calibrate                       # simulated vs recorded books
+```
+
+The full command list with every option is in [CLAUDE.md](../CLAUDE.md)
+(Development Commands) and [backend/backtest/README.md](../backend/backtest/README.md).
+Research output and scripts live in `backend/backtest/results/`, which is
+git-ignored: it exists only on the machine that ran the research, so a fresh
+clone starts without it (it is created by your own runs). Scripts there are
+saved as `*.py.txt`: copy one outside `backend/` as `.py` to run it. A `.py` file created or changed under `backend/` reloads the live
+backend (`fastapi dev` watches it).
+
+## Work from a second machine (laptop)
+
+**One rule: only one machine runs the backend and the algos, and that machine
+holds the TWS login.** IBKR streams market data to one session per username,
+and each algo's ownership ledger lives on the machine it runs on. Two machines
+logged in at once knock each other's data and sessions over.
+
+**Option A (recommended): the main machine keeps running everything; the
+laptop only develops.** Clone the repo, create the venv, run `pip install` and
+`npm install`, and work in branches: `pytest` needs no IBKR. To reach the live
+system use `./start.sh remote` (a Claude Code Remote Control session on the
+main machine, driven from the laptop or phone), or SSH / screen sharing over
+a private network such as Tailscale. Nothing on the main machine changes.
+
+**Option B: the laptop takes over.** Stop every algo and the backend on the
+main machine first (check there are no open positions or orders), copy the
+state below, then start everything on the laptop only.
+
+What a clone does **not** contain (all git-ignored):
+
+| Item | Typical size | How to move it |
+|---|---|---|
+| `.env` (Discord webhooks, overrides) | tiny | Copy by hand or via a password manager; never commit it |
+| `backend/backtest/data/` (1-minute bars, recorded books, scans, executions) | GBs | `rsync -a main:<repo>/backend/backtest/data/ backend/backtest/data/`. Fills IB keeps only for the current day and recorded books can't be re-fetched, so back this folder up |
+| `backend/backtest/results/` (research output and scripts) | 100s of MB | `rsync -a`, same way |
+| `backend/algo/logs/` (ownership ledgers `*.owned.json`, the option trade book, trade journals, run logs) | 100 MB | Option B only, after stopping every algo; never run the same ledgers on two machines |
+| `backend/algo/private/` (your private algos) | small | Copy by hand or keep it in your own private repository |
+| Claude Code memory, hooks and `.claude/settings.local.json` | small | Copy them if you use them. Claude's per-project memory folder is named after the project's full path, so keep the repo at the same path on both machines or rename the folder to match |
+
+Laptop setup, once:
+
+1. Install TWS or Gateway, log in to the **paper** account and apply the API
+   settings from [step 3 of the setup guide](setup.md#3-tws--ib-gateway-settings).
+2. Clone the repo (same path as on the main machine if you can), then
+   `python3.14 -m venv .venv && source .venv/bin/activate`, `pip install -r
+   requirements.txt -r requirements-dev.txt`, `cd frontend && npm install`.
+3. Copy `.env` and, if you use them, `private/` and the data folders above.
+4. Run `pytest` to confirm the checkout works; run `./start.sh start` only if
+   this machine is the one that will run things.
+
+Scheduled jobs created inside a Claude Code session (loops, crons) don't move
+between machines: recreate them on the machine where you run Claude.
+
+## Develop and test a change
+
+```bash
+git fetch && git worktree add ../wt-<topic> -b <branch> origin/main   # never switch branches in the main checkout:
+                                                                      # the live backend reloads from it
+cd ../wt-<topic>
+pytest                                                    # from the repo root (pytest.ini) or backend/
+ruff check backend && ruff format --check backend
+cd frontend && npm ci && npm run lint && npm run build
+```
+
+Live test on paper without touching the running platform: a second backend
+on port 8001 with its own IB client id, and a dashboard on port 3000.
+
+```bash
+IB_CLIENT_ID=50 IB_MAX_MKT_LINES=5 fastapi run backend/main.py --port 8001
+cd frontend && VITE_API_BASE_URL=http://localhost:8001 npx vite --port 3000 --strictPort
+```
+
+Run that frontend from the worktree's own `npm ci`, not a symlinked
+`node_modules` (it rewrites the shared Vite cache and can blank the live
+dashboard). A worktree backend reads the algo ledgers from its own
+`backend/algo/logs/`, so it sees no running algos unless you copy their
+`*.owned.json` / `*.pid` files in (read-only copies; never write into the main
+checkout's `backend/algo/logs/`). Changes to orders or risk get a paper
+end-to-end test on :8001 before their PR; add the test's fills to
+`excluded.json`.
+
+PRs:
+
+```bash
+git push -u origin <branch>
+gh api repos/kevincong/ibclient/pulls -f title="..." -f head=<branch> -f base=main -F body=@pr.md --jq .html_url
+```

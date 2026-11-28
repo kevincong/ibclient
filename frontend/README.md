@@ -159,11 +159,14 @@ src/
 │   │                        #   stop protection, algo ownership
 │   ├── format.js            # money / pct / price / option-contract formatting
 │   ├── chart.js             # axis ticks, measured width, New York date / time labels
+│   ├── scans.js             # the scanner picker's scan list and their filters
 │   └── toast.js             # toast context hook
 └── components/
     ├── TopBar.jsx  KpiStrip.jsx  Watchlist.jsx  LiveChart.jsx  TradingViewWidget.jsx
     ├── OrderTicket.jsx  PositionsTable.jsx  ExposureChart.jsx
     ├── OrdersPanel.jsx  AlgosPanel.jsx
+    ├── ProtectCard.jsx      # protect an unprotected manual position (stop, option, or market hedge)
+    ├── ScorecardCard.jsx    # paper scorecard: real algo trades after fees vs their expectation
     ├── OptionsPanel.jsx     # regime, strategy builder, chain legs, preview + order, positions
     ├── PayoffChart.jsx      # P/L-at-expiry diagram (SVG, hover + keyboard read-out)
     ├── BacktestPanel.jsx    # backtest list, run / sweep form, stats, breakdowns, trades
