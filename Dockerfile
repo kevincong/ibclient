@@ -1,39 +1,33 @@
-FROM python:3.11-slim
+# The backend API only (FastAPI + the IBKR session). The dashboard, the algos and the
+# MCP server run on the host; see docs/setup.md ("Docker") for how to reach TWS.
+FROM python:3.14-slim
 
-# Set working directory
 WORKDIR /app
 
-# Set environment variables
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Install system dependencies
+# Build tools in case a dependency has no wheel for this interpreter.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
+    apt-get install -y --no-install-recommends gcc && \
+    rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first for better caching
+# Dependencies first, for layer caching.
 COPY requirements.txt .
+RUN pip install --upgrade pip && pip install -r requirements.txt
 
-# Install Python dependencies
-RUN pip install --upgrade pip && \
-    pip install -r requirements.txt
-
-# Copy application code
+# Application code (backend/config.json is part of it; mount your own over it).
 COPY backend/ ./backend/
 
-# Create config.json if it doesn't exist (will be mounted via volume)
-RUN touch backend/config.json
+# Run as a non-root user.
+RUN useradd --create-home --uid 1000 app && chown -R app /app
+USER app
 
-# Expose port
 EXPOSE 8000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
 
-# Run the application
 CMD ["fastapi", "run", "backend/main.py", "--host", "0.0.0.0", "--port", "8000"]

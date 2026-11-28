@@ -37,3 +37,11 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ibclient .
+      # The image must at least import the app on its interpreter.
+      - run: docker run --rm ibclient python -c "import sys; sys.path.insert(0, 'backend'); import main"
