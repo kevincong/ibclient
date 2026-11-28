@@ -1482,12 +1482,14 @@ class TopTradeRateAlgo:
             else None
         )
         tp_qty = tp_qty if tp_id is not None else 0
+        # the trail starts at break-even after all costs (the adjustable stop's new stop price)
+        trail_start = (exits or {}).get("stop_adjust_stop_price", limit_price)
         log(
             f"[{symbol}] filled {'long' if side > 0 else 'short'} {filled} @ {fill_price:.2f} | "
             f"vol-scaled stop @ {stop_price:.2f} ({stop_pct * 100:.2f}%)"
             + (
                 f" | broker exits: take {tp_qty} @ {tp_price:.2f}, stop -> trail from "
-                f"{limit_price:.2f} at {trigger:.2f}"
+                f"{trail_start:.2f} at {trigger:.2f}"
                 if native
                 else ""
             )
