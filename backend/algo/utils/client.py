@@ -11,6 +11,7 @@ from collections.abc import Callable
 import httpx
 
 from app.core import clock
+from app.core.order_tags import algo_ref
 from utils.ledger import OwnershipLedger
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
@@ -55,7 +56,7 @@ class BackendClient:
         self._last_positions: dict[str, dict] = {}
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
-        self.headers = {"X-Order-Ref": f"algo:{owner}"} if owner else {}
+        self.headers = {"X-Order-Ref": algo_ref(owner)} if owner else {}
         # Drop idle connections before uvicorn does (it closes them after 5 s;
         # httpx's default keep-alive is also 5 s, so a ~5 s poll races it).
         self.http = httpx.AsyncClient(

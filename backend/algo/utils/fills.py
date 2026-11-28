@@ -9,6 +9,8 @@ same, so a daily loss limit read from fills is the same number in both.
 
 from datetime import datetime
 
+from app.core.order_tags import algo_key
+
 
 def realized_today(execs: list[dict], order_ref: str, now: datetime) -> float:
     """Today's realized P&L (after fees) on the symbols the algo tagged
@@ -19,7 +21,7 @@ def realized_today(execs: list[dict], order_ref: str, now: datetime) -> float:
     total = 0.0
     for e in execs:
         ref = e.get("orderRef") or ""
-        if e["symbol"] not in mine or (ref.startswith("algo:") and ref != order_ref):
+        if e["symbol"] not in mine or (algo_key(ref) is not None and ref != order_ref):
             continue
         if (
             e.get("time")

@@ -24,6 +24,7 @@ from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY
+from app.core.order_tags import algo_ref
 
 from . import (
     DATA_DIR,
@@ -421,7 +422,7 @@ def cmd_reconcile(args) -> None:
     executions = [
         e for e in executions if str(e.get("time", "")).startswith(day) or args.executions
     ]
-    real, still_open = reconcile.round_trips(executions, f"algo:{args.algo}")
+    real, still_open = reconcile.round_trips(executions, algo_ref(args.algo))
     pinned, universe = reconcile.pinned_overrides(args.algo, args.set)
     if pinned:
         shown = [p if len(p) < 60 else p[:57] + "..." for p in pinned]

@@ -42,6 +42,7 @@ from datetime import date, datetime, time
 from utils import (
     BACKEND_URL,
     BackendClient,
+    algo_ref,
     breakeven_stop,
     close_shifted,
     fills,
@@ -97,7 +98,7 @@ RISK_PER_TRADE = 15.0  # $ lost if the initial stop is hit
 MAX_NOTIONAL = 1500.0  # hard cap regardless of how tight the stop is
 MAX_CONCURRENT = 3
 DAILY_LOSS_LIMIT = -40.0  # halt new entries once realized P&L is below this
-ORDER_REF = "algo:orb"  # BackendClient(owner="orb") tags our orders with this
+ORDER_REF = algo_ref("orb")  # BackendClient(owner="orb") tags our orders with this
 
 # Execution
 QUOTE_BUFFER_PCT = 0.001  # cross the touch by 0.1% (marketable limit)
