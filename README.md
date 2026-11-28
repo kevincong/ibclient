@@ -451,6 +451,49 @@ clone starts without it (it is created by your own runs). Scripts there are
 saved as `*.py.txt`: copy one outside `backend/` as `.py` to run it. A `.py` file created or changed under `backend/` reloads the live
 backend (`fastapi dev` watches it).
 
+### Work from a second machine (laptop)
+
+**One rule: only one machine runs the backend and the algos, and that machine
+holds the TWS login.** IBKR streams market data to one session per username,
+and each algo's ownership ledger lives on the machine it runs on. Two machines
+logged in at once knock each other's data and sessions over.
+
+**Option A (recommended): the main machine keeps running everything; the
+laptop only develops.** Clone the repo, create the venv, run `pip install` and
+`npm install`, and work in branches: `pytest` needs no IBKR. To reach the live
+system use `./start.sh remote` (a Claude Code Remote Control session on the
+main machine, driven from the laptop or phone), or SSH / screen sharing over
+a private network such as Tailscale. Nothing on the main machine changes.
+
+**Option B: the laptop takes over.** Stop every algo and the backend on the
+main machine first (check there are no open positions or orders), copy the
+state below, then start everything on the laptop only.
+
+What a clone does **not** contain (all git-ignored):
+
+| Item | Typical size | How to move it |
+|---|---|---|
+| `.env` (Discord webhooks, overrides) | tiny | Copy by hand or via a password manager; never commit it |
+| `backend/backtest/data/` (1-minute bars, recorded books, scans, executions) | GBs | `rsync -a main:<repo>/backend/backtest/data/ backend/backtest/data/`. Fills IB keeps only for the current day and recorded books can't be re-fetched, so back this folder up |
+| `backend/backtest/results/` (research output and scripts) | 100s of MB | `rsync -a`, same way |
+| `backend/algo/logs/` (ownership ledgers `*.owned.json`, the option trade book, trade journals, run logs) | 100 MB | Option B only, after stopping every algo; never run the same ledgers on two machines |
+| `backend/algo/private/` (your private algos) | small | Copy by hand or keep it in your own private repository |
+| Claude Code memory, hooks and `.claude/settings.local.json` | small | Copy them if you use them. Claude's per-project memory folder is named after the project's full path, so keep the repo at the same path on both machines or rename the folder to match |
+
+Laptop setup, once:
+
+1. Install TWS or Gateway, log in to the **paper** account and apply the API
+   settings from [Setup guide](#setup-guide) step 3.
+2. Clone the repo (same path as on the main machine if you can), then
+   `python3.14 -m venv .venv && source .venv/bin/activate`, `pip install -r
+   requirements.txt -r requirements-dev.txt`, `cd frontend && npm install`.
+3. Copy `.env` and, if you use them, `private/` and the data folders above.
+4. Run `pytest` to confirm the checkout works; run `./start.sh start` only if
+   this machine is the one that will run things.
+
+Scheduled jobs created inside a Claude Code session (loops, crons) don't move
+between machines: recreate them on the machine where you run Claude.
+
 ### Develop and test a change
 
 ```bash
