@@ -1594,6 +1594,50 @@ def test_top_trade_rate_journal_labels_who_closed_the_trade(broker, monkeypatch)
     asyncio.run(run())
 
 
+def test_top_trade_rate_books_only_its_own_fills(broker, monkeypatch):
+    """Paper 2026-11-27: order flow traded SOXX while top trade rate held 3
+    shares, and its settle summed every SOXX fill since the entry: a 3-share
+    exit booked +1269.83 (journal R +219, daily P&L +1182.94; the scorecard
+    says +4.50). Another algo's fills are left out, a hand close (untagged)
+    still counts, and the exit is capped at the position's shares."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    entered = FAKE_NOW - timedelta(minutes=80)
+
+    def fill(side, shares, price, minutes, ref):
+        return {"symbol": "SOXX", "side": side, "shares": shares, "price": price, "commission": 1.0,
+                "time": _utc(entered + timedelta(minutes=minutes)), "orderRef": ref, "execId": f"{side}{minutes}"}  # fmt: skip
+
+    broker.executions = [
+        fill("BOT", 3, 128.80, 0, "algo:top_trade_rate"),
+        fill("BOT", 38, 131.00, 30, "algo:order_flow_imbalance"),
+        fill("SLD", 38, 132.30, 79, "algo:order_flow_imbalance"),
+        fill("SLD", 3, 132.29, 80, "algo:top_trade_rate"),
+        fill("SLD", 2, 132.40, 81, None),  # someone's hand close after ours: not this trade
+    ]
+    pos = tt.ActivePosition(
+        symbol="SOXX", shares=3, entry_price=128.80, entry_time=entered, stop_pct=0.015
+    )
+
+    async def run():
+        algo.backend.http = broker.client()
+        real = await algo._real_fills("SOXX", pos)
+        await algo.backend.aclose()
+        return real
+
+    real = asyncio.run(run())
+    assert real["exit_price"] == 132.29 and not real["manual"]
+    assert round(real["gross"], 2) == round(3 * (132.29 - 128.80), 2) and real["commission"] == 2.0
+
+    # Closed by hand (untagged), the exit still counts, as a manual one.
+    broker.executions = [broker.executions[0], {**broker.executions[4], "shares": 3}]
+    real = asyncio.run(run())
+    assert real["manual"] and round(real["gross"], 2) == round(3 * (132.40 - 128.80), 2)
+
+
 def test_top_trade_rate_journal_uses_real_fills(broker, monkeypatch):
     """Exits are booked from /orders/executions (real exit price and
     commissions), and each closed trade writes a journal row with R, MFE/MAE,
