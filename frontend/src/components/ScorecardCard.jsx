@@ -118,6 +118,24 @@ export default function ScorecardCard({ titles = {} }) {
                         {r.by_hand} by hand
                       </span>
                     )}
+                    {r.excluded > 0 && (
+                      <span
+                        className="ml-1.5 text-[11px] font-normal text-ink-3"
+                        title="fills of end-to-end tests (executions/excluded.json), left out of every total"
+                      >
+                        {r.excluded} test fills left out
+                      </span>
+                    )}
+                    {r.dropped?.length > 0 && (
+                      <span
+                        className="ml-1.5 text-[11px] font-normal text-warn"
+                        title={`Lots open when a day's fills were saved before its after-hours close; their closing fills are lost: ${r.dropped
+                          .map((d) => `${d.symbol} ${d.shares > 0 ? '+' : ''}${d.shares} (${d.day})`)
+                          .join(', ')}`}
+                      >
+                        {r.dropped.length} lot(s) dropped
+                      </span>
+                    )}
                   </td>
                   <td className={clsx(td, 'num text-right')}>{r.trades}</td>
                   <td className={clsx(td, 'num text-right', tone(r.net))}>{r.trades ? money(r.net, { sign: true }) : '—'}</td>

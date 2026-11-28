@@ -431,7 +431,8 @@ contents (PR #88 wiped the backtest data this way).
   (the algo closes only its own positions, then exits)
 - Backtests (`/backtests/*`, `services/backtest_service.py`; no IB needed):
   `GET /backtests/` lists the result folders (`backend/backtest/results/`,
-  made here or on the command line) with status running / done / failed /
+  made here or on the command line; research folders there without a run's
+  meta / summary / sweep file and not named `<algo>_run|sweep_<ts>` are left out) with status running / done / failed /
   stopped, the algos that can be backtested and what the bar data covers
   (symbols, days, `extended_hours`: a file starting before 09:30);
   `GET /backtests/{id}` returns a run's summary + round trips or a sweep's
@@ -483,7 +484,9 @@ contents (PR #88 wiped the backtest data this way).
   "Hedge leg"
 - Positions (stock only: `insights.holdings` excludes option rows, which
   share the underlying's symbol) with protection status (stops, long
-  options, market hedges: `insights.withHedges`) and owning algo
+  options, market hedges: `insights.withHedges`; an algo position held
+  without a broker stop by design, from `/algos/` `protection.expected`, shows
+  "No stop (by design)" and doesn't count as unprotected) and owning algo
   (from the ledgers), exposure chart, working orders and fills with their
   source (`orderRef`) and, for options, strike / right / expiry or combo legs
 - Algo cards: status, sessions, run stats, live log tail; Start (with session
@@ -492,7 +495,8 @@ contents (PR #88 wiped the backtest data this way).
   recorders" list (last write, amber when `recording.stale`)
 - Paper scorecard card (`ScorecardCard.jsx`, below the algo cards): every
   algo's real paper trades after commissions per saved day and so far, net
-  per trade vs its expectation and the check badges; a day picker; today
+  per trade vs its expectation and the check badges (and per algo the e2e
+  test fills left out and lots dropped after an early save); a day picker; today
   appears once `python -m backtest scorecard` saved it after the close
 - Backtests panel (`BacktestPanel.jsx`, charts in `BacktestCharts.jsx`): run
   list, New backtest / sweep form, and per run the headline stats, equity
