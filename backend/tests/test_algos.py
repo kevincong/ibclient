@@ -3410,3 +3410,41 @@ def test_pairs_residual_hedge_uses_the_fills_when_positions_lag(broker, monkeypa
     shares = int(ps.RES_LEG_NOTIONAL // cheap)
     assert broker.positions["AAA"]["position"] == shares
     assert broker.positions["XLF"]["position"] == -round(beta * shares * cheap / etf[-1]) < 0
+
+
+def test_rsi_pullback_ibs_is_where_the_close_sits_in_the_days_range():
+    import rsi_pullback_algo as rp
+
+    assert rp.ibs({"high": 12.0, "low": 10.0, "close": 10.5}) == 0.25
+    assert rp.ibs({"high": 12.0, "low": 10.0, "close": 12.0}) == 1.0
+    assert rp.ibs({"high": 10.0, "low": 10.0, "close": 10.0}) is None  # flat bar
+    assert rp.ibs(None) is None and rp.ibs({"close": 1.0}) is None
+
+
+def test_rsi_pullback_logs_ibs_at_each_entry(broker, monkeypatch):
+    import rsi_pullback_algo as rp
+
+    clock = {"now": FAKE_NOW.replace(hour=15, minute=51)}
+    monkeypatch.setattr(rp, "now_ny", lambda: clock["now"])
+    monkeypatch.setattr(rp, "SYMBOLS", ["SPY"])
+    lines: list[str] = []
+    monkeypatch.setattr(rp, "log", lines.append)
+    up = [100 + 0.2 * i for i in range(250)]
+    bars = daily_bars([*up, up[-1] - 2, up[-1] - 4])
+    last = up[-1] - 4
+    bars[-1].update(
+        high=last + 3.0, low=last - 1.0
+    )  # range 4 points, close 1 above its low: IBS 0.25
+    broker.history["SPY"] = bars
+    broker.quotes["SPY"] = {"symbol": "SPY", "bid": 145.69, "ask": 145.71, "last": 145.70,
+                            "spread_pct": 0.0001, "live": True}  # fmt: skip
+
+    async def run():
+        algo = rp.RsiPullbackAlgo()
+        algo.backend.http = broker.client()
+        await algo._cycle()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    bought = [x for x in lines if "BOUGHT" in x]
+    assert len(bought) == 1 and "IBS 0.25" in bought[0], lines
