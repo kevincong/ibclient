@@ -881,4 +881,5 @@ python backend/algo/utils/book_recorder.py      # no trading: records Level 2 bo
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
 python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)
+python backend/algo/utils/discord_notifier.py note "text"   # one status note to #claude-updates
 ```

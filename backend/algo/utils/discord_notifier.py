@@ -5,18 +5,25 @@ It places no orders. It reads the backend (``/orders/executions``,
 Discord server through incoming webhooks, one per channel, from the repo-root
 ``.env`` (git-ignored; never logged):
 
-- ``DISCORD_WEBHOOK_FILLS``: every new fill (time, algo, symbol, side,
-  shares, price, commission; IB's realized P&L on a closing fill), batched
-  per poll so a bracket entry is one message. Each fill is posted once: the
+- ``DISCORD_WEBHOOK_FILLS``: every new fill (time, algo, entry / exit, side,
+  shares, symbol, price, order type when the backend still knows the order,
+  commission; IB's realized P&L on a closing fill), batched per poll so a
+  bracket entry is one message. Each fill is posted once: the
   execIds already sent are kept in ``logs/discord_notifier.state.json``.
 - ``DISCORD_WEBHOOK_HIGHLIGHTS``: once an hour (DN_HIGHLIGHT_HOURS, default
-  04-20 New York time) on trading days: health, today's realized P&L per algo
-  from the fills, open positions with their owner and stop status, the hour's
+  04-20 New York time) on trading days: health, today's closed trades and net
+  per algo the scorecard's way (``backtest.scorecard.build`` on the saved and
+  live fills: matched by algo tag, test fills in ``excluded.json`` left out),
+  open positions with their owner and stop status, the hour's
   fill count, and anything that needs the user.
 - ``DISCORD_WEBHOOK_ALERTS``: at once, and again every DN_REALERT_MINUTES
   while it lasts: TWS / IB server disconnected, market data not live during a
   session, an owned position whose stops cover it not exactly once (where a
   stop is expected), an algo that stopped running.
+
+- ``DISCORD_WEBHOOK_CLAUDE``: never posted by the loop. ``note`` posts one
+  status note there (the research loop's updates):
+  ``python backend/algo/utils/discord_notifier.py note "text"``.
 
 A channel without a webhook is skipped. The account number is never posted.
 
@@ -37,17 +44,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import httpx
 from dotenv import dotenv_values
 
-from utils import BackendClient, clock, fills, make_logger, now_ny, run_algo, run_logger
+from utils import BackendClient, clock, make_logger, now_ny, run_algo, run_logger
 from utils import session as market_session
 
 # isort: split
+from backtest import scorecard
+
 from app.core.market_calendar import NY, is_trading_day
 
 ENV_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
     ".env",
 )
-CHANNELS = ("fills", "highlights", "alerts")
+CHANNELS = ("fills", "highlights", "alerts", "claude")
 POLL_SECONDS = float(os.environ.get("DN_POLL_SECONDS", "5"))
 HIGHLIGHT_HOURS = range(*[int(x) for x in os.environ.get("DN_HIGHLIGHT_HOURS", "4,21").split(",")])
 REALERT_MINUTES = float(os.environ.get("DN_REALERT_MINUTES", "30"))
@@ -87,12 +96,32 @@ def _algo(ref: str | None) -> str:
     return ref[len("algo:") :] if ref.startswith("algo:") else (ref or "manual (TWS)")
 
 
-def format_fill(e: dict) -> str:
+def fill_kinds(execs: list[dict]) -> dict[str, str]:
+    """execId -> "entry" / "exit": a fill that shrinks the algo's position in
+    the symbol (today's fills in time order) or carries IB realized P&L is an
+    exit. A position carried in from an earlier day is known only from IB's
+    realized P&L on its closing fill."""
+    net: dict[tuple, float] = {}
+    out = {}
+    for e in sorted(execs, key=lambda e: (e.get("time") or "", e.get("execId") or "")):
+        key = (e.get("orderRef") or "", e.get("symbol"))
+        sign = 1 if str(e.get("side", "")).upper() in ("BOT", "BUY") else -1
+        before = net.get(key, 0.0)
+        closing = (before * sign < 0) or bool(e.get("realizedPNL"))
+        out[e.get("execId")] = "exit" if closing else "entry"
+        net[key] = before + sign * float(e.get("shares") or 0)
+    return out
+
+
+def format_fill(e: dict, kind: str | None = None, order_type: str | None = None) -> str:
     """One fill on one line (New York time)."""
     t = datetime.fromisoformat(e["time"]).astimezone(NY).strftime("%H:%M:%S")
     side = "BUY" if str(e.get("side", "")).upper() in ("BOT", "BUY") else "SELL"
     shares = float(e.get("shares") or 0)
-    line = f"`{t}` **{_algo(e.get('orderRef'))}** {side} {shares:g} {e['symbol']} @ {float(e['price']):.2f}"
+    what = " ".join(x for x in (kind, side) if x)
+    line = f"`{t}` **{_algo(e.get('orderRef'))}** {what} {shares:g} {e['symbol']} @ {float(e['price']):.2f}"
+    if order_type:
+        line += f" ({order_type})"
     fee = e.get("commission")
     line += f" · fee {fee:.2f}" if fee is not None else " · fee pending"
     pnl = e.get("realizedPNL")
@@ -108,11 +137,20 @@ class DiscordNotifier:
         self._send = send or self._post
         self._http = httpx.AsyncClient(timeout=20)
         self.state_path = os.path.join(run_logger.LOG_DIR, "discord_notifier.state.json")
+        self.executions_dir = scorecard.EXECUTIONS_DIR
         self.sent: set[str] = set()
         self.alerts: dict[str, float] = {}  # alert key -> last posted (monotonic)
         self.was_running: set[str] = set()
         self.hour_posted: str | None = None
         self.fills_this_hour = 0
+        self.last_highlight_ok = False
+        self.order_types: dict = {}  # orderId -> orderType (None: the backend doesn't know it)
+        self.failures: dict[str, int] = {}  # channel -> posts failed in a row
+        self.paused_until: dict[str, float] = {}  # channel -> monotonic time of the next try
+        self.errors_seen: dict[str, tuple] = {}
+        self.pending_alerts: dict[
+            str, str
+        ] = {}  # alert key -> text not posted yet  # algo -> (run log file, error count)
         self._load()
 
     # --- state ---
@@ -154,10 +192,28 @@ class DiscordNotifier:
         return False
 
     async def send(self, channel: str, lines: list[str]) -> bool:
+        """Post ``lines`` (chunked); False if any part failed. After a failure
+        the channel pauses, doubling from 10 s to 5 min, so a dead webhook or a
+        Discord outage isn't retried every poll; callers keep what didn't go
+        (fills stay unsent, an hourly highlight stays due)."""
+        now = clock.monotonic()
+        if now < self.paused_until.get(channel, 0.0):
+            return False
         ok = True
         for msg in chunks(lines):
-            ok = await self._send(channel, msg) and ok
+            if not await self._send(channel, msg):
+                ok = False
+                break  # keep the order: the rest goes with the next try
             await asyncio.sleep(0)  # yield between messages
+        if ok:
+            self.failures[channel] = 0
+        else:
+            n = self.failures.get(channel, 0) + 1
+            self.failures[channel] = n
+            self.paused_until[channel] = now + min(300.0, 10.0 * 2 ** (n - 1))
+            log(
+                f"{channel}: post failed ({n} in a row); retrying in {self.paused_until[channel] - now:.0f} s"
+            )
         return ok
 
     async def close(self) -> None:
@@ -182,10 +238,26 @@ class DiscordNotifier:
             log(f"first run: {len(self.sent)} earlier fills marked as seen")
             return
         new.sort(key=lambda e: (e.get("time") or "", e["execId"]))
-        if await self.send("fills", [format_fill(e) for e in new]) or "fills" not in self.hooks:
+        kinds = fill_kinds(execs)
+        lines = [
+            format_fill(e, kinds.get(e["execId"]), await self._order_type(e.get("orderId")))
+            for e in new
+        ]
+        if await self.send("fills", lines) or "fills" not in self.hooks:
             self.sent.update(e["execId"] for e in new)
             self.fills_this_hour += len(new)
             self._save()
+
+    async def _order_type(self, order_id) -> str | None:
+        """LMT / STP / TRAIL / MKT ... from /orders/{id}; the backend knows only
+        orders it placed since it started, so older ones have none."""
+        if order_id is None:
+            return None
+        if order_id not in self.order_types:
+            data = await self.backend.get(f"/orders/{order_id}", quiet=True)
+            info = (data.get("data") or {}) if data and data.get("success") else {}
+            self.order_types[order_id] = info.get("orderType")
+        return self.order_types[order_id]
 
     # --- alerts ---
     def _due(self, key: str) -> bool:
@@ -209,6 +281,21 @@ class DiscordNotifier:
                 )
         running = set()
         for a in algos or []:
+            run = a.get("last_run") or {}
+            errors = (run.get("counts") or {}).get("error") or 0
+            seen = self.errors_seen.get(a["key"])
+            if seen is not None and seen[0] == run.get("file") and errors > seen[1]:
+                found[f"errors:{a['key']}:{errors}"] = (
+                    f"🟠 {a['key']}: {errors - seen[1]} new error line(s) in its log "
+                    f"(last line: {str(run.get('last_line') or '')[:200]})"
+                )
+            self.errors_seen[a["key"]] = (run.get("file"), errors)
+            rec = a.get("recording") or {}
+            if rec.get("stale") and a.get("running"):
+                found[f"stale:{a['key']}"] = (
+                    f"🟠 {a['key']} has written nothing for {int(rec.get('age_s') or 0) // 60} min "
+                    "while it should be recording"
+                )
             if not a.get("trades", True):
                 continue
             if a.get("running"):
@@ -227,17 +314,18 @@ class DiscordNotifier:
             for key in self.was_running - running:
                 found[f"stopped:{key}"] = f"🟠 {key} stopped running"
             self.was_running = running
-        lines = []
-        for key, text in found.items():
-            if self._due(key):
-                self.alerts[key] = clock.monotonic()
-                lines.append(text)
         for key in list(self.alerts):
             if key not in found:
                 del self.alerts[key]  # cleared: a new occurrence alerts at once
-        if lines:
-            await self.send("alerts", lines)
-        return lines
+        for key, text in found.items():
+            self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
+        due = {k: t for k, t in self.pending_alerts.items() if self._due(k)}
+        if due and await self.send("alerts", list(due.values())):
+            for key in due:
+                self.alerts[key] = clock.monotonic()
+                self.pending_alerts.pop(key, None)
+            return list(due.values())
+        return []
 
     # --- highlights ---
     async def highlight(self, health: dict | None, algos: list[dict] | None) -> list[str]:
@@ -251,20 +339,25 @@ class DiscordNotifier:
                 f"Health: mode {health.get('mode')} · TWS {'up' if health.get('ib_connected') else 'DOWN'}"
                 f" · data {'live' if md.get('live') else 'NOT live'}"
             )
-        refs = sorted(
-            {e.get("orderRef") for e in execs if (e.get("orderRef") or "").startswith("algo:")}
-        )
-        if refs:
-            lines.append("Today's realized P&L (after fees, from the fills):")
-            total = 0.0
-            for ref in refs:
-                pnl = fills.realized_today(execs, ref, now)
-                n = sum(1 for e in execs if e.get("orderRef") == ref)
-                total += pnl
-                lines.append(f"• {_algo(ref)}: {pnl:+.2f} ({n} fills)")
-            lines.append(f"• **total {total:+.2f}**")
+        try:
+            rows = scorecard.build(self.executions_dir, str(now.date()), live=execs)
+        except Exception as e:  # a bad saved file mustn't stop the highlight
+            log(f"scorecard failed: {type(e).__name__}: {e}")
+            rows = []
+        active = [r for r in rows if r["trades"] or r["open"]]
+        if active:
+            lines.append(
+                "Today, the scorecard's way (closed trades, net after fees; test fills left out):"
+            )
+            for r in active:
+                held = f", {len(r['open'])} open lot(s)" if r["open"] else ""
+                lines.append(
+                    f"• {r['algo']}: {r['trades']} trades {r['net']:+.2f} (fees {r['fees']:.2f}){held}"
+                )
+            total = sum(r["net"] for r in rows)
+            lines.append(f"• **total {total:+.2f}** over {sum(r['trades'] for r in rows)} trades")
         else:
-            lines.append("No algo fills today yet.")
+            lines.append("No algo trades today yet.")
         owner = {sym: a["key"] for a in algos or [] for sym in (a.get("owned") or {})}
         prot = {
             (a["key"], s): p for a in algos or [] for s, p in (a.get("protection") or {}).items()
@@ -291,8 +384,9 @@ class DiscordNotifier:
             lines.append(f"Needs you: restart to apply settings: {', '.join(stale)}")
         if self.alerts:
             lines.append(f"Open alerts: {len(self.alerts)} (see #alerts)")
-        await self.send("highlights", lines)
-        self.fills_this_hour = 0
+        self.last_highlight_ok = await self.send("highlights", lines)
+        if self.last_highlight_ok:
+            self.fills_this_hour = 0
         return lines
 
     def _highlight_due(self) -> str | None:
@@ -315,8 +409,9 @@ class DiscordNotifier:
         slot = self._highlight_due()
         if slot:
             await self.highlight(health, algos)
-            self.hour_posted = slot
-            self._save()
+            if self.last_highlight_ok or "highlights" not in self.hooks:
+                self.hour_posted = slot  # else still due: retried on a later tick this hour
+                self._save()
 
     async def run(self) -> None:
         log(
@@ -331,7 +426,20 @@ class DiscordNotifier:
             await asyncio.sleep(max(0.0, POLL_SECONDS - (clock.monotonic() - started)))
 
 
+async def note(text: str) -> bool:
+    """Post one status note to #claude-updates (DISCORD_WEBHOOK_CLAUDE)."""
+    n = DiscordNotifier()
+    try:
+        return await n.send("claude", [text])
+    finally:
+        await n.close()
+
+
 def main() -> None:
+    if len(sys.argv) > 2 and sys.argv[1] == "note":
+        ok = asyncio.run(note(" ".join(sys.argv[2:])))
+        print("posted" if ok else "not posted (no DISCORD_WEBHOOK_CLAUDE, or Discord refused)")
+        sys.exit(0 if ok else 1)
     run_algo(DiscordNotifier(), log)
 
 
