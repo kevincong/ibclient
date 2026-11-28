@@ -87,6 +87,18 @@ def rsi(closes: list[float], period: int = RSI_PERIOD) -> float | None:
     return 100.0 - 100.0 / (1.0 + gain / loss)
 
 
+def ibs(bar: dict | None) -> float | None:
+    """Internal bar strength of a daily bar: where the close sits in the day's
+    range (0 = at the low, 1 = at the high); None for a flat or missing bar.
+    Logged at each entry to judge the 'close near the low' idea (#81) on a
+    fresh sample; it doesn't gate anything."""
+    try:
+        high, low, close = float(bar["high"]), float(bar["low"]), float(bar["close"])
+    except KeyError, TypeError, ValueError:
+        return None
+    return (close - low) / (high - low) if high > low else None
+
+
 def signal(closes: list[float]) -> dict | None:
     """RSI, trend and exit-average read-outs for daily closes whose last
     value is today's price; None without enough history."""
@@ -118,9 +130,9 @@ class RsiPullbackAlgo:
     async def close(self) -> None:
         await self.backend.aclose()
 
-    async def _closes(self, symbol: str) -> list[float]:
+    async def _bars(self, symbol: str) -> list[dict]:
         bars = await self.backend.history(symbol, "1 day", LOOKBACK_DURATION, use_rth=True)
-        return [b["close"] for b in bars or [] if b.get("close") and b["close"] > 0]
+        return [b for b in bars or [] if b.get("close") and b["close"] > 0]
 
     async def _limit_price(self, symbol: str, action: str) -> float | None:
         quote = await self.backend.quote(symbol)
@@ -168,7 +180,11 @@ class RsiPullbackAlgo:
         if filled <= 0:
             log(f"[{symbol}] entry did not fill; retrying next cycle")
             return False
-        log(f"[{symbol}] BOUGHT {filled} @ ~{price:.2f} (RSI2 {read['rsi']:.1f}, above 200-day)")
+        ibs_note = f", IBS {read['ibs']:.2f}" if read.get("ibs") is not None else ""
+        log(
+            f"[{symbol}] BOUGHT {filled} @ ~{price:.2f} "
+            f"(RSI2 {read['rsi']:.1f}, above 200-day{ibs_note})"
+        )
         self.held[symbol] = 0
         return True
 
@@ -185,7 +201,10 @@ class RsiPullbackAlgo:
             return  # decide on live prices only; the window is retried next cycle
         done = True
         for symbol in SYMBOLS:
-            read = signal(await self._closes(symbol))
+            bars = await self._bars(symbol)
+            read = signal([b["close"] for b in bars])
+            if read is not None:
+                read["ibs"] = ibs(bars[-1])
             if read is None or read["rsi"] is None:
                 log(f"[{symbol}] not enough daily history for the signal")
                 continue
