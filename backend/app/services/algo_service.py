@@ -352,13 +352,13 @@ ALGOS = [
 ]
 
 
-# Private algos: scripts and a registry.json in backend/algo/private_algos/ (git-ignored,
+# Private algos: scripts and a registry.json in backend/algo/private/ (git-ignored,
 # never published). registry.json is a list of entries shaped like the ones above; a
 # "script" is a file name inside that folder, and a key that already exists is skipped.
-PRIVATE_DIR = os.path.join(ALGO_DIR, "private_algos")
+PRIVATE_DIR = os.path.join(ALGO_DIR, "private")
 
 
-def load_private_algos(directory: str = PRIVATE_DIR) -> list[dict]:
+def load_private(directory: str = PRIVATE_DIR) -> list[dict]:
     """The private registry's valid entries (an unreadable file or entry is skipped)."""
     path = os.path.join(directory, "registry.json")
     try:
@@ -368,7 +368,7 @@ def load_private_algos(directory: str = PRIVATE_DIR) -> list[dict]:
     except FileNotFoundError:
         return []
     except OSError, ValueError, AssertionError:
-        logger.warning("private_algos/registry.json is unreadable: ignored")
+        logger.warning("private/registry.json is unreadable: ignored")
         return []
     found, taken = [], {a["key"] for a in ALGOS}
     for e in entries:
@@ -385,13 +385,13 @@ def load_private_algos(directory: str = PRIVATE_DIR) -> list[dict]:
                 "sessions": ["RTH"],
                 "horizon": "",
                 **e,
-                "script": os.path.join("private_algos", e["script"]),
+                "script": os.path.join("private", e["script"]),
             }
         )
     return found
 
 
-ALGOS += load_private_algos()
+ALGOS += load_private()
 _BY_KEY = {a["key"]: a for a in ALGOS}
 
 # Algos that hold positions without a resting broker stop, by design (daily
