@@ -63,5 +63,5 @@ def test_only_recorders_report_recording(monkeypatch, tmp_path):
     monkeypatch.setattr(svc, "DATA_DIR", str(tmp_path))
     rows = {a["key"]: a for a in svc.AlgoService().list_algos()}
     recorders = {k for k, a in rows.items() if "recording" in a}
-    assert recorders == {"book_recorder", "quote_recorder", "scan_recorder"}
+    assert recorders == {"book_recorder", "quote_recorder", "scan_recorder", "tick_recorder"}
     assert all(a["trades"] is False for k, a in rows.items() if k in recorders)

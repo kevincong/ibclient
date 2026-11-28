@@ -65,6 +65,7 @@ backend/
   │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
   │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
   │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
+  │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
   │   ├── private/        # (git-ignored) your own algos + registry.json, never published
@@ -311,6 +312,12 @@ contents (PR #88 wiped the backtest data this way).
   excluded; Level 1 data only. One request covers at most 1000 trades (~15 s
   on a mega-cap mid-session; `span_s` reports the coverage); cached 5 s.
   `anchor=last` ends the window at the last trade (closed markets)
+- Ticks: `GET /market/ticks/{symbol}?since=` — IB tick-by-tick quotes and
+  trades (`core/tick_stream.py`), buffered 50,000 per symbol with a running
+  `seq` (`dropped` > 0 = the reader fell behind); the first call starts the
+  stream, 60 s without a read cancels it. IB allows 5 tick-by-tick requests per
+  account (error 10190) and a symbol takes 2, so at most 2 symbols
+  (`IB_MAX_TICK_STREAMS`, 4), else 503. Read by the Tick Recorder
 - Relative volume: `GET /market/rvol/{symbol}` — today's volume so far vs the
   average up to the same time of day over the prior sessions of the last week
   (1-min RTH bars; `use_rth=false` includes extended hours); cached 60 s

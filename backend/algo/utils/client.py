@@ -113,6 +113,14 @@ class BackendClient:
             return data.get("data")
         return None
 
+    async def ticks(self, symbol: str, since: int = 0) -> dict | None:
+        """Tick-by-tick quotes and trades after sequence ``since`` (starts the
+        stream); None when the endpoint fails (e.g. the 2-symbol budget is full)."""
+        data = await self.get(f"/market/ticks/{symbol}", params={"since": since}, quiet=True)
+        if data and data.get("success"):
+            return data.get("data")
+        return None
+
     async def price(self, symbol: str) -> float | None:
         data = await self.get(f"/market/price/{symbol}")
         if not data or not data.get("success"):

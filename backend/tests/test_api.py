@@ -14,6 +14,7 @@ ROUTES = [
     ("GET", "/market/quote/SPY"),
     ("GET", "/market/history/SPY"),
     ("GET", "/market/depth/SPY"),
+    ("GET", "/market/ticks/SPY"),
     ("GET", "/market/contract/SPY"),
     ("GET", "/market/flow/SPY"),
     ("GET", "/market/rvol/SPY"),
@@ -78,6 +79,20 @@ def test_depth_endpoint_contract(monkeypatch):
     assert set(body["data"]) == {"symbol", "bids", "asks"}
     assert body["data"]["bids"][0] == {"price": 500.01, "size": 800}
     assert len(body["data"]["asks"]) == 2
+
+
+def test_ticks_endpoint_passes_since_and_limit(monkeypatch):
+    seen = {}
+
+    async def fake_ticks(symbol, since=0, limit=20000):
+        seen.update(symbol=symbol, since=since, limit=limit)
+        return {"symbol": symbol, "seq": 7, "dropped": 0, "ticks": []}
+
+    monkeypatch.setattr(market_service, "get_ticks", fake_ticks)
+    response = api_request("GET", "/market/ticks/spy?since=5&limit=100")
+    assert response.status_code == 200 and response.json()["data"]["seq"] == 7
+    assert seen == {"symbol": "SPY", "since": 5, "limit": 100}
+    assert api_request("GET", "/market/ticks/SPY?limit=0").status_code == 422
 
 
 def test_price_endpoint_contract(monkeypatch):

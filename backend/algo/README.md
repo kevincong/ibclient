@@ -590,6 +590,23 @@ reads as a gap. It holds one quote line per symbol. Settings: `QREC_SYMBOLS`
 (SOXL,SOXS,SPY,QQQ,TSLA,NVDA), `QREC_SECONDS` (5), `QREC_DIR`. Its
 recordings can't be re-fetched from IB: back them up.
 
+### `utils/tick_recorder.py` — tick recorder (no trading)
+
+Not a strategy: it places no orders. Every 2 s it reads the backend's live
+tick-by-tick stream (`GET /market/ticks/{symbol}`) for SPY and QQQ and appends
+every quote change and every print to
+`backend/backtest/data/ticks/<date>/<SYMBOL>_quotes.csv` (ts, bid, ask, sizes)
+and `_trades.csv` (ts, price, size, exchange, conditions, unreported). The
+5-second quotes and 1-second books can't test lead-lag between names or a
+passive order's queue position; IB's historical ticks can't be paged for a day
+(1,000 ticks cover 1-2 s of SPY quotes). IB allows 5 tick-by-tick requests per
+account and a symbol takes 2, so the backend streams at most 2 symbols
+(`IB_MAX_TICK_STREAMS`, 4): a third is a 503. A stream nobody reads for 60 s
+is cancelled; the backend buffers 50,000 ticks per symbol, so a recorder
+restart loses only what arrived while it was down (`dropped` is logged).
+Settings: `TREC_SYMBOLS` (SPY,QQQ), `TREC_SECONDS` (2), `TREC_DIR`. Its
+recordings can't be re-fetched: back them up. Expect a few hundred MB a month.
+
 ## When to turn algos on and off
 
 The algos gate themselves by session, so the simplest operation is to **leave
