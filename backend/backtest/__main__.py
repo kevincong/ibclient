@@ -422,6 +422,9 @@ def cmd_reconcile(args) -> None:
     executions = [
         e for e in executions if str(e.get("time", "")).startswith(day) or args.executions
     ]
+    executions, left_out = scorecard.drop_excluded(executions, args.executions_dir)
+    if left_out:
+        print(f"{left_out} e2e test fill(s) left out ({args.executions_dir}/excluded.json)")
     real, still_open = reconcile.round_trips(executions, algo_ref(args.algo))
     pinned, universe = reconcile.pinned_overrides(args.algo, args.set)
     if pinned:
@@ -697,6 +700,11 @@ def main() -> None:
         "'' = don't record)",
     )
     p.add_argument("--match-seconds", type=float, default=reconcile.MATCH_SECONDS)
+    p.add_argument(
+        "--executions-dir",
+        default=scorecard.EXECUTIONS_DIR,
+        help="folder whose excluded.json lists the e2e test fills to leave out",
+    )
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_reconcile)

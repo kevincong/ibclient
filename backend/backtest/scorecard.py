@@ -222,6 +222,13 @@ def load_excluded(folder: str) -> dict[str, str]:
         return {}
 
 
+def drop_excluded(executions: list[dict], folder: str) -> tuple[list[dict], int]:
+    """(the executions without the e2e test fills in ``excluded.json``, how many were dropped)."""
+    excluded = load_excluded(folder)
+    kept = [e for e in executions if str(e.get("execId")) not in excluded]
+    return kept, len(executions) - len(kept)
+
+
 def attribute_hand_closes(fills: list[dict]) -> list[dict]:
     """The fills, plus a copy under the algo's orderRef (``by_hand``) of each
     part of a fill by hand that closed an algo's shares. Positions opened
