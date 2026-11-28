@@ -173,6 +173,11 @@ on paper for a long stretch, compare its real fills and fees with its backtest e
 (the dashboard scorecard does this), start with the smallest size, and keep the kill switches
 in reach. You are responsible for what runs on your account.
 
+## Support
+
+If this saved you time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/kevincong). It is a thank-you,
+not a purchase: support isn't promised and nothing here is a trading service.
+
 ## License
 
 [MIT](LICENSE). The software is provided "as is", without warranty of any kind. Nothing here
