@@ -191,4 +191,4 @@ src/
 `/options/positions/close/{conId}`. Non-GET requests send
 `X-Order-Ref: manual:dashboard`.
 
-Requires Node 22.12+ (Vite 8; Node 20 is end of life). `npm` refuses an older Node through the `engines` field.
+Requires Node 22.12+ (Vite 8; Node 20 is end of life); CI builds on 22, 24 and 26. `npm` refuses an older Node through the `engines` field.

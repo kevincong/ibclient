@@ -23,7 +23,7 @@ are outside this repo; the project itself only needs a running TWS or Gateway.
 | An IBKR account | A funded account is **not** required for paper trading, but IBKR opens the paper account from a live-account application, which takes a few days to approve |
 | TWS (Trader Workstation) or IB Gateway | Download from IBKR, stable or latest. Gateway is lighter; TWS has windows you can watch |
 | Python 3.14+ | The code uses 3.14 syntax, older interpreters can't import it |
-| Node.js 22.12+ | Dashboard only (Vite 8); newer LTS lines work too |
+| Node.js 22.12+ | Dashboard only (Vite 8); CI builds it on 22, 24 and 26 |
 | macOS or Linux | Developed on macOS; `start.sh` is a shell script. On Windows use WSL |
 | A US-equity data subscription | Without real-time data, quotes come back delayed and the algos refuse to enter (see step 2) |
 
