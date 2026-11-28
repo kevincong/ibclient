@@ -1,0 +1,52 @@
+#!/bin/zsh
+# After-close data routine (READ-ONLY on the account: no orders, no algo starts).
+# Run once per trading day after the close (16:05+, or 13:05+ on an early close). Usage: scripts/after_close.sh [YYYY-MM-DD]
+# What it saves (and why it can't wait): 1) today's fills via the scorecard (IB keeps TODAY's executions only);
+# 2) ORB's reconcile row; 3) ttr_dyn 1-min + BID_ASK bars of every name top_trade_rate ranked today (T15, #75 judge set);
+# 4) the recorded scans' bars (#82 / orb_scan / gap tests). 3-4 can be re-fetched later; 1 cannot.
+# Runs once per day: exits if <day>/DONE.txt exists (FORCE=1 overrides). Test switches: SKIP_RECONCILE=1 (don't add a tally row), SKIP_FETCH=1.
+# Output goes to backend/backtest/results/after_close/<day>/ (git-ignored). Never writes backend/algo/logs (only reads the rank file).
+set -u
+DAY=${1:-$(TZ=America/New_York date +%F)}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+B=$ROOT/backend
+PY=$ROOT/.venv/bin/python
+OUT=$B/backtest/results/after_close/$DAY
+mkdir -p $OUT
+[ -e $OUT/DONE.txt ] && [ "${FORCE:-0}" != 1 ] && { echo "$DAY already done (FORCE=1 to rerun; reconcile adds a tally row each run)"; exit 0; }
+export PYTHONDONTWRITEBYTECODE=1
+cd $B
+H=$(curl -s localhost:8000/health)
+echo "$H" | grep -q '"mode":"paper_trading"' && echo "$H" | grep -q '"DU' || { echo "health not paper/DU: $H" > $OUT/ABORT.txt; exit 1; }
+
+if [ "$DAY" = "$(TZ=America/New_York date +%F)" ]; then
+  $PY -m backtest scorecard --json $OUT/scorecard.json > $OUT/scorecard.txt 2>&1
+else
+  $PY -m backtest scorecard --date $DAY --json $OUT/scorecard.json > $OUT/scorecard.txt 2>&1
+fi
+[ "${SKIP_RECONCILE:-0}" = 1 ] || $PY -m backtest reconcile orb --date $DAY --data backtest/data/orbtoday --fetch > $OUT/reconcile_orb.txt 2>&1
+
+$PY - "$DAY" > $OUT/ttr_names.txt <<'E'
+import csv, sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+ny = ZoneInfo("America/New_York")
+s = sorted({r["symbol"] for r in csv.DictReader(open("algo/logs/top_trade_rate_rank.csv"))
+            if datetime.fromisoformat(r["time"]).astimezone(ny).strftime("%F") == sys.argv[1]})
+print(",".join(s))
+E
+if [ -s $OUT/ttr_names.txt ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
+  # SPY too: the R5 / R5b filters read its 15-min move (r456_judge.py.txt)
+  $PY -m backtest fetch --symbols "$(cat $OUT/ttr_names.txt),SPY" --days 5 --ext --quotes --data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt 2>&1
+fi
+# 5) 5-second bars of every top_trade_rate trade window (exit replays / X5 S5 judge; PR #144). ~11 s per request.
+[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest exits fetch --days $DAY > $OUT/fetch_exits_5s.txt 2>&1
+# 6) bars of every name the Book Recorder saved today into l2calib (L2 simulator fit / judge: 11-25 + 11-27 + 11-30).
+if [ -d backtest/data/book/$DAY ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
+  BOOKNAMES=$(ls backtest/data/book/$DAY | sed -n 's/\.csv$//p' | paste -sd, -)
+  [ -n "$BOOKNAMES" ] && $PY -m backtest fetch --data backtest/data/l2calib --symbols "$BOOKNAMES" --days 1 --quotes > $OUT/fetch_l2calib.txt 2>&1
+fi
+[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
+# 7) the scorecard vs each algo's own logged exit P&L (catches mis-paired fills or mis-booked exits; CHECK lines need a look)
+[ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
+echo "done $(date)" > $OUT/DONE.txt
