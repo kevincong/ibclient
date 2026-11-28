@@ -10,7 +10,19 @@ import re
 from contextvars import ContextVar
 
 ORDER_REF: ContextVar[str | None] = ContextVar("order_ref", default=None)
+ALGO_PREFIX = "algo:"
 _SAFE = re.compile(r"[^A-Za-z0-9:._-]")
+
+
+def algo_ref(key: str) -> str:
+    """The tag an algo's orders carry: ``algo:<key>``."""
+    return f"{ALGO_PREFIX}{key}"
+
+
+def algo_key(ref: str | None) -> str | None:
+    """The algo key of an ``algo:<key>`` tag; None for anything else (a
+    manual tag, an untagged TWS order)."""
+    return ref[len(ALGO_PREFIX) :] if ref and ref.startswith(ALGO_PREFIX) else None
 
 
 def clean(ref: str | None) -> str | None:

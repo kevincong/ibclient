@@ -41,12 +41,13 @@ from app.core.market_calendar import (
     NY,
     is_trading_day,
 )
+from app.core.order_tags import ALGO_PREFIX
 
 from . import DATA_DIR
 from .reconcile import EXPECTATIONS, _when, check, round_trips
 
 EXECUTIONS_DIR = os.path.join(DATA_DIR, "executions")
-PREFIX = "algo:"
+PREFIX = ALGO_PREFIX
 EXCLUDED = "excluded.json"
 SAVED = "saved.json"
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
@@ -248,11 +249,12 @@ def attribute_hand_closes(fills: list[dict]) -> list[dict]:
     return out
 
 
-def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
-    """Per algo: the day's closed trades, all closed trades so far, what it
-    still holds, and the checks against its expectation. ``live``: today's
-    fills straight from the backend, merged by execId with the saved ones
-    without saving them (the Discord notifier's hourly highlight)."""
+def load_fills(
+    folder: str, day: str, live: list[dict] | None = None
+) -> tuple[list[str], list[dict], list[dict]]:
+    """(days, fills, left_out): every saved fill up to ``day`` (plus ``live``
+    ones not saved yet), keyed by permId, split into the ones that count and
+    the e2e test fills listed in ``excluded.json``."""
     days = saved_days(folder, day)
     rows = {d: load(folder, d) for d in days}
     if live:
@@ -268,6 +270,15 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
             # permId is unique for good; an orderId can come back after a restart.
             e = {**e, "orderId": e.get("permId") or e.get("orderId")}
             (left_out if str(e.get("execId")) in excluded else fills).append(e)
+    return days, fills, left_out
+
+
+def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
+    """Per algo: the day's closed trades, all closed trades so far, what it
+    still holds, and the checks against its expectation. ``live``: today's
+    fills straight from the backend, merged by execId with the saved ones
+    without saving them (the Discord notifier's hourly highlight)."""
+    days, fills, left_out = load_fills(folder, day, live)
     # Hand closes first: they are part of an algo's lot, so a lot closed by
     # hand is not open at a gap.
     fills = sorted(attribute_hand_closes(fills), key=lambda e: (_when(e["time"]), e["execId"]))

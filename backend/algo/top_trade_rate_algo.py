@@ -87,6 +87,8 @@ from datetime import UTC, datetime, timedelta
 from utils import (
     BACKEND_URL,
     BackendClient,
+    algo_key,
+    algo_ref,
     book_imbalance,
     breakeven_stop,
     clock,
@@ -308,7 +310,7 @@ EXCURSION_TIMEOUT_SECONDS = 5.0  # journal detail: never hold up exits for it
 # A resting trail as IB reports it: our own TRAIL order, or "FIX PEGGED" — what an
 # adjustable stop becomes once IB has converted it to a trail at its trigger.
 TRAIL_ORDER_TYPES = ("TRAIL", "FIX PEGGED")
-ORDER_REF = "algo:top_trade_rate"  # BackendClient(owner=...) tags our orders with this
+ORDER_REF = algo_ref("top_trade_rate")  # BackendClient(owner=...) tags our orders with this
 # Our own close reports its fills and commissions a moment later.
 FILL_WAIT_SECONDS = 3.0
 FILL_POLL_SECONDS = 0.25
@@ -1829,7 +1831,7 @@ class TopTradeRateAlgo:
             # dashboard). Never another algo's: on 2026-11-27 order flow's
             # SOXX fills were booked as this algo's 3-share exit (+1269.83).
             ref = e.get("orderRef") or ""
-            return ref == ORDER_REF or not ref.startswith("algo:")
+            return ref == ORDER_REF or algo_key(ref) is None
 
         mine = [
             e

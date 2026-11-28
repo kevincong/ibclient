@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 # isort: split
 from app.core.costs import breakeven_stop, half_spread
+from app.core.order_tags import algo_key, algo_ref
 from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient
 from utils.indicators import book_imbalance, ema, rsi
 from utils.ledger import OwnershipLedger
@@ -56,6 +57,8 @@ __all__ = [
     "OVERNIGHT_VENUE",
     "BackendClient",
     "OwnershipLedger",
+    "algo_key",
+    "algo_ref",
     "book_imbalance",
     "breakeven_stop",
     "clock",

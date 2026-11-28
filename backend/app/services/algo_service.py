@@ -29,6 +29,7 @@ from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
+from app.core.order_tags import algo_ref
 
 ALGO_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "algo"))
 LOG_DIR = os.path.join(ALGO_DIR, "logs")
@@ -373,7 +374,7 @@ def protection(
             o
             for o in orders
             if o.get("symbol") == symbol
-            and o.get("orderRef") == f"algo:{key}"
+            and o.get("orderRef") == algo_ref(key)
             and str(o.get("action", "")).upper() == exit_action
             and str(o.get("orderType", "")).upper() in _PROTECTIVE_TYPES
             and o.get("status") not in _DONE

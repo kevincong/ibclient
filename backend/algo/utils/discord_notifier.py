@@ -44,7 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import httpx
 from dotenv import dotenv_values
 
-from utils import BackendClient, clock, make_logger, now_ny, run_algo, run_logger
+from utils import BackendClient, algo_key, clock, make_logger, now_ny, run_algo, run_logger
 from utils import session as market_session
 
 # isort: split
@@ -93,7 +93,7 @@ def chunks(lines: list[str], limit: int = LIMIT) -> list[str]:
 
 def _algo(ref: str | None) -> str:
     ref = ref or ""
-    return ref[len("algo:") :] if ref.startswith("algo:") else (ref or "manual (TWS)")
+    return algo_key(ref) or ref or "manual (TWS)"
 
 
 def fill_kinds(execs: list[dict]) -> dict[str, str]:
@@ -128,6 +128,43 @@ def format_fill(e: dict, kind: str | None = None, order_type: str | None = None)
     if pnl:
         line += f" · realized **{pnl:+.2f}**"
     return line
+
+
+_COVERAGE = {
+    "none": "has NO stop",
+    "over": "has stops for MORE than its shares",
+    "under": "is only partly covered by stops",
+}
+
+
+def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
+    """Alert key -> text for the backend / TWS / IB server / market data."""
+    if health is None:
+        return {"backend": "🔴 Backend not answering /health"}
+    found = {}
+    if not health.get("ib_connected"):
+        found["tws"] = "🔴 TWS / IB Gateway disconnected"
+    elif health.get("ib_server_connected") is False:
+        found["ib_server"] = "🔴 TWS cut off from IB's servers"
+    md = health.get("market_data") or {}
+    if md.get("live") is False and market_session(now) != "CLOSED":
+        blocked = ", ".join(md.get("blocked") or []) or "competing login?"
+        found["data"] = f"🟠 Market data not live ({blocked}): algos pause entries"
+    return found
+
+
+def protection_alerts(algo: dict) -> dict[str, str]:
+    """A trading algo's owned positions whose stops don't cover them exactly
+    once, where a stop is expected (``protection`` from GET /algos/)."""
+    if not algo.get("trades", True):
+        return {}
+    return {
+        f"prot:{algo['key']}:{sym}": (
+            f"🔴 {algo['key']}: {sym} {p.get('shares', 0):g} sh {_COVERAGE[p['status']]}"
+        )
+        for sym, p in (algo.get("protection") or {}).items()
+        if p.get("expected") and p.get("status") in _COVERAGE
+    }
 
 
 class DiscordNotifier:
@@ -265,20 +302,28 @@ class DiscordNotifier:
         return last is None or clock.monotonic() - last >= REALERT_MINUTES * 60
 
     async def check_alerts(self, health: dict | None, algos: list[dict] | None) -> list[str]:
-        now = now_ny()
+        """Post the alerts that are new, or due again; returns what was posted."""
+        found = health_alerts(health, now_ny())
+        for a in algos or []:
+            found |= protection_alerts(a)
+        found |= self._change_alerts(algos)
+        for key in list(self.alerts):
+            if key not in found:
+                del self.alerts[key]  # cleared: a new occurrence alerts at once
+        for key, text in found.items():
+            self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
+        due = {k: t for k, t in self.pending_alerts.items() if self._due(k)}
+        if due and await self.send("alerts", list(due.values())):
+            for key in due:
+                self.alerts[key] = clock.monotonic()
+                self.pending_alerts.pop(key, None)
+            return list(due.values())
+        return []
+
+    def _change_alerts(self, algos: list[dict] | None) -> dict[str, str]:
+        """Alerts that compare with the previous poll: new error lines in an
+        algo's run log, a recorder gone quiet, a trading algo that stopped."""
         found: dict[str, str] = {}
-        if health is None:
-            found["backend"] = "🔴 Backend not answering /health"
-        else:
-            if not health.get("ib_connected"):
-                found["tws"] = "🔴 TWS / IB Gateway disconnected"
-            elif health.get("ib_server_connected") is False:
-                found["ib_server"] = "🔴 TWS cut off from IB's servers"
-            md = health.get("market_data") or {}
-            if md.get("live") is False and market_session(now) != "CLOSED":
-                found["data"] = (
-                    f"🟠 Market data not live ({', '.join(md.get('blocked') or []) or 'competing login?'}): algos pause entries"
-                )
         running = set()
         for a in algos or []:
             run = a.get("last_run") or {}
@@ -296,36 +341,13 @@ class DiscordNotifier:
                     f"🟠 {a['key']} has written nothing for {int(rec.get('age_s') or 0) // 60} min "
                     "while it should be recording"
                 )
-            if not a.get("trades", True):
-                continue
-            if a.get("running"):
+            if a.get("trades", True) and a.get("running"):
                 running.add(a["key"])
-            for sym, p in (a.get("protection") or {}).items():
-                if p.get("expected") and p.get("status") in ("none", "over", "under"):
-                    what = {
-                        "none": "has NO stop",
-                        "over": "has stops for MORE than its shares",
-                        "under": "is only partly covered by stops",
-                    }[p["status"]]
-                    found[f"prot:{a['key']}:{sym}"] = (
-                        f"🔴 {a['key']}: {sym} {p.get('shares', 0):g} sh {what}"
-                    )
         if algos is not None:
             for key in self.was_running - running:
                 found[f"stopped:{key}"] = f"🟠 {key} stopped running"
             self.was_running = running
-        for key in list(self.alerts):
-            if key not in found:
-                del self.alerts[key]  # cleared: a new occurrence alerts at once
-        for key, text in found.items():
-            self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
-        due = {k: t for k, t in self.pending_alerts.items() if self._due(k)}
-        if due and await self.send("alerts", list(due.values())):
-            for key in due:
-                self.alerts[key] = clock.monotonic()
-                self.pending_alerts.pop(key, None)
-            return list(due.values())
-        return []
+        return found
 
     # --- highlights ---
     async def highlight(self, health: dict | None, algos: list[dict] | None) -> list[str]:
