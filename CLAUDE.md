@@ -78,6 +78,7 @@ backend/
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
 start.sh               # start | stop | restart backend + frontend (output in logs/); deploy; remote (phone)
+scripts/               # after_close.sh (daily after-close data routine), pnl_check.py (scorecard vs algo logs)
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -98,6 +99,7 @@ fastapi dev backend/main.py
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
+scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (README Runbook)
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health; lists running algos whose pinned run_env changed (restart them)
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
