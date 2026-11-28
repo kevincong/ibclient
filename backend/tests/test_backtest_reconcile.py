@@ -237,3 +237,18 @@ def test_entry_gap_splits_into_timing_and_fill(tmp_path):
         "entry gap split over 2 trade(s): timing +0.148% (t +1.0) (sim entered at another "
         "moment), fill +0.044% (t +2.3)"
     )
+
+
+def test_reconcile_leaves_out_the_listed_e2e_test_fills(tmp_path):
+    import json
+
+    from backtest import scorecard
+
+    (tmp_path / "excluded.json").write_text(json.dumps([{"execId": "t1", "reason": "e2e"}]))
+    fills = [{"execId": "t1", "orderRef": "algo:orb"}, {"execId": "r1", "orderRef": "algo:orb"}]
+    kept, dropped = scorecard.drop_excluded(fills, str(tmp_path))
+    assert [e["execId"] for e in kept] == ["r1"] and dropped == 1
+    assert scorecard.drop_excluded(fills, str(tmp_path / "none")) == (
+        fills,
+        0,
+    )  # no file: all count
