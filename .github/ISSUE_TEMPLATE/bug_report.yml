@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste account numbers (`DU…` / `U…`), webhook URLs, API keys or unredacted logs.**
+        Security problems: use the private report on the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version (`git rev-parse --short HEAD`)
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: IBKR mode
+      options: [Paper account, Live account, Not connected / tests only]
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (OS, Python, Node, TWS or IB Gateway version)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted log excerpt
+      render: text
