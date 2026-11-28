@@ -262,7 +262,9 @@ contents (PR #88 wiped the backtest data this way).
     `fractionalRemainder` (IB rejects fractional API orders, error 10243); a
     fraction-only position is a 400, left untouched
 - Order tracking: open orders (`GET /orders/open`), one order's status /
-  fills / rejection messages (`GET /orders/{order_id}`), today's executions
+  fills / rejection messages (`GET /orders/{order_id}`, which also carries an
+  adjustable stop's `triggerPrice` / `adjustedStopPrice` / `adjustedOrderType` /
+  `adjustedTrailingAmount`), today's executions
   with commissions (`GET /orders/executions`), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
   are per client and IB refuses, error 10147, a cancel of another client's

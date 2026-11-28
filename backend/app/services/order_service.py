@@ -69,6 +69,12 @@ def trade_info(trade) -> dict:
         "auxPrice": _price(o.auxPrice),
         "trailingPercent": _price(o.trailingPercent),
         "trailStopPrice": _price(o.trailStopPrice),
+        # IB adjustable stop (bracket stop_adjust_*): at triggerPrice IB moves the stop to
+        # adjustedStopPrice, or converts it to adjustedOrderType (a trail of adjustedTrailingAmount).
+        "triggerPrice": _price(o.triggerPrice),
+        "adjustedOrderType": o.adjustedOrderType or None,
+        "adjustedStopPrice": _price(o.adjustedStopPrice),
+        "adjustedTrailingAmount": _price(o.adjustedTrailingAmount),
         "tif": o.tif,
         "outsideRth": o.outsideRth,
         "parentId": o.parentId or None,
