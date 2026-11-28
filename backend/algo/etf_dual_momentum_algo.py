@@ -96,6 +96,13 @@ MAX_SPREAD_PCT = 0.0015  # these books are penny-wide; wider means bad data
 log = make_logger("etf_dual_momentum")
 
 
+def decide_window_label(now=None) -> str:
+    """The decide window as it applies today (shifted on an early-close day), for the banner."""
+    now = now or now_ny()
+    start, end = close_shifted(DECIDE_START, now), close_shifted(DECIDE_END, now)
+    return f"{start:%H:%M}-{end:%H:%M}"
+
+
 class EtfDualMomentumAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="etf_dual_momentum")
@@ -287,7 +294,7 @@ class EtfDualMomentumAlgo:
             f"defensive={DEFENSIVE_SYMBOL} hurdle={CASH_PROXY} "
             f"notional=${TARGET_NOTIONAL:.0f} margin={SWITCH_MARGIN * 100:.1f}% "
             f"lookbacks={','.join(map(str, LOOKBACKS)) or '12m'} "
-            f"decide {DECIDE_START}-{DECIDE_END} ET"
+            f"decide {decide_window_label()} ET"
         )
         while self._running:
             try:

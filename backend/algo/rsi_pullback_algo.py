@@ -113,6 +113,13 @@ def signal(closes: list[float]) -> dict | None:
     }
 
 
+def decide_window_label(now=None) -> str:
+    """The decide window as it applies today (shifted on an early-close day), for the banner."""
+    now = now or now_ny()
+    start, end = close_shifted(DECIDE_START, now), close_shifted(DECIDE_END, now)
+    return f"{start:%H:%M}-{end:%H:%M}"
+
+
 class RsiPullbackAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="rsi_pullback")
@@ -233,7 +240,7 @@ class RsiPullbackAlgo:
             f"algo running via {BACKEND_URL} | symbols={','.join(SYMBOLS)} "
             f"RSI{RSI_PERIOD}<{ENTRY_RSI:g} above {TREND_DAYS}-day, exit above "
             f"{EXIT_MA_DAYS}-day or {MAX_HOLD_DAYS} sessions | ${NOTIONAL:.0f} each | "
-            f"decide {DECIDE_START}-{DECIDE_END} ET"
+            f"decide {decide_window_label()} ET"
         )
         while self._running:
             try:

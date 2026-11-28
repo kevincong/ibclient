@@ -420,6 +420,7 @@ class PairsStatArbAlgo:
         # hedge read no BAC and stayed 0).
         book: dict[str, int] = {}
         opened = closed = 0
+        skipped: dict[str, list[str]] = {"short history": [], "no price": []}
         for stock, etf in sorted(RES_UNIVERSE.items()):
             held_sh = int(float(owned.get(stock, {}).get("position") or 0))
             book[stock] = held_sh
@@ -427,11 +428,13 @@ class PairsStatArbAlgo:
             cs, ce = self.res_closes.get(stock), self.res_closes.get(etf)
             days = sorted(set(cs or {}) & set(ce or {}))[-RES_WINDOW:]
             if len(days) < RES_WINDOW:
+                skipped["short history"].append(stock)
                 continue  # not enough data: leave the stock as it is
             for sym in (stock, etf):
                 if sym not in prices:
                     prices[sym] = await self._res_price(sym)
             if not prices[stock] or not prices[etf]:
+                skipped["no price"].append(stock)
                 continue
             fit = residual_sscore(
                 [cs[d] for d in days] + [prices[stock]], [ce[d] for d in days] + [prices[etf]]
@@ -463,6 +466,9 @@ class PairsStatArbAlgo:
                         f"[{stock}] residual open {'long' if side > 0 else 'short'} vs {etf} "
                         f"({score}, beta {beta:.2f}): {action} {filled}/{shares}"
                     )
+        for why, names in skipped.items():
+            if names:
+                log(f"residual: skipped {len(names)} stock(s), {why}: {','.join(names)}")
         await self._res_hedge(prices, book)
         self.res_decided_day = today
         held = sum(1 for sh in book.values() if sh)
