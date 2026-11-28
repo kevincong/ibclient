@@ -597,3 +597,28 @@ the trail starts), `w` (its width in R below the third tier; the algo's tiers
 above). Limits: fills are modelled (stop or gapped open, less the half spread),
 manual / outage exits are not modelled (`stop`, `trail`, `eod` only).
 
+
+## What to back up: the data catalogue
+
+`backtest/datasets.py` puts everything the platform writes in one of four tiers, so
+"what do I back up, what can I re-fetch, what can I delete" has one answer that is
+tested rather than remembered:
+
+| Tier | Meaning | Examples | Policy |
+|---|---|---|---|
+| `recording` | irreplaceable: IB keeps no history, or the run can't be repeated | `ticks`, `book`, `book_ttr`, `quotes`, `scans`, `scanner`, `executions`, `news`, the top_trade_rate journal / rank / turns files | back up daily |
+| `market` | bars and daily closes fetched from IB for research | `scans_bars`, `ttr_dyn`, `bars30`, `orb20y`, `ext`, daily sets | no backup: re-fetch (hours of IB pacing for the big ones) |
+| `derived` | results computed from the others | `backtest/results/*` | archive now and then; the research log holds the conclusions |
+| `state` | pids, env snapshots, console and run logs, ownership ledgers | `algo/logs/*` | never |
+
+```bash
+python -m backtest data                 # what exists, by tier, with sizes; exit 1 if a folder has no entry
+python -m backtest data --plan          # recordings a backup would upload, as local path -> key prefix
+python -m backtest data --plan --sensitive   # plus fills / trade books (account data: private bucket only)
+```
+
+A new recorder or data folder needs a `CATALOG` entry (a test ties every recorder in
+`algo_service.ALGOS` to a `recording` entry, so a recorder can't ship without a backup
+decision). Recordings with account numbers or fills are marked `sensitive` and left out of the
+plan unless asked for. Off-machine copies (for example S3) use the `recordings/{data,journals,
+results}/<name>` keys the plan prints, one prefix per source, the date folders kept as they are.

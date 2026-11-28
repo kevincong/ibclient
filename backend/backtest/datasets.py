@@ -1,0 +1,206 @@
+"""The data catalogue: every kind of file this platform writes, in one of four tiers.
+
+The point is one answer to "what must be backed up, what can be re-fetched,
+what can be thrown away", kept next to the code so it can't drift:
+
+- ``recording``: irreplaceable. IB keeps no history of it (books, ticks, scanner lists,
+  today's fills, the algos' journals) or the run can't be repeated. Back up every day.
+- ``market``: bars and daily closes fetched from IB for research. Lost = re-fetched
+  (it costs IB pacing time, hours for the big sets), so no backup.
+- ``derived``: results and reports computed from the above. Archive now and then.
+- ``state``: pid markers, env snapshots, console and run logs, ownership ledgers. Never backed up.
+
+``python -m backtest data`` lists what exists, by tier, with sizes, and exits 1 when
+a folder or file has no entry (add one here). A test ties each data recorder in
+``algo_service.ALGOS`` to a ``recording`` entry, so a new recorder can't ship without a
+backup decision. ``backup_plan`` is the (dry-run) list of what a sync would upload:
+sensitive recordings (account numbers, fills) are left out unless asked for.
+
+Paths are relative to ``backend/`` and use ``fnmatch`` patterns (``*`` also crosses ``/``).
+"""
+
+import contextlib
+import fnmatch
+import os
+from dataclasses import dataclass
+
+TIERS = {
+    "recording": "irreplaceable: back up daily",
+    "market": "re-fetchable from IB: no backup",
+    "derived": "computed from the others: archive now and then",
+    "state": "process state and logs: never backed up",
+}
+
+
+@dataclass(frozen=True)
+class Dataset:
+    path: str  # fnmatch pattern relative to backend/
+    tier: str
+    what: str
+    regen: str = ""  # how to rebuild it (market / derived)
+    sensitive: bool = False  # account numbers or fills: private bucket only, off by default
+    s3: str = ""  # key prefix of a recording: ``recordings/{data,journals,results}/<name>``
+
+
+def _rec(
+    name: str, what: str, *, folder: str = "backtest/data", sensitive: bool = False
+) -> Dataset:
+    kind = {"backtest/data": "data", "algo/logs": "journals", "backtest/results": "results"}[folder]
+    return Dataset(
+        f"{folder}/{name}", "recording", what, sensitive=sensitive, s3=f"recordings/{kind}/{name}"
+    )
+
+
+def _mkt(
+    name: str,
+    what: str,
+    regen: str = "python -m backtest fetch --data backtest/data/<name> (see the research log)",
+) -> Dataset:
+    return Dataset(f"backtest/data/{name}", "market", what, regen=regen.replace("<name>", name))
+
+
+CATALOG: list[Dataset] = [
+    # --- recordings: gone for good if lost -------------------------------------------------
+    _rec("ticks", "tick-by-tick SPY / QQQ quotes and trades (tick_recorder)"),
+    _rec("book", "1-s Level 2 books of the scanner names (book_recorder)"),
+    _rec("book_ttr", "books top_trade_rate read while trading (TTR_RECORD_BOOKS)"),
+    _rec("quotes", "5-s quotes in every session (quote_recorder)"),
+    _rec("scans", "IB scanner snapshots (scan_recorder)"),
+    _rec("scanner", "each day's scanner universe"),
+    _rec("executions", "today's fills, saved nightly: IB keeps one day", sensitive=True),
+    _rec("news", "headline archive (IB keeps about 6 months)"),
+    _rec("news8", "headline archive, 8 symbols (IB keeps about 6 months)"),
+    _rec(
+        "top_trade_rate_journal.csv*",
+        "top_trade_rate's trade journal (fills, R, MFE / MAE)",
+        folder="algo/logs",
+        sensitive=True,
+    ),
+    _rec("top_trade_rate_rank.csv", "each top_trade_rate scan's ranking", folder="algo/logs"),
+    _rec("top_trade_rate_turns.csv", "warm-up A/B turns and signals", folder="algo/logs"),
+    _rec(
+        "option_regime.trades.json",
+        "the options algo's trade book",
+        folder="algo/logs",
+        sensitive=True,
+    ),
+    _rec(
+        "pairs_stat_arb.entries.json",
+        "pairs entries (spread, hedge ratio at entry)",
+        folder="algo/logs",
+        sensitive=True,
+    ),
+    _rec(
+        "reconcile_*.csv",
+        "ORB reconcile tally (needs that day's fills)",
+        folder="backtest/results",
+        sensitive=True,
+    ),
+    # --- market data fetched from IB -------------------------------------------------------
+    _mkt(
+        "scans_bars",
+        "bars of every recorded scanner name",
+        "python -m backtest fetch --scans DAY --ext --quotes --data backtest/data/scans_bars",
+    ),
+    _mkt(
+        "ttr_dyn",
+        "bars of the names top_trade_rate ranked",
+        "scripts/after_close.sh step 3 (names from algo/logs/top_trade_rate_rank.csv)",
+    ),
+    _mkt(
+        "ttr_5s", "5-s bars of each ttr trade window", "python -m backtest exits fetch --days DAY"
+    ),
+    _mkt("l2calib", "bars of the recorded book names", "scripts/after_close.sh step 6"),
+    _mkt("bars30", "30-day 1-min bars"),
+    _mkt("orb20y", "ORB 20-name set, bars"),
+    _mkt("orb1123", "ORB 11-23 set, bars"),
+    _mkt("orb1123partial", "ORB 11-23 partial set, bars"),
+    _mkt("orbtoday", "ORB reconcile bars"),
+    _mkt("ext", "extended-hours bars with bid/ask"),
+    _mkt("overnight", "overnight bars"),
+    _mkt("auction", "closing-auction bars"),
+    _mkt("audit1124", "11-24 audit set, bars"),
+    _mkt("al20", "Avellaneda-Lee 20-year daily"),
+    _mkt("dm*", "dual-momentum daily (raw / adjusted)"),
+    _mkt("pairs20_*", "pairs daily (raw / adjusted)"),
+    _mkt("rsi*", "RSI pullback daily"),
+    _mkt("soxl_*", "SOXL / SOXS bars"),
+    _mkt("optvol", "option volume probes"),
+    # --- derived ---------------------------------------------------------------------------
+    Dataset(
+        "backtest/results/*",
+        "derived",
+        "backtest and research outputs (the log holds the conclusions)",
+        regen="re-run the script saved as results/hpass/*.py.txt or in the research log",
+    ),
+    # --- process state ---------------------------------------------------------------------
+    Dataset(
+        "algo/logs/*",
+        "state",
+        "pid markers, env snapshots, console and run logs, ownership ledgers",
+    ),
+]
+
+
+def classify(rel: str) -> Dataset | None:
+    """The first entry matching ``rel`` (a path relative to backend/); recordings come first."""
+    for entry in CATALOG:
+        if fnmatch.fnmatch(rel, entry.path):
+            return entry
+    return None
+
+
+def _size(path: str) -> int:
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.path.getsize(os.path.join(root, name))
+    return total
+
+
+def scan(backend: str) -> list[dict]:
+    """Every top-level item under the three data roots with its entry (None = unclassified)."""
+    rows = []
+    for root in ("backtest/data", "backtest/results", "algo/logs"):
+        base = os.path.join(backend, root)
+        if not os.path.isdir(base):
+            continue
+        for name in sorted(os.listdir(base)):
+            if name.startswith("."):  # .DS_Store and the like
+                continue
+            rel = f"{root}/{name}"
+            rows.append(
+                {"path": rel, "entry": classify(rel), "bytes": _size(os.path.join(base, name))}
+            )
+    return rows
+
+
+def backup_plan(backend: str, include_sensitive: bool = False) -> list[tuple[str, str]]:
+    """(local path relative to backend/, S3 key prefix) of every recording that exists."""
+    plan = []
+    for row in scan(backend):
+        e = row["entry"]
+        if e is None or e.tier != "recording" or (e.sensitive and not include_sensitive):
+            continue
+        plan.append((row["path"], e.s3))
+    return plan
+
+
+def report(backend: str) -> tuple[str, int]:
+    """Text report by tier and the number of unclassified items."""
+    rows = scan(backend)
+    lines, unknown = [], [r for r in rows if r["entry"] is None]
+    for tier, meaning in TIERS.items():
+        mine = [r for r in rows if r["entry"] and r["entry"].tier == tier]
+        total = sum(r["bytes"] for r in mine)
+        lines.append(f"\n{tier.upper()} ({meaning}): {len(mine)} items, {total / 1e6:,.0f} MB")
+        for r in sorted(mine, key=lambda r: -r["bytes"])[: 12 if tier != "recording" else 99]:
+            flag = " [sensitive]" if r["entry"].sensitive else ""
+            lines.append(f"  {r['bytes'] / 1e6:9,.1f} MB  {r['path']}{flag}  {r['entry'].what}")
+    if unknown:
+        lines.append("\nUNCLASSIFIED (add an entry to backtest/datasets.py CATALOG):")
+        lines += [f"  {r['bytes'] / 1e6:9,.1f} MB  {r['path']}" for r in unknown]
+    return "\n".join(lines).lstrip(), len(unknown)
