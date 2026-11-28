@@ -19,7 +19,9 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
   light), TanStack Query (polling/mutations), lucide-react icons
 - Live chart of the selected symbol from the backend's IBKR bars and quote
   (Lightweight Charts); the TradingView widget (exchange-delayed) is a toggle
-- Node 22.12+ (Vite 8; `engines` in `frontend/package.json`; Node 20 is end of life)
+- Node 22.12+ (Vite 8; `engines` in `frontend/package.json`; Node 20 is end of life);
+  CI builds on 22, 24 and 26; `allowScripts` in `package.json` approves only fsevents'
+  install script (npm 11.20+ warns about unapproved ones)
 
 **MCP Server:**
 - MCP server (mcp SDK 2.x `MCPServer`, stdio) for the Claude app and Claude
