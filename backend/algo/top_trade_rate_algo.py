@@ -437,6 +437,13 @@ class ActivePosition:
         return round(self.entry_price * (1 - self.side * self.stop_pct), 2)
 
 
+def warmup_label() -> str:
+    """The turn warm-up setting for the start banner (see WARMUP_SECONDS)."""
+    if WARMUP_SECONDS <= 0:
+        return "off"
+    return f"{WARMUP_SECONDS}s " + ("A/B" if WARMUP_AB else "every turn")
+
+
 @dataclass
 class Watch:
     """A symbol being watched for an imbalance, ready to enter at once: its
@@ -2326,7 +2333,8 @@ class TopTradeRateAlgo:
             f"over {IMBALANCE_WINDOW} polls (last>={ENTER_LAST_MIN}) | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
-            f"breakeven@{BREAKEVEN_FRACTION}xStop scale-out={SCALE_OUT_FRACTION}"
+            f"breakeven@{BREAKEVEN_FRACTION}xStop scale-out={SCALE_OUT_FRACTION} | "
+            f"short_time_stop={SHORT_TIME_STOP}s warmup={warmup_label()}"
         )
         # These run independently so a slow scan or entry never starves position
         # monitoring.

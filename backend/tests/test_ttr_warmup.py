@@ -57,3 +57,13 @@ def test_without_ab_every_turn_warms_up(algo, monkeypatch):
     for s in ("X", "Y", "Z"):
         a._start_turn_arm(s)
     assert set(a._turn_arm.values()) == {"W"}
+
+
+def test_banner_label_says_whether_the_ab_is_on(algo, monkeypatch):
+    tt, _a, _ = algo
+    assert tt.warmup_label() == "off"
+    monkeypatch.setattr(tt, "WARMUP_SECONDS", 60)
+    monkeypatch.setattr(tt, "WARMUP_AB", True)
+    assert tt.warmup_label() == "60s A/B"
+    monkeypatch.setattr(tt, "WARMUP_AB", False)
+    assert tt.warmup_label() == "60s every turn"
