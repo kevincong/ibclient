@@ -60,6 +60,10 @@ CHANNELS = ("fills", "highlights", "alerts", "claude")
 POLL_SECONDS = float(os.environ.get("DN_POLL_SECONDS", "5"))
 HIGHLIGHT_HOURS = range(*[int(x) for x in os.environ.get("DN_HIGHLIGHT_HOURS", "4,21").split(",")])
 REALERT_MINUTES = float(os.environ.get("DN_REALERT_MINUTES", "30"))
+# A restart or redeploy takes the backend, TWS's link or an algo's process down
+# for seconds: these alerts wait until the condition has lasted this long.
+GRACE_SECONDS = float(os.environ.get("DN_GRACE_SECONDS", "180"))
+GRACE_KEYS = ("backend", "tws", "ib_server", "stopped:")
 LIMIT = 1900  # Discord allows 2000 characters per message
 
 log = make_logger("discord_notifier")
@@ -178,6 +182,7 @@ class DiscordNotifier:
         self.sent: set[str] = set()
         self.alerts: dict[str, float] = {}  # alert key -> last posted (monotonic)
         self.was_running: set[str] = set()
+        self.since: dict[str, float] = {}  # alert key -> when it was first seen (monotonic)
         self.hour_posted: str | None = None
         self.fills_this_hour = 0
         self.last_highlight_ok = False
@@ -310,13 +315,22 @@ class DiscordNotifier:
         for key in list(self.alerts):
             if key not in found:
                 del self.alerts[key]  # cleared: a new occurrence alerts at once
+        now = clock.monotonic()
+        for key in list(self.since):
+            if key not in found:
+                del self.since[key]
         for key, text in found.items():
+            first = self.since.setdefault(key, now)
+            if key.startswith(GRACE_KEYS) and now - first < GRACE_SECONDS:
+                continue  # probably a restart: wait and see
             self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
         due = {k: t for k, t in self.pending_alerts.items() if self._due(k)}
         if due and await self.send("alerts", list(due.values())):
             for key in due:
                 self.alerts[key] = clock.monotonic()
                 self.pending_alerts.pop(key, None)
+                if key.startswith("stopped:"):
+                    self.was_running.discard(key.split(":", 1)[1])  # told once
             return list(due.values())
         return []
 
@@ -344,9 +358,9 @@ class DiscordNotifier:
             if a.get("trades", True) and a.get("running"):
                 running.add(a["key"])
         if algos is not None:
+            self.was_running |= running
             for key in self.was_running - running:
                 found[f"stopped:{key}"] = f"🟠 {key} stopped running"
-            self.was_running = running
         return found
 
     # --- highlights ---
