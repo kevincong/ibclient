@@ -699,3 +699,18 @@ positions.
 ```bash
 pytest
 ```
+
+## Discord notifier (`utils/discord_notifier.py`, dashboard card "Discord Notifier")
+
+Places no orders. Posts to a private Discord server through incoming webhooks
+read from the repo-root `.env` (git-ignored, never logged):
+`DISCORD_WEBHOOK_FILLS` (every new fill, batched per 5-s poll, each execId
+once: `logs/discord_notifier.state.json`; the first run marks the day's earlier
+fills as seen), `DISCORD_WEBHOOK_HIGHLIGHTS` (hourly, `DN_HIGHLIGHT_HOURS`
+default 4,21 = 04:00-20:59 ET, trading days: health, today's realized P&L per
+algo from the fills, open positions with owner and stop status, fills this
+hour, what needs you) and `DISCORD_WEBHOOK_ALERTS` (at once, then every
+`DN_REALERT_MINUTES` (30) while it lasts: backend / TWS / IB server down, data
+not live in a session, an owned position whose stops don't cover it exactly
+once where a stop is expected, an algo that stopped). A channel without a
+webhook is skipped; the account number is never posted; mentions are disabled.

@@ -63,7 +63,8 @@ backend/
   │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
   │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
   │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
-  │   │   └── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
+  │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
+  │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
   │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
@@ -879,4 +880,5 @@ python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
+python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)
 ```

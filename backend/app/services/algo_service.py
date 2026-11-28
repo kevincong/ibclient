@@ -325,6 +325,20 @@ ALGOS = [
         # HALTED every 5 min through RTH, so a write at least every 5 min.
         "records": {"dir": "scans", "sessions": ["RTH"], "stale_seconds": 600},
     },
+    {
+        "key": "discord_notifier",
+        "stage": "tool",
+        "verdict": "Tool: posts fills, hourly highlights and alerts to Discord, places no orders.",
+        "title": "Discord Notifier",
+        "script": "utils/discord_notifier.py",
+        "style": "Monitoring",
+        "summary": "Places no orders. Posts every fill, an hourly highlight (04-20 ET on "
+        "trading days) and alerts (disconnects, data not live, missing or doubled stops, an "
+        "algo that stopped) to the private Discord server's webhooks in .env.",
+        "sessions": ["RTH", "EXT", "OVERNIGHT"],
+        "horizon": "Monitoring",
+        "trades": False,
+    },
 ]
 _BY_KEY = {a["key"]: a for a in ALGOS}
 
