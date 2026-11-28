@@ -101,6 +101,9 @@ COOLDOWN_HOURS = 12  # after any exit, let the spread establish a new regime
 QUOTE_BUFFER_PCT = 0.0005
 LIMIT_SLIPPAGE_PCT = 0.002
 MAX_SPREAD_PCT = 0.0015  # per leg; wide books make the hedge legs slip apart
+# A partial fill that leaves the legs more than this far apart in dollars is trimmed back to
+# equal dollars (the pair is hedged at equal dollars per leg).
+LEG_BALANCE_TOL = 0.15
 
 # --- residual book (Avellaneda-Lee: stock vs its sector ETF) ---
 # Default universe: the backtest's 9 SPDR sectors x 10 large caps minus every
@@ -316,6 +319,26 @@ class PairsStatArbAlgo:
         result = await self.backend.fill_limit(symbol, action, shares, limit_price)
         return int(result.get("filled") or 0) if result else 0
 
+    async def _balance_legs(
+        self, leg_a: tuple[str, str, int, float], leg_b: tuple[str, str, int, float]
+    ) -> tuple[int, int]:
+        """After a partial fill: trim the larger leg back to the smaller one's
+        dollars, so the pair isn't left net long / short. Each leg is
+        (symbol, entry action, shares filled, price). Returns the shares held."""
+        legs = [list(leg_a), list(leg_b)]
+        dollars = [leg[2] * leg[3] for leg in legs]
+        small, big = min(dollars), max(dollars)
+        if small <= 0 or big <= small * (1 + LEG_BALANCE_TOL):
+            return leg_a[2], leg_b[2]
+        over = legs[dollars.index(big)]
+        symbol, action, filled, price = over
+        excess = filled - max(1, round(small / price))  # nearest whole shares, not always down
+        if excess >= 1:
+            unwind = "SELL" if action == "BUY" else "BUY"
+            log(f"[{symbol}] partial fill left the legs unequal: trimming {excess} of {filled}")
+            over[2] = filled - await self._marketable_leg(symbol, unwind, excess, gate_spread=False)
+        return legs[0][2], legs[1][2]
+
     async def _try_enter(self, sym_a: str, sym_b: str) -> None:
         if not await self.backend.market_data_live():
             return  # no new positions on delayed/frozen prices
@@ -348,6 +371,11 @@ class PairsStatArbAlgo:
             await self._marketable_leg(sym_a, unwind, filled_a, gate_spread=False)
             return
 
+        if filled_a < shares_a or filled_b < shares_b:
+            filled_a, filled_b = await self._balance_legs(
+                (sym_a, action_a, filled_a, stats.price_a),
+                (sym_b, action_b, filled_b, stats.price_b),
+            )
         self.open_pairs[(sym_a, sym_b)] = OpenPair(
             sym_a=sym_a,
             sym_b=sym_b,
