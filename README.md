@@ -1,15 +1,62 @@
-# Interactive Brokers Trading Platform
+# ibclient: an Interactive Brokers trading platform
 
-Full-stack algorithmic trading platform for Interactive Brokers: a FastAPI
-backend that owns the single IBKR session, a React frontend, standalone
-trading algos that drive the backend over HTTP, and an MCP server for
-Claude Code integration.
+Full-stack algorithmic trading platform for Interactive Brokers (IBKR): a
+FastAPI backend that owns the single IBKR session, a React dashboard,
+standalone trading algos that drive the backend over HTTP, a backtester, and
+an MCP server so Claude can look at and operate the account.
 
-## Architecture
+> **Read this first.** This is research software, provided as is, with no
+> warranty (see [License](#license)). It is not financial advice. Trading can
+> lose more than you put in. Most of the bundled algos are experiments, and
+> their paper results (kept in [backend/algo/README.md](backend/algo/README.md))
+> are mixed: none is a proven money maker. **Run everything on an IBKR *paper*
+> account first, for weeks, and treat any step toward live trading as your own
+> decision, not something this project makes for you.**
+
+## Contents
+
+- [What you get](#what-you-get)
+- [How the pieces fit](#how-the-pieces-fit)
+- [Setup guide](#setup-guide) — IBKR account, TWS settings, install, first run
+- [Discord notifications](#discord-notifications-optional)
+- [Claude, phone and research loop](#claude-phone-and-the-research-loop-optional)
+- [Runbook](#runbook) · [API](#api-endpoints) · [Testing](#testing) · [Docker](#docker) · [Troubleshooting](#troubleshooting)
+
+## What you get
+
+- **REST API**: account and P&L, orders (market / limit / stop / trailing /
+  bracket with IB adjustable stops and OCA, quick orders), order status,
+  executions, cancel / cancel-all, positions with safe closes (cancels resting
+  exits first, whole shares only), quotes with a live/delayed flag, history,
+  Level 2 depth, order flow, relative volume, contract info, news, scanners
+- **Options**: chains, quotes with greeks, a trend × volatility regime
+  classifier that recommends a strategy (long calls/puts, verticals, iron
+  condors and butterflies, straddles/strangles, calendars, cash-secured puts;
+  for shares held: covered calls, protective puts, collars), previews with max
+  profit/loss, breakevens, probability of profit and liquidity warnings,
+  sizing by a dollar risk budget, one-order combo placement, closes and rolls,
+  and a guard against leaving short calls uncovered
+- **Trading algos** (eleven, ten on stocks and one on options) — see the
+  [algo runbook](backend/algo/README.md). Each only manages positions it
+  opened (ownership ledger + IB `orderRef` tags), pauses when market data
+  isn't live, and can be started, stopped or stopped-and-flattened from the
+  dashboard. Their lifecycle stage and evidence are shown on each algo card
+- **Backtester** that runs the unmodified algos on simulated time against
+  real 1-minute bars ([backend/backtest/README.md](backend/backtest/README.md))
+- **Dashboard** (React + Tailwind): KPIs, scanner watchlist, chart, order
+  ticket with risk sizing, options panel, positions with stop protection,
+  orders and fills with their source, algo monitor with live logs, backtest
+  and scorecard panels, kill switches — see [frontend/README.md](frontend/README.md)
+- **MCP server** for the Claude app / Claude Code, including `get_status`
+  (connection, live data, which algos own which symbols)
+- **Discord notifier**: fills, an hourly summary and immediate alerts on your phone
+- **Test suite** that runs without IBKR
+
+## How the pieces fit
 
 ```
 ┌────────────────┐   ┌─────────────────────┐
-│ React frontend │   │ Trading algos (x8)  │      backend/algo/
+│ React frontend │   │ Trading algos       │      backend/algo/
 │ localhost:5173 │   │ separate processes  │
 └───────┬────────┘   └──────────┬──────────┘
         │ HTTP                  │ HTTP
@@ -28,129 +75,204 @@ The design rule: **only the backend talks to IBKR** for trading and market
 data. Frontend and algos are HTTP clients, which avoids TWS session conflicts
 and keeps risk state in one place. (The MCP server is an optional separate
 process with its own connection: client id + `IB_CLIENT_ID_OFFSET` (100),
-taking the first free id of 101-110 so several MCP servers can run at once.)
+taking the first free id of 101-110 so several can run at once.)
 
-## Features
+## Setup guide
 
-- **REST API**: account and P&L, orders (market / limit / stop / trailing /
-  bracket with IB adjustable stops and OCA, quick orders), order status,
-  executions, cancel / cancel-all, positions with safe closes (cancels resting
-  exits first, whole shares only), quotes with a live/delayed flag, history,
-  Level 2 depth, order flow, relative volume, contract info, news, scanners
-- **Options**: chains, quotes with greeks, a trend × volatility regime
-  classifier (EMA/ADX trend, IV rank, squeeze) that recommends a strategy
-  (long calls/puts, debit and credit verticals, iron condors and
-  butterflies, straddles/strangles, calendars, cash-secured puts; for shares
-  held: covered calls, protective puts, collars), previews with max
-  profit/loss, breakevens, probability of profit and liquidity warnings,
-  sizing by a dollar risk budget, one-order combo (BAG) placement, closes
-  and rolls, and a guard against leaving short calls uncovered
-- **Nine trading algos** (eight stock, one options) — see the [algo runbook](backend/algo/README.md).
-  Each only manages positions it opened (ownership ledger + IB `orderRef`
-  tags), pauses when market data isn't live, and can be started, stopped or
-  stopped-and-flattened from the dashboard
-- **Dashboard** (React + Tailwind): KPIs, scanner watchlist, chart, order
-  ticket with risk sizing, an options panel (regime and suggested strategy,
-  strategy builder, chain, payoff diagram, option positions), positions with
-  stop protection, exposure, orders
-  and fills with their source, algo monitor with live logs and session
-  switches, kill switches — see [frontend/README.md](frontend/README.md)
-- **MCP server** for the Claude app / Claude Code, incl. `get_status`
-  (connection, live data, which algos own which symbols); usable from the
-  phone via Remote Control (step 8)
-- **Test suite** (266 tests) that runs without IBKR
+Plan on about an hour the first time, most of it IBKR account steps. Steps 1-2
+are outside this repo; the project itself only needs a running TWS or Gateway.
 
-## Prerequisites
+### What you need
 
-- Python 3.14+
-- Node.js 20.19+ or 22.12+ (for the frontend; Vite 8)
-- Interactive Brokers account (paper or live)
-- TWS (Trader Workstation) or IB Gateway running locally
+| Need | Notes |
+|---|---|
+| An IBKR account | A funded account is **not** required for paper trading, but IBKR opens the paper account from a live-account application, which takes a few days to approve |
+| TWS (Trader Workstation) or IB Gateway | Download from IBKR, stable or latest. Gateway is lighter; TWS has windows you can watch |
+| Python 3.14+ | The code uses 3.14 syntax, older interpreters can't import it |
+| Node.js 20.19+ or 22.12+ | Dashboard only (Vite 8) |
+| macOS or Linux | Developed on macOS; `start.sh` is a shell script. On Windows use WSL |
+| A US-equity data subscription | Without real-time data, quotes come back delayed and the algos refuse to enter (see step 2) |
 
-## Quick Start
+### 1. IBKR: a paper account
 
-### 1. Clone and install
+1. Open an account at [interactivebrokers.com](https://www.interactivebrokers.com)
+   (the paper account is created from it).
+2. In Client Portal go to **Settings → Account Settings → Paper Trading Account**
+   and create it. IBKR gives it its own username (often a `DU…` account number).
+   Log in to TWS with *that* username (or, in recent TWS versions, with your
+   live username and the **Paper Trading** toggle on the login window).
+3. Note the account number shown in TWS's title bar: paper accounts start with
+   `DU`. Every safety check in this project's runbook relies on that.
+
+### 2. IBKR: market data subscriptions
+
+Paper accounts have no market data of their own: they borrow your live
+account's subscriptions. In Client Portal open **Settings → Account Settings →
+Paper Trading Account** and enable *Share real-time market data subscriptions
+with paper trading account*, then subscribe on the live account under
+**Settings → Market Data Subscriptions**. IBKR renames and re-bundles these
+now and then, so match by function; most are a few dollars a month and some
+are waived by commissions:
+
+| You want | Subscribe to something like | Without it |
+|---|---|---|
+| Real-time US stock quotes, bars, scanners (needed by every stock algo) | A US equity bundle, e.g. *US Securities Snapshot and Futures Value Bundle* plus the NYSE / NASDAQ / AMEX Level 1 packages | Quotes are delayed or frozen; algos pause entries |
+| Level 2 depth (top trade rate, order flow imbalance, Book Recorder) | *NASDAQ TotalView* and / or *NYSE ArcaBook* | `/market/depth` is empty; those algos can't trade |
+| US options quotes and greeks (option regime algo, options panel) | *OPRA (US Options Exchanges)* | Only delayed option quotes; the algo won't trade |
+| News headlines | A news provider, e.g. *Dow Jones* | `/news/*` is empty; the news algo has nothing to read |
+
+IBKR allows **100 simultaneous streaming market-data lines** and **3
+simultaneous Level 2 books** per account. The backend budgets lines
+(`IB_MAX_MKT_LINES`, `IB_MAX_DEPTH_LINES` below) so its algos stay inside them,
+but TWS watchlists and the IBKR mobile app on the same username count too.
+
+> **One login at a time.** IBKR streams market data to one session per
+> username. If the IBKR mobile app (or Client Portal) is signed in on the same
+> username as TWS, TWS silently falls back to delayed data and history and
+> scanner requests fail. The dashboard shows a red banner when that happens.
+> Use the app's *Log Out* (closing it isn't enough), or give the phone its own
+> username (Client Portal → Settings → Users & Access Rights).
+
+### 3. TWS / IB Gateway settings
+
+Log in to **paper** TWS, then open **File → Global Configuration** (Gateway:
+**Configure → Settings**) and set:
+
+| Where | Setting | Value | Why |
+|---|---|---|---|
+| API → Settings | Enable ActiveX and Socket Clients | **on** | Lets this project connect at all |
+| API → Settings | Read-Only API | **off** | If on, every order is rejected |
+| API → Settings | Socket port | **7497** (TWS paper) | Must equal `port` in `backend/config.json`. Defaults: TWS 7497 paper / 7496 live; Gateway 4002 paper / 4001 live |
+| API → Settings | Allow connections from localhost only | **on** | Nothing outside this machine can reach the API |
+| API → Settings | Trusted IPs | `127.0.0.1` | Prevents a confirmation popup on every connect |
+| API → Settings | Master API client ID | leave **empty** | Each process uses its own client id (see below) |
+| API → Precautions | Bypass Order Precautions for API Orders | **on** (paper) | Otherwise TWS can stop on a popup (e.g. size limit warning) and the API order just waits |
+| Lock and Exit | Auto restart (not auto log off) | **on**, pick a time | TWS restarts itself nightly and logs back in without you; the backend reconnects on its own |
+
+Keep TWS (or Gateway) logged in and running whenever you use the project.
+Each process gets its own *client id*: the backend uses `client_id` from
+`config.json` (1), MCP servers take the first free id of 101-110. If you see
+"client id already in use" (TWS error 326), see Troubleshooting.
+
+### 4. Install the project
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/kevincong/ibclient.git
 cd ibclient
+python3.14 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt      # runtime
-pip install -r requirements-dev.txt  # + test/lint tools (optional)
+pip install -r requirements-dev.txt  # + test / lint tools (optional)
+cd frontend && npm install && cd ..
 ```
 
-### 2. Configure the IBKR connection
+`start.sh` and the MCP config both expect the virtualenv at `.venv/` in the
+repo root, so create it there.
 
-Edit `backend/config.json` (paper trading on port 7497 is the default) and
-copy `.env.example` to `.env` if you use credential-based tooling.
+### 5. Configure
 
-Phone notifications (optional): create a private Discord server with
-channels for fills, highlights, alerts and Claude's notes, give each an
-incoming webhook, and put the URLs in `.env` as `DISCORD_WEBHOOK_FILLS`,
-`_HIGHLIGHTS`, `_ALERTS` and `_CLAUDE` (see `.env.example`). Then start the
-**Discord Notifier** from the dashboard's Data recorders list: every fill,
-an hourly summary on trading days and immediate alerts reach the Discord
-phone app. It places no orders; details in `backend/algo/README.md`.
+`backend/config.json` ships set to paper trading (TWS port 7497). Change
+`port` there if you use IB Gateway (4002) or a different socket port.
 
-### 3. Start TWS or IB Gateway
+Optional overrides go in a `.env` file (git-ignored; start from
+`cp .env.example .env`). You do **not** need `.env` for a first run. The
+settings you may want:
 
-Enable API connections: File → Global Configuration → API → Settings →
-"Enable ActiveX and Socket Clients", and confirm the socket port matches
-`config.json` (7497 paper / 7496 live).
+| Variable | Meaning |
+|---|---|
+| `IB_MODE` | `paper_trading` (default) or `live_trading`: which `config.json` section to use |
+| `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID` | Override the selected section |
+| `IB_MAX_MKT_LINES` | Streaming quote lines this process may hold (backend 50, MCP server 10; IBKR's total is 100) |
+| `IB_MAX_DEPTH_LINES` | Level 2 books this process may hold (IBKR's total is 3) |
+| `DISCORD_WEBHOOK_*` | Discord notifier channels, see [below](#discord-notifications-optional) |
 
-### 4. Run the backend
+IBKR login credentials are **never** read or stored by this project: you log
+in to TWS yourself. Don't put passwords in `.env`.
+
+### 6. Start it and check it
+
+With TWS logged in to your paper account:
 
 ```bash
-fastapi dev backend/main.py
+./start.sh start        # backend on :8000, dashboard on :5173; output in logs/
+curl -s localhost:8000/health
 ```
 
-API at `http://localhost:8000`, interactive docs at `http://localhost:8000/docs`.
+A healthy answer contains `"status":"healthy"`, `"ib_connected":true`,
+`"mode":"paper_trading"`, an account starting with `DU`, and (during market
+hours) `"market_data":{"live":true,...}`. If not, jump to
+[Troubleshooting](#troubleshooting). Open **http://localhost:5173**; the top bar
+shows mode, TWS and live-data status and the session clock. Interactive API
+docs are at `http://localhost:8000/docs`. `./start.sh stop` / `restart` /
+`logs` do what they say. (Without `start.sh`: `fastapi dev backend/main.py`
+and `cd frontend && npm run dev`.)
 
-### 5. Run the frontend (optional)
+### 7. First paper order
 
-```bash
-cd frontend && npm install && npm run dev   # http://localhost:5173
-```
+In the dashboard pick a liquid symbol (e.g. SPY), size a small bracket order in
+the order ticket and send it during regular hours (09:30-16:00 New York). Watch
+it appear under working orders, then fill, then close it from the positions
+table. This proves the whole path: dashboard → backend → TWS → exchange.
 
-### 6. Run everything at once
+### 8. Trading algos (optional)
 
-```bash
-./start.sh start    # backend + frontend (Claude Code launches the MCP server via .mcp.json)
-./start.sh stop
-./start.sh restart
-```
+Start them from the dashboard's algo cards (**Start / Stop / Stop &
+flatten**) or `POST /algos/{key}/start`. The dashboard sets each algo's own
+symbols so no two algos trade the same name; a script run by hand
+(`python backend/algo/<name>_algo.py`) uses its own defaults, which overlap.
+Start with one, watch it for a few sessions, and read its section in
+[backend/algo/README.md](backend/algo/README.md) first: it lists what it
+trades, its risk rules and when to turn it off. Every algo prices off the live
+quote, skips wide spreads, and pauses when data isn't live.
 
-### 7. Run trading algos (optional)
+## Discord notifications (optional)
 
-With the backend up:
+The Discord notifier posts to your phone: every fill, an hourly summary
+(04:00-20:00 New York on trading days: health, P&L per algo, positions and
+whether each has a stop) and immediate alerts (TWS disconnected, data lost,
+missing or doubled stop, an algo died, new errors in a log). It places no
+orders. A restart or redeploy doesn't alert: backend / TWS / algo-stopped
+alerts wait 3 minutes (`DN_GRACE_SECONDS`).
 
-```bash
-python backend/algo/top_trade_rate_algo.py
-python backend/algo/soxl_soxs_momentum_algo.py
-python backend/algo/opening_range_breakout_algo.py
-python backend/algo/vwap_reversion_algo.py
-python backend/algo/gap_continuation_algo.py
-python backend/algo/news_sentiment_algo.py
-python backend/algo/etf_dual_momentum_algo.py
-python backend/algo/pairs_stat_arb_algo.py
-python backend/algo/rsi_pullback_algo.py
-python backend/algo/order_flow_imbalance_algo.py
-python backend/algo/option_regime_algo.py
-# non-trading tools (Data recorders list on the dashboard)
-python backend/algo/utils/book_recorder.py
-python backend/algo/utils/quote_recorder.py
-python backend/algo/utils/scan_recorder.py
-python backend/algo/utils/discord_notifier.py
-```
+Make a **private** server just for yourself:
 
-or use **Start / Stop / Stop & flatten** on the dashboard's algo cards. Prefer
-the dashboard (or `POST /algos/{key}/start`): it sets each algo's pinned
-`run_env` (its own symbols, so no two algos trade the same name); a script run
-by hand uses the script's defaults, which overlap.
+1. In Discord, **+ (Add a Server) → Create My Own → For me and my friends**.
+2. Create four text channels: `fills`, `highlights`, `alerts`, `claude-updates`.
+3. For each channel: ⚙ **Edit Channel → Integrations → Webhooks → New Webhook →
+   Copy Webhook URL**. It looks like `https://discord.com/api/webhooks/<id>/<token>`.
+4. Paste the four URLs into `.env`, with no quotes or spaces:
 
-Strategy details, risk conventions, and when to turn each algo on/off:
-[backend/algo/README.md](backend/algo/README.md).
+   ```
+   DISCORD_WEBHOOK_FILLS=https://discord.com/api/webhooks/...
+   DISCORD_WEBHOOK_HIGHLIGHTS=https://discord.com/api/webhooks/...
+   DISCORD_WEBHOOK_ALERTS=https://discord.com/api/webhooks/...
+   DISCORD_WEBHOOK_CLAUDE=https://discord.com/api/webhooks/...
+   ```
 
-### 8. Trade from your phone (optional)
+   Treat them as secrets: anyone holding a URL can post to that channel. A
+   channel whose URL is empty is skipped, so you can start with just `alerts`.
+5. Start the notifier: **Data recorders → Discord Notifier → Start** on the
+   dashboard, or `python backend/algo/utils/discord_notifier.py`.
+6. Test it: `python backend/algo/utils/discord_notifier.py note "hello"` posts
+   to `claude-updates`.
+7. On your phone install the Discord app and set notifications per channel:
+   *alerts* on for everything, *fills* and *highlights* as you like.
+
+Options (`.env`, defaults shown): `DN_POLL_SECONDS=5`,
+`DN_HIGHLIGHT_HOURS=4,21`, `DN_REALERT_MINUTES=30`, `DN_GRACE_SECONDS=180`.
+
+## Claude, phone and the research loop (optional)
+
+**Claude app / Claude Code (MCP).** [Claude Code](https://claude.com/claude-code)
+reads `.mcp.json` and starts the `ibkr` MCP server with `.venv/bin/python`, so
+Claude can read the account, quote, preview and place orders (always asking
+you first) and see which algos own which symbols. For the Claude desktop app,
+add the same server to its MCP config with the full path to `.venv/bin/python`
+and `backend/mcp_server.py`. MCP servers run the code checked out when they
+start: after pulling or switching branches, quit and reopen the app (⌘Q) or run
+`/mcp` in Claude Code.
+
+**Trade from your phone.**
 
 The IBKR tools are a local MCP server, so the Claude phone app can't reach
 them directly. Instead, run a Claude Code session on this Mac and drive it
@@ -179,7 +301,7 @@ Keep in mind:
   back to delayed prices and the algos pause (the dashboard shows a red
   banner). Use a second IBKR username for the phone app if you need both.
 
-### 9. Hourly strategy research with Claude Code (optional)
+**Hourly strategy research.**
 
 `/ibclient-research` (`.claude/commands/ibclient-research.md`) runs one
 research iteration:
@@ -487,10 +609,38 @@ the phone its own IBKR username.
 code that was checked out when they started. After pulling or switching
 branches, quit and reopen the Claude app (⌘Q) or run `/mcp` in Claude Code.
 
+**`/health` says `ib_connected: false` right after start** — TWS isn't logged
+in, the API isn't enabled (step 3), or the port differs: TWS paper 7497, TWS
+live 7496, Gateway paper 4002, Gateway live 4001. The backend keeps retrying,
+so fixing TWS is enough; no restart needed.
+
+**Quotes are delayed / `data_type` is not live / algos "paused"** — no
+real-time subscription (step 2), or the same IBKR username is logged in
+elsewhere (mobile app, Client Portal). Check `market_data` in `/health`.
+
+**An order sits "PendingSubmit" and nothing happens** — TWS is showing a
+confirmation popup. Click it away, and turn on *Bypass Order Precautions for
+API Orders* (step 3) on paper.
+
+**Every order is rejected** — *Read-Only API* is on in TWS (step 3), or the
+account isn't allowed to trade that product (options, extended hours,
+overnight need permissions in Client Portal).
+
 **Orders rejected outside RTH** — IBKR rejects plain market orders in
 extended hours. Use limit orders with `outside_rth: true` (the close
 endpoints and algos already handle this).
 
+## Going live
+
+Nothing in this repo flips to live trading by itself. Live use means changing
+`IB_MODE` / the port yourself and logging TWS in to a live account. Before you
+do: run each algo you intend to use on paper for a long stretch, compare its
+real fills and fees with its backtest expectation (the dashboard's scorecard
+does this), start with the smallest size, and keep the kill switches (cancel
+all, flatten all) in reach. You are responsible for what runs on your account.
+
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). The software is provided "as is", without
+warranty of any kind. Nothing here is investment advice.
+
