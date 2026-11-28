@@ -190,12 +190,15 @@ function RecorderRow({ algo, onOpen, onAction, pending, busy }) {
         <span className="text-[11px] text-ink-3">{algo.sessions.join(' · ')}</span>
       </div>
       <div className="flex min-w-0 flex-1 basis-64 items-center gap-3 text-[11px]">
-        <span
-          className={clsx('whitespace-nowrap', stale ? 'font-semibold text-warn' : 'text-ink-3')}
-          title={rec?.last_write ? `Last file written ${new Date(rec.last_write).toLocaleString()}` : 'Nothing recorded yet'}
-        >
-          {stale ? 'Not recording · ' : ''}wrote {ago(rec?.last_write)}
-        </span>
+        {rec && (
+          // Recorders only: a tool such as the Discord notifier writes no data files.
+          <span
+            className={clsx('whitespace-nowrap', stale ? 'font-semibold text-warn' : 'text-ink-3')}
+            title={rec.last_write ? `Last file written ${new Date(rec.last_write).toLocaleString()}` : 'Nothing recorded yet'}
+          >
+            {stale ? 'Not recording · ' : ''}wrote {ago(rec.last_write)}
+          </span>
+        )}
         {status && (
           <span className="num min-w-0 truncate text-ink-2" title={status}>
             {status}
