@@ -605,7 +605,9 @@ account and a symbol takes 2, so the backend streams at most 2 symbols
 is cancelled; the backend buffers 50,000 ticks per symbol, so a recorder
 restart loses only what arrived while it was down (`dropped` is logged).
 Settings: `TREC_SYMBOLS` (SPY,QQQ), `TREC_SECONDS` (2), `TREC_DIR`. Its
-recordings can't be re-fetched: back them up. Expect a few hundred MB a month.
+recordings can't be re-fetched: back them up. Expect a few hundred MB a day
+(SPY alone sends hundreds of quote changes a second): `scripts/after_close.sh` gzips every
+finished day (about 4-5x smaller; `backtest.ticks.read` opens either form).
 
 ## When to turn algos on and off
 
