@@ -320,6 +320,22 @@ ALGOS = [
         "records": {"dir": "quotes", "sessions": ["RTH", "EXT", "OVERNIGHT"], "stale_seconds": 300},
     },
     {
+        "key": "tick_recorder",
+        "stage": "tool",
+        "verdict": "Research tool: records every quote change and trade, places no orders.",
+        "title": "Tick Recorder",
+        "script": "utils/tick_recorder.py",
+        "style": "Research",
+        "summary": "Places no orders. Saves every quote change and every print of SPY and QQQ "
+        "(IB's tick-by-tick stream), so lead-lag between names and a passive order's queue "
+        "position can be tested at tick resolution. Uses 4 of IB's 5 tick-by-tick requests.",
+        "sessions": ["RTH", "EXT"],
+        "horizon": "Data",
+        "trades": False,
+        # SPY quotes change many times a second in RTH; quiet for 5 min = lost data.
+        "records": {"dir": "ticks", "sessions": ["RTH"], "stale_seconds": 300},
+    },
+    {
         "key": "scan_recorder",
         "stage": "tool",
         "verdict": "Research tool: records IB scanner results, places no orders.",

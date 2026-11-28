@@ -9,6 +9,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live` |
 | GET  | `/market/history/{symbol}` | Historical bars |
 | GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription) |
+| GET  | `/market/ticks/{symbol}?since=` | Tick-by-tick quotes and trades after sequence `since`; the first call starts the stream (2 symbols at most, 60 s linger) |
 | GET  | `/market/flow/{symbol}` | Buy- vs sell-initiated volume (Lee-Ready) |
 | GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
 | GET  | `/market/contract/{symbol}` | Stock type, industry, listing |

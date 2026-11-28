@@ -1,0 +1,201 @@
+"""Tick-by-tick streams (buffer, budget, cleanup) and the tick recorder."""
+
+import asyncio
+import csv
+from datetime import datetime
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from backtest import ticks
+from ib_async import Contract, TickByTickAllLast, TickByTickBidAsk, Ticker
+from ib_async.objects import TickAttribBidAsk, TickAttribLast
+
+from app.core import tick_stream
+from app.core.errors import MarketDataError
+from app.core.market_calendar import NY
+
+T0 = datetime(2026, 11, 10, 10, 0, 0, tzinfo=NY)
+
+
+def _bidask(sec, bid=10.0, ask=10.01):
+    return TickByTickBidAsk(T0.replace(second=sec), bid, ask, 300, 200, TickAttribBidAsk())
+
+
+def _last(sec, price=10.005):
+    return TickByTickAllLast(
+        1, T0.replace(second=sec), price, 100, TickAttribLast(unreported=True), "NSDQ", "T"
+    )
+
+
+class FakeIB:
+    def __init__(self):
+        self.tickers, self.requests, self.cancelled = {}, [], []
+
+    def isConnected(self):
+        return True
+
+    def reqTickByTickData(self, contract, kind, n=0, ignore=False):
+        self.requests.append((contract.symbol, kind))
+        return self.tickers.setdefault(contract.symbol, Ticker(contract=contract))
+
+    def cancelTickByTickData(self, contract, kind):
+        self.cancelled.append((contract.symbol, kind))
+
+    def deliver(self, symbol, *ticks_):
+        t = self.tickers[symbol]
+        t.tickByTicks = list(ticks_)
+        t.updateEvent.emit(t)
+        t.tickByTicks = []  # ib_async clears them at the next network read
+
+
+def _contract(symbol, con_id):
+    return Contract(symbol=symbol, conId=con_id)
+
+
+@pytest.fixture
+def streams(monkeypatch):
+    ib = FakeIB()
+    monkeypatch.setattr(tick_stream.ib_connection, "get_ib", lambda: ib)
+    s = tick_stream.TickStreams(max_streams=4)
+    s.ib = ib
+    return s
+
+
+def test_read_returns_ticks_after_since_and_starts_both_requests(streams):
+    async def go():
+        a = _contract("AAA", 1)
+        first = streams.read(a)
+        assert first["ticks"] == [] and first["seq"] == 0
+        assert streams.ib.requests == [("AAA", "BidAsk"), ("AAA", "AllLast")]
+        streams.ib.deliver("AAA", _bidask(1), _last(2), _bidask(3, 10.01, 10.02))
+        got = streams.read(a, since=0)
+        kinds = [r[1] for r in got["ticks"]]
+        assert kinds == ["q", "t", "q"] and got["seq"] == 3 and got["dropped"] == 0
+        assert got["ticks"][0] == (1, "q", T0.replace(second=1).timestamp(), 10.0, 10.01, 300, 200)
+        assert got["ticks"][1][2:] == (
+            T0.replace(second=2).timestamp(),
+            10.005,
+            100,
+            "NSDQ",
+            "T",
+            1,
+            0,
+        )
+        assert [r[0] for r in streams.read(a, since=2)["ticks"]] == [3]
+        assert len(streams.ib.requests) == 2  # a second read doesn't re-request
+
+    asyncio.run(go())
+
+
+def test_overrun_buffer_reports_dropped(streams, monkeypatch):
+    monkeypatch.setattr(tick_stream, "BUFFER", 3)
+
+    async def go():
+        a = _contract("AAA", 1)
+        streams.read(a)
+        streams.ib.deliver("AAA", *[_bidask(i) for i in range(1, 6)])
+        got = streams.read(a, since=1)  # seq 2..5 wanted; the buffer holds 3..5
+        assert [r[0] for r in got["ticks"]] == [3, 4, 5] and got["dropped"] == 1
+
+    asyncio.run(go())
+
+
+def test_budget_is_two_symbols_and_a_third_is_refused(streams):
+    async def go():
+        streams.read(_contract("AAA", 1))
+        streams.read(_contract("BBB", 2))
+        with pytest.raises(MarketDataError, match="budget is full"):
+            streams.read(_contract("CCC", 3))
+        assert ("CCC", "BidAsk") not in streams.ib.requests  # never asked IB for a 5th request
+
+    asyncio.run(go())
+
+
+def test_idle_stream_is_cancelled_and_frees_its_budget(streams, monkeypatch):
+    monkeypatch.setattr(tick_stream, "LINGER", 0.01)
+
+    async def go():
+        streams.read(_contract("AAA", 1))
+        await asyncio.sleep(0.05)
+        assert streams.active() == 0
+        assert streams.ib.cancelled == [("AAA", "BidAsk"), ("AAA", "AllLast")]
+
+    asyncio.run(go())
+
+
+def test_new_ib_session_forgets_old_streams(streams, monkeypatch):
+    async def go():
+        streams.read(_contract("AAA", 1))
+        monkeypatch.setattr(tick_stream.ib_connection, "get_ib", lambda: FakeIB())
+        assert streams.read(_contract("AAA", 1))["seq"] == 0 and streams.active() == 1
+
+    asyncio.run(go())
+
+
+def test_read_skips_unfinished_files_and_parses_floats(tmp_path):
+    d = tmp_path / "2026-11-10"
+    d.mkdir()
+    (d / "AAA_trades.csv").write_text(
+        ",".join(ticks.TRADE_FIELDS) + "\n1.0,10.0,100,NSDQ,T,0,0\n2.0,10.01,50,NYSE,,1,0\n3.0,10"
+    )
+    rows = ticks.read("2026-11-10", "AAA", "trades", str(tmp_path))
+    assert [r["price"] for r in rows] == [10.0, 10.01] and rows[1]["exchange"] == "NYSE"
+    assert ticks.read("2026-11-10", "ZZZ", "quotes", str(tmp_path)) == []
+
+
+@pytest.fixture
+def recorder(tmp_path, monkeypatch):
+    from utils import tick_recorder as rec
+
+    monkeypatch.setattr(rec, "SYMBOLS", ["AAA"])
+    served = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        served.append(request)
+        since = int(request.url.params["since"])
+        q = (1, "q", T0.timestamp(), 10.0, 10.01, 300, 200)
+        t = (2, "t", T0.timestamp() + 0.5, 10.005, 100, "NSDQ", "T", 0, 0)
+        rows = [r for r in (q, t) if r[0] > since]
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"symbol": "AAA", "seq": 2, "dropped": 0, "ticks": rows},
+            },
+        )
+
+    algo = rec.TickRecorder()
+    algo.dir = str(tmp_path / "ticks")
+    algo.backend.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://test"
+    )
+    algo.served = served
+    return algo
+
+
+def test_recorder_appends_each_tick_once_and_never_trades(recorder):
+    async def go():
+        await recorder.poll()
+        await recorder.poll()  # nothing new: since = 2
+        await recorder.close()
+
+    asyncio.run(go())
+    with open(f"{recorder.dir}/2026-11-10/AAA_quotes.csv") as f:
+        quotes = list(csv.reader(f))
+    with open(f"{recorder.dir}/2026-11-10/AAA_trades.csv") as f:
+        trades = list(csv.reader(f))
+    assert quotes == [ticks.QUOTE_FIELDS, [str(T0.timestamp()), "10.0", "10.01", "300", "200"]]
+    assert trades[1][1:] == ["10.005", "100", "NSDQ", "T", "0", "0"] and len(trades) == 2
+    assert recorder.quotes == 1 and recorder.trades == 1
+    assert [r.method for r in recorder.served] == ["GET", "GET"]
+    assert [r.url.params["since"] for r in recorder.served] == ["0", "2"]
+
+
+def test_tick_recorder_is_registered_as_a_non_trading_tool():
+    from app.services.algo_service import ALGOS
+
+    entry = next(a for a in ALGOS if a["key"] == "tick_recorder")
+    assert entry["trades"] is False and entry["stage"] == "tool"
+    assert entry["script"] == "utils/tick_recorder.py"
+    assert SimpleNamespace(**entry).records["dir"] == "ticks"

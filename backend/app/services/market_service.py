@@ -9,6 +9,7 @@ from app.core.market_calendar import NY
 from app.core.market_data import market_data, market_depth
 from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
 from app.core.polling import poll_until
+from app.core.tick_stream import tick_streams
 
 # Snapshot fields arrive asynchronously after a subscription starts; poll and
 # return as soon as the data lands (instant on a warm subscription, typically
@@ -278,6 +279,13 @@ class MarketService:
                 lambda: len(ticker.domBids) >= num_rows and len(ticker.domAsks) >= num_rows,
                 max(0.0, DEPTH_FILL_SECONDS - market_depth.age(contract)),
             )
+
+    async def get_ticks(self, symbol: str, since: int = 0, limit: int = 20_000) -> dict:
+        """Tick-by-tick quotes (``q``: seq, ts, bid, ask, bid size, ask size) and
+        trades (``t``: seq, ts, price, size, exchange, conditions, unreported,
+        past limit) after ``since``. The first call starts the stream."""
+        contract = await contracts.stock(symbol)
+        return tick_streams.read(contract, since, limit)
 
     async def get_depth(self, symbol: str, num_rows: int = 5, smart_depth: bool = True) -> dict:
         """Level 2 order book snapshot: top ``num_rows`` price levels per side.

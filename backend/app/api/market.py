@@ -37,6 +37,16 @@ async def get_order_flow(
     return ok(await market_service.get_order_flow(symbol, seconds, anchor))
 
 
+@router.get("/ticks/{symbol}")
+async def get_ticks(
+    symbol: Symbol, since: int = Query(0, ge=0), limit: int = Query(20000, ge=1, le=50000)
+):
+    """Tick-by-tick quotes and trades after sequence ``since`` (the first call
+    starts the stream; a stream nobody reads for 60 s is cancelled). IB allows
+    2 symbols at once (5 tick-by-tick requests per account)."""
+    return ok(await market_service.get_ticks(symbol, since, limit))
+
+
 @router.get("/rvol/{symbol}")
 async def get_relative_volume(symbol: Symbol, use_rth: bool = True):
     """Today's volume so far vs the average up to the same time of day over
