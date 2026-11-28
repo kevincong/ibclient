@@ -81,7 +81,7 @@ backend/
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md
-.github/workflows/     # CI: ruff, pytest, frontend lint + build, Docker image build; wiki sync
+.github/workflows/     # CI: ruff, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync
 .github/                # issue forms, PR template, dependabot.yml
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")

@@ -24,7 +24,9 @@ ruff check backend && ruff format --check backend
 cd frontend && npm run lint && npm run build     # when you touched the frontend
 ```
 
-CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 26).
+CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 26) plus a
+[gitleaks](https://github.com/gitleaks/gitleaks) scan of the history for secrets. To check locally:
+`gitleaks git --redact .`
 
 ## Ground rules
 
