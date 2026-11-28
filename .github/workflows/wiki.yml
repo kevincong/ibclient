@@ -1,0 +1,52 @@
+name: Wiki
+
+# Keeps the GitHub wiki in step with the repo's markdown (scripts/sync_wiki.py). The repo is the
+# source of truth: edits made in the wiki are overwritten.
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - CLAUDE.md
+      - CONTRIBUTING.md
+      - docs/**
+      - backend/algo/README.md
+      - backend/backtest/README.md
+      - frontend/README.md
+      - scripts/sync_wiki.py
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Build pages
+        run: python scripts/sync_wiki.py "$RUNNER_TEMP/wiki-out" "$GITHUB_REPOSITORY"
+      - name: Push to the wiki
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! git clone "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"; then
+            echo "::warning::The wiki repo doesn't exist yet. Enable Wikis in the repo settings and create a first page (Wiki tab > Create the first page), then re-run this workflow."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/wiki"
+          find . -maxdepth 1 -type f -name '*.md' -delete
+          cp "$RUNNER_TEMP"/wiki-out/*.md .
+          git add -A
+          if git diff --cached --quiet; then echo "wiki already up to date"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync from ${GITHUB_SHA::7}"
+          git push

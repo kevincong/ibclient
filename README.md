@@ -128,6 +128,10 @@ hours, and watch it fill. Interactive API docs are at <http://localhost:8000/doc
 | [backend/backtest/README.md](backend/backtest/README.md) | The backtester, its data and what it models |
 | [frontend/README.md](frontend/README.md) | The dashboard |
 | [CLAUDE.md](CLAUDE.md) | Architecture notes and conventions for working on the code (also read by Claude Code) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) | How to contribute, how to report a vulnerability, community rules |
+
+The same pages are mirrored to the repository's **Wiki** tab on every push to `main`
+(`scripts/sync_wiki.py`); edit the files in the repo, not the wiki.
 
 ## Repository layout
 

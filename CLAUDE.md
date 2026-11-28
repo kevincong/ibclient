@@ -81,10 +81,12 @@ backend/
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md
-.github/workflows/     # CI: ruff, pytest, frontend lint + build, Docker image build
+.github/workflows/     # CI: ruff, pytest, frontend lint + build, Docker image build; wiki sync
+.github/                # issue forms, PR template, dependabot.yml
+CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); deploy; remote (phone)
-scripts/               # after_close.sh (daily after-close data routine), pnl_check.py (scorecard vs algo logs)
+scripts/               # sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), after_close.sh (daily after-close data routine), pnl_check.py (scorecard vs algo logs)
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
