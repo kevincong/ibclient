@@ -729,3 +729,30 @@ nothing is lost meanwhile: unsent fills stay unsent, an alert stays pending, a
 highlight stays due for the rest of its hour. A channel without a webhook is
 skipped; the account number is never posted; mentions are disabled; messages
 are chunked under Discord's 2000 characters and 429 answers wait `retry_after`.
+
+## Private algos
+
+Algos you don't want published live in `backend/algo/private_algos/`, which is
+git-ignored (it never reaches a commit or a clone). Put the scripts there plus
+a `registry.json`: a list of entries shaped like the ones in
+`algo_service.ALGOS`, where `script` is a file name inside that folder:
+
+```json
+[{"key": "my_edge", "title": "My Edge", "script": "my_edge_algo.py",
+  "stage": "paper", "style": "Intraday", "summary": "...", "sessions": ["RTH"],
+  "run_env": {"MY_SYMBOLS": "XYZ"}}]
+```
+
+They then appear on the dashboard like any algo (Start / Stop / Stop &
+flatten, logs, ownership ledger). The backend reads the registry at start-up,
+so restart it after editing; a key that a shipped algo already uses, or an
+unreadable file, is skipped. A script needs the shared helpers on its path:
+start it with
+
+```python
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils import BackendClient, run_algo  # noqa: E402
+```
+
+Back the folder up yourself (for example a private repo): git won't.

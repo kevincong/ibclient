@@ -16,6 +16,7 @@ own positions first.
 """
 
 import json
+import logging
 import os
 import re
 import signal
@@ -30,6 +31,8 @@ from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
 from app.core.order_tags import algo_ref
+
+logger = logging.getLogger(__name__)
 
 ALGO_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "algo"))
 LOG_DIR = os.path.join(ALGO_DIR, "logs")
@@ -347,6 +350,48 @@ ALGOS = [
         "trades": False,
     },
 ]
+
+
+# Private algos: scripts and a registry.json in backend/algo/private_algos/ (git-ignored,
+# never published). registry.json is a list of entries shaped like the ones above; a
+# "script" is a file name inside that folder, and a key that already exists is skipped.
+PRIVATE_DIR = os.path.join(ALGO_DIR, "private_algos")
+
+
+def load_private_algos(directory: str = PRIVATE_DIR) -> list[dict]:
+    """The private registry's valid entries (an unreadable file or entry is skipped)."""
+    path = os.path.join(directory, "registry.json")
+    try:
+        with open(path) as f:
+            entries = json.load(f)
+        assert isinstance(entries, list)
+    except FileNotFoundError:
+        return []
+    except OSError, ValueError, AssertionError:
+        logger.warning("private_algos/registry.json is unreadable: ignored")
+        return []
+    found, taken = [], {a["key"] for a in ALGOS}
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("key") or not e.get("script") or e["key"] in taken:
+            continue
+        taken.add(e["key"])
+        found.append(
+            {
+                "stage": "idea",
+                "verdict": "Private algo.",
+                "title": e["key"].replace("_", " ").title(),
+                "style": "Private",
+                "summary": "",
+                "sessions": ["RTH"],
+                "horizon": "",
+                **e,
+                "script": os.path.join("private_algos", e["script"]),
+            }
+        )
+    return found
+
+
+ALGOS += load_private_algos()
 _BY_KEY = {a["key"]: a for a in ALGOS}
 
 # Algos that hold positions without a resting broker stop, by design (daily

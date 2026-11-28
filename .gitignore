@@ -195,6 +195,8 @@ pnpm-debug.log*
 
 # Algo run logs
 backend/algo/logs
+# Private algos: scripts + registry.json, never published (see backend/algo/README.md)
+backend/algo/private_algos
 
 # start.sh process tracking
 .pids
