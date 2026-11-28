@@ -470,7 +470,7 @@ within ~30 days; s = (X - m) / sigma_eq with today's quote mid as the close.
 +0.75, either on an unusable fit; each ETF hedge is -sum(beta x stock $) of
 the stocks held after the day's orders, re-sized past 5%. The book is the
 algo's owned positions, so a restart resumes it. Evidence
-(`backtest/results/al1`, 20 y daily, 90 names): the pre-registered tune pick
+(a local research run, not in the repo: 20 y daily, 90 names): the pre-registered tune pick
 (k 1.5, 2007-2016 net Sharpe +0.29, mostly 2008) FAILED its 2017-2025 judge
 (Sharpe -0.37, 4 of 9 years positive); on paper at the user's request. The residual book shorts large-cap stocks too.
 

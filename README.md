@@ -445,9 +445,10 @@ python -m backtest calibrate                       # simulated vs recorded books
 
 The full command list with every option is in [CLAUDE.md](CLAUDE.md)
 (Development Commands) and [backend/backtest/README.md](backend/backtest/README.md).
-Research scripts that aren't part of the platform live in the git-ignored
-`backend/backtest/results/` as `*.py.txt`: copy one outside `backend/` as `.py`
-to run it. A `.py` file created or changed under `backend/` reloads the live
+Research output and scripts live in `backend/backtest/results/`, which is
+git-ignored: it exists only on the machine that ran the research, so a fresh
+clone starts without it (it is created by your own runs). Scripts there are
+saved as `*.py.txt`: copy one outside `backend/` as `.py` to run it. A `.py` file created or changed under `backend/` reloads the live
 backend (`fastapi dev` watches it).
 
 ### Develop and test a change
