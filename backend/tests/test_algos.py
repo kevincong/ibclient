@@ -3410,3 +3410,35 @@ def test_pairs_residual_hedge_uses_the_fills_when_positions_lag(broker, monkeypa
     shares = int(ps.RES_LEG_NOTIONAL // cheap)
     assert broker.positions["AAA"]["position"] == shares
     assert broker.positions["XLF"]["position"] == -round(beta * shares * cheap / etf[-1]) < 0
+
+
+def test_pairs_residual_logs_the_stocks_it_skips(broker, monkeypatch):
+    """CVX was skipped silently in the 11-27 e2e: a stock with too little
+    history, or no price today, is now named in the log."""
+    import pairs_stat_arb_algo as ps
+
+    monkeypatch.setattr(ps, "PAIRS", [])
+    monkeypatch.setattr(ps, "RES_UNIVERSE", {"AAA": "XLF", "BBB": "XLF", "CCC": "XLF"})
+    stock, etf = _residual_market()
+    broker.history["AAA"] = daily_bars(stock[:-1])
+    broker.history["BBB"] = daily_bars(stock[:10])  # too short a history
+    broker.history["CCC"] = daily_bars(stock[:-1])
+    broker.history["XLF"] = daily_bars(etf[:-1])
+    for sym, px in (("AAA", stock[-1]), ("BBB", stock[-1]), ("XLF", etf[-1])):
+        broker.quotes[sym] = {"symbol": sym, "bid": px - 0.01, "ask": px + 0.01, "last": px,
+                              "spread_pct": 0.0004}  # fmt: skip
+    broker.quotes["CCC"] = {"symbol": "CCC", "bid": None, "ask": None, "last": None,
+                            "spread_pct": None}  # fmt: skip
+    lines: list[str] = []
+    monkeypatch.setattr(ps, "log", lines.append)
+    monkeypatch.setattr(ps, "now_ny", lambda: datetime(2026, 7, 2, 15, 52, tzinfo=NY))
+
+    async def run():
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        await algo._cycle()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert any("skipped 1 stock(s), short history: BBB" in x for x in lines), lines
+    assert any("skipped 1 stock(s), no price: CCC" in x for x in lines), lines
