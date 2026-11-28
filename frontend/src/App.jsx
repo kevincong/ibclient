@@ -141,16 +141,19 @@ export default function App() {
       JSON.parse(hedgeKey),
       stockRows.filter((r) => !attribution[r.symbol]),
     )
-    return stockRows.map((r) => ({
-      ...r,
-      protection: withHedges(
+    return stockRows.map((r) => {
+      const p = withHedges(
         r.protection,
         Math.abs(r.position),
         optionCover(r, optionRows),
         covered[r.symbol],
         legs.has(r.symbol) && !attribution[r.symbol],
-      ),
-    }))
+      )
+      // An algo that holds without a broker stop by design (dual momentum,
+      // RSI pullback, pairs ...) isn't "unprotected": its exit is its rule.
+      const byDesign = p.status === 'none' && attribution[r.symbol]?.stopExpected === false
+      return { ...r, protection: byDesign ? { ...p, status: 'design' } : p }
+    })
   }, [stockRows, exposed, optionRows, attribution, hedgeKey])
   // Manual VOO / QQQM shares held: a new hedge must not go the other way (IB nets).
   const hedgeHoldings = Object.fromEntries(

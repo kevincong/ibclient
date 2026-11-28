@@ -227,3 +227,24 @@ def test_a_multi_day_hold_across_an_early_save_is_kept(tmp_path):
     assert dm["trades"] == 1 and dm["dropped"] == []
     assert pairs["all_trades"] == 1 and pairs["dropped"] == []  # closed by hand on 11-25
     assert len(pairs["open"]) == 1  # 11-27's lot is still held
+
+
+def test_a_file_time_is_recorded_once_so_a_copy_keeps_the_gap(tmp_path):
+    """A day saved before saved.json existed is judged by its file time; that
+    time is written to saved.json the first time, so copying the folder (which
+    resets file times to now) can't make an early save look complete."""
+    import os
+    import shutil
+    from datetime import datetime
+
+    folder = tmp_path / "a"
+    scorecard.save(
+        str(folder), [fill(1, "soxl_soxs", "SOXL", "BOT", 31, 31.62, "2026-11-25T21:00:28+00:00")]
+    )
+    (folder / "saved.json").unlink()  # as before PR #153
+    early = datetime(2026, 11, 25, 16, 6, tzinfo=scorecard.NY).timestamp()
+    os.utime(folder / "2026-11-25.json", (early, early))
+    assert scorecard.incomplete_days(str(folder), ["2026-11-25"]) == ["2026-11-25"]
+    copy = tmp_path / "b"
+    shutil.copytree(folder, copy)  # file times are now
+    assert scorecard.incomplete_days(str(copy), ["2026-11-25"]) == ["2026-11-25"]

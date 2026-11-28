@@ -28,6 +28,12 @@ function Protection({ p }) {
         {p.status === 'full' ? <ShieldCheck size={12} /> : <ShieldHalf size={12} />} Options
       </Badge>
     )
+  if (p.status === 'design')
+    return (
+      <Badge tone="neutral" title="The owning algo holds this without a broker stop by design: its exit rule is the risk control">
+        No stop (by design)
+      </Badge>
+    )
   if (p.status === 'none')
     return (
       <Badge tone="loss" title="No working stop or trailing stop on the exit side">

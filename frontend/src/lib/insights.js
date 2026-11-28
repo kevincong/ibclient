@@ -74,7 +74,8 @@ export function algoAttribution(algos = []) {
   const map = {}
   for (const a of algos) {
     for (const [s, shares] of Object.entries(a.owned ?? {})) {
-      map[s] ??= { key: a.key, title: a.title, running: a.running, shares }
+      // stopExpected false: the algo holds it without a broker stop by design
+      map[s] ??= { key: a.key, title: a.title, running: a.running, shares, stopExpected: a.protection?.[s]?.expected }
     }
   }
   return map

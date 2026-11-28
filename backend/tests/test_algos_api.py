@@ -42,6 +42,12 @@ def test_classify_event_kinds():
     assert classify("flatten finished; stopping") == "info"
     assert classify("algo running via http://x | stop=1.5x30mVol") == "info"
     assert classify("end-of-day flatten: closing 2 position(s)") == "exit"
+    # The backend restarting for a deploy (11-27 12:15): not an algo error.
+    assert (
+        classify("GET /positions/ failed: ConnectError: All connection attempts failed") == "info"
+    )
+    assert classify("positions read failed; using the last good snapshot") == "info"
+    assert classify("POST /orders/limit failed: HTTP 400 order rejected") == "error"
 
 
 def test_list_reports_latest_run_and_running_state(logs):

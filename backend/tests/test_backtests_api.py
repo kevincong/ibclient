@@ -223,3 +223,14 @@ def test_scorecard_reads_the_saved_fills_only(service):
     assert next(r for r in first["rows"] if r["algo"] == "orb")["all_trades"] == 1
     missing = api_request("GET", "/backtests/scorecard?day=2026-11-25")
     assert missing.status_code == 404 and "2026-11-23, 2026-11-24" in missing.json()["detail"]
+
+
+def test_research_folders_in_results_are_not_runs(service):
+    """11-27: after_close, ttr_r456 ... showed as 34 'failed' runs."""
+    import os
+
+    write_run(service)
+    for name in ("after_close", "ttr_r456"):
+        os.makedirs(os.path.join(service.results_dir, name, "2026-11-27"))
+    ids = [r["id"] for r in service.list_runs()]
+    assert ids == ["orb_run_20261114_101500"]

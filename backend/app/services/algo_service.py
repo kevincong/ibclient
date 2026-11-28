@@ -102,8 +102,9 @@ ALGOS = [
         "script": "top_trade_rate_algo.py",
         "style": "Order book",
         "summary": "Watches the most active stocks' order books and goes long or short "
-        "on a hard imbalance, with a vol-scaled stop; banks half at +0.5x stop, trails "
-        "the runner.",
+        "on a hard imbalance, with a vol-scaled stop; a break-even stop after all costs at "
+        "+0.5x stop turns into a widening trail; a short that hasn't got there in 10 min is "
+        "closed.",
         "sessions": ["RTH"],  # default; choose per run (session_env)
         "configurable_sessions": ["RTH", "EXT", "OVERNIGHT"],
         "session_env": "TTR_SESSIONS",
@@ -462,6 +463,16 @@ def recording_status(spec: dict, now: datetime, data_dir: str | None = None) -> 
 
 # Ordered: the first matching kind wins ("filled ... | stop @" is a fill).
 _KINDS = [
+    # A request that couldn't reach the backend (its restart for a deploy, every
+    # running algo logs a few; seen 2026-11-27 12:15) is not an algo error: the
+    # backend being down is alerted on its own (Discord notifier, /health).
+    (
+        "info",
+        re.compile(
+            r"failed: (?:ConnectError|ConnectTimeout|ReadError|ReadTimeout|RemoteProtocolError)"
+            r"|using the last good snapshot"
+        ),
+    ),
     ("error", re.compile(r"error|failed|FAILED|unavailable", re.IGNORECASE)),
     ("fill", re.compile(r"\bfilled\b|\bentered\b|BOUGHT|rotated in|pair open|partial fill")),
     (

@@ -90,12 +90,8 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
         os.replace(tmp, _path(folder, day))
         out[day] = len(rows)
     if out:
-        stamps = _saved_at(folder)
         now = datetime.now(NY).isoformat(timespec="seconds")
-        stamps.update({day: now for day in out})
-        with open(os.path.join(folder, SAVED) + ".tmp", "w") as f:
-            json.dump(stamps, f, indent=1, sort_keys=True)
-        os.replace(os.path.join(folder, SAVED) + ".tmp", os.path.join(folder, SAVED))
+        _write_saved_at(folder, {**_saved_at(folder), **{day: now for day in out}})
     return out
 
 
@@ -120,6 +116,7 @@ def last_session_end(day: str) -> datetime | None:
 def incomplete_days(folder: str, days: list[str]) -> list[str]:
     """Saved days whose last save came before their last session ended."""
     stamps = _saved_at(folder)
+    learned = {}
     out = []
     for day in days:
         end = last_session_end(day)
@@ -130,10 +127,26 @@ def incomplete_days(folder: str, days: list[str]) -> list[str]:
         elif not os.path.exists(_path(folder, day)):
             continue  # not saved yet (live fills only)
         else:
+            # A day saved before saved.json existed: its file time, recorded
+            # once, because a copy or restore of the folder resets file times
+            # and would make an early save look complete.
             saved = datetime.fromtimestamp(os.path.getmtime(_path(folder, day)), NY)
+            learned[day] = saved.isoformat(timespec="seconds")
         if saved < end:
             out.append(day)
+    if learned:
+        _write_saved_at(folder, {**stamps, **learned})
     return out
+
+
+def _write_saved_at(folder: str, stamps: dict[str, str]) -> None:
+    try:
+        tmp = os.path.join(folder, SAVED) + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(stamps, f, indent=1, sort_keys=True)
+        os.replace(tmp, os.path.join(folder, SAVED))
+    except OSError:
+        pass  # a read-only folder: the file times still serve
 
 
 def drop_open_lots(fills: list[dict], day: str) -> tuple[list[dict], list[dict]]:

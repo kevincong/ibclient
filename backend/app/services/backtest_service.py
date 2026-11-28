@@ -214,6 +214,17 @@ class BacktestService:
             entry["headline"] = {k: sweep["rows"][0]["summary"].get(k) for k in _HEADLINE}
         return entry
 
+    @staticmethod
+    def _is_run(name: str, path: str) -> bool:
+        """A backtest run or sweep: launched here (meta.json), finished on the
+        command line (summary / sweep json) or named like one. Research folders
+        in results/ (after_close, ttr_r456, ...) are not runs and showed as
+        34 "failed" ones on 2026-11-27."""
+        return bool(_DIR_NAME.match(name)) or any(
+            os.path.exists(os.path.join(path, f))
+            for f in ("meta.json", "summary.json", "sweep.json")
+        )
+
     def list_runs(self) -> list[dict]:
         try:
             names = os.listdir(self.results_dir)
@@ -222,7 +233,9 @@ class BacktestService:
         runs = [
             self._entry(n, os.path.join(self.results_dir, n))
             for n in names
-            if _RUN_ID.match(n) and os.path.isdir(os.path.join(self.results_dir, n))
+            if _RUN_ID.match(n)
+            and os.path.isdir(os.path.join(self.results_dir, n))
+            and self._is_run(n, os.path.join(self.results_dir, n))
         ]
         return sorted(runs, key=lambda r: r["started"], reverse=True)
 
