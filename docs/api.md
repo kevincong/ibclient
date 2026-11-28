@@ -1,0 +1,37 @@
+# API
+
+Every response is `{"success": true, "data": ...}`; errors are `{"success": false, "detail": ...}` with the status from the typed error (400 bad request, 404 not found, 422 validation, 503 not connected / no market data, 504 IB timeout, 500 otherwise). Interactive documentation is served at `http://localhost:8000/docs` while the backend runs. Back to the [README](../README.md).
+
+| Method | Path | What it does |
+|--------|------|--------------|
+| GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked) |
+| GET  | `/account/profile`, `/account/portfolio`, `/account/pnl` | Account summary, portfolio, daily/unrealized/realized P&L |
+| GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live` |
+| GET  | `/market/history/{symbol}` | Historical bars |
+| GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription) |
+| GET  | `/market/flow/{symbol}` | Buy- vs sell-initiated volume (Lee-Ready) |
+| GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
+| GET  | `/market/contract/{symbol}` | Stock type, industry, listing |
+| POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick` | Place orders (tag with `X-Order-Ref`) |
+| GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills, one order |
+| POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
+| GET  | `/positions/` | Positions |
+| POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |
+| GET  | `/options/strategies`, `/options/chain/{symbol}`, `/options/quotes/{symbol}` | Strategy catalog + playbook, expirations/strikes, quotes with IV and greeks |
+| GET  | `/options/regime/{symbol}`, `/options/recommend/{symbol}` | Trend/volatility regime and the strategy it calls for (built and priced) |
+| POST | `/options/strategy/preview`, `/options/strategy` | Build (`auto` or a named strategy, optional `max_risk` sizing) / place it as one combo order |
+| POST | `/options/order/preview`, `/options/order` | Price / place explicit legs, incl. closes and rolls (signed limit: + debit, - credit) |
+| GET  | `/options/positions` | Option positions with strike, right, expiry, DTE |
+| POST | `/options/positions/close/{conId}` | Close one option position with a limit order |
+| GET  | `/news/providers`, `/news/headlines/{symbol}`, `/news/article/{provider}/{id}` | News |
+| GET  | `/watchlist/`, `/watchlist/{name}`, `/watchlist/most-active`, `/watchlist/top-trade-rate` | Watchlists and scanners |
+| GET  | `/algos/`, `/algos/{key}/log` | Algo status, owned symbols, log tail |
+| POST | `/algos/{key}/start`, `/algos/{key}/stop?flatten=` | Start (optional `sessions`) / stop / stop & flatten |
+| GET  | `/positions/hedge/{symbol}?quantity=` | Protective stop (2 x ATR) and a VOO / QQQM market hedge sized by beta, with commissions |
+| GET  | `/watchlist/scan/{scan_code}`, `/watchlist/scan-codes` | Any of IB's stock scanners (`HIGH_OPEN_GAP`, `HOT_BY_VOLUME`, ...) with filters; the list of codes |
+| POST | `/watchlist/reload` | Reload the watchlists from `config.json` |
+| GET  | `/backtests/`, `/backtests/{run_id}`, `/backtests/bars/{symbol}`, `/backtests/scorecard` | Backtest runs and their results, the bars behind a trade, the paper scorecard |
+| POST | `/backtests/run`, `/backtests/{run_id}/stop` | Launch / stop a backtest or sweep (detached process) |
+| DELETE | `/backtests/{run_id}` | Delete a run's folder |
+
+Full interactive documentation at `/docs` when running.
