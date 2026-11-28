@@ -83,6 +83,14 @@ pip install -r requirements-dev.txt  # + test/lint tools (optional)
 Edit `backend/config.json` (paper trading on port 7497 is the default) and
 copy `.env.example` to `.env` if you use credential-based tooling.
 
+Phone notifications (optional): create a private Discord server with
+channels for fills, highlights, alerts and Claude's notes, give each an
+incoming webhook, and put the URLs in `.env` as `DISCORD_WEBHOOK_FILLS`,
+`_HIGHLIGHTS`, `_ALERTS` and `_CLAUDE` (see `.env.example`). Then start the
+**Discord Notifier** from the dashboard's Data recorders list: every fill,
+an hourly summary on trading days and immediate alerts reach the Discord
+phone app. It places no orders; details in `backend/algo/README.md`.
+
 ### 3. Start TWS or IB Gateway
 
 Enable API connections: File → Global Configuration → API → Settings →
@@ -224,7 +232,8 @@ backend/
   │   └── services/      # business logic talking to ib_async
   ├── algo/              # standalone trading algos (HTTP clients of the API)
   │   ├── utils/         # shared BackendClient, ledger, runtime, indicators,
-  │   │                  #   logging, clock + the non-trading book recorder
+  │   │                  #   logging, clock + the non-trading tools: book,
+  │   │                  #   quote and scan recorders, Discord notifier
   │   └── README.md      # algo runbook (strategies, risk rules, operations)
   ├── tests/             # pytest suite (API wiring + strategy behavior)
   ├── main.py            # FastAPI entry point

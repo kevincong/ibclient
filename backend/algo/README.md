@@ -699,3 +699,33 @@ positions.
 ```bash
 pytest
 ```
+
+## Discord notifier (`utils/discord_notifier.py`, dashboard card "Discord Notifier")
+
+Places no orders. Posts to a private Discord server through incoming webhooks
+read from the repo-root `.env` (git-ignored, never logged):
+
+- `DISCORD_WEBHOOK_FILLS`: every new fill (time, algo, entry / exit, side,
+  shares, symbol, price, order type when the backend still knows the order,
+  fee, IB's realized P&L on a closing fill), batched per 5-s poll. Each execId
+  is posted once (`logs/discord_notifier.state.json`); the first run marks the
+  day's earlier fills as seen.
+- `DISCORD_WEBHOOK_HIGHLIGHTS`: hourly (`DN_HIGHLIGHT_HOURS`, default 4,21 =
+  04:00-20:59 ET) on trading days: health; today's closed trades and net per
+  algo the scorecard's way (`scorecard.build` on the saved + live fills: by
+  algo tag, `excluded.json` test fills left out, early-saved-day lots dropped);
+  open positions with owner and stop status; fills this hour; what needs you.
+- `DISCORD_WEBHOOK_ALERTS`: at once, then every `DN_REALERT_MINUTES` (30)
+  while it lasts: backend / TWS / IB server down; data not live in a session;
+  an owned position whose stops don't cover it exactly once where a stop is
+  expected; an algo that stopped; new error lines in an algo's run log; a data
+  recorder that should be recording but has gone quiet.
+- `DISCORD_WEBHOOK_CLAUDE`: never posted by the loop; `python
+  backend/algo/utils/discord_notifier.py note "text"` posts one status note
+  (the research loop's updates).
+
+Robustness: a failed post pauses that channel (10 s doubling to 5 min) and
+nothing is lost meanwhile: unsent fills stay unsent, an alert stays pending, a
+highlight stays due for the rest of its hour. A channel without a webhook is
+skipped; the account number is never posted; mentions are disabled; messages
+are chunked under Discord's 2000 characters and 429 answers wait `retry_after`.

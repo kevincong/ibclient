@@ -1,0 +1,203 @@
+"""The Discord notifier (algo/utils/discord_notifier.py): fills once, alerts, highlights."""
+
+import asyncio
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+NY = ZoneInfo("America/New_York")
+NOW = datetime(2026, 11, 30, 10, 5, tzinfo=NY)  # a Monday, RTH
+
+
+@pytest.fixture
+def dn(broker, monkeypatch, tmp_path):
+    from utils import discord_notifier as mod
+
+    monkeypatch.setattr(mod, "now_ny", lambda: NOW)
+    monkeypatch.setattr(
+        mod, "webhooks", lambda env_path=None: {"fills": "f", "highlights": "h", "alerts": "a"}
+    )
+    sent = []
+
+    async def send(channel, text):
+        sent.append((channel, text))
+        return True
+
+    n = mod.DiscordNotifier(send=send)
+    n.backend.http = broker.client()
+    n.executions_dir = str(tmp_path / "executions")  # no saved days: live fills only
+    n.sent_messages = sent
+    return mod, n
+
+
+def _fill(i, ref="algo:top_trade_rate", side="BOT", pnl=0.0, minutes=0):
+    t = (NOW - timedelta(minutes=30 - minutes)).astimezone(ZoneInfo("UTC")).isoformat()
+    return {"execId": f"e{i}", "symbol": "SNDK", "side": side, "shares": 6, "price": 80.5,
+            "commission": 1.01, "time": t, "orderRef": ref, "realizedPNL": pnl, "secType": "STK"}  # fmt: skip
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_each_fill_is_posted_once_and_the_first_run_skips_history(dn, broker):
+    mod, n = dn
+    broker.executions = [_fill(1)]
+    run(n.poll_fills())
+    assert n.sent_messages == []  # first run: earlier fills are history
+    broker.executions += [
+        _fill(2, side="SLD", pnl=-12.36, minutes=5),
+        _fill(3, ref=None, minutes=6),
+    ]
+    run(n.poll_fills())
+    run(n.poll_fills())
+    fills = [t for ch, t in n.sent_messages if ch == "fills"]
+    assert len(fills) == 1  # one batch, never repeated
+    assert (
+        "**top_trade_rate** exit SELL 6 SNDK @ 80.50" in fills[0]
+        and "realized **-12.36**" in fills[0]
+    )
+    assert "manual (TWS)" in fills[0] and "e1" not in fills[0]
+
+    # A restart reads the state file: nothing is posted again.
+    again = mod.DiscordNotifier(send=n._send)
+    again.backend.http = broker.client()
+    run(again.poll_fills())
+    assert len([1 for ch, _ in n.sent_messages if ch == "fills"]) == 1
+
+
+def test_alerts_fire_on_change_and_not_every_poll(dn):
+    _, n = dn
+    algos = [{"key": "orb", "trades": True, "running": True,
+              "protection": {"AVGO": {"shares": 3, "status": "over", "expected": True},
+                             "SCHX": {"shares": 72, "status": "none", "expected": False}}}]  # fmt: skip
+    health = {
+        "ib_connected": True,
+        "ib_server_connected": True,
+        "market_data": {"live": False, "blocked": []},
+    }
+    lines = run(n.check_alerts(health, algos))
+    assert any("AVGO 3 sh has stops for MORE" in x for x in lines) and any(
+        "not live" in x for x in lines
+    )
+    assert not any("SCHX" in x for x in lines)  # no stop by design isn't an alert
+    assert (
+        run(n.check_alerts(health, algos)) == []
+    )  # still open: no repeat before the re-alert time
+    algos[0]["running"] = False
+    assert any("orb stopped running" in x for x in run(n.check_alerts(health, algos)))
+    assert any("disconnected" in x for x in run(n.check_alerts({"ib_connected": False}, algos)))
+
+
+def test_hourly_highlight_reports_pnl_positions_and_stops(dn, broker):
+    _, n = dn
+    broker.executions = [_fill(1), _fill(2, side="SLD", pnl=-12.36, minutes=5)]
+    broker.positions = {"SCHX": {"symbol": "SCHX", "position": 72, "marketPrice": 25.0}}
+    algos = [{"key": "etf_dual_momentum", "trades": True, "running": True, "owned": {"SCHX": 72},
+              "protection": {"SCHX": {"shares": 72, "status": "none", "expected": False}}, "run_env_stale": {}},
+             {"key": "top_trade_rate", "trades": True, "running": True, "owned": {}, "protection": {},
+              "run_env_stale": {"TTR_EXCLUDE": {}}}]  # fmt: skip
+    health = {
+        "mode": "paper_trading",
+        "ib_connected": True,
+        "market_data": {"live": True},
+        "accounts": ["DU123"],
+    }
+    assert n._highlight_due() == "2026-11-30 10"
+    lines = run(n.highlight(health, algos))
+    text = "\n".join(lines)
+    assert (
+        "top_trade_rate: 1 trades -2.02 (fees 2.02)" in text
+        and "SCHX +72 (etf_dual_momentum) · no stop by design" in text
+    )
+    assert "restart to apply settings: top_trade_rate" in text and "DU123" not in text
+
+
+def test_chunks_stay_under_discords_limit():
+    from utils.discord_notifier import chunks
+
+    parts = chunks(["x" * 1000] * 5)
+    assert all(len(p) <= 1900 for p in parts) and sum(p.count("x") for p in parts) == 5000
+
+
+def test_registered_as_a_non_trading_tool():
+    from app.services.algo_service import ALGOS
+
+    entry = next(a for a in ALGOS if a["key"] == "discord_notifier")
+    assert entry["trades"] is False and entry["script"] == "utils/discord_notifier.py"
+
+
+def test_fill_kinds_tell_entries_from_exits():
+    from utils.discord_notifier import fill_kinds
+
+    fills = [_fill(1), _fill(2, side="SLD", minutes=5), _fill(3, side="SLD", minutes=6),
+             _fill(4, ref="algo:etf_dual_momentum", side="SLD", pnl=4.35, minutes=7)]  # fmt: skip
+    assert fill_kinds(fills) == {"e1": "entry", "e2": "exit", "e3": "entry", "e4": "exit"}
+    # e3: a new short; e4: a carried-in position, known from IB's realized P&L
+
+
+def test_a_failing_channel_pauses_and_nothing_is_lost(dn, broker):
+    _, n = dn
+    calls = []
+
+    async def down(channel, text):
+        calls.append(channel)
+        return False
+
+    n._send = down
+    broker.executions = [_fill(1)]
+    run(n.poll_fills())  # first run: history
+    broker.executions.append(_fill(2, side="SLD", minutes=5))
+    run(n.poll_fills())
+    assert "e2" not in n.sent and n.failures["fills"] == 1
+    run(n.poll_fills())  # paused: no second try right away
+    assert calls == ["fills"]
+    lines = run(n.check_alerts({"ib_connected": False}, []))
+    assert lines == [] and n.pending_alerts  # the alert waits, it isn't dropped
+
+    async def up(channel, text):
+        n.sent_messages.append((channel, text))
+        return True
+
+    n._send, n.paused_until = up, {}  # Discord is back
+    run(n.poll_fills())
+    assert "e2" in n.sent
+    assert any("disconnected" in x for x in run(n.check_alerts({"ib_connected": False}, [])))
+
+
+def test_new_log_errors_and_a_quiet_recorder_alert(dn):
+    _, n = dn
+    health = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+
+    def algos(errors, stale=False):
+        return [
+            {"key": "gap_continuation", "trades": True, "running": True,
+             "last_run": {"file": "gap_1.log", "counts": {"error": errors}, "last_line": "[10:01] ITUB order rejected"}},
+            {"key": "book_recorder", "trades": False, "running": True,
+             "recording": {"stale": stale, "age_s": 900}},
+        ]  # fmt: skip
+
+    assert run(n.check_alerts(health, algos(1))) == []  # the first look is the baseline
+    lines = run(n.check_alerts(health, algos(3, stale=True)))
+    assert any(
+        "gap_continuation: 2 new error line(s)" in x and "ITUB order rejected" in x for x in lines
+    )
+    assert any("book_recorder has written nothing for 15 min" in x for x in lines)
+    assert run(n.check_alerts(health, algos(3, stale=True))) == []  # no repeat
+
+
+def test_note_posts_to_claude_updates(monkeypatch):
+    from utils import discord_notifier as mod
+
+    monkeypatch.setattr(mod, "webhooks", lambda env_path=None: {"claude": "c"})
+    posted = []
+
+    async def fake_post(self, channel, text):
+        posted.append((channel, text))
+        return True
+
+    monkeypatch.setattr(mod.DiscordNotifier, "_post", fake_post)
+    assert run(mod.note("[Deploy] #157 deployed")) and posted == [
+        ("claude", "[Deploy] #157 deployed")
+    ]

@@ -127,6 +127,8 @@ def incomplete_days(folder: str, days: list[str]) -> list[str]:
             continue
         if day in stamps:
             saved = datetime.fromisoformat(stamps[day])
+        elif not os.path.exists(_path(folder, day)):
+            continue  # not saved yet (live fills only)
         else:
             saved = datetime.fromtimestamp(os.path.getmtime(_path(folder, day)), NY)
         if saved < end:
@@ -246,14 +248,23 @@ def attribute_hand_closes(fills: list[dict]) -> list[dict]:
     return out
 
 
-def build(folder: str, day: str) -> list[dict]:
+def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
     """Per algo: the day's closed trades, all closed trades so far, what it
-    still holds, and the checks against its expectation."""
+    still holds, and the checks against its expectation. ``live``: today's
+    fills straight from the backend, merged by execId with the saved ones
+    without saving them (the Discord notifier's hourly highlight)."""
     days = saved_days(folder, day)
+    rows = {d: load(folder, d) for d in days}
+    if live:
+        have = {e.get("execId") for e in rows.get(day, [])}
+        extra = [e for e in live if ny_day(e["time"]) == day and e.get("execId") not in have]
+        if extra:
+            rows.setdefault(day, []).extend(extra)
+            days = sorted(set(days) | {day})
     excluded = load_excluded(folder)
     fills, left_out = [], []
     for d in days:
-        for e in load(folder, d):
+        for e in rows[d]:
             # permId is unique for good; an orderId can come back after a restart.
             e = {**e, "orderId": e.get("permId") or e.get("orderId")}
             (left_out if str(e.get("execId")) in excluded else fills).append(e)
