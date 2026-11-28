@@ -118,6 +118,11 @@ ALGOS = [
             # default since 11-27): close a short
             # that hasn't reached the break-even arm within 10 min.
             "TTR_SHORT_TIME_STOP": "600",
+            # Turn warm-up A/B from 2026-11-30 (user 11-27): each depth turn is
+            # randomly arm A (as before) or W (no entry in its first 60 s);
+            # judge after 10 RTH days (12-11) from logs/top_trade_rate_turns.csv.
+            "TTR_WARMUP_SECONDS": "60",
+            "TTR_WARMUP_AB": "1",
         },
     },
     {
