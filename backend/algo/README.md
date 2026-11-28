@@ -456,7 +456,9 @@ convergence (|z| ≤ 0.5), a structural-break stop (|z| ≥ 3.5), a −$60
 combined-leg dollar stop, or a 15-day time stop. A missed second leg is
 unwound immediately — the algo never sits one-legged. **Needs a margin
 account that can short the B-side ETFs** (defaults are easy borrows). Holds
-ride overnight by design and are re-adopted on restart.
+ride overnight by design and are re-adopted on restart, keeping their entry time
+(`logs/pairs_stat_arb.entries.json`) so the 15-day time stop isn't restarted; a pair
+adopted without a saved time starts its clock at the adoption.
 
 Residual book (on by default, `PAIR_RESIDUAL=0` off): Avellaneda & Lee's
 stock-vs-sector-ETF s-score. Once a day in 15:50-15:57 (moved by early

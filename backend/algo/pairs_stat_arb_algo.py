@@ -50,6 +50,7 @@ Run (backend must be up):
 
 import asyncio
 import itertools
+import json
 import math
 import os
 from dataclasses import dataclass
@@ -63,6 +64,7 @@ from utils import (
     make_logger,
     now_ny,
     run_algo,
+    run_logger,
 )
 
 # Pairs as A:B, comma-separated. Same-industry / same-index ETFs whose spread
@@ -212,7 +214,31 @@ class OpenPair:
     entry_time: datetime
 
 
+ENTRIES_FILE = "pairs_stat_arb.entries.json"  # "A|B" -> entry time, for the 15-day time stop
+
+
 class PairsStatArbAlgo:
+    def _entries_path(self) -> str:
+        return os.path.join(run_logger.LOG_DIR, ENTRIES_FILE)
+
+    def _persist_entries(self) -> None:
+        """Save each open pair's entry time, so a restart keeps its time stop
+        running instead of starting the 15 days over."""
+        try:
+            data = {f"{a}|{b}": p.entry_time.isoformat() for (a, b), p in self.open_pairs.items()}
+            run_logger.write_atomic(
+                self._entries_path(), json.dumps(data, indent=1, sort_keys=True)
+            )
+        except OSError as e:
+            log(f"could not save pair entry times: {e}")
+
+    def _saved_entry_time(self, key: tuple[str, str]) -> datetime | None:
+        try:
+            with open(self._entries_path()) as f:
+                return datetime.fromisoformat(json.load(f)[f"{key[0]}|{key[1]}"])
+        except OSError, KeyError, ValueError, TypeError:
+            return None
+
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="pairs_stat_arb")
         self.open_pairs: dict[tuple[str, str], OpenPair] = {}
@@ -330,6 +356,7 @@ class PairsStatArbAlgo:
             shares_b=filled_b,
             entry_time=now_ny(),
         )
+        self._persist_entries()
         log(f"[{sym_a}/{sym_b}] pair open ({direction}) {filled_a}/{filled_b} shares")
 
     async def _close_pair(self, pair: OpenPair, reason: str) -> None:
@@ -352,6 +379,7 @@ class PairsStatArbAlgo:
             return
         log(f"[{pair.sym_a}/{pair.sym_b}] pair closed ({reason})")
         self.open_pairs.pop(key, None)
+        self._persist_entries()
         self.cooldowns[key] = now_ny()
 
     # --- residual book ---
@@ -557,6 +585,7 @@ class PairsStatArbAlgo:
                 if pos_a == 0 and pos_b == 0:
                     log(f"[{pair.sym_a}/{pair.sym_b}] both legs gone (closed externally)")
                     self.open_pairs.pop(key, None)
+                    self._persist_entries()
                     self.cooldowns[key] = now_ny()
                 else:
                     pair.shares_a = int(abs(pos_a))
@@ -602,18 +631,25 @@ class PairsStatArbAlgo:
             if pos_a == 0 or pos_b == 0 or (pos_a > 0) == (pos_b > 0):
                 continue
             direction = "short_a" if pos_a < 0 else "long_a"
+            saved = self._saved_entry_time((sym_a, sym_b))
             self.open_pairs[(sym_a, sym_b)] = OpenPair(
                 sym_a=sym_a,
                 sym_b=sym_b,
                 direction=direction,
                 shares_a=int(abs(pos_a)),
                 shares_b=int(abs(pos_b)),
-                entry_time=now_ny(),
+                entry_time=saved or now_ny(),
             )
             log(
                 f"[{sym_a}/{sym_b}] adopted open pair ({direction}) "
-                f"{int(abs(pos_a))}/{int(abs(pos_b))} shares"
+                f"{int(abs(pos_a))}/{int(abs(pos_b))} shares, "
+                + (
+                    f"entered {saved:%Y-%m-%d %H:%M}"
+                    if saved
+                    else "entry time unknown: clock starts now"
+                )
             )
+        self._persist_entries()  # adopted pairs keep their time from now on
 
     # --- main loop ---
 
