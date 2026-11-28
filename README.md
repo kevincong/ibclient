@@ -175,7 +175,8 @@ in reach. You are responsible for what runs on your account.
 
 ## Support
 
-If this saved you time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/kevincong). It is a thank-you,
+If this saved you time, you can [sponsor on GitHub](https://github.com/sponsors/kevincong) or
+[buy me a coffee on Ko-fi](https://ko-fi.com/kevincong). It is a thank-you,
 not a purchase: support isn't promised and nothing here is a trading service.
 
 ## License
