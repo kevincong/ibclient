@@ -18,6 +18,7 @@ MCP server so Claude can look at and operate the account.
 [Setup guide](docs/setup.md) ·
 [Algos](#the-algos) ·
 [Runbook](docs/runbook.md) ·
+[Data and backup](docs/data.md) ·
 [API](docs/api.md) ·
 [Backtester](backend/backtest/README.md) ·
 [Dashboard](frontend/README.md)
@@ -54,6 +55,7 @@ ownership ledger), so a position you place by hand is never touched by an algo.
 | **Market data** | Live quotes with a delayed / frozen flag, history (incl. adjusted and BID/ASK bars), **Level 2 depth**, order flow (Lee-Ready), relative volume, news, any of IB's 242 scanners |
 | **Options** | Chains and greeks, a trend × volatility **regime classifier** that recommends a strategy, previews with max loss / breakevens / probability of profit, one-order combo placement, closes and rolls, a guard against uncovered short calls |
 | **Algos** | Eleven strategies with ownership ledgers, protective stops at the broker, data-feed guards, per-algo start / stop / flatten |
+| **Research data** | Recorders that place no orders save what IB cannot give back (every tick of SPY and QQQ, Level 2 books, scanner lists, fills); finished days become verified Parquet and the lot is copied to a private S3 bucket by an upload-only user |
 | **Backtester** | Runs the **unmodified algos** against a simulated backend on simulated time (about a second per trading day), with real spreads, a modelled order book, IBKR commissions and a paper scorecard |
 | **Dashboard** | KPIs, scanner, chart, risk-sized order ticket, options panel with payoff diagram, positions with stop coverage, algo monitor with live logs, backtest and scorecard panels |
 | **Claude** | MCP server with orders, options, `get_status`; drive a session from your phone with Remote Control; an optional hourly research loop |
@@ -80,10 +82,44 @@ dashboard card. None has passed the bar for more than paper trading.
 | `pairs_stat_arb` | Market neutral | Multi-day | Lost on ETF and stock pairs |
 | `option_regime` | Defined-risk options | Multi-week | Untested: the backtester has no option history |
 
-Plus four non-trading tools (Book, Quote and Scan recorders for research data, and the
+Plus five non-trading tools (Book, Quote, Scan and Tick recorders for research data, and the
 Discord notifier). Strategy details, risk rules and when to turn each on or off:
 [backend/algo/README.md](backend/algo/README.md). You can add your own without publishing
 them: see [Private algos](backend/algo/README.md#private-algos).
+
+## Research data and backup
+
+The platform saves what IBKR cannot give back, then keeps it safe off the machine. Recorders
+(they place no orders) write one folder per day; finished days are checked and compressed; an
+upload-only user copies everything worth keeping to a private S3 bucket.
+
+```mermaid
+flowchart LR
+    IB["IBKR<br/>TWS / Gateway"] --> API["FastAPI backend"]
+    API -- "REST: quotes, books,<br/>scans, tick streams" --> REC["Recorders<br/>tick, book, quote, scan<br/>(place no orders)"]
+    REC --> LOCAL["backend/backtest/data<br/>CSV, one folder per day"]
+    LOCAL -- "after midnight New York<br/>tick_close.sh" --> PQ["finished tick days<br/>verified Parquet"]
+    PQ --> SYNC["data --sync<br/>upload only, never deletes"]
+    LOCAL -- "after the close<br/>after_close.sh" --> SYNC
+    SYNC --> S3[("S3 bucket<br/>private, encrypted, versioned")]
+    LOCAL --> RES["Backtester and research<br/>Python, pandas, DuckDB"]
+    S3 -.-> RES
+```
+
+- **Tick Recorder.** Every quote change and every print of SPY and QQQ (IB allows two symbols of
+  tick-by-tick data; its historical ticks cannot backfill a day, so only live recording works).
+- **Four tiers** (`python -m backtest data`): recordings (backed up daily), sensitive recordings
+  such as fills (backed up under their own prefix), market data and results (backed up as one
+  archive per set), and process state (never).
+- **Parquet, lossless.** A finished tick day is converted in chunks and re-read against the CSV
+  value for value before the CSV is removed; anything that does not match is gzipped instead.
+  A simulated day of 3.5 million ticks went from 137.5 MB to 16.8 MB.
+- **Closed by date, not by trading hours**, so the same rule holds when US trading hours are
+  extended (planned from December 2026).
+- **Upload-only credentials.** The IAM user can put and list on four prefixes: no read, no delete.
+
+Layout, restore commands, reading the files in pandas or DuckDB and the bucket setup:
+[docs/data.md](docs/data.md).
 
 ## Quick start
 
@@ -123,6 +159,7 @@ hours, and watch it fill. Interactive API docs are at <http://localhost:8000/doc
 |---|---|
 | [docs/setup.md](docs/setup.md) | Full setup: IBKR account, market data, TWS settings, install, first order, Discord, Claude, Docker, troubleshooting |
 | [docs/runbook.md](docs/runbook.md) | Day-to-day commands: checks, start / stop, deploy, after the close, backtests, working from a second machine |
+| [docs/data.md](docs/data.md) | Research data: what is recorded, the four tiers, tick days as Parquet, the S3 backup, restore and bucket setup |
 | [docs/api.md](docs/api.md) | The REST API |
 | [backend/algo/README.md](backend/algo/README.md) | Every algo: rules, risk, operations, private algos |
 | [backend/backtest/README.md](backend/backtest/README.md) | The backtester, its data and what it models |
@@ -146,8 +183,8 @@ backend/
   main.py             API entry point          mcp_server.py   MCP server for Claude
   config.json         IBKR connection settings
 frontend/             React 19 + Vite + Tailwind dashboard
-docs/                 setup guide, runbook, API reference
-scripts/              after-close data routine, P&L cross-check
+docs/                 setup guide, runbook, data and backup, API reference
+scripts/              after-close data routine, tick-day close + S3 copy, P&L cross-check
 start.sh              start | stop | restart | deploy | remote
 Dockerfile            the backend API only (see docs/setup.md)
 ```

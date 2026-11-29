@@ -86,6 +86,11 @@ after-hours close is flagged and its open lots are dropped from the trips.
 curl -s 'localhost:8000/backtests/scorecard?day=2026-11-27' | jq '.data.rows[] | {algo, trades, net, fees, excluded, dropped}'
 ```
 
+Step 9 copies everything worth keeping to S3 (skipped until the bucket settings are in `.env`;
+see [docs/data.md](data.md)), and `scripts/tick_close.sh` converts the closed tick days and syncs
+once a day after midnight New York time. Check `after_close/<day>/s3_sync.txt` and `ticks_close.txt`:
+a `FAILED` line is retried by the next run.
+
 End-to-end tests on paper trade under the algo's tag: list their fills'
 `execId`s in `backend/backtest/data/executions/excluded.json`
 (`[{"execId": "...", "reason": "..."}]`) so the scorecard leaves them out.
