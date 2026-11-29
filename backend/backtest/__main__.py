@@ -543,6 +543,18 @@ def cmd_spreads(args) -> None:
             json.dump(result, f, indent=1, default=str)
 
 
+def cmd_tickcheck(args) -> None:
+    from . import tickcheck
+
+    root = args.dir or tickcheck.T.TICK_DIR
+    day_list = args.days or tickcheck.days(root)[-1:]
+    syms = args.symbols.split(",") if args.symbols else None
+    text, ok = tickcheck.report(day_list, root, syms)
+    print(text)
+    if not ok:
+        sys.exit(1)
+
+
 def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
@@ -806,6 +818,12 @@ def main() -> None:
     )
     p.add_argument("--dry-run", action="store_true", help="with --sync: show, don't upload")
     p.set_defaults(func=cmd_data)
+
+    p = sub.add_parser("tickcheck", help="data quality of recorded tick days (before a judge)")
+    p.add_argument("days", nargs="*", help="YYYY-MM-DD (default: the latest recorded day)")
+    p.add_argument("--dir", help="tick folder (default backtest/data/ticks)")
+    p.add_argument("--symbols", help="comma-separated (default: every symbol of the day)")
+    p.set_defaults(func=cmd_tickcheck)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)

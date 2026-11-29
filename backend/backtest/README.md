@@ -598,6 +598,18 @@ above). Limits: fills are modelled (stop or gapped open, less the half spread),
 manual / outage exits are not modelled (`stop`, `trail`, `eod` only).
 
 
+## Checking recorded tick days (`tickcheck.py`)
+
+`python -m backtest tickcheck [DAY ...] [--dir DIR] [--symbols SPY,QQQ]` reads each symbol's
+quotes and trades of a day (CSV, gzip or Parquet) and grades OK / WARN / FAIL what would silently
+bend a tick judge: rows stamped before the row ahead of them (the judges binary-search on time),
+repeated rows, crossed / locked quotes (the judges drop them), non-positive values, prices off the
+cent grid, the first / last regular-session quote vs the open / close (60 s), the longest silence
+(WARN > 60 s, FAIL > 300 s) and reported prints more than 5 ticks outside the quote of the second
+around them. It also prints the spread in ticks, the unreported and the sub-penny share of prints
+(context only: midpoint and retail executions are legitimately fractional). Exit status 1 on any
+FAIL. Thresholds are for names that quote many times a second (SPY / QQQ).
+
 ## What to back up: the data catalogue
 
 `backtest/datasets.py` puts everything the platform writes in one of four tiers, so

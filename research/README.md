@@ -59,6 +59,10 @@ personal paths: `backend/backtest/redact.py` masks them in output, and the tests
   H-TICK1 and H-QFILL are the days before that change, and later days are a separate sample with its
   own pre-registration.
 - **Smoke-test on synthetic data first** (`tick_synth.py`), then run the judge on the real days.
+- **Check the days before judging them:** `python -m backtest tickcheck DAY ...` (from `backend/`) must
+  show no FAIL for every tune and judge day (order, crossed quotes, regular-session coverage, gaps,
+  prints outside the quote). A day that FAILs is left out, and that is written in the log before the
+  judge runs, never after.
 - The scripts print what they measured; saving the output and the verdict in the log is part of
   the run.
 
