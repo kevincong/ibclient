@@ -21,6 +21,7 @@ No IBKR connection is needed for the tests: they use a mocked backend and in-pro
 ```bash
 pytest
 ruff check backend && ruff format --check backend
+mypy                                # type check: the modules in mypy.ini
 cd frontend && npm run lint && npm run build     # when you touched the frontend
 ```
 

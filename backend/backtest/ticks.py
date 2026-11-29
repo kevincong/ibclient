@@ -29,7 +29,9 @@ import gzip
 import os
 import shutil
 import time
+from collections.abc import Callable
 from datetime import date, datetime
+from typing import Any
 
 from app.core.market_calendar import NY
 
@@ -77,7 +79,7 @@ def read(day, symbol: str, kind: str, root: str = TICK_DIR) -> list[dict]:
     pq_path = p[: -len(".csv")] + ".parquet"
     if not os.path.exists(p) and os.path.exists(pq_path):
         return _read_parquet(pq_path, kind)
-    opener = open
+    opener: Callable[..., Any] = open
     if not os.path.exists(p) and os.path.exists(p + ".gz"):
         p, opener = p + ".gz", gzip.open
     try:
@@ -211,6 +213,7 @@ def to_parquet(src: str) -> bool:
                     column_encoding=enc,
                 )
             writer.write_table(out, row_group_size=out.num_rows)  # exactly one row group per chunk
+        assert writer is not None  # rows > 0 above: at least one chunk was written
         writer.close()
         pf = pq.ParquetFile(tmp)  # the file as written, against a fresh pass over the CSV
         if pf.metadata.num_rows != rows or pf.num_row_groups == 0:

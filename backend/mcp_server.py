@@ -54,7 +54,7 @@ MCP_ORDER_REF = "manual:mcp"
 
 
 @asynccontextmanager
-async def server_lifespan(server: MCPServer):
+async def server_lifespan(_server: MCPServer):
     """Connect to IBKR on startup (retrying in the background, like the
     backend), disconnect on shutdown."""
     # stdout is the MCP stdio protocol stream; diagnostics must go to stderr.

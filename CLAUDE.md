@@ -82,7 +82,7 @@ backend/
   └── config.json      # IBKR connection settings
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md
-.github/workflows/     # CI: ruff, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync
+.github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync
 .github/                # issue forms, PR template, dependabot.yml
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
@@ -113,6 +113,10 @@ scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps 
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest
+
+# Type check (mypy.ini: the app, algo/utils and the data modules; the modules with known errors are listed
+# there with ignore_errors and skipped; fix one and delete its section, never add one for new code)
+mypy
 
 # Lint / format (config in ruff.toml)
 ruff check backend
