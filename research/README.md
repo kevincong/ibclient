@@ -37,6 +37,16 @@ be added without a row and a row cannot point at a missing script. Some older ju
 in the git-ignored results folder of the machine that ran them (marked `local:`); move one into
 `judges/` when it is used again.
 
+## What lives here, and what does not
+
+This folder holds the research infrastructure and the judges of ideas that were tested and failed:
+they document why things do not work, which is the point of a project that claims no edge. A
+hypothesis that looks promising is a different case: its judge belongs in a private repository,
+written there before its data is read (the commit timestamp keeps the pre-registration credible),
+and a `PASS` row is not published here without the owner's decision. Nothing needs to move today;
+the trigger is the first `PASS` in the registry. Never commit account numbers, bucket names, keys or
+personal paths: `backend/backtest/redact.py` masks them in output, and the tests grep for paths.
+
 ## Rules that make a result count
 
 - **Pre-register before looking:** the metric, the tune / judge split, the number of variants and
