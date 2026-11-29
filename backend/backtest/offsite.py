@@ -26,6 +26,7 @@ import tempfile
 from datetime import date
 
 from . import BACKEND_DIR, datasets
+from .redact import mask
 
 KEYS = ("TICK_S3_BUCKET", "AWS_PROFILE", "AWS_REGION")
 STATE_FILE = os.path.join(
@@ -161,13 +162,51 @@ def archive(
         if r.returncode:
             return False, f"FAILED ({r.returncode}): {rel} -> {dest}\n    " + (
                 r.stderr or r.stdout
-            ).strip()
+            ).strip()  # masked with the rest of the report in run()
         size = os.path.getsize(path)
     state[key] = sig
     return (
         True,
         f"ok ({sig[0]} files, {sig[1] / 1e6:,.1f} -> {size / 1e6:,.1f} MB): {rel} -> {dest}",
     )
+
+
+def sync_files(local: str, rel: str, today: date) -> dict[str, int]:
+    """{path relative to the item: size} of what ``aws s3 sync`` of a folder uploads: no dotfiles,
+    nothing dated today, and for the tick folder only converted days (the same rules as
+    ``commands``, so ``scripts/verify_backup.py`` checks exactly what the sync promises)."""
+    found = {}
+    for root, dirs, names in os.walk(local):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for n in names:
+            path = os.path.join(root, n)
+            sub = os.path.relpath(path, local)
+            if n.startswith(".") or str(today) in sub:
+                continue
+            if rel == "backtest/data/ticks" and n.endswith((".csv", ".tmp")):
+                continue
+            found[sub] = os.path.getsize(path)
+    return found
+
+
+def expected_objects(
+    plan: list[tuple[str, str]], backend: str, today: date
+) -> tuple[dict[str, int], list[str]]:
+    """({object key: size} for the per-file items, [keys] of the archives) a full sync leaves."""
+    files, archives = {}, []
+    for rel, key in plan:
+        local = os.path.join(backend, rel)
+        if str(today) in rel:
+            continue
+        if key.endswith(".tar.gz"):
+            if os.path.exists(local):
+                archives.append(key)
+        elif os.path.isdir(local):
+            for sub, size in sync_files(local, rel, today).items():
+                files[f"{key}/{sub}"] = size
+        elif os.path.isfile(local):
+            files[key] = os.path.getsize(local)
+    return files, archives
 
 
 def memory_dir() -> str:
@@ -212,5 +251,8 @@ def run(
         lines.append(f"{status}: {cmd[3]} -> {cmd[4]}")
         if r.returncode:
             ok = False
-            lines.append("    " + (r.stderr or r.stdout).strip().replace("\n", "\n    "))
-    return ok, lines or ["nothing to upload"]
+            lines.append("    " + mask((r.stderr or r.stdout).strip()).replace("\n", "\n    "))
+    bucket = cfg[
+        "TICK_S3_BUCKET"
+    ]  # the report is read in logs and chat: no bucket, account or home path
+    return ok, [mask(line).replace(bucket, "<bucket>") for line in lines] or ["nothing to upload"]

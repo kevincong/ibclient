@@ -184,7 +184,7 @@ backend/
   config.json         IBKR connection settings
 frontend/             React 19 + Vite + Tailwind dashboard
 docs/                 setup guide, runbook, data and backup, API reference
-scripts/              after-close data routine, tick-day close + S3 copy, P&L cross-check
+scripts/              pre-open check, after-close data routine, tick-day close + S3 copy, backup verify / restore / bootstrap, disk and log tools (scripts/README.md)
 start.sh              start | stop | restart | deploy | remote
 Dockerfile            the backend API only (see docs/setup.md)
 ```

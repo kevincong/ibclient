@@ -95,6 +95,36 @@ End-to-end tests on paper trade under the algo's tag: list their fills'
 `execId`s in `backend/backtest/data/executions/excluded.json`
 (`[{"execId": "...", "reason": "..."}]`) so the scorecard leaves them out.
 
+## Check the platform, the backup and the disk
+
+```bash
+.venv/bin/python scripts/preflight.py          # before a session: paper? IB up? algos and recorders running? disk? backup?
+.venv/bin/python scripts/verify_backup.py      # weekly: is everything a sync promises in the bucket?
+.venv/bin/python scripts/disk_report.py        # weekly: data by tier, free disk, days until full
+scripts/rotate_logs.sh --dry-run               # logs/*.log over 50 MB (MAX_MB) are gzipped and emptied
+```
+
+`preflight.py` prints `OK` / `WARN` / `FAIL` lines and exits 1 on a FAIL (not a paper account, IB
+down, disk nearly full). A WARN needs a look: an algo not running, a recorder quiet for too long,
+settings that need a restart, a missing S3 setting, a default AWS profile that is the root user, a
+sync with `FAILED` lines. `verify_backup.py` lists the bucket with the upload profile and exits 1
+if a finished file or an archive is missing; a growing journal may differ in size (expected).
+Their output is masked (account numbers, keys, e-mails, your home folder; the bucket shows as
+`<bucket>`), so it can be pasted.
+
+To restore after losing the disk, or to rehearse it once a year, into a scratch folder with an
+admin profile (the upload user cannot read):
+
+```bash
+scripts/restore_from_s3.sh --dest ~/ibclient-restore --profile <admin-profile> --dry-run
+scripts/restore_from_s3.sh --dest ~/ibclient-restore --profile <admin-profile> --only sensitive
+```
+
+It refuses a `--dest` inside the repo's `backend/`; copy what you need back by hand. A new bucket
+and upload user: `scripts/aws_bootstrap.sh --bucket NAME --region R --profile <admin-profile>`
+prints the commands, `--apply` runs them (see [docs/data.md](data.md)). All scripts:
+[scripts/README.md](../scripts/README.md).
+
 ## Phone: notifications and the conversation
 
 ```bash

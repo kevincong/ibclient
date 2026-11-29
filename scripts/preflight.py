@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Pre-open check: is the platform ready for a trading session? Read-only, no orders, no changes.
+
+Usage: scripts/preflight.py [--backend URL] [--min-free-gb 10] [--skip-aws]
+Exit status 1 if anything is FAIL (not paper, IB down, disk nearly full); WARN lines need a look.
+
+Checks: /health is paper_trading with a DU account and IB connected; market data live; every algo
+and recorder that should run is running, not stale and not on an outdated env; free disk;
+the S3 backup settings, the credentials of the upload profile, a root default AWS profile; and
+that the last after-close / tick-close S3 sync was recent and without FAILED lines.
+"""
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from datetime import date, datetime
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "backend"))
+from backtest.redact import mask  # noqa: E402
+
+OK, WARN, FAIL = "OK", "WARN", "FAIL"
+
+
+def get_json(url: str):
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return json.load(r)
+
+
+def check_health(h: dict) -> list[tuple[str, str]]:
+    out = []
+    accounts = h.get("accounts") or []
+    paper = h.get("mode") == "paper_trading" and any(a.startswith("DU") for a in accounts)
+    out.append(
+        (
+            OK if paper else FAIL,
+            f"mode {h.get('mode')}, accounts {', '.join(accounts) or 'none'}"
+            + ("" if paper else " : NOT a paper account, do not act"),
+        )
+    )
+    out.append((OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}"))
+    md = h.get("market_data") or {}
+    lines = md.get("lines") or {}
+    out.append(
+        (
+            OK if md.get("live") else WARN,
+            f"market data live: {md.get('live')} (blocked {md.get('blocked') or 'none'}), "
+            f"session {h.get('session')}, lines {lines.get('used', '?')}/{lines.get('limit', '?')}",
+        )
+    )
+    return out
+
+
+def check_algos(rows: list[dict]) -> list[tuple[str, str]]:
+    out, down, stale_env, stale_rec = [], [], [], []
+    for a in rows:
+        if a.get("stage") == "retired":
+            continue
+        if not a.get("running"):
+            down.append(a["key"])
+            continue
+        if a.get("run_env_stale"):
+            stale_env.append(a["key"])
+        if (a.get("recording") or {}).get("stale"):
+            stale_rec.append(a["key"])
+    running = sum(1 for a in rows if a.get("running"))
+    out.append(
+        (
+            OK if not down else WARN,
+            f"{running} running" + (f", not running: {', '.join(down)}" if down else ""),
+        )
+    )
+    if stale_env:
+        out.append((WARN, f"restart to apply new settings: {', '.join(stale_env)}"))
+    if stale_rec:
+        out.append((WARN, f"recorder quiet longer than expected: {', '.join(stale_rec)}"))
+    return out
+
+
+def check_disk(free_gb: float, min_free: float) -> list[tuple[str, str]]:
+    level = OK if free_gb >= min_free else (FAIL if free_gb < min_free / 3 else WARN)
+    return [(level, f"{free_gb:.1f} GB free on the repo disk (warn below {min_free:g})")]
+
+
+def check_last_sync(root: str, today: date, max_age_days: int = 3) -> list[tuple[str, str]]:
+    out = []
+    days = sorted(glob.glob(os.path.join(root, "backtest", "results", "after_close", "20*-*-*")))
+    for name in ("s3_sync.txt", "ticks_close.txt"):
+        files = [(d, os.path.join(d, name)) for d in days if os.path.exists(os.path.join(d, name))]
+        if not files:
+            out.append(
+                (WARN, f"no {name} yet (the S3 sync has not run, or the settings are not in .env)")
+            )
+            continue
+        d, f = files[-1]
+        age = (today - date.fromisoformat(os.path.basename(d))).days
+        with open(f) as fh:
+            text = fh.read()
+        bad = [line for line in text.splitlines() if line.startswith("FAILED")]
+        if text.lstrip().startswith("skipped"):
+            out.append((WARN, f"{name} of {os.path.basename(d)}: skipped ({text.strip()[:60]})"))
+        elif bad:
+            out.append(
+                (
+                    WARN,
+                    f"{name} of {os.path.basename(d)}: {len(bad)} FAILED line(s), first: {bad[0][:90]}",
+                )
+            )
+        else:
+            out.append(
+                (
+                    OK if age <= max_age_days else WARN,
+                    f"{name} of {os.path.basename(d)} ({age} d ago), no failures",
+                )
+            )
+    return out
+
+
+def aws(args: list[str]) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["aws", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+    return r.returncode, (r.stdout or r.stderr).strip()
+
+
+def check_aws(cfg: dict, runner=aws) -> list[tuple[str, str]]:
+    if not cfg.get("TICK_S3_BUCKET"):
+        return [
+            (WARN, "S3 backup not configured (TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION in .env)")
+        ]
+    missing = [k for k in ("AWS_PROFILE", "AWS_REGION") if not cfg.get(k)]
+    if missing:
+        return [(WARN, f"S3 backup: {', '.join(missing)} missing in .env")]
+    out = []
+    rc, text = runner(
+        [
+            "sts",
+            "get-caller-identity",
+            "--profile",
+            cfg["AWS_PROFILE"],
+            "--query",
+            "Arn",
+            "--output",
+            "text",
+        ]
+    )
+    arn = text.replace("\n", " ")
+    out.append(
+        (
+            OK if rc == 0 and ":root" not in arn else FAIL,
+            f"upload profile {cfg['AWS_PROFILE']}: "
+            + (arn.split("/")[-1] if rc == 0 else f"credentials fail ({text[:60]})")
+            + (" : this is ROOT, use an upload-only user" if ":root" in arn else ""),
+        )
+    )
+    rc, text = runner(["sts", "get-caller-identity", "--query", "Arn", "--output", "text"])
+    if rc == 0 and text.endswith(":root"):
+        out.append(
+            (
+                WARN,
+                "the default AWS profile is the root user: create an admin IAM user and delete the root access keys",
+            )
+        )
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    ap.add_argument("--min-free-gb", type=float, default=10.0)
+    ap.add_argument("--skip-aws", action="store_true")
+    args = ap.parse_args()
+    results: list[tuple[str, str]] = []
+    try:
+        results += check_health(get_json(args.backend + "/health"))
+        results += check_algos(get_json(args.backend + "/algos/")["data"])
+    except Exception as e:  # unreachable backend is the first thing to know
+        results.append((FAIL, f"backend {args.backend} not answering: {type(e).__name__}: {e}"))
+    results += check_disk(shutil.disk_usage(ROOT).free / 1e9, args.min_free_gb)
+    if not args.skip_aws:
+        from backtest import offsite
+
+        results += check_aws(offsite.settings())
+        results += check_last_sync(os.path.join(ROOT, "backend"), datetime.now().date())
+    for level, text in results:
+        print(mask(f"[{level:4s}] {text}"))
+    fails = sum(1 for level, _ in results if level == FAIL)
+    warns = sum(1 for level, _ in results if level == WARN)
+    print(f"\n{fails} FAIL, {warns} WARN")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

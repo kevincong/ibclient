@@ -1,0 +1,387 @@
+"""The operations scripts in scripts/: preflight, verify_backup, disk_report, restore_from_s3,
+aws_bootstrap, rotate_logs, and the masking they share. No AWS, no IBKR: stubs and temp folders."""
+
+import importlib.util
+import json
+import os
+import stat
+import subprocess
+from datetime import date
+from pathlib import Path
+
+import pytest
+from backtest import offsite
+from backtest.redact import mask
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+TODAY = date(2026, 12, 2)
+CFG = {"TICK_S3_BUCKET": "test-bucket", "AWS_PROFILE": "up", "AWS_REGION": "ca-central-1"}
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+preflight, verify_backup, disk_report = (
+    load("preflight"),
+    load("verify_backup"),
+    load("disk_report"),
+)
+
+
+# --- masking -----------------------------------------------------------------------------------
+
+
+def test_mask_hides_accounts_arns_keys_emails_webhooks_and_the_home_folder():
+    home = os.path.expanduser("~")
+    fake_key = "AKIA" + "ABCDEFGHIJKLMNOP"  # built, so a secret scanner does not flag the test
+    text = (
+        "User: arn:aws:iam::123456789012:user/up is not authorized; paper DU1234567; "
+        f"key {fake_key}; me@example.com; https://discord.com/api/webhooks/1/abc; "
+        f"{home}/proj; root 123456789012"
+    )
+    out = mask(text)
+    for secret in (
+        "123456789012",
+        "DU1234567",
+        fake_key,
+        "me@example.com",
+        "webhooks/1",
+        home,
+    ):
+        assert secret not in out
+    assert "[aws-account]" in out and "[account]" in out and "~/proj" in out
+
+
+def test_the_sync_report_masks_error_text_and_hides_the_bucket(tmp_path):
+    (tmp_path / "backtest/data/scans/2026-11-30").mkdir(parents=True)
+    (tmp_path / "backtest/data/scans/2026-11-30/HOT.csv").write_text("x")
+
+    def deny(cmd, **_):
+        err = "User: arn:aws:iam::123456789012:user/up is not authorized on s3://test-bucket/x"
+        return subprocess.CompletedProcess(cmd, 1, "", err)
+
+    ok, lines = offsite.run(
+        TODAY,
+        backend=str(tmp_path),
+        cfg=CFG,
+        runner=deny,
+        memory="",
+        state_file=str(tmp_path / "s.json"),
+    )
+    text = "\n".join(lines)
+    assert not ok and "FAILED" in text
+    assert "123456789012" not in text and "test-bucket" not in text and "<bucket>" in text
+
+
+# --- preflight ---------------------------------------------------------------------------------
+
+
+def levels(rows):
+    return [lvl for lvl, _ in rows]
+
+
+def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():
+    good = {
+        "mode": "paper_trading",
+        "accounts": ["DU1"],
+        "ib_connected": True,
+        "market_data": {"live": True},
+    }
+    assert levels(preflight.check_health(good)) == ["OK", "OK", "OK"]
+    assert preflight.check_health({**good, "mode": "live_trading"})[0][0] == "FAIL"
+    assert preflight.check_health({**good, "accounts": ["U1"]})[0][0] == "FAIL"
+    assert preflight.check_health({**good, "ib_connected": False})[1][0] == "FAIL"
+    assert (
+        preflight.check_health({**good, "market_data": {"live": False, "blocked": ["quotes"]}})[2][
+            0
+        ]
+        == "WARN"
+    )
+
+
+def test_preflight_algos_lists_what_is_down_stale_or_needs_a_restart():
+    rows = [
+        {"key": "a", "running": True},
+        {"key": "b", "running": False, "stage": "paper"},
+        {"key": "old", "running": False, "stage": "retired"},
+        {"key": "c", "running": True, "run_env_stale": {"X": {}}, "recording": {"stale": True}},
+    ]
+    out = dict(preflight.check_algos(rows))
+    assert "WARN" in levels(preflight.check_algos(rows))
+    texts = " | ".join(t for _, t in preflight.check_algos(rows))
+    assert (
+        "not running: b" in texts
+        and "old" not in texts
+        and "restart to apply" in texts
+        and "quiet" in texts
+    )
+    assert out  # non-empty
+
+
+def test_preflight_disk_levels():
+    assert preflight.check_disk(50, 10)[0][0] == "OK"
+    assert preflight.check_disk(8, 10)[0][0] == "WARN"
+    assert preflight.check_disk(2, 10)[0][0] == "FAIL"
+
+
+def test_preflight_aws_flags_root_and_missing_settings():
+    assert preflight.check_aws({})[0][0] == "WARN"
+
+    def runner_root(args):
+        return 0, "arn:aws:iam::123456789012:root"
+
+    rows = preflight.check_aws(CFG, runner_root)
+    assert rows[0][0] == "FAIL" and rows[-1][0] == "WARN"
+
+    def runner_ok(args):
+        return 0, "arn:aws:iam::123456789012:user/up"
+
+    assert levels(preflight.check_aws(CFG, runner_ok)) == ["OK"]
+
+
+def test_preflight_last_sync_reads_the_newest_after_close_folder(tmp_path):
+    d = tmp_path / "backtest/results/after_close/2026-12-01"
+    d.mkdir(parents=True)
+    (d / "s3_sync.txt").write_text("ok: a -> b\nFAILED (1): x -> y\n")
+    (d / "ticks_close.txt").write_text("2 tick files converted\nok: a -> b\n")
+    rows = preflight.check_last_sync(str(tmp_path), TODAY)
+    assert rows[0][0] == "WARN" and "FAILED" in rows[0][1] and rows[1][0] == "OK"
+    assert preflight.check_last_sync(str(tmp_path / "none"), TODAY)[0][0] == "WARN"
+
+
+# --- verify_backup -----------------------------------------------------------------------------
+
+
+def _tree(tmp_path):
+    for rel in (
+        "backtest/data/ticks/2026-11-30/SPY_quotes.parquet",
+        "backtest/data/ticks/2026-11-30/SPY_trades.csv",  # an unconverted CSV is never expected
+        "backtest/data/ticks/2026-12-02/SPY_quotes.csv",  # today
+        "backtest/data/dm_x/a.csv",
+    ):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("xx")
+    return str(tmp_path)
+
+
+def test_verify_backup_reports_missing_files_and_missing_archives(tmp_path):
+    from backtest import datasets
+
+    backend = _tree(tmp_path)
+    plan = datasets.backup_plan(backend)
+    have = {"recordings/data/ticks/2026-11-30/SPY_quotes.parquet": (2, "2026-12-01T00:00:00Z")}
+    lines, problems = verify_backup.verify(
+        plan,
+        backend,
+        CFG,
+        TODAY,
+        lister=lambda cfg, prefix: have if prefix.startswith("recordings") else {},
+    )
+    text = "\n".join(lines)
+    assert "recordings/data/ticks: 1/1 files in the bucket" in text
+    assert "SPY_trades.csv" not in text and "2026-12-02" not in text
+    assert problems == 1 and "market/dm_x.tar.gz: not in the bucket" in text
+
+
+def test_verify_backup_all_present_and_size_differences(tmp_path):
+    from backtest import datasets
+
+    backend = _tree(tmp_path)
+    plan = datasets.backup_plan(backend)
+    have = {
+        "recordings/data/ticks/2026-11-30/SPY_quotes.parquet": (5, "2026-12-01T00:00:00Z"),
+        "market/dm_x.tar.gz": (100, "2026-12-01T00:00:00Z"),
+    }
+    lines, problems = verify_backup.verify(
+        plan,
+        backend,
+        CFG,
+        TODAY,
+        lister=lambda cfg, prefix: {k: v for k, v in have.items() if k.startswith(prefix)},
+    )
+    assert problems == 0 and any("differ in size" in line for line in lines)
+
+
+def test_verify_backup_lists_with_the_profile_and_parses_the_answer():
+    seen = []
+
+    def runner(cmd, **_):
+        seen.append(cmd)
+        out = json.dumps(
+            {"Contents": [{"Key": "k", "Size": 3, "LastModified": "2026-12-01T00:00:00+00:00"}]}
+        )
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    assert verify_backup.list_prefix(CFG, "recordings/", runner) == {
+        "k": (3, "2026-12-01T00:00:00+00:00")
+    }
+    assert "--profile" in seen[0] and "up" in seen[0]
+    empty = lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, "", "")  # noqa: E731
+    assert verify_backup.list_prefix(CFG, "x/", empty) == {}
+
+
+# --- disk_report -------------------------------------------------------------------------------
+
+
+def test_disk_report_growth_and_days_left(tmp_path):
+    for day, n in (("2026-11-30", 1000), ("2026-12-01", 3000), ("notaday", 9)):
+        d = tmp_path / "ticks" / day
+        d.mkdir(parents=True)
+        (d / "f").write_bytes(b"x" * n)
+    assert disk_report.daily_growth([str(tmp_path / "ticks")], 10) == 2000
+    assert disk_report.daily_growth([str(tmp_path / "ticks")], 1) == 3000
+    assert disk_report.days_left(10_000, 2000) == 5
+    assert disk_report.days_left(10_000, 0) is None
+
+
+# --- shell scripts, with a stub `aws` on PATH ---------------------------------------------------
+
+
+@pytest.fixture
+def stub(tmp_path):
+    """A fake `aws`: logs its arguments; sts answers $STUB_ARN, head-bucket and get-user fail."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "aws.log"
+    script = bindir / "aws"
+    script.write_text(
+        '#!/bin/bash\necho "$@" >> "$STUB_LOG"\n'
+        'case "$*" in\n'
+        '  *sts*) echo "$STUB_ARN";;\n'
+        '  *head-bucket*|*"iam get-user"*) exit 1;;\n'
+        '  *list-objects-v2*) echo "market/a.tar.gz";;\n'
+        "esac\nexit 0\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    env = {
+        **os.environ,
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "STUB_LOG": str(log),
+        "STUB_ARN": "arn:aws:iam::123456789012:user/admin",
+    }
+    return env, log
+
+
+def sh(name, *args, env):
+    return subprocess.run(
+        ["bash", str(SCRIPTS / name), *args], capture_output=True, text=True, env=env
+    )
+
+
+def test_restore_dry_run_syncs_each_tier_into_dest_and_never_into_the_repo(stub, tmp_path):
+    env, log = stub
+    dest = tmp_path / "restore"
+    r = sh(
+        "restore_from_s3.sh",
+        "--dest",
+        str(dest),
+        "--profile",
+        "admin",
+        "--bucket",
+        "test-bucket",
+        "--region",
+        "r",
+        "--dry-run",
+        env=env,
+    )
+    calls = log.read_text()
+    assert r.returncode == 0, r.stderr
+    assert "s3 sync s3://test-bucket/recordings/data/" in calls and "--dryrun" in calls
+    assert "s3://test-bucket/sensitive/memory/" in calls
+    assert (
+        "test-bucket" not in r.stdout and "<bucket>" in r.stdout
+    )  # the screen never shows the bucket
+    assert "tar xz" not in calls  # dry run extracts nothing
+    repo = Path(__file__).resolve().parents[2]
+    bad = sh(
+        "restore_from_s3.sh",
+        "--dest",
+        str(repo / "backend/backtest/data"),
+        "--profile",
+        "a",
+        "--bucket",
+        "b",
+        "--region",
+        "r",
+        env=env,
+    )
+    assert bad.returncode == 2 and "refusing" in bad.stderr
+    assert sh("restore_from_s3.sh", "--dest", str(dest), env=env).returncode == 2  # no profile
+
+
+def test_aws_bootstrap_prints_by_default_and_refuses_root(stub):
+    env, log = stub
+    r = sh(
+        "aws_bootstrap.sh",
+        "--bucket",
+        "test-bucket",
+        "--region",
+        "ca-central-1",
+        "--profile",
+        "admin",
+        env=env,
+    )
+    assert r.returncode == 0 and "printing only" in r.stdout
+    assert "create-bucket" in r.stdout and "LocationConstraint=ca-central-1" in r.stdout
+    assert (
+        "put-user-policy" in r.stdout
+        and "create-access-key" in r.stdout
+        and "test-bucket" not in r.stdout
+    )
+    calls = log.read_text()
+    assert (
+        "create-bucket" not in calls and "put-user-policy" not in calls
+    )  # nothing changed without --apply
+    applied = sh(
+        "aws_bootstrap.sh",
+        "--bucket",
+        "test-bucket",
+        "--region",
+        "ca-central-1",
+        "--profile",
+        "admin",
+        "--apply",
+        env=env,
+    )
+    assert (
+        applied.returncode == 0
+        and "create-bucket" in log.read_text()
+        and "put-user-policy" in log.read_text()
+    )
+    assert (
+        "create-access-key --user-name" in applied.stdout
+        and "create-access-key" not in log.read_text()
+    )
+    root = sh(
+        "aws_bootstrap.sh",
+        "--bucket",
+        "b",
+        "--region",
+        "r",
+        "--profile",
+        "x",
+        env={**env, "STUB_ARN": "arn:aws:iam::123456789012:root"},
+    )
+    assert root.returncode == 1 and "ROOT" in root.stderr
+
+
+def test_rotate_logs_gzips_and_empties_big_logs_and_keeps_the_newest_archives(tmp_path):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "backend.log").write_bytes(b"x" * 2_200_000)
+    (logs / "frontend.log").write_bytes(b"y" * 10)
+    for i in range(4):
+        (logs / f"backend.log.2026010{i}-000000.gz").write_bytes(b"old")
+        os.utime(logs / f"backend.log.2026010{i}-000000.gz", (1000 + i, 1000 + i))
+    env = {**os.environ, "LOG_DIR": str(logs), "MAX_MB": "2", "KEEP": "2"}
+    dry = sh("rotate_logs.sh", "--dry-run", env=env)
+    assert "rotate backend.log" in dry.stdout and (logs / "backend.log").stat().st_size == 2_200_000
+    r = sh("rotate_logs.sh", env=env)
+    assert r.returncode == 0 and (logs / "backend.log").stat().st_size == 0
+    assert (logs / "frontend.log").stat().st_size == 10
+    assert len(list(logs.glob("backend.log.*.gz"))) == 2  # the new archive and the newest old one

@@ -1,0 +1,37 @@
+# scripts/
+
+Operating tools that live outside `backend/` (a `.py` file under `backend/` reloads the live
+backend, so research and operations scripts stay here). None of them places an order. Run them
+from the repo root; the Python ones use the project venv (`.venv/bin/python scripts/<name>.py`).
+
+| Script | What it does | When | Changes anything? |
+|---|---|---|---|
+| [`preflight.py`](preflight.py) | Pre-open check: paper + DU account, IB connected, market data live, every algo and recorder running and not stale, free disk, S3 settings and credentials, the last sync's result. Prints `OK` / `WARN` / `FAIL`; exit 1 on any FAIL | before each session; any time something looks off | no |
+| [`after_close.sh`](after_close.sh) | The daily data routine: fills, ORB reconcile, bars, P&L check, tick gzip/Parquet, then the S3 copy | once after the close, 16:05+ | writes data files |
+| [`tick_close.sh`](tick_close.sh) | Converts the closed tick days (Parquet) and runs the S3 sync | once a day after midnight New York time | writes data files, uploads to S3 |
+| [`verify_backup.py`](verify_backup.py) | Compares what a sync promises with what is in the bucket: missing files, size differences, missing archives, stale prefixes. Exit 1 if something is missing | weekly, and after any sync failure | no (lists the bucket) |
+| [`restore_from_s3.sh`](restore_from_s3.sh) | Restores the backup into a scratch folder (never over live data); `--only` one tier, `--dry-run` | disaster recovery; a yearly rehearsal | writes only under `--dest` |
+| [`aws_bootstrap.sh`](aws_bootstrap.sh) | Creates the private bucket, its lifecycle rule and the upload-only IAM user. Prints the commands; `--apply` runs them; refuses the root user; never creates an access key | once per bucket | only with `--apply` |
+| [`disk_report.py`](disk_report.py) | Data size by tier, free disk, and an estimate of days until full from the tick growth | weekly, or when the disk gets low | no |
+| [`rotate_logs.sh`](rotate_logs.sh) | Gzips and empties `logs/*.log` over `MAX_MB`, keeps the newest `KEEP` archives | weekly, or from a scheduler | trims `logs/` only |
+| [`pnl_check.py`](pnl_check.py) | Scorecard vs each algo's own logged exit P&L (step 7 of `after_close.sh`) | by `after_close.sh` | no |
+| [`sync_wiki.py`](sync_wiki.py) | Mirrors the repo's markdown to the GitHub wiki | by CI on every push to `main` | the wiki |
+
+## Safe by design
+
+- **Read-only on the account.** None of them talks to the order endpoints; `preflight.py` only
+  reads `/health` and `/algos/`. `after_close.sh` and `tick_close.sh` read fills and bars.
+- **Nothing sensitive in the output.** `preflight.py`, `verify_backup.py` and the sync report pass
+  through `backend/backtest/redact.py`: IBKR and AWS account numbers, access key ids, e-mail
+  addresses, webhook URLs, long tokens and your home folder are masked, and the bucket name is
+  shown as `<bucket>`. It is safe to paste or post that output; still read it first.
+- **No secrets in the repo.** Settings come from `.env` (`TICK_S3_BUCKET`, `AWS_PROFILE`,
+  `AWS_REGION`); keys stay in `~/.aws/credentials`. The scripts never create or print a key.
+- **Upload-only credentials.** The platform's AWS user can put and list, not read or delete. The
+  restore and bootstrap scripts need an admin profile you pass by name, and refuse the root user
+  (bootstrap) or the live repo folder (restore).
+- **Dry runs first.** `restore_from_s3.sh --dry-run`, `aws_bootstrap.sh` (prints unless
+  `--apply`), `rotate_logs.sh --dry-run`, `python -m backtest data --sync --dry-run`.
+
+Details and the surrounding procedures: [docs/runbook.md](../docs/runbook.md) (checks, after the
+close) and [docs/data.md](../docs/data.md) (the data, the backup, restoring).
