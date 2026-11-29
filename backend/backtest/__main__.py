@@ -247,7 +247,7 @@ def cmd_fetch(args) -> None:
         DataStore(args.data),
         args.backend,
         symbols,
-        args.days or 20,
+        20 if args.days is None else args.days,  # 0 = daily bars only, no 1-minute walk
         ext_hours=args.ext,
         quotes=args.quotes,
         daily=args.daily,
@@ -283,7 +283,7 @@ def fetch_scans(args, days: list[str], transport=None) -> None:
                     store,
                     args.backend,
                     group,
-                    args.days or fetch.CHUNK_DAYS,
+                    fetch.CHUNK_DAYS if args.days is None else args.days,
                     ext_hours=args.ext,
                     quotes=args.quotes,
                     daily=daily_bars,
@@ -626,7 +626,9 @@ def main() -> None:
     p.add_argument("--symbols", help="comma-separated symbols")
     p.add_argument("--scanner", action="store_true", help="add (and save) today's scanner lists")
     p.add_argument(
-        "--days", type=int, help="trading days of 1-minute bars (default 20; 5 with --scans)"
+        "--days",
+        type=int,
+        help="trading days of 1-minute bars (default 20; 5 with --scans; 0 = none, e.g. with --daily)",
     )
     p.add_argument("--ext", action="store_true", help="include extended-hours bars")
     p.add_argument(
