@@ -138,6 +138,18 @@ def test_preflight_names_why_ib_refused_the_connection():
     assert row[0] == "FAIL" and "10141" in row[1] and "disclaimer" in row[1]
 
 
+def test_preflight_reports_the_maker_taker_mix_once_fills_carry_it():
+    fills = [
+        {"permId": 1, "shares": 30, "commission": 0.30, "liquidity": "add"},
+        {"permId": 2, "shares": 400, "commission": 2.6, "liquidity": "remove"},
+        {"permId": 3, "shares": 50, "commission": 0.5, "liquidity": "remove"},
+        {"permId": 4, "shares": 1, "secType": "OPT", "commission": 0.7, "liquidity": "add"},
+    ]
+    out = preflight.check_pricing(fills, "tiered")
+    assert levels(out) == ["OK", "OK"]
+    assert "1 of 3 stock fills added liquidity" in out[1][1] and "2 removed" in out[1][1]
+
+
 def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():
     good = {
         "mode": "paper_trading",

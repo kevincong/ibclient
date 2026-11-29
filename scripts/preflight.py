@@ -150,6 +150,21 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         fee = max(1.0, 0.005 * sh)
         return min(fee, 0.01 * value) if value else fee
 
+    stock = [f for f in fills if f.get("secType", "STK") == "STK"]
+    known = [f["liquidity"] for f in stock if f.get("liquidity")]
+    mix = (
+        [
+            (
+                OK,
+                f"liquidity: {known.count('add')} of {len(known)} stock fills added liquidity "
+                f"(rebated on Tiered), {known.count('remove')} removed it, "
+                f"{known.count('routed')} routed",
+            )
+        ]
+        if known
+        else []
+    )
+
     looks_fixed = all(
         -0.011 < c - fixed(sh, value) < 0.011 + 3e-5 * sold
         for sh, c, sold, value in orders.values()
@@ -157,14 +172,16 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
     seen = "fixed" if looks_fixed else "tiered"
     if seen == plan:
         return [
-            (OK, f"pricing: IB_PRICING={plan}, the last saved day's {len(orders)} orders agree")
+            (OK, f"pricing: IB_PRICING={plan}, the last saved day's {len(orders)} orders agree"),
+            *mix,
         ]
     return [
         (
             WARN,
             f"pricing: IB_PRICING={plan} but the last saved day's {len(orders)} orders look {seen}: "
             "break-even stops and backtests use the wrong fees (a switch takes effect the next day)",
-        )
+        ),
+        *mix,
     ]
 
 
