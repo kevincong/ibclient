@@ -38,6 +38,15 @@ def test_the_synthetic_tick_generator_writes_whole_cent_quotes_and_prints(tmp_pa
             assert (out / day / f"{sym}_trades.csv").exists()
 
 
+def test_explore_signals_finds_its_data_from_any_folder_and_fails_loudly_without_it(tmp_path):
+    # it used to override its absolute data path with a cwd-relative "backtest/data": run from the
+    # repo root (as documented) it read nothing and printed "no signals", which looks like a result
+    text = (JUDGES / "explore_signals.py").read_text()
+    assert '\nDATA = "backtest/data"' not in text
+    r = run(JUDGES / "explore_signals.py", "--data", tmp_path, cwd=tmp_path)
+    assert r.returncode != 0 and "no book recordings under" in r.stderr
+
+
 def test_the_simulated_trading_day_passes_all_its_checks():
     r = run(ROOT / "scripts" / "simulate_tick_day.py", "--scale", "0.005")
     assert r.returncode == 0, r.stdout[-800:] + r.stderr[-400:]

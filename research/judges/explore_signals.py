@@ -1,6 +1,6 @@
 """EXPLORATORY (not a test; the variants are counted in the log): which book-signal definitions move the mid in
 their direction, before any cost? Gross signed mid move (bp) at 5 / 15 / 30 / 60 s per signal type.
-Imported by the book judges (cmaker_judge, fade_judge)"""
+Imported by book judges (`detect`). Usage (any folder): explore_signals.py [--data DIR]"""
 import os
 import os as _os
 import statistics as st
@@ -14,7 +14,6 @@ _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # the sibling
 DATA = _os.path.join(_ROOT, "backend", "backtest", "data")
 from backtest.book import read, recorded  # noqa: E402
 
-DATA = "backtest/data"
 HS = (5, 15, 30, 60)
 W, REFRACT, MAX_GAP = 5, 60.0, 3.0
 
@@ -65,13 +64,17 @@ def detect(rows, kind):
     return out
 
 
-def main():
+def main(argv=None):
+    argv = _sys.argv[1:] if argv is None else argv
+    data = argv[argv.index("--data") + 1] if "--data" in argv else DATA
     seen = {}
     for root in ("book", "book_ttr"):
-        for d, s in recorded(os.path.join(DATA, root)):
-            rows = read(d, s, os.path.join(DATA, root))
+        for d, s in recorded(os.path.join(data, root)):
+            rows = read(d, s, os.path.join(data, root))
             if (d, s) not in seen or len(rows) > len(seen[(d, s)]):
                 seen[(d, s)] = rows
+    if not seen:  # an empty read must not pass for "no signals"
+        _sys.exit(f"no book recordings under {data}")
     print(f"{len(seen)} symbol-days")
     for kind in ("base", "fade", "L1", "delta", "agree"):
         acc = {h: [] for h in HS}
