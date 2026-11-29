@@ -1,4 +1,4 @@
 # Optional: columnar storage for the research data (tick days as Parquet, see backend/backtest/ticks.py).
 # Without it the code falls back to gzip. Not needed to run the backend, the algos or the Docker image.
-pyarrow>=19
+pyarrow>=26.0.1
 numpy>=2.5.5  # the tick judges in research/judges
