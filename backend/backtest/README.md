@@ -628,7 +628,9 @@ the plan (default `IB_PRICING`). It prints:
 
 - the totals, the median error and the orders within 1 cent;
 - the same, by the order's liquidity (every fill added / removed / routed, mixed, unknown), by
-  price (under $2.50, where venues charge more and the model doesn't), and by owner (`orderRef`);
+  price (under $2.50, where venues charge more and the model doesn't), by session (RTH / EXT /
+  OVERNIGHT at the order's first fill, from `app/core/market_calendar.py`: venues and fees differ
+  outside regular hours, and the planned 23x5 hours may bring new ones), and by owner (`orderRef`);
 - the 5 worst orders.
 
 On tiered, it also prints the venue fee per share IB applied to single-class orders, backed out as
