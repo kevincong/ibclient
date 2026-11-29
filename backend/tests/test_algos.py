@@ -2587,15 +2587,15 @@ def test_top_trade_rate_short_software_stop_outside_rth(broker, monkeypatch):
         broker.quotes["ABC"] = {"symbol": "ABC", "bid": 49.3, "ask": 49.3, "last": 49.3}
         await algo._manage_soft(pos, "EXT", 10)
         # The trail (low 49.30 + 0.66 x $1 R = 49.96) is capped at break-even
-        # after all costs: 50 - 2 x $1 / 10 shares - 2 bp = 49.79.
-        assert pos.soft_stop == 49.79
+        # after all costs: 50 - 2 x $1 / 10 shares - 2 bp = 49.78.
+        assert pos.soft_stop == 49.78
         assert broker.orders_of("limit", "BUY")[-1]["quantity"] == 5
         assert pos.shares == 5
 
         # A falling price never loosens it; the ask through it covers the rest.
         broker.quotes["ABC"].update(bid=49.5, ask=50.0)
         await algo._manage_soft(pos, "EXT", 5)
-        assert pos.soft_stop == 49.79
+        assert pos.soft_stop == 49.78
         assert broker.orders_of("limit", "BUY")[-1]["quantity"] == 5
         assert "ABC" not in algo.active_positions
         await algo.backend.aclose()

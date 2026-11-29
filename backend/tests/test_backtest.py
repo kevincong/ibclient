@@ -235,6 +235,16 @@ def test_commission_scales_per_share_and_is_capped(tmp_path):
     assert penny.commission == pytest.approx(0.01 * penny.value)  # 1% of the trade's value
 
 
+def test_tiered_plan_in_the_simulator(tmp_path):
+    _, broker = make_broker(tmp_path, flat(5, 100.0), depth_scale=100, fee_plan="tiered")
+    small = broker.place(OPEN + 5, type="MKT", **order(quantity=30))
+    assert small.commission == pytest.approx(
+        0.35 + 0.0032 * 30
+    )  # every fill taken as taking liquidity
+    big = broker.place(OPEN + 6, type="MKT", **order(quantity=1000))
+    assert big.commission == pytest.approx(6.7)
+
+
 def test_large_order_walks_the_book(tmp_path):
     market, broker = make_broker(tmp_path, flat(5, 100.0), level_noise=0.0, edge=0.0, imb_sigma=0.0)
     _bids, asks = market.book("XYZ", OPEN + 5, rows=10)

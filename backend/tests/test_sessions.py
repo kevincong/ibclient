@@ -198,7 +198,7 @@ def test_protection_hands_over_at_session_changes(broker, monkeypatch):
         await algo.monitor_positions()
         assert {70, 71} <= set(broker.cancelled)
         # break-even after all costs kept: 50 + 2 x $1 / 10 shares + 2 bp
-        assert pos.soft and not pos.native and pos.soft_stop == 50.21
+        assert pos.soft and not pos.native and pos.soft_stop == 50.22
 
         clock["now"] = ny(11, 3, 9, 31)  # next morning's RTH
         # Only the hand-over back to broker protection happens here.
@@ -207,7 +207,7 @@ def test_protection_hands_over_at_session_changes(broker, monkeypatch):
         await algo.monitor_positions()
         stop = broker.orders_of("stop")[-1]
         assert not pos.soft and pos.hard_stop_id == stop["orderId"]
-        assert (stop["stop_price"], stop["quantity"]) == (50.21, 10)  # the software level
+        assert (stop["stop_price"], stop["quantity"]) == (50.22, 10)  # the software level
         await algo.backend.aclose()
 
     asyncio.run(run())

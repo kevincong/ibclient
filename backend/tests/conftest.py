@@ -250,6 +250,15 @@ class MockBroker:
 
 
 @pytest.fixture(autouse=True)
+def fixed_pricing(monkeypatch):
+    """Tests assume IBKR Pro Fixed unless they name a plan, whatever IB_PRICING the machine has."""
+    from app.core import costs
+
+    monkeypatch.setattr(costs, "PLAN", "fixed")
+    monkeypatch.setenv("IB_PRICING", "fixed")  # backtest worker processes import costs afresh
+
+
+@pytest.fixture(autouse=True)
 def no_run_log_files(monkeypatch):
     """Keep tests from creating per-run log files under backend/algo/logs/."""
     from utils import run_logger

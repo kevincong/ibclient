@@ -22,6 +22,7 @@ availability, margin, rejections.
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from app.core import costs
 from app.core.ticks import round_to_tick
 
 from .data import ny_date
@@ -245,9 +246,14 @@ class SimBroker:
     def _fill(self, order: Order, qty: int, price: float, sec: int) -> None:
         p = self.params
         order.value += qty * price
-        total = min(
-            max(p.fee_per_share * (order.filled + qty), p.fee_min), p.fee_max_pct * order.value
-        )
+        if (p.fee_plan or costs.PLAN) == "tiered":  # every fill counted as taking liquidity
+            sh = order.filled + qty
+            total = costs.commission(sh, order.value / sh, plan="tiered")
+        else:
+            total = min(
+                max(p.fee_per_share * (order.filled + qty), p.fee_min),
+                p.fee_max_pct * order.value,
+            )
         commission = round(total - order.commission, 4)
         order.commission = total
         order.avg = (order.avg * order.filled + price * qty) / (order.filled + qty)
