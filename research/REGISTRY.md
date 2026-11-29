@@ -70,7 +70,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R31 | 2026-11-27 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R32 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R33 | 2026-11-29 | - | - | - | yes | OPEN | pre-registered before its data | none |
-| R34 | 2026-11-29 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R34 | 2026-11-29 | - | - | - | yes | FAIL | pre-registered before its data; judged once 2026-11-29 | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
