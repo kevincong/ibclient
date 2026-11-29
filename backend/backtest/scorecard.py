@@ -319,6 +319,7 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
             "days": len(days),
             "real_trades": len(closed),
             "real_pnl": net,
+            "real_pnl_fixed": sum(t.get("pnl_fixed", t["pnl"]) for t in closed),
             "sim_trades": None,  # no simulated side here: see `backtest reconcile`
         }
         exp = EXPECTATIONS.get(algo)
@@ -338,6 +339,7 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
                 "all_trades": len(closed),
                 "all_net": round(net, 2),
                 "all_fees": round(sum(t["fees"] for t in closed), 2),
+                "all_net_fixed": round(sum(t.get("pnl_fixed", t["pnl"]) for t in closed), 2),
                 "by_hand": len(by_hand),
                 "by_hand_net": round(sum(t["pnl"] for t in by_hand), 2),
                 "open": still_open,

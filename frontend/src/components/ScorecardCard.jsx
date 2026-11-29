@@ -17,13 +17,16 @@ const CHECK_NAME = [
 ]
 const checkName = (text) => CHECK_NAME.find(([start]) => text.startsWith(start))?.[1] ?? 'check'
 
-/** Net per trade so far vs the expectation written down before the paper run. */
+/** Net per trade so far vs the expectation written down before the paper run. Both at Fixed
+ * fees: the expectations were written under Fixed and the account moved to Tiered (11-30), so
+ * the trades are re-priced (backtest/reconcile.round_trips); what IB charged is in the tooltip. */
 function PerTrade({ row }) {
   const exp = row.expectation
   if (!row.all_trades) return <span className="text-ink-3">—</span>
-  const mean = row.all_net / row.all_trades
+  const mean = (row.all_net_fixed ?? row.all_net) / row.all_trades
+  const charged = row.all_net / row.all_trades
   return (
-    <span className="num">
+    <span className="num" title={`at Fixed fees; as charged ${money(charged, { sign: true })}`}>
       <span className={tone(mean)}>{money(mean, { sign: true })}</span>
       {exp && <span className="text-ink-3"> vs {money(exp.net_per_trade, { sign: true })}</span>}
     </span>
