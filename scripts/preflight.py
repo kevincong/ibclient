@@ -125,21 +125,30 @@ def check_last_sync(root: str, today: date, max_age_days: int = 3) -> list[tuple
 
 def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
     """Fixed charges every order max($1, $0.005 a share), to the cent, plus the SEC fee on a sale
-    (about 2 cents per $1,000); tiered charges many orders under $1. ``fills``: one saved day's
+    (about 2 cents per $1,000), at most 1% of the order's value; tiered charges many orders under $1. ``fills``: one saved day's
     executions (stock only are used)."""
     orders: dict = {}
     for f in fills:
         if f.get("secType", "STK") != "STK" or f.get("commission") is None:
             continue
-        o = orders.setdefault(f.get("permId") or f.get("orderId"), [0.0, 0.0, 0.0])
+        o = orders.setdefault(f.get("permId") or f.get("orderId"), [0.0, 0.0, 0.0, 0.0])
+        value = float(f["shares"]) * float(f.get("price") or 0)
         o[0] += float(f["shares"])
         o[1] += float(f["commission"])
-        if f.get("side") == "SLD":
-            o[2] += float(f["shares"]) * float(f.get("price") or 0)
+        o[2] += value if f.get("side") == "SLD" else 0.0
+        o[3] += value
     if not orders:
         return [(OK, f"pricing: IB_PRICING={plan}; no saved fills with commissions to compare")]
+
+    def fixed(
+        sh: float, value: float
+    ) -> float:  # capped at 1% of the value when the price is known
+        fee = max(1.0, 0.005 * sh)
+        return min(fee, 0.01 * value) if value else fee
+
     looks_fixed = all(
-        -0.011 < c - max(1.0, 0.005 * sh) < 0.011 + 3e-5 * sold for sh, c, sold in orders.values()
+        -0.011 < c - fixed(sh, value) < 0.011 + 3e-5 * sold
+        for sh, c, sold, value in orders.values()
     )
     seen = "fixed" if looks_fixed else "tiered"
     if seen == plan:

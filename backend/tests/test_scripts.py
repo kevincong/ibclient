@@ -111,6 +111,9 @@ def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
     # a fixed sale also pays the SEC fee: $1.0196 on $951 sold is still fixed
     sale = [{"permId": 3, "shares": 17, "commission": 1.0196, "side": "SLD", "price": 55.94}]
     assert levels(preflight.check_pricing(sale, "fixed")) == ["OK"]
+    # one share at $12: fixed caps it at 1% of the value, $0.12
+    one = [{"permId": 4, "shares": 1, "commission": 0.12, "side": "BOT", "price": 12.0}]
+    assert levels(preflight.check_pricing(one, "fixed")) == ["OK"]
     # partial fills of one order add up; option rows are left out
     parts = [
         {"permId": 7, "shares": 10, "commission": 0.5},
