@@ -1,0 +1,80 @@
+# Experiment registry
+
+One row per experiment the research loop has run, so a result can be found, trusted and not
+repeated by accident. The full reasoning, with the numbers, is in the research log (kept in the
+Claude memory folder, not in the repo); this table is the index: what was asked, on which data,
+how many variants were tried, whether the rule was written down first, the verdict, and where the
+script is. `python research/check_registry.py` validates it (CI runs it as a test).
+
+**Verdicts:** `PASS` met its pre-registered rule; `FAIL` did not; `OPEN` pre-registered, waiting
+for its data or its judge day; `MEASURED` a measurement with no pass or fail; `EXPLORED` looking
+around on design data, not a test (its variants still count against the dataset).
+**Pre-reg** says whether the rule was written before the data was read (`yes`), not (`no`: an early
+exploratory result, discount it), or does not apply (`n/a`). **Script:** `judges/<file>` in this
+repo; `CLI: ...` a command of the `backtest` tool; `local: <path>` a script that exists only in the
+git-ignored results folder of the machine that ran it (not reproducible from a clone: move it into
+`judges/` when it is used again); `none` nothing was kept.
+
+<!-- registry:start -->
+| ID | Date | Question | Data | Variants | Pre-reg | Verdict | Evidence | Script |
+|---|---|---|---|---|---|---|---|---|
+| R01 | 2026-11-17 | Opening-range breakout: any range, universe, stop or target with an edge? | 60-day 1-min set; then year and Y0 sets | ~1,150 | no | FAIL | profitable in 8% of configs; the first minutes' return does not predict the day; year H1 -$161 / H2 -$321; Y0 20 symbols -$1,474 on 640 trades | CLI: python -m backtest sweep orb |
+| R02 | 2026-11-23 | Does the Level 2 imbalance that top trade rate trades on predict the next move? | book recordings 11-16..20, 809 symbol-days | 1 | no | FAIL | measured edge about 0.02 (0.01-0.04) vs a half-spread of about 16 bp; the signal moves about 5 bp | CLI: python -m backtest edge |
+| R03 | 2026-11-26 | Order-flow imbalance scalps on SPY | paper fills (61 round trips) and 1-min sets | not recorded | no | FAIL | gross -$0.5..+$0.5 a trade vs $2 fees; target-before-stop 39% vs 43% for a random walk | CLI: python -m backtest run order_flow_imbalance |
+| R04 | 2026-11-18 | VWAP reversion on SPY / QQQ | year 1-min set | not recorded | no | FAIL | year H1 -$693 / H2 -$535; gross about +$0.11 a trade | CLI: python -m backtest run vwap_reversion |
+| R05 | 2026-11-18 | Overnight-gap continuation across universes | 4 universes (scanner, 20 year names, 47 large caps, IB gap scans) | not recorded | no | FAIL | no edge in 4 universes; the algo is retired | CLI: python -m backtest run gap_continuation |
+| R06 | 2026-11-24 | Revive gap continuation on IB's market-wide gap lists | Scan Recorder days (needs 15) | 0 | yes | OPEN | waiting for 15 recorded scan days | none |
+| R07 | 2026-11-24 | SOXL/SOXS regime switch on an unseen year | 2024-11..2025-11 split-corrected | not recorded | yes | FAIL | the signal loses before fees: -23 / -35 bp a trade, 433 trades, t -2.7 | CLI: python -m backtest run soxl_soxs |
+| R08 | 2026-11-26 | H-ON1: would SOXL/SOXS earn net in the overnight session? | 255 nights 2025-11..2026-11, overnight bars | 0 before | yes | FAIL | 197 trades; H2 net -37.8 bp, t -2.84; all -30.6 bp, t -2.42 | local: results/overnight_on1/on1.py.txt |
+| R09 | 2026-11-25 | Pairs trading on 26 ETF pairs over 20 years | 20 Y adjusted daily | not recorded | yes | FAIL | gross +19..+26 bp a trade before 2017, 0 since (n 1,954); no sizing or fee change helps | local: results/pairs20/run.py |
+| R10 | 2026-11-24 | RSI(2) pullback on index ETFs over 20 years | 20 Y adjusted daily, 38 unseen ETFs | not recorded | yes | FAIL | judge 2017-24 excess over drift +5.4 bp (t 1.4); under a 12 bp stress -6.6 | local: results/rsi2_unseen/run.py.txt |
+| R11 | 2026-11-25 | Dual momentum vs holding SPY | daily replay 2017-08..2026-11 | 7 on the dataset | yes | FAIL | +78.7% vs SPY +185.8%, max drawdown 24% vs 34%; kept on paper by choice | CLI: python -m backtest daily |
+| R12 | 2026-11-23 | News sentiment on six months of IB headlines | 33k headlines Jun-Nov 2026 | not recorded | yes | FAIL | defaults -$413 on 205 trades; the filtered variant +$25 on 27 trades, t 0.1 | CLI: python -m backtest run news_sentiment |
+| R13 | 2026-11-25 | Option regime playbook on synthetic option prices from real IV indexes | 2008-2026 | not recorded | yes | FAIL | -0.09 R a trade on the judge period, t -5.6; 0 live trades (no OPRA) | none |
+| R14 | 2026-11-20 | Cross-asset time-series momentum | xasset 15 Y daily | 20 on the dataset | yes | FAIL | Sharpe 0.46 / 0.56 vs 60/40 1.16 / 0.64 | CLI: python -m backtest daily |
+| R15 | 2026-11-20 | Sector rotation | xasset 15 Y daily | in R14 | yes | FAIL | Sharpe 0.78 / 0.69 vs SPY 1.05 / 0.71; 0 of 9 neighbours beat SPY in H2 | CLI: python -m backtest daily |
+| R16 | 2026-11-20 | Low-volatility stocks (twice, second on the point-in-time S&P 500) | lc15, sp500px | 10 + 28 on the datasets | yes | FAIL | 1.30 / 0.36 vs the equal-weight members 1.08 / 0.55; 0 of 9 neighbours | CLI: python -m backtest daily |
+| R17 | 2026-11-20 | 12-1 month stock momentum on the point-in-time S&P 500 | sp500px | in R16 | yes | FAIL | Sharpe 0.93 / 0.63 vs SPY 1.05 / 0.72; 0 neighbours beat SPY | CLI: python -m backtest daily |
+| R18 | 2026-11-20 | Post-earnings drift, long side | sp500px + SEC 8-K dates | in R16 | yes | FAIL | Sharpe 1.02 / 0.43 vs SPY 1.05 / 0.72; no surprise-ordered drift in either half | CLI: python -m backtest daily |
+| R19 | 2026-11-20 | VIX term-structure timing and volatility-managed SPY | vixdata (VIX, VIX3M, VIX9D daily) | 20 on the dataset | yes | FAIL | term timing 0.78 / 0.54 vs SPY 1.06 / 0.65; kept open as a risk-overlay candidate, not an edge | CLI: python -m backtest daily |
+| R20 | 2026-11-28 | H-COST: round-trip cost by order size and order type | Quote Recorder 5-s quotes 11-23..27 | 0 | n/a | MEASURED | SPY 4.4 bp at $5k, 1.4 at $20k, 0.63 at $100k; QQQ 0.83 at $100k; 0.7 bp is the break-even bar, not a pass rule | judges/cost_frontier.py |
+| R21 | 2026-11-28 | H-PASS: after the ttr book signal does resting at the touch beat crossing? | book recordings 11-23..27, 620 symbol-days | 1 | yes | FAIL | 257 signals on 4 days; at T = 30 s passive -8.0 bp vs aggressive -31.0 per signal gross, still a FAIL on its rule (detail in the research log) | judges/pass_entry.py |
+| R22 | 2026-11-28 | H-PASS2: tune the parameters of passive entries, net of costs | same books | 36 | yes | FAIL | 0 of 30 variants positive on tune; best -2.8 bp | judges/pass_sweep.py |
+| R23 | 2026-11-28 | H-LEAD: does one liquid name's 5-s move lead another's? | Quote Recorder 5-s quotes, 8 pairs, 2 horizons | 16 | yes | FAIL | all 16 correlations within +-0.07 and mostly flip sign between days | judges/lead_lag.py |
+| R24 | 2026-11-28 | Signal and exit exploration on the same books (5 signal kinds x 4 horizons) | book recordings, 4 days | 20 | no | EXPLORED | the ttr signal's mean gross move is negative at 5-60 s with a median of 0; carried by one day | judges/explore_signals.py |
+| R25 | 2026-11-28 | H-CMAKER: contrarian maker at the touch (Albers et al. 2025) | fresh book days from 11-30 | 1 primary | yes | OPEN | exploratory +1.5 bp per signal at T 10 / H 30 on 3 of 4 days: not a pass | judges/cmaker_judge.py |
+| R26 | 2026-11-28 | H-FADE: fade a one-sided book, cross in and out | fresh book days from 11-30 | 1 | yes | OPEN | run once after 5 fresh days | judges/fade_judge.py |
+| R27 | 2026-11-28 | H-TICK1: SPY / QQQ tick signals vs a taker round trip at $100k | tick days from 11-30, earliest judge 12-04 | 0 | yes | OPEN | pass: judge mean net >= +0.3 bp, n >= 300, t >= 3, positive every judge day | judges/tick_judge.py |
+| R28 | 2026-11-28 | H-QFILL: the same signals entered passively, pessimistic fill model | same tick days | 0 | yes | OPEN | pass: beats H-TICK1 by 0.2 bp and +0.3 bp itself, n filled >= 300; run after R27 | judges/qfill_judge.py |
+| R29 | 2026-11-27 | Top trade rate turn warm-up (no entry in a turn's first 60 s), randomised per turn | 10 RTH days from 11-30, judge after 12-11 | 0 | yes | OPEN | pass: W beats A overall, in both halves and without the best trade | judges/warmup_ab_judge.py |
+| R30 | 2026-11-25 | Top trade rate entry filter T15 (15-minute move before entry) | forward paper days from 11-27, 5 RTH days | 0 | yes | OPEN | judge on new days only | local: results/ttr_t15/score.py.txt |
+| R31 | 2026-11-27 | Top trade rate exit ladder X5 / S5 on 5-second paths | forward paper days, 5 | 0 | yes | OPEN | validity gate first, then tune and judge | local: results/ttr_exit_replay/x5s5_judge.py.txt |
+| R32 | 2026-11-30 | Top trade rate short time stop ST10 (ten minutes) | forward paper days from 11-30 | 0 | yes | OPEN | back to 0 if it fails its judge | none |
+<!-- registry:end -->
+
+## Variants tried per dataset
+
+Used to discount the next "pass": the more variants a dataset has seen, the less a pass on it
+means. Approximate.
+
+| Dataset | Variants so far |
+|---|---|
+| 60-day 1-min set | several thousand (ORB alone about 1,150) |
+| year 1-min set (2025-11..2026-11) | about 40 across 7 algos |
+| Y0 (2024-11..2025-11) | about 10 |
+| 15-year daily (dm_long, adjusted) | 7 |
+| xasset 15 Y adjusted daily | 20 |
+| sp500px (point-in-time S&P 500) | 28 |
+| vixdata | 20 |
+| lc15 (39 large caps) | 10 |
+| book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) |
+| tick recordings from 11-30 | 0 (H-TICK1 and H-QFILL are pre-registered and unrun) |
+
+## Adding an experiment
+
+1. Before reading any data: add the row with `Verdict` = `OPEN`, `Pre-reg` = `yes`, the question,
+   the data, the pass rule in `Evidence`, and the script in `judges/`. Put the full rule in the
+   research log.
+2. Run the judge once. Put the verdict and the headline numbers in the row; if you tune and
+   re-run, that is a new row or a bumped `Variants`, not an overwrite.
+3. `python research/check_registry.py` must pass.

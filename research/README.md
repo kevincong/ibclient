@@ -17,11 +17,25 @@ checkout it runs in, so run them in the main checkout where the data is.
 | `qfill_judge.py` | **H-QFILL**: the same signals entered passively at our own side of the touch, with a pessimistic (last in the queue) and an optimistic fill model, 5 s timeout | `data/ticks` | `qfill_judge.py [--dir DIR] TUNE_DAYS -- JUDGE_DAYS` (needs `tick_judge.py` beside it) |
 | `cmaker_judge.py` | **H-CMAKER**: a contrarian maker at the touch on a one-sided Level 2 book | `data/book` | `cmaker_judge.py DAY,DAY,...` |
 | `fade_judge.py` | **H-FADE**: fading a book lean | `data/book`, `data/book_ttr` | `fade_judge.py DAY,DAY,...` |
+| `lead_lag.py` | **H-LEAD**: does one liquid name's 5-second move lead another's? | `data/quotes` | `lead_lag.py` |
+| `pass_entry.py`, `pass_sweep.py` | **H-PASS / H-PASS2**: after the ttr book signal, does resting at the touch beat crossing the spread (and tuned, net of costs)? | `data/book` | `pass_entry.py`, `pass_sweep.py` |
+| `warmup_ab_judge.py` | the top trade rate turn warm-up A/B (PR #161): judged once after 10 RTH days from 11-30, after 12-11 | `algo/logs` (read only) | `warmup_ab_judge.py D1,...,D10 [--dry]` |
 | `cost_frontier.py` | **H-COST**: round-trip cost (spread plus IBKR fixed commission) by order size, taker vs maker entry | `data/quotes` | `cost_frontier.py` |
 | `explore_signals.py` | the book-signal detector the two book judges share | | imported |
 | `tick_synth.py` | a synthetic tick generator, to smoke-test the tick judges (the numbers mean nothing) | | `tick_synth.py OUT_DIR K` |
 
 Days are `YYYY-MM-DD`. The tune days pick one (signal, horizon) per symbol; the judge days decide.
+
+## REGISTRY.md
+
+[REGISTRY.md](REGISTRY.md) is the index of every experiment: the question, the data, how many
+variants it cost, whether the rule was written first, the verdict and the script. The reasoning and
+the numbers stay in the research log; the registry is what you read to find a result, to see what is
+still open, and to discount a pass by the variants already spent on that dataset (its second table).
+`python research/check_registry.py` validates it, and a test runs it in CI, so a judge script cannot
+be added without a row and a row cannot point at a missing script. Some older judges still exist only
+in the git-ignored results folder of the machine that ran them (marked `local:`); move one into
+`judges/` when it is used again.
 
 ## Rules that make a result count
 
@@ -37,5 +51,5 @@ Days are `YYYY-MM-DD`. The tune days pick one (signal, horizon) per symbol; the 
 - The scripts print what they measured; saving the output and the verdict in the log is part of
   the run.
 
-`scripts/simulate_tick_day.py` is not a judge: it is a regression test for the tick pipeline
+`tests/test_algo_replay.py` (a synthetic day for every intraday algo) and `scripts/simulate_tick_day.py` are not judges: it is a regression test for the tick pipeline
 (recorder, Parquet, S3). See [scripts/README.md](../scripts/README.md).

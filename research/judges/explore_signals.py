@@ -1,6 +1,6 @@
 """EXPLORATORY (not a test; the variants are counted in the log): which book-signal definitions move the mid in
 their direction, before any cost? Gross signed mid move (bp) at 5 / 15 / 30 / 60 s per signal type.
-Run from backend/:  ../.venv/bin/python explore_signals.py"""
+Imported by the book judges (cmaker_judge, fade_judge)"""
 import os, sys, statistics as st
 from bisect import bisect_right
 from collections import defaultdict

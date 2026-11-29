@@ -1,6 +1,6 @@
 """H-CMAKER judge (pre-registered 2026-11-28; the primary is T=10 H=30, others reported): contrarian maker at the touch (Albers et al. 2025, 'Reversals'): on the ttr signal's inverted side rest at our own
 touch (to sell a bid-heavy book we post at the ask), filled when the touch moves through; cross out after H. Net of the exit
-half-spread and 1 bp fees. Usage (from the repo root):  .venv/bin/python research/judges/ cmaker_judge.py DAY,DAY,...  (default: the 11-23..27 days = exploratory only)"""
+half-spread and 1 bp fees. Usage (from the repo root):  .venv/bin/python research/judges/cmaker_judge.py DAY,DAY,...  (default: the 11-23..27 days = exploratory only)"""
 import os, statistics as st, sys
 from datetime import date
 from bisect import bisect_right
