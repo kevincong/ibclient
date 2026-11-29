@@ -170,6 +170,8 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         for sh, c, sold, value in orders.values()
     )
     seen = "fixed" if looks_fixed else "tiered"
+    if seen == "tiered" and known:
+        mix.append(tiered_model_check(stock))
     if seen == plan:
         return [
             (OK, f"pricing: IB_PRICING={plan}, the last saved day's {len(orders)} orders agree"),
@@ -183,6 +185,40 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         ),
         *mix,
     ]
+
+
+TIERED_MODEL_TOLERANCE = 0.10  # share of the day's charged commissions
+
+
+def tiered_model_check(stock: list[dict]) -> tuple[str, str]:
+    """IB's tiered charges per order vs ``costs.order_cost`` from each fill's liquidity: the
+    model prices break-even stops and backtests once IB_PRICING=tiered. WARN when the day's
+    total is off by more than ``TIERED_MODEL_TOLERANCE``."""
+    from app.core import costs
+
+    orders: dict = {}
+    for f in stock:
+        if f.get("commission") is not None:
+            orders.setdefault(f.get("permId") or f.get("orderId"), []).append(f)
+    rows = []
+    for fs in orders.values():
+        charged = sum(float(f["commission"]) for f in fs)
+        shares = sum(float(f["shares"]) for f in fs)
+        rows.append((charged, costs.order_cost(fs, "tiered"), fs[0].get("symbol", "?"), shares))
+    charged = sum(r[0] for r in rows)
+    model = sum(r[1] for r in rows)
+    errs = sorted(abs(c - m) for c, m, _, _ in rows)
+    c, m, sym, sh = max(rows, key=lambda r: abs(r[0] - r[1]))
+    off = (charged - model) / charged if charged else 0.0
+    text = (
+        f"tiered model: {len(rows)} orders charged ${charged:.2f} vs modelled ${model:.2f} "
+        f"({off:+.0%}); median |error| ${errs[len(errs) // 2]:.3f}, "
+        f"{sum(e < 0.011 for e in errs)} within 1 cent; worst {sym} {sh:g} sh: "
+        f"${c:.3f} charged, ${m:.3f} modelled"
+    )
+    if abs(off) > TIERED_MODEL_TOLERANCE:
+        return WARN, text + " (fix app/core/costs.py before setting IB_PRICING=tiered)"
+    return OK, text
 
 
 def last_saved_fills(backend: str) -> list[dict]:
