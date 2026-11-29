@@ -146,8 +146,52 @@ def test_preflight_reports_the_maker_taker_mix_once_fills_carry_it():
         {"permId": 4, "shares": 1, "secType": "OPT", "commission": 0.7, "liquidity": "add"},
     ]
     out = preflight.check_pricing(fills, "tiered")
-    assert levels(out) == ["OK", "OK"]
+    assert levels(out)[:2] == ["OK", "OK"]
     assert "1 of 3 stock fills added liquidity" in out[1][1] and "2 removed" in out[1][1]
+    assert "tiered model: 3 orders" in out[2][1]
+
+
+def test_preflight_checks_tiered_charges_against_the_fee_model():
+    from app.core import costs
+
+    fills = [
+        {
+            "permId": 1,
+            "symbol": "AAA",
+            "shares": 50,
+            "price": 30.0,
+            "side": "BOT",
+            "liquidity": "remove",
+        },
+        {
+            "permId": 2,
+            "symbol": "AAA",
+            "shares": 50,
+            "price": 30.2,
+            "side": "SLD",
+            "liquidity": "add",
+        },
+        {
+            "permId": 3,
+            "symbol": "BBB",
+            "shares": 300,
+            "price": 8.0,
+            "side": "BOT",
+            "liquidity": "remove",
+        },
+    ]
+    for f in fills:  # charged exactly what the model says
+        f["commission"] = round(costs.order_cost([f], "tiered"), 4)
+    out = preflight.check_pricing(fills, "tiered")
+    assert levels(out) == ["OK", "OK", "OK"]
+    assert "tiered model: 3 orders" in out[2][1] and "3 within 1 cent" in out[2][1]
+    # IB charges twice the model on the big order: the day is 20%+ off -> WARN, naming it
+    fills[2]["commission"] *= 2
+    row = preflight.check_pricing(fills, "tiered")[2]
+    assert row[0] == "WARN" and "worst BBB 300 sh" in row[1] and "costs.py" in row[1]
+    # a fixed day gets no model line
+    fixed = [dict(f, commission=round(costs.order_cost([f], "fixed"), 4)) for f in fills]
+    assert len(preflight.check_pricing(fixed, "fixed")) == 2
 
 
 def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():

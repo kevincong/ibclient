@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app.core.costs import breakeven_stop, commission, half_spread
+from app.core.costs import breakeven_stop, commission, half_spread, order_cost
 
 
 def test_commission_is_ibkr_pro_fixed():
@@ -64,6 +64,28 @@ def test_breakeven_stop_covers_every_cost(entry, side, shares, spread, expected)
     sec = 20.6e-6 * shares * entry
     net = side * (stop - entry) * shares - 2 * commission(shares, entry) - spread * shares - sec
     assert net >= -1e-9  # a stop-out there loses nothing after costs
+
+
+def test_order_cost_prices_one_order_from_its_fills():
+    # fixed: the minimum and the cap apply to the whole order, plus the SEC fee on a sale
+    parts = [
+        {"shares": 10, "price": 50.0, "side": "SLD"},
+        {"shares": 10, "price": 50.0, "side": "SLD"},
+    ]
+    assert order_cost(parts, "fixed") == pytest.approx(1.0 + 20.6e-6 * 1000)
+    # tiered: $0.0035 x 200 = $0.70 + clearing $0.04; 100 shares take (+$0.30), 100 add (-$0.15)
+    mixed = [
+        {"shares": 100, "price": 20.0, "side": "BOT", "liquidity": "remove"},
+        {"shares": 100, "price": 20.0, "side": "BOT", "liquidity": "add"},
+    ]
+    assert order_cost(mixed, "tiered") == pytest.approx(0.70 + 0.04 + 0.30 - 0.15)
+    # routed and unknown liquidity count as taking, like commission()'s default
+    routed = [{"shares": 200, "price": 20.0, "side": "BOT", "liquidity": "routed"}]
+    assert order_cost(routed, "tiered") == pytest.approx(commission(200, 20.0, plan="tiered"))
+    assert order_cost([{"shares": 200, "price": 20.0}], "tiered") == order_cost(routed, "tiered")
+    # a rebate never takes an order below zero (1% cap: $0.50 + $3.20 fees - $4.50 back)
+    tiny = [{"shares": 1000, "price": 0.05, "side": "BOT", "liquidity": "add"}]
+    assert order_cost(tiny, "tiered") == 0.0
 
 
 def test_half_spread_needs_both_sides():

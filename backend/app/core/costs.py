@@ -82,6 +82,26 @@ def commission(
     return max(0.0, fee + (CLEARING_PER_SHARE + venue) * sh)
 
 
+def order_cost(fills: list[dict], plan: str | None = None) -> float:
+    """What one stock order should cost under ``plan``, from its fills (``shares``, ``price``,
+    ``side`` BOT / SLD, ``liquidity`` add / remove / routed as saved with the executions):
+    the plan's commission on the order's total shares (minimum and 1% cap per order), on
+    tiered the venue fee or rebate per fill (``routed`` and unknown count as taking), plus the
+    SEC fee on what was sold."""
+    sh = sum(abs(float(f["shares"])) for f in fills)
+    value = sum(abs(float(f["shares"])) * float(f.get("price") or 0) for f in fills)
+    sold = sum(
+        abs(float(f["shares"])) * float(f.get("price") or 0)
+        for f in fills
+        if f.get("side") == "SLD"
+    )
+    fee = commission(sh, value / sh if sh and value else None, plan=plan, liquidity="remove")
+    if (plan or PLAN) != "fixed":
+        added = sum(abs(float(f["shares"])) for f in fills if f.get("liquidity") == "add")
+        fee = max(0.0, fee - (REMOVE_PER_SHARE + ADD_REBATE_PER_SHARE) * added)
+    return fee + SEC_FEE_RATE * sold
+
+
 def half_spread(quote: dict | None) -> float:
     """Half the quoted bid/ask spread in $, or 0 when either side is missing."""
     bid, ask = (quote or {}).get("bid"), (quote or {}).get("ask")
