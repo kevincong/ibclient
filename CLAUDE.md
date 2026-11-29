@@ -144,6 +144,8 @@ python -m backtest exits fetch --days 2026-11-25    # 5-second BID_ASK + TRADES 
 python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5   # replay vs the real exits (validity), then a challenger exit ladder vs the shipped one: failure / give-back / capture / R
 ```
 
+`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day through the simulated backend and checks that it finishes without error, is flat at the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. The daily algos have their own tests.
+
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
 write into the real `backend/algo/logs/` — a real algo would adopt the fake
 positions on restart. `test_repo_hygiene.py` fails if git would commit a
