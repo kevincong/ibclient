@@ -22,6 +22,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.core import costs
 from app.core.market_calendar import NY
 
 MATCH_SECONDS = 300  # a simulated entry this close to a real one is the same trade
@@ -33,7 +34,13 @@ def _when(text: str) -> datetime:
 
 def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], list[dict]]:
     """Real round trips from execution rows (FIFO per symbol, longs and
-    shorts, partial fills merged per order). Returns (closed, still open)."""
+    shorts, partial fills merged per order). Returns (closed, still open).
+
+    Each trade has ``pnl`` / ``fees`` as IB charged them, and ``pnl_fixed`` / ``fees_fixed``
+    with every order re-priced at IBKR Pro Fixed (plus the SEC fee on a sale): the
+    expectations were written under Fixed, and the account moved to Tiered on 2026-11-30, so
+    the pre-registered checks judge ``pnl_fixed`` (a fee change is not an edge change). On a
+    Fixed day the two agree to the cent."""
     orders: dict = {}
     for e in executions:
         if e.get("orderRef") != order_ref or e.get("secType", "STK") != "STK":
@@ -50,10 +57,15 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
         o["value"] += shares * float(e["price"])
         o["fees"] += float(e.get("commission") or 0.0)
         o["time"] = min(o.get("time", e["time"]), e["time"], key=_when)
+    for o in orders.values():
+        o["fixed"] = costs.commission(o["shares"], o["value"] / o["shares"], plan="fixed") + (
+            costs.SEC_FEE_RATE * o["value"] if o["sign"] < 0 else 0.0
+        )
     lots: dict[str, list[dict]] = defaultdict(list)  # open lots per symbol, FIFO
     closed: list[dict] = []
     for o in sorted(orders.values(), key=lambda o: _when(o["time"])):
         price, fee_per_share = o["value"] / o["shares"], o["fees"] / o["shares"]
+        fixed_per_share = o["fixed"] / o["shares"]
         left = o["shares"]
         book = lots[o["symbol"]]
         while left > 1e-9 and book and book[0]["sign"] != o["sign"]:
@@ -62,6 +74,7 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
             side = "long" if lot["sign"] > 0 else "short"
             gross = (price - lot["price"]) * qty * lot["sign"]
             fees = (lot["fee_per_share"] + fee_per_share) * qty
+            fixed = (lot["fixed_per_share"] + fixed_per_share) * qty
             closed.append(
                 {
                     "symbol": o["symbol"],
@@ -73,6 +86,8 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
                     "exit_price": price,
                     "pnl": round(gross - fees, 2),
                     "fees": round(fees, 2),
+                    "pnl_fixed": round(gross - fixed, 2),
+                    "fees_fixed": round(fixed, 2),
                     "by_hand": o["by_hand"],  # set by scorecard.attribute_hand_closes
                 }
             )
@@ -87,6 +102,7 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
                     "shares": left,
                     "price": price,
                     "fee_per_share": fee_per_share,
+                    "fixed_per_share": fixed_per_share,
                     "time": o["time"],
                 }
             )
@@ -121,9 +137,19 @@ def match(real: list[dict], sim: list[dict], seconds: float = MATCH_SECONDS) -> 
     return sorted(rows, key=lambda row: _when((row["real"] or row["sim"])["entry_time"]))
 
 
-def summarize(rows: list[dict]) -> dict:
+def _real_as_sim(trade: dict, sim_plan: str) -> float:
+    """A real trade's P&L under the fees the simulator charged (Fixed, or IB's actual on
+    Tiered: the simulator prices Tiered as all-taker, so the real side may look better)."""
+    return float(trade.get("pnl_fixed", trade["pnl"])) if sim_plan == "fixed" else trade["pnl"]
+
+
+def summarize(rows: list[dict], sim_plan: str | None = None) -> dict:
+    """``sim_plan``: the commission plan the simulator charged (default the account's,
+    ``costs.PLAN``): the sim - real gaps compare like with like."""
+    plan = sim_plan or costs.PLAN
     matched = [r for r in rows if r["real"] and r["sim"]]
-    real_pnl = sum(r["real"]["pnl"] for r in rows if r["real"])
+    real = [r["real"] for r in rows if r["real"]]
+    real_pnl = sum(t["pnl"] for t in real)
     sim_pnl = sum(float(r["sim"]["pnl"]) for r in rows if r["sim"])
     return {
         "real_trades": sum(1 for r in rows if r["real"]),
@@ -134,8 +160,11 @@ def summarize(rows: list[dict]) -> dict:
         "real_pnl": round(real_pnl, 2),
         "sim_pnl": round(sim_pnl, 2),
         "matched_pnl_gap": round(
-            sum(float(r["sim"]["pnl"]) - r["real"]["pnl"] for r in matched), 2
+            sum(float(r["sim"]["pnl"]) - _real_as_sim(r["real"], plan) for r in matched), 2
         ),
+        "real_pnl_fixed": round(sum(float(t.get("pnl_fixed", t["pnl"])) for t in real), 2),
+        "real_pnl_vs_sim": round(sum(_real_as_sim(t, plan) for t in real), 2),
+        "sim_plan": plan,
     }
 
 
@@ -152,6 +181,9 @@ TALLY_FIELDS = [
     "matched_pnl_gap",
     "still_open",
     "overrides",
+    "real_pnl_fixed",  # added 2026-11-29: rows before it were all Fixed days (= real_pnl)
+    "real_pnl_vs_sim",
+    "sim_plan",
 ]
 
 
@@ -299,6 +331,8 @@ def totals(path: str, algo: str) -> dict:
         out[key] = sum(int(r[key]) for r in rows)
     for key in ("real_pnl", "sim_pnl", "matched_pnl_gap"):
         out[key] = round(sum(float(r[key]) for r in rows), 2)
+    for key in ("real_pnl_fixed", "real_pnl_vs_sim"):  # older rows: Fixed days, = real_pnl
+        out[key] = round(sum(float(r.get(key) or r["real_pnl"]) for r in rows), 2)
     return out
 
 
@@ -356,14 +390,18 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
     out = []
     n = t["real_trades"]
     if n:
-        mean = t["real_pnl"] / n
+        # judged at Fixed fees, as the expectation was written (``round_trips``)
+        mean = t.get("real_pnl_fixed", t["real_pnl"]) / n
+        actual = t["real_pnl"] / n
         half = 2 * exp.sd_per_trade / math.sqrt(n)
         lo, hi = exp.net_per_trade - half, exp.net_per_trade + half
         status = "WAIT" if n < exp.min_trades else ("OK" if lo <= mean <= hi else "OUTSIDE")
+        paid = f" (as charged {actual:+.2f})" if abs(actual - mean) >= 0.005 else ""
         out.append(
             (
                 status,
-                f"real net per trade {mean:+.2f} over {n} trades, band {lo:+.2f}..{hi:+.2f}"
+                f"real net per trade at Fixed fees {mean:+.2f}{paid} over {n} trades, "
+                f"band {lo:+.2f}..{hi:+.2f}"
                 + (f" (judged from {exp.min_trades} trades)" if status == "WAIT" else ""),
             )
         )
@@ -383,7 +421,7 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
     if both and t["sim_trades"] is not None:  # None: judged without a simulated side
         # sim - real summed over the days: the difference of two sums of
         # independent trades, so its noise grows with the square root of both.
-        gap = t["sim_pnl"] - t["real_pnl"]
+        gap = t["sim_pnl"] - t.get("real_pnl_vs_sim", t["real_pnl"])
         limit = 2 * exp.sd_per_trade * math.sqrt(both) / math.sqrt(2)
         out.append(
             (

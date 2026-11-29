@@ -108,7 +108,7 @@ def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
     # The ORB tally after 11-19 and 11-20: too early to judge the mean, gap is noise.
     lines = reconcile.check(_totals(2, 6, -31.89, 5, -69.87), [], exp)
     assert [s for s, _ in lines] == ["WAIT", "WAIT", "OK"]
-    assert "real net per trade -5.32 over 6 trades, band -10.98..+6.98" in lines[0][1]
+    assert "real net per trade at Fixed fees -5.32 over 6 trades, band -10.98..+6.98" in lines[0][1]
     assert "P&L sim - real -37.98 over 11 trades, noise +/-51.59" in lines[2][1]
     # 40 trades over 20 days losing $8 each is outside; so is a $30 single loss.
     today = [{"symbol": "AAA", "pnl": -30.0}, {"symbol": "BBB", "pnl": 4.0}]
@@ -252,3 +252,64 @@ def test_reconcile_leaves_out_the_listed_e2e_test_fills(tmp_path):
         fills,
         0,
     )  # no file: all count
+
+
+def _fx_fill(t, side, shares, price, commission, oid):
+    return {"execId": f"E{oid}", "time": f"2026-11-30T10:0{t}:00-05:00", "symbol": "AAA",
+            "side": side, "shares": shares, "price": price, "commission": commission,
+            "orderId": oid, "orderRef": "algo:x"}  # fmt: skip
+
+
+def test_a_tiered_round_trip_is_also_priced_at_fixed_fees():
+    # 50 shares $30.00 -> $30.10 on Tiered: IB charged $0.51 + $0.54 (incl. the SEC fee)
+    fills = [_fx_fill(1, "BOT", 50, 30.00, 0.51, 1), _fx_fill(2, "SLD", 50, 30.10, 0.54, 2)]
+    [t], _ = reconcile.round_trips(fills, "algo:x")
+    assert t["pnl"] == pytest.approx(5.00 - 1.05) and t["fees"] == pytest.approx(1.05)
+    sec = 20.6e-6 * 50 * 30.10
+    assert t["fees_fixed"] == pytest.approx(2.0 + sec, abs=0.005)
+    assert t["pnl_fixed"] == pytest.approx(5.00 - 2.0 - sec, abs=0.005)
+
+
+def test_a_fixed_day_reprices_to_what_ib_charged():
+    sec = round(20.6e-6 * 50 * 30.10, 4)
+    fills = [_fx_fill(1, "BOT", 50, 30.00, 1.0, 1), _fx_fill(2, "SLD", 50, 30.10, 1.0 + sec, 2)]
+    [t], _ = reconcile.round_trips(fills, "algo:x")
+    assert t["pnl_fixed"] == pytest.approx(t["pnl"], abs=0.01)
+
+
+def test_the_expectation_is_judged_at_fixed_fees_and_shows_what_was_charged():
+    exp = reconcile.EXPECTATIONS["top_trade_rate"]  # -2.5 a trade, sd 8, from 40 trades
+    # Tiered saves $1.20 a trade: as charged -1.30 looks better than the band's centre,
+    # at Fixed it is -2.50, exactly the expectation
+    t = {**_totals(10, 40, -52.0, None, 0.0), "real_pnl_fixed": -100.0}
+    status, line = reconcile.check(t, [], exp)[0]
+    assert status == "OK"
+    assert line.startswith("real net per trade at Fixed fees -2.50 (as charged -1.30) over 40")
+
+
+def test_sim_vs_real_compares_like_with_like_fees(tmp_path):
+    real = {"symbol": "AAA", "side": "long", "pnl": 3.95, "pnl_fixed": 2.97}
+    sim = {"symbol": "AAA", "side": "long", "pnl": 2.97}
+    rows = [{"real": real, "sim": sim}]
+    fixed = reconcile.summarize(rows, sim_plan="fixed")
+    assert fixed["matched_pnl_gap"] == 0.0 and fixed["real_pnl_vs_sim"] == 2.97
+    assert fixed["real_pnl"] == 3.95 and fixed["real_pnl_fixed"] == 2.97
+    tiered = reconcile.summarize(rows, sim_plan="tiered")
+    assert tiered["matched_pnl_gap"] == pytest.approx(2.97 - 3.95)
+    # a tally written before these columns existed (Fixed days) sums as its real P&L
+    path = tmp_path / "tally.csv"
+    old = {k: 0 for k in reconcile.TALLY_FIELDS[:10]} | {
+        "algo": "x",
+        "day": "2026-11-24",
+        "real_pnl": -4.0,
+    }
+    with open(path, "w", newline="") as f:
+        import csv
+
+        w = csv.DictWriter(f, list(old))
+        w.writeheader()
+        w.writerow(old)
+    reconcile.record(str(path), "x", "2026-11-30", fixed, 0, "")
+    t = reconcile.totals(str(path), "x")
+    assert t["real_pnl"] == pytest.approx(-0.05) and t["real_pnl_fixed"] == pytest.approx(-1.03)
+    assert t["real_pnl_vs_sim"] == pytest.approx(-1.03)
