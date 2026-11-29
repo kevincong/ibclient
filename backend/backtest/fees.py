@@ -6,7 +6,9 @@ commission with ``costs.order_cost`` under the plan. The output covers:
 
 - the day's totals, the median error and the orders within 1 cent;
 - the error by liquidity class (every fill of the order added / removed / was routed, mixed,
-  or unknown), by price (under $2.50, where venues charge more), and by owner (``orderRef``);
+  or unknown), by price (under $2.50, where venues charge more), by session (RTH / EXT /
+  OVERNIGHT at the order's first fill, from ``market_calendar``: venues and their fees
+  differ outside regular hours) and by owner (``orderRef``);
 - the worst orders.
 
 On tiered it also backs out the venue fee per share that IB applied to the single-class
@@ -23,7 +25,9 @@ import os
 import statistics
 
 from app.core import costs
+from app.core.market_calendar import NY, session
 
+from .reconcile import _when
 from .scorecard import EXECUTIONS_DIR, load_excluded
 
 CHEAP = 2.50  # venues charge more below this price; the model doesn't
@@ -42,6 +46,11 @@ def _orders(fills: list[dict]) -> dict:
 def _klass(fs: list[dict]) -> str:
     kinds = {f.get("liquidity") or "unknown" for f in fs}
     return kinds.pop() if len(kinds) == 1 else "mixed"
+
+
+def _session(fs: list[dict]) -> str:
+    times = [f["time"] for f in fs if f.get("time")]
+    return session(min(_when(t) for t in times).astimezone(NY)) if times else "unknown"
 
 
 def order_rows(fills: list[dict], plan: str) -> list[dict]:
@@ -73,6 +82,7 @@ def order_rows(fills: list[dict], plan: str) -> list[dict]:
                 "shares": sh,
                 "price": price,
                 "liquidity": klass,
+                "session": _session(fs),
                 "charged": charged,
                 "model": model,
                 "error": charged - model,
@@ -115,6 +125,7 @@ def report(fills: list[dict], plan: str, excluded: dict[str, str] | None = None)
     lines += _grouped(
         day, lambda r: f"< ${CHEAP:.2f}" if r["price"] < CHEAP else f">= ${CHEAP:.2f}", "price"
     )
+    lines += _grouped(day, lambda r: r["session"], "session")
     lines += _grouped(day, lambda r: r["owner"], "owner")
     if plan == "tiered":
         for k, assumed in (
