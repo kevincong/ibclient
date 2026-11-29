@@ -15,6 +15,29 @@ repo; `CLI: ...` a command of the `backtest` tool; `local: <path>` a script that
 git-ignored results folder of the machine that ran it (not reproducible from a clone: move it into
 `judges/` when it is used again); `none` nothing was kept.
 
+## Names and permanence
+
+- **R-numbers** (R01, R02, ...) number the rows in the order they were added. **Append-only:** a row
+  is never deleted or renumbered. A re-run, a tuned variant or a retest is a new row; a row that was
+  superseded keeps its own verdict and gets a note pointing at the newer one. The checker enforces
+  unique, increasing IDs; a deleted row would also show in the diff of the PR.
+- **`H-` labels** are the handles the research loop gives a pre-registered hypothesis, used in the
+  research log, the judge scripts and the PRs: `H-<WORD>` (`H` for hypothesis, a word for the idea),
+  and `H-<WORD>2` for a tuned or revised re-run. A label is permanent and is never reused for a
+  different idea. They are this project's own convention, not an industry standard, and they start
+  at 2026-11-26; earlier experiments are described in plain words in rows R01-R19.
+
+| Label | Stands for | Row |
+|---|---|---|
+| H-ON1 | overnight test 1: SOXL/SOXS in the overnight session | R08 |
+| H-COST | the cost frontier: round-trip cost by order size | R20 |
+| H-PASS, H-PASS2 | passive entry (rest at our own side of the touch), then its tuned re-run | R21, R22 |
+| H-LEAD | lead-lag: does one name's move lead another's | R23 |
+| H-CMAKER | contrarian maker at the touch (Albers et al. 2025) | R25 |
+| H-FADE | fade a one-sided order book | R26 |
+| H-TICK1 | tick-level signals, version 1 | R27 |
+| H-QFILL | queue-aware passive fills at tick level | R28 |
+
 <!-- registry:start -->
 | ID | Date | Question | Data | Variants | Pre-reg | Verdict | Evidence | Script |
 |---|---|---|---|---|---|---|---|---|
