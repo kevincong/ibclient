@@ -543,6 +543,19 @@ def cmd_spreads(args) -> None:
             json.dump(result, f, indent=1, default=str)
 
 
+def cmd_data(args):
+    from . import BACKEND_DIR, datasets
+
+    if args.plan:
+        for src, dst in datasets.backup_plan(BACKEND_DIR, args.sensitive):
+            print(f"{src} -> {dst}")
+        return
+    text, unknown = datasets.report(BACKEND_DIR)
+    print(text)
+    if unknown:
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m backtest", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -766,6 +779,13 @@ def main() -> None:
     p.add_argument("--end", help="last day, YYYY-MM-DD (default yesterday)")
     p.add_argument("--seed", type=int, default=1)
     p.set_defaults(func=cmd_gen)
+
+    p = sub.add_parser("data", help="the data catalogue: tiers, sizes, what to back up")
+    p.add_argument("--plan", action="store_true", help="list what a backup would upload")
+    p.add_argument(
+        "--sensitive", action="store_true", help="with --plan: include fills / account data"
+    )
+    p.set_defaults(func=cmd_data)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)
