@@ -41,7 +41,7 @@ new one cannot ship without a backup decision):
 |---|---|---|
 | `recording` | irreplaceable: IB keeps no history, or the run cannot be repeated | yes, daily |
 | `recording` + `sensitive` | the same, with account data (fills, trade journals, option and pairs books) | yes, under its own prefix |
-| `market` | bars and daily closes fetched from IB: re-fetchable, but hours of IB pacing | yes, as one archive per set |
+| `market` | bars and daily closes fetched from IB: re-fetchable, but hours of IB pacing; also external downloads pinned to a source (`sp500`: the point-in-time S&P 500 membership, its commit in `SOURCE.txt`), since a third-party repo can change or vanish | yes, as one archive per set |
 | `derived` | backtest and research output | yes, as one archive per folder |
 | `state` | pid markers, ledgers, run logs: restoring old state would confuse a live session | never |
 
