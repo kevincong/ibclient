@@ -23,6 +23,7 @@ import logging
 import os
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Any
 
 from ib_async import TickByTickAllLast, TickByTickBidAsk
 
@@ -40,12 +41,12 @@ KINDS = ("BidAsk", "AllLast")
 
 @dataclass(eq=False)
 class _Stream:
-    contract: object
-    ticker: object
+    contract: Any  # an ib_async Contract and Ticker; the library is untyped for what we use
+    ticker: Any
     buf: deque = field(default_factory=lambda: deque(maxlen=BUFFER))
     seq: int = 0
-    handler: object = None
-    expiry: object = None
+    handler: Any = None
+    expiry: Any = None  # the call_later handle that cancels an idle stream
 
 
 def _row(tick) -> tuple | None:
