@@ -29,4 +29,6 @@ async def health():
         "session": session(now := now_ny()),
         "ny_time": now.isoformat(timespec="seconds"),
         "market_data": data_feed.market_data_status(),
+        # Why TWS refused the last connection attempt, with what to do about it (None = connected).
+        "connect_error": None if connected else ib_connection.connect_error,
     }

@@ -45,7 +45,11 @@ def check_health(h: dict) -> list[tuple[str, str]]:
             + ("" if paper else " : NOT a paper account, do not act"),
         )
     )
-    out.append((OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}"))
+    err = h.get("connect_error") or {}
+    why = f" : IB error {err.get('code')}: {err.get('hint') or err.get('message')}" if err else ""
+    out.append(
+        (OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}{why}")
+    )
     md = h.get("market_data") or {}
     lines = md.get("lines") or {}
     out.append(

@@ -123,6 +123,21 @@ def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
     assert levels(preflight.check_pricing(parts, "fixed")) == ["OK"]
 
 
+def test_preflight_names_why_ib_refused_the_connection():
+    h = {
+        "mode": "paper_trading",
+        "accounts": [],
+        "ib_connected": False,
+        "connect_error": {
+            "code": 10141,
+            "message": "x",
+            "hint": "accept the paper-trading disclaimer in TWS",
+        },
+    }
+    row = next(r for r in preflight.check_health(h) if "IB connected" in r[1])
+    assert row[0] == "FAIL" and "10141" in row[1] and "disclaimer" in row[1]
+
+
 def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():
     good = {
         "mode": "paper_trading",

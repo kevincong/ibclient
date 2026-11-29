@@ -230,6 +230,42 @@ def test_connect_skips_client_ids_in_use_fast(monkeypatch):
     _PoolIB.taken = {101}
 
 
+class _DisclaimerIB(_PoolIB):
+    async def connectAsync(self, host, port, clientId, timeout):
+        self.errorEvent.emit(
+            -1, 10141, "Paper trading disclaimer must first be accepted for API connection.", None
+        )
+        raise TimeoutError()
+
+
+def test_a_refused_connection_says_why_and_what_to_do(monkeypatch):
+    from app.core import ib_connection as conn_mod
+
+    settings = {
+        "mode": "paper_trading",
+        "host": "h",
+        "port": 1,
+        "client_id": 1,
+        "client_id_pool": 1,
+    }
+    monkeypatch.setattr(conn_mod, "get_connection_settings", lambda: settings)
+    monkeypatch.setattr(conn_mod, "IB", _DisclaimerIB)
+    conn = conn_mod.IBConnection()
+    assert asyncio.run(conn.connect()) is None
+    err = conn.connect_error
+    assert err["code"] == 10141 and "disclaimer" in err["hint"] and "disclaimer" in err["message"]
+
+    # every id in use: named as such
+    _PoolIB.taken = {1}
+    monkeypatch.setattr(conn_mod, "IB", _PoolIB)
+    assert asyncio.run(conn.connect()) is None
+    assert conn.connect_error["code"] == 326 and "IB_CLIENT_ID_POOL" in conn.connect_error["hint"]
+
+    # connected: cleared
+    _PoolIB.taken = {101}
+    assert asyncio.run(conn.connect()) is not None and conn.connect_error is None
+
+
 # --- MCP ---
 
 
