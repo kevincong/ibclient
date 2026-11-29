@@ -626,15 +626,29 @@ results}/<name>` keys the plan prints, one prefix per source, the date folders k
 ### Off-machine copy (S3)
 
 One private bucket (public access blocked, encrypted, versioned) in `ca-central-1`, laid out by
-tier at the top level, the local folder names kept underneath:
+tier at the top level, the local folder names kept underneath. What is stored as plain files and
+what as an archive follows how each is used:
 
 ```
-recordings/{data,journals,results}/<name>   irreplaceable, no account data   (ticks, books, quotes, scans, news, rank csv)
-sensitive/{data,journals,results}/<name>    irreplaceable, account data      (fills, trade journal, option / pairs books, reconcile tallies)
-sensitive/memory/                           Claude's memory folder           (research log, strategy register, backlog)
-market/<name>                               bars and daily closes from IB    (re-fetchable, but hours of pacing)
-derived/<name>                              backtest and research outputs
+recordings/{data,journals,results}/<name>/...   one object per file   ticks (.csv.gz per day), books, quotes, scans, news, rank csv
+sensitive/{data,journals,results}/<name>/...    one object per file   fills, trade journal, option / pairs books, reconcile tallies
+sensitive/memory/...                            one object per file   Claude's memory folder (research log, register, backlog)
+market/<name>.tar.gz                            one archive per set   bars and daily closes from IB
+derived/<name>.tar.gz                           one archive per folder  backtest and research outputs
 ```
+
+| Use | Where | How |
+|---|---|---|
+| Look at or analyse one day of ticks / books / quotes | `recordings/` | `aws s3 cp s3://<bucket>/recordings/data/ticks/2026-11-30/ . --recursive`: per-file objects, so a day or a symbol is a single copy |
+| Lose the disk: get everything back | all four | `aws s3 sync s3://<bucket>/recordings/ backend/backtest/` per prefix, then the archives below |
+| Restore a bar set or a results folder | `market/`, `derived/` | `aws s3 cp s3://<bucket>/market/scans_bars.tar.gz - \| tar xz -C backend` (paths inside are relative to `backend/`, so it lands where it was) |
+| Restore the research log and register | `sensitive/memory/` | `aws s3 sync s3://<bucket>/sensitive/memory/ ~/.claude/projects/<repo path with - for />/memory/` |
+
+Reads need the admin profile: the upload user can only put and list. `recordings/` and
+`sensitive/` stay per file because they grow daily and are read a day at a time. `market/` and
+`derived/` are static sets of thousands of small text files, 5-8x smaller gzipped (1,981 MB of
+market data is 328 MB in 40 s here), and Glacier Instant Retrieval bills an object under 128 KB as
+128 KB, so one archive each is cheaper and uploads in minutes.
 
 Never copied: `state` (ledgers, pid markers, env snapshots, run logs: restoring old state would
 confuse a live session), `.env`, keys, code (git has it). Objects move from Standard to Glacier
@@ -647,14 +661,17 @@ Rules:
 - **Finished days only.** Today's folders are still being written; a copy of a growing file is
   re-uploaded every run, and a tick day's `.csv` would sit next to its later `.csv.gz` (the copy
   can't delete). Anything with today's date in its path is skipped, after `ticks.compress` has run.
+- **Archives only when changed.** An archive is rebuilt and uploaded when its signature (file count,
+  bytes, newest mtime) differs from the last upload, kept in `backtest/data/.s3_archives.json`
+  (lose it and everything is re-uploaded once, which is harmless).
 - **Never delete from the bucket side.** The profile has no delete; pruning is a separate,
   verified, manual step with the admin profile.
 - **Settings in `.env`, keys in `~/.aws/credentials`** (`TICK_S3_BUCKET`, `AWS_PROFILE`, `AWS_REGION`).
 
 `python -m backtest data --sync [--dry-run] [--no-sensitive]` (`backtest/offsite.py`) does this: one
-`aws s3 sync` per folder (a single file such as the rank CSV is copied), skipping dotfiles, never
-`--delete`, always `--profile $AWS_PROFILE`. Without the three settings it prints "skipped" and
-succeeds. `scripts/after_close.sh` runs it last (step 9, after `DONE.txt`, so a slow first upload
-of a few GB never holds the day's data steps) and writes `after_close/<day>/s3_sync.txt`; a growing
+`aws s3 sync` per recording folder (a single file such as the rank CSV is copied), skipping dotfiles,
+never `--delete`, always `--profile $AWS_PROFILE`. Without the three settings it prints "skipped"
+and succeeds. `scripts/after_close.sh` runs it last (step 9, after `DONE.txt`, so a slow first
+upload never holds the day's data steps) and writes `after_close/<day>/s3_sync.txt`; a growing
 single file (a journal) is re-uploaded each run, and versioning keeps the old copy for 30 days.
 A new catalogue entry is backed up by its tier with no further work.

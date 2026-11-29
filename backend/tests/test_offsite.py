@@ -1,4 +1,5 @@
 import subprocess
+import tarfile
 from datetime import date
 
 from backtest import offsite
@@ -7,32 +8,45 @@ CFG = {"TICK_S3_BUCKET": "b", "AWS_PROFILE": "up", "AWS_REGION": "ca-central-1"}
 TODAY = date(2026, 11, 30)
 
 
+def _put(path, text):  # a rerun must not touch files that exist: archives compare mtimes
+    if not path.exists():
+        path.write_text(text)
+
+
 def _backend(tmp_path):
     (tmp_path / "backtest/data/ticks/2026-11-27").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "backtest/data/ticks/2026-11-27/SPY_quotes.csv.gz").write_text("x")
+    _put(tmp_path / "backtest/data/ticks/2026-11-27/SPY_quotes.csv.gz", "x")
     (tmp_path / "backtest/data/ticks/2026-11-30").mkdir(exist_ok=True)
     (tmp_path / "backtest/data/scanner").mkdir(exist_ok=True)
-    (tmp_path / "backtest/data/scanner/2026-11-30.json").write_text("{}")
+    _put(tmp_path / "backtest/data/scanner/2026-11-30.json", "{}")
     (tmp_path / "algo/logs").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "algo/logs/top_trade_rate_rank.csv").write_text("x")
-    (tmp_path / "algo/logs/top_trade_rate_journal.csv").write_text("x")  # sensitive
+    _put(tmp_path / "algo/logs/top_trade_rate_rank.csv", "x")
+    _put(tmp_path / "algo/logs/top_trade_rate_journal.csv", "x")  # sensitive
     (tmp_path / "backtest/data/executions").mkdir(exist_ok=True)  # sensitive
-    (tmp_path / "backtest/data/ttr_dyn").mkdir(exist_ok=True)  # market
+    (tmp_path / "backtest/data/ttr_dyn/1min").mkdir(parents=True, exist_ok=True)  # market
+    _put(tmp_path / "backtest/data/ttr_dyn/1min/A.csv", "a,b\n1,2\n" * 50)
+    _put(tmp_path / "backtest/data/ttr_dyn/1min/B_2026-11-30.csv", "today")
     (tmp_path / "backtest/results/study").mkdir(parents=True, exist_ok=True)  # derived
-    (tmp_path / "backtest/results/study/out.txt").write_text("x")
-    (tmp_path / "algo/logs/orb.pid").write_text("1")  # state
+    _put(tmp_path / "backtest/results/study/out.txt", "x")
+    _put(tmp_path / "algo/logs/orb.pid", "1")  # state
     return str(tmp_path)
 
 
 def _run(tmp_path, **kw):
     calls = []
+    members = {}
 
     def fake(cmd, **_):
         calls.append(cmd)
+        if cmd[3].endswith("a.tar.gz"):  # the temp archive is gone after the call: read it now
+            with tarfile.open(cmd[3]) as t:
+                members[cmd[4]] = {m.name: t.extractfile(m).read() for m in t.getmembers()}
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     kw.setdefault("memory", "")
+    kw.setdefault("state_file", str(tmp_path / "state.json"))
     ok, lines = offsite.run(TODAY, backend=_backend(tmp_path), cfg=CFG, runner=fake, **kw)
+    _run.members = members
     return ok, lines, calls
 
 
@@ -63,8 +77,8 @@ def test_everything_backed_up_goes_by_tier_and_sensitive_can_be_skipped(tmp_path
     dests = [c[4] for c in calls]
     assert any(d.startswith("s3://b/sensitive/data/executions") for d in dests)
     assert any(d.startswith("s3://b/sensitive/journals/top_trade_rate_journal.csv") for d in dests)
-    assert any(d == "s3://b/market/ttr_dyn" for d in dests)
-    assert any(d == "s3://b/derived/study" for d in dests)
+    assert any(d == "s3://b/market/ttr_dyn.tar.gz" for d in dests)
+    assert any(d == "s3://b/derived/study.tar.gz" for d in dests)
     assert not any("orb.pid" in d for d in dests)  # state never goes
     _, _, calls = _run(tmp_path, include_sensitive=False)
     assert not any(c[4].startswith("s3://b/sensitive/") for c in calls)
@@ -115,3 +129,40 @@ def test_settings_read_only_the_three_names(tmp_path):
     )
     got = offsite.settings(str(f), environ={"AWS_REGION": "ca-central-1"})
     assert got == {"TICK_S3_BUCKET": "bk", "AWS_PROFILE": "up", "AWS_REGION": "ca-central-1"}
+
+
+def test_market_and_derived_go_as_one_archive_with_paths_relative_to_backend(tmp_path):
+    _run(tmp_path)
+    got = _run.members["s3://b/market/ttr_dyn.tar.gz"]
+    assert list(got) == ["backtest/data/ttr_dyn/1min/A.csv"]  # today's file left out
+    assert got["backtest/data/ttr_dyn/1min/A.csv"].startswith(b"a,b")
+    assert "backtest/results/study/out.txt" in _run.members["s3://b/derived/study.tar.gz"]
+
+
+def test_an_unchanged_archive_is_not_uploaded_again_but_a_changed_one_is(tmp_path):
+    _, _, first = _run(tmp_path)
+    assert any(c[4].endswith("market/ttr_dyn.tar.gz") for c in first)
+    _, lines, second = _run(tmp_path)
+    assert not any(c[4].endswith(".tar.gz") for c in second)
+    assert any(line.startswith("unchanged") for line in lines)
+    (tmp_path / "backtest/data/ttr_dyn/1min/A.csv").write_text("changed contents here")
+    _, _, third = _run(tmp_path)
+    assert [c[4] for c in third if c[4].endswith(".tar.gz")] == ["s3://b/market/ttr_dyn.tar.gz"]
+
+
+def test_a_failed_archive_is_retried_next_time(tmp_path):
+    def boom(cmd, **_):
+        return subprocess.CompletedProcess(cmd, 1, "", "AccessDenied")
+
+    kw = dict(backend=_backend(tmp_path), cfg=CFG, memory="", state_file=str(tmp_path / "s.json"))
+    ok, _ = offsite.run(TODAY, runner=boom, **kw)
+    assert not ok
+    ok, _, calls = _run(tmp_path, state_file=str(tmp_path / "s.json"))
+    assert any(c[4].endswith("ttr_dyn.tar.gz") for c in calls)
+
+
+def test_dry_run_builds_and_uploads_nothing(tmp_path):
+    _, lines, calls = _run(tmp_path, dry_run=True)
+    assert not any(c[4].endswith(".tar.gz") for c in calls)
+    assert any("would upload" in line for line in lines)
+    assert not (tmp_path / "state.json").exists()
