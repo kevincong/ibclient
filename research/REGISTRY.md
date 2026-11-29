@@ -37,6 +37,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | H-FADE | fade a one-sided order book | R26 |
 | H-TICK1 | tick-level signals, version 1 | R27 |
 | H-QFILL | queue-aware passive fills at tick level | R28 |
+| H-MM | Avellaneda-Stoikov two-sided market making with inventory skew, at tick level | R33 |
 
 <!-- registry:start -->
 | ID | Date | Question | Data | Variants | Pre-reg | Verdict | Evidence | Script |
@@ -73,6 +74,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R30 | 2026-11-25 | Top trade rate entry filter T15 (15-minute move before entry) | forward paper days from 11-27, 5 RTH days | 0 | yes | OPEN | judge on new days only | local: results/ttr_t15/score.py.txt |
 | R31 | 2026-11-27 | Top trade rate exit ladder X5 / S5 on 5-second paths | forward paper days, 5 | 0 | yes | OPEN | validity gate first, then tune and judge | local: results/ttr_exit_replay/x5s5_judge.py.txt |
 | R32 | 2026-11-30 | Top trade rate short time stop ST10 (ten minutes) | forward paper days from 11-30 | 0 | yes | OPEN | back to 0 if it fails its judge | none |
+| R33 | 2026-11-29 | H-MM: Avellaneda-Stoikov two-sided quoting (inventory skew, optional microprice) on SPY / QQQ, pessimistic queue | tick days not used by R28; after R28's judge | 0 | yes | OPEN | pass per symbol: net >= +0.3 bp per fill, >= 300 fills, t >= 3 on 5-min blocks, net > 0 every judge day; 12 tune cells; dropped unrun if R28 FAILs | judges/mm_judge.py |
 <!-- registry:end -->
 
 ## Variants tried per dataset
@@ -91,7 +93,7 @@ means. Approximate.
 | vixdata | 20 |
 | lc15 (39 large caps) | 10 |
 | book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) |
-| tick recordings from 11-30 | 0 (H-TICK1 and H-QFILL are pre-registered and unrun) |
+| tick recordings from 11-30 | 0 (H-TICK1, H-QFILL and H-MM are pre-registered and unrun) |
 
 ## Adding an experiment
 
