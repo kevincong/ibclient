@@ -13,7 +13,8 @@ around on design data, not a test (its variants still count against the dataset)
 exploratory result, discount it), or does not apply (`n/a`). **Script:** `judges/<file>` in this
 repo; `CLI: ...` a command of the `backtest` tool; `local: <path>` a script that exists only in the
 git-ignored results folder of the machine that ran it (not reproducible from a clone: move it into
-`judges/` when it is used again); `none` nothing was kept.
+`judges/` when it is used again); `none` nothing was kept; `private` the row's details and judge are in the git-ignored
+`research/private/` (an open hypothesis: the stub keeps the numbering, the date and the verdict).
 
 ## Names and permanence
 
@@ -33,12 +34,6 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | H-COST | the cost frontier: round-trip cost by order size | R20 |
 | H-PASS, H-PASS2 | passive entry (rest at our own side of the touch), then its tuned re-run | R21, R22 |
 | H-LEAD | lead-lag: does one name's move lead another's | R23 |
-| H-CMAKER | contrarian maker at the touch (Albers et al. 2025) | R25 |
-| H-FADE | fade a one-sided order book | R26 |
-| H-TICK1 | tick-level signals, version 1 | R27 |
-| H-QFILL | queue-aware passive fills at tick level | R28 |
-| H-MM | Avellaneda-Stoikov two-sided market making with inventory skew, at tick level | R33 |
-| H-IDX | S&P 500 index changes: post-inclusion reversal of additions, post-deletion rebound of deletions | R34 |
 
 <!-- registry:start -->
 | ID | Date | Question | Data | Variants | Pre-reg | Verdict | Evidence | Script |
@@ -67,16 +62,16 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R22 | 2026-11-28 | H-PASS2: tune the parameters of passive entries, net of costs | same books | 36 | yes | FAIL | 0 of 30 variants positive on tune; best -2.8 bp | judges/pass_sweep.py |
 | R23 | 2026-11-28 | H-LEAD: does one liquid name's 5-s move lead another's? | Quote Recorder 5-s quotes, 8 pairs, 2 horizons | 16 | yes | FAIL | all 16 correlations within +-0.07 and mostly flip sign between days | judges/lead_lag.py |
 | R24 | 2026-11-28 | Signal and exit exploration on the same books (5 signal kinds x 4 horizons) | book recordings, 4 days | 20 | no | EXPLORED | the ttr signal's mean gross move is negative at 5-60 s with a median of 0; carried by one day | judges/explore_signals.py |
-| R25 | 2026-11-28 | H-CMAKER: contrarian maker at the touch (Albers et al. 2025) | fresh book days from 11-30 | 1 primary | yes | OPEN | exploratory +1.5 bp per signal at T 10 / H 30 on 3 of 4 days: not a pass | judges/cmaker_judge.py |
-| R26 | 2026-11-28 | H-FADE: fade a one-sided book, cross in and out | fresh book days from 11-30 | 1 | yes | OPEN | run once after 5 fresh days | judges/fade_judge.py |
-| R27 | 2026-11-28 | H-TICK1: SPY / QQQ tick signals vs a taker round trip at $100k | tick days from 11-30, earliest judge 12-04 | 0 | yes | OPEN | pass: judge mean net >= +0.3 bp, n >= 300, t >= 3, positive every judge day | judges/tick_judge.py |
-| R28 | 2026-11-28 | H-QFILL: the same signals entered passively, pessimistic fill model | same tick days | 0 | yes | OPEN | pass: beats H-TICK1 by 0.2 bp and +0.3 bp itself, n filled >= 300; run after R27 | judges/qfill_judge.py |
-| R29 | 2026-11-27 | Top trade rate turn warm-up (no entry in a turn's first 60 s), randomised per turn | 10 RTH days from 11-30, judge after 12-11 | 0 | yes | OPEN | pass: W beats A overall, in both halves and without the best trade | judges/warmup_ab_judge.py |
-| R30 | 2026-11-25 | Top trade rate entry filter T15 (15-minute move before entry) | forward paper days from 11-27, 5 RTH days | 0 | yes | OPEN | judge on new days only | local: results/ttr_t15/score.py.txt |
-| R31 | 2026-11-27 | Top trade rate exit ladder X5 / S5 on 5-second paths | forward paper days, 5 | 0 | yes | OPEN | validity gate first, then tune and judge | local: results/ttr_exit_replay/x5s5_judge.py.txt |
-| R32 | 2026-11-30 | Top trade rate short time stop ST10 (ten minutes) | forward paper days from 11-30 | 0 | yes | OPEN | back to 0 if it fails its judge | none |
-| R33 | 2026-11-29 | H-MM: Avellaneda-Stoikov two-sided quoting (inventory skew, optional microprice) on SPY / QQQ, pessimistic queue | tick days not used by R28; after R28's judge | 0 | yes | OPEN | pass per symbol: net >= +0.3 bp per fill, >= 300 fills, t >= 3 on 5-min blocks, net > 0 every judge day; 12 tune cells; dropped unrun if R28 FAILs; judge corrected 11-29 before any tick file existed (fixed lot size, behind-touch queue, symmetric quotes that never share a price) | judges/mm_judge.py |
-| R34 | 2026-11-29 | H-IDX: S&P 500 additions short / deletions long vs SPY from the day-0 close, N = 5 / 10 / 20 days, 15 bp cost | point-in-time membership (fja05680, pinned) + IB daily adjusted bars; tune day 0 < 2015, judge 2015..2026-08 | 0 | yes | OPEN | pass per side: judge mean net > 0, t >= 2 over event dates, >= 100 events, >= 60% of years positive, still > 0 without the 5 best dates; written before any event return was read | judges/index_event_judge.py |
+| R25 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R26 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R27 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R28 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R29 | 2026-11-27 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R30 | 2026-11-25 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R31 | 2026-11-27 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R32 | 2026-11-30 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R33 | 2026-11-29 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R34 | 2026-11-29 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
 <!-- registry:end -->
 
 ## Variants tried per dataset
@@ -91,11 +86,11 @@ means. Approximate.
 | Y0 (2024-11..2025-11) | about 10 |
 | 15-year daily (dm_long, adjusted) | 7 |
 | xasset 15 Y adjusted daily | 20 |
-| sp500px (point-in-time S&P 500) | 28 (+ H-IDX's 6, pre-registered: the first on its index-change events) |
+| sp500px (point-in-time S&P 500) | 28 (+ private pre-registered ones) |
 | vixdata | 20 |
 | lc15 (39 large caps) | 10 |
 | book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) |
-| tick recordings from 11-30 | 0 (H-TICK1, H-QFILL and H-MM are pre-registered and unrun) |
+| tick recordings from 11-30 | 0 (private pre-registered ones, unrun) |
 
 ## Adding an experiment
 

@@ -5,26 +5,31 @@ git-ignored and exists only on the machine that ran the research) because a pre-
 only credible if the exact script that judges it is versioned. Not under `backend/` either: a `.py`
 file created or changed there reloads the live backend.
 
-Run from the repo root with the project venv; the tick judges need `pip install -r
+Run from the repo root with the project venv; the tick tools need `pip install -r
 requirements-research.txt` (numpy). Each reads the recordings in `backend/backtest/data/` of the
 checkout it runs in, so run them in the main checkout where the data is.
+
+## Public and private
+
+This folder holds what is generic: the rules below, the registry format and its checker, the shared
+helpers (`tick_synth.py`, `explore_signals.py`) and the judges of ideas that **failed** (negative
+results cost nothing to share). An **open** hypothesis, one that might be worth something, lives in
+`research/private/` instead: git-ignored like `backend/algo/private/`, with its own `judges/`,
+`tests/` and `REGISTRY.md` in the same format. Its public registry row is a stub (ID, date, verdict,
+script `private`) so the numbering stays append-only; `check_registry.py` checks both and matches
+each stub to its private row. A private idea that FAILS can be published: move its judge to
+`judges/` and copy its row over the stub. The nightly S3 sync backs `research/private/` up under
+`sensitive/private/`.
 
 ## judges/
 
 | Script | Hypothesis (research log) | Data | Usage |
 |---|---|---|---|
-| `tick_judge.py` | **H-TICK1**: SPY / QQQ tick signals (top-of-book size imbalance `L1`, signed flow `FLOW`, cross-name lead `LEAD`) at 1 / 5 / 30 s against a taker round trip at $100k | `data/ticks` | `tick_judge.py [--dir DIR] TUNE_DAYS -- JUDGE_DAYS` |
-| `qfill_judge.py` | **H-QFILL**: the same signals entered passively at our own side of the touch, with a pessimistic (last in the queue) and an optimistic fill model, 5 s timeout | `data/ticks` | `qfill_judge.py [--dir DIR] TUNE_DAYS -- JUDGE_DAYS` (needs `tick_judge.py` beside it) |
-| `mm_judge.py` | **H-MM**: Avellaneda-Stoikov two-sided quoting (inventory skew, optional microprice) on SPY / QQQ, pessimistic queue, $100k lots, max 3 lots | `data/ticks` | `mm_judge.py [--dir DIR] TUNE_DAYS -- JUDGE_DAYS` (needs `tick_judge.py` beside it; run after `qfill_judge.py`, on days it did not use) |
-| `index_event_judge.py` | **H-IDX**: S&P 500 index changes, additions shorted and deletions bought against SPY from the close before the change, held 5 / 10 / 20 days, 15 bp cost, clustered by event date | `data/sp500` + `data/sp500px` (daily adjusted) | `index_event_judge.py --list` (tickers to fetch), then `index_event_judge.py [--data DIR]` once |
-| `cmaker_judge.py` | **H-CMAKER**: a contrarian maker at the touch on a one-sided Level 2 book | `data/book` | `cmaker_judge.py DAY,DAY,...` |
-| `fade_judge.py` | **H-FADE**: fading a book lean | `data/book`, `data/book_ttr` | `fade_judge.py DAY,DAY,...` |
 | `lead_lag.py` | **H-LEAD**: does one liquid name's 5-second move lead another's? | `data/quotes` | `lead_lag.py` |
 | `pass_entry.py`, `pass_sweep.py` | **H-PASS / H-PASS2**: after the ttr book signal, does resting at the touch beat crossing the spread (and tuned, net of costs)? | `data/book` | `pass_entry.py`, `pass_sweep.py` |
-| `warmup_ab_judge.py` | the top trade rate turn warm-up A/B (PR #161): judged once after 10 RTH days from 11-30, after 12-11 | `algo/logs` (read only) | `warmup_ab_judge.py D1,...,D10 [--dry]` |
 | `cost_frontier.py` | **H-COST**: round-trip cost (spread plus IBKR fixed commission) by order size, taker vs maker entry | `data/quotes` | `cost_frontier.py` |
-| `explore_signals.py` | the book-signal detector the two book judges share | | imported |
-| `tick_synth.py` | a synthetic tick generator, to smoke-test the tick judges (the numbers mean nothing) | | `tick_synth.py OUT_DIR K` |
+| `explore_signals.py` | the book-signal detector the book judges share | | imported |
+| `tick_synth.py` | a synthetic tick generator, to smoke-test tick judges (the numbers mean nothing) | | `tick_synth.py OUT_DIR K` |
 
 Days are `YYYY-MM-DD`. The tune days pick one (signal, horizon) per symbol; the judge days decide.
 
@@ -56,9 +61,9 @@ personal paths: `backend/backtest/redact.py` masks them in output, and the tests
   before any real data is read. Each script's docstring carries its own rule.
 - **Judge once.** A judge run on the real days is the verdict. Re-running it with a tweak is a new
   variant and counts against the discount the log keeps per dataset.
-- **Do not mix regimes.** Trading hours are planned to extend from December 2026: the judge days of
-  H-TICK1 and H-QFILL are the days before that change, and later days are a separate sample with its
-  own pre-registration.
+- **Do not mix regimes.** Trading hours are planned to extend from December 2026: a test
+  pre-registered on the days before that change is judged on them alone, and later days are a
+  separate sample with its own pre-registration.
 - **Smoke-test on synthetic data first** (`tick_synth.py`), then run the judge on the real days.
 - **Check the days before judging them:** `python -m backtest tickcheck DAY ...` (from `backend/`) must
   show no FAIL for every tune and judge day (order, crossed quotes, regular-session coverage, gaps,
