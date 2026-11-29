@@ -199,3 +199,23 @@ def test_tick_recorder_is_registered_as_a_non_trading_tool():
     assert entry["trades"] is False and entry["stage"] == "tool"
     assert entry["script"] == "utils/tick_recorder.py"
     assert SimpleNamespace(**entry).records["dir"] == "ticks"
+
+
+def test_compress_gzips_finished_days_only_and_read_still_works(tmp_path):
+    from datetime import date
+
+    for day in ("2026-11-09", "2026-11-10"):
+        d = tmp_path / day
+        d.mkdir()
+        (d / "AAA_quotes.csv").write_text(
+            ",".join(ticks.QUOTE_FIELDS) + "\n1.0,10.0,10.01,300,200\n"
+        )
+    (tmp_path / "notes").mkdir()  # not a day folder: left alone
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 1
+    assert not (tmp_path / "2026-11-09" / "AAA_quotes.csv").exists()
+    assert (tmp_path / "2026-11-09" / "AAA_quotes.csv.gz").exists()
+    assert (tmp_path / "2026-11-10" / "AAA_quotes.csv").exists()  # today: still being written
+    for day in ("2026-11-09", "2026-11-10"):
+        assert ticks.read(day, "AAA", "quotes", str(tmp_path))[0]["ask"] == 10.01
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 0  # idempotent
+    assert ticks.compress(str(tmp_path / "missing")) == 0
