@@ -36,6 +36,14 @@ def test_tick_judges_run_on_synthetic_ticks_and_print_a_verdict(tmp_path):
     assert "PASS" in t.stdout or "FAIL" in t.stdout
 
 
+def test_mm_judge_runs_on_synthetic_ticks_and_finds_no_edge(tmp_path):
+    out = tmp_path / "syn"
+    assert run(JUDGES / "tick_synth.py", out, "0").returncode == 0
+    r = run(JUDGES / "mm_judge.py", "--dir", out, ",".join(DAYS[:2]), "--", ",".join(DAYS[2:]))
+    assert r.returncode == 0 and "PRE-REGISTERED PICK" in r.stdout, r.stderr[-400:]
+    assert "=> PASS" not in r.stdout  # no edge in the data: it must not pass
+
+
 def test_the_simulated_trading_day_passes_all_its_checks():
     r = run(ROOT / "scripts" / "simulate_tick_day.py", "--scale", "0.005")
     assert r.returncode == 0, r.stdout[-800:] + r.stderr[-400:]
