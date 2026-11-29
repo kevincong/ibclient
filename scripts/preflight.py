@@ -7,7 +7,9 @@ Exit status 1 if anything is FAIL (not paper, IB down, disk nearly full); WARN l
 Checks: /health is paper_trading with a DU account and IB connected; market data live; every algo
 and recorder that should run is running, not stale and not on an outdated env; free disk;
 the S3 backup settings, the credentials of the upload profile, a root default AWS profile; and
-that the last after-close / tick-close S3 sync was recent and without FAILED lines.
+that the last after-close / tick-close S3 sync was recent and without FAILED lines; and that the
+commissions of the last saved paper day look like the plan in IB_PRICING (a plan switch takes a
+day, and a paper account may keep its own).
 """
 
 import argparse
@@ -121,6 +123,47 @@ def check_last_sync(root: str, today: date, max_age_days: int = 3) -> list[tuple
     return out
 
 
+def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
+    """Fixed charges every order max($1, $0.005 a share), to the cent, plus the SEC fee on a sale
+    (about 2 cents per $1,000); tiered charges many orders under $1. ``fills``: one saved day's
+    executions (stock only are used)."""
+    orders: dict = {}
+    for f in fills:
+        if f.get("secType", "STK") != "STK" or f.get("commission") is None:
+            continue
+        o = orders.setdefault(f.get("permId") or f.get("orderId"), [0.0, 0.0, 0.0])
+        o[0] += float(f["shares"])
+        o[1] += float(f["commission"])
+        if f.get("side") == "SLD":
+            o[2] += float(f["shares"]) * float(f.get("price") or 0)
+    if not orders:
+        return [(OK, f"pricing: IB_PRICING={plan}; no saved fills with commissions to compare")]
+    looks_fixed = all(
+        -0.011 < c - max(1.0, 0.005 * sh) < 0.011 + 3e-5 * sold for sh, c, sold in orders.values()
+    )
+    seen = "fixed" if looks_fixed else "tiered"
+    if seen == plan:
+        return [
+            (OK, f"pricing: IB_PRICING={plan}, the last saved day's {len(orders)} orders agree")
+        ]
+    return [
+        (
+            WARN,
+            f"pricing: IB_PRICING={plan} but the last saved day's {len(orders)} orders look {seen}: "
+            "break-even stops and backtests use the wrong fees (a switch takes effect the next day)",
+        )
+    ]
+
+
+def last_saved_fills(backend: str) -> list[dict]:
+    days = sorted(glob.glob(os.path.join(backend, "backtest/data/executions/20??-??-??.json")))
+    if not days:
+        return []
+    with open(days[-1]) as fh:
+        data = json.load(fh)
+    return data if isinstance(data, list) else []
+
+
 def aws(args: list[str]) -> tuple[int, str]:
     try:
         r = subprocess.run(["aws", *args], capture_output=True, text=True, timeout=30)
@@ -183,6 +226,9 @@ def main() -> int:
     except Exception as e:  # unreachable backend is the first thing to know
         results.append((FAIL, f"backend {args.backend} not answering: {type(e).__name__}: {e}"))
     results += check_disk(shutil.disk_usage(ROOT).free / 1e9, args.min_free_gb)
+    from app.core import costs
+
+    results += check_pricing(last_saved_fills(os.path.join(ROOT, "backend")), costs.PLAN)
     if not args.skip_aws:
         from backtest import offsite
 

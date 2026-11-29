@@ -87,7 +87,8 @@ class SimParams:
     latency: float = 0.3  # seconds between an order request and its arrival
     passive_fill: str = "through"  # resting limits fill when the touch crosses them
     # ("touch": already when the last price reaches them — optimistic)
-    fee_per_share: float = 0.005  # IBKR Pro fixed pricing
+    fee_plan: str = ""  # IBKR Pro plan: "fixed" / "tiered"; "" = the account's (IB_PRICING)
+    fee_per_share: float = 0.005  # fixed pricing (sweepable; tiered uses app.core.costs)
     fee_min: float = 1.0  # per order
     fee_max_pct: float = 0.01  # of the trade's value
     portfolio_refresh: float = 60.0  # seconds between /positions/ marketPrice updates

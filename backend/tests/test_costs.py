@@ -13,20 +13,56 @@ def test_commission_is_ibkr_pro_fixed():
     assert commission(10, price=5.0) == 0.5  # capped at 1% of the trade's value
 
 
+def test_tiered_commission_plus_pass_through_fees():
+    # 30 shares at $100 taking liquidity: $0.35 minimum + (0.0002 clearing + 0.003 venue) x 30
+    assert commission(30, 100.0, plan="tiered") == pytest.approx(0.35 + 0.0032 * 30)
+    # adding liquidity earns the venue rebate (conservative $0.0015)
+    assert commission(30, 100.0, plan="tiered", liquidity="add") == pytest.approx(
+        0.35 - 0.0013 * 30
+    )
+    # a large marketable order costs more than on fixed: $3.50 + $3.20 vs $5
+    assert commission(1000, 100.0, plan="tiered") == pytest.approx(6.7)
+    assert commission(1000, 100.0, plan="fixed") == pytest.approx(5.0)
+    # the 1% cap applies to the commission; fees come on top
+    assert commission(10, 2.0, plan="tiered") == pytest.approx(0.2 + 0.032)
+    # a rebate never makes an order pay us
+    assert commission(10_000, 0.5, plan="tiered", liquidity="add") >= 0.0
+
+
+def test_the_plan_comes_from_ib_pricing(monkeypatch):
+    from app.core import costs
+
+    monkeypatch.setenv("IB_PRICING", "Tiered")
+    assert costs._plan() == "tiered"
+    monkeypatch.setenv("IB_PRICING", "flat")
+    with pytest.raises(ValueError):
+        costs._plan()
+
+
+def test_breakeven_follows_the_accounts_plan(monkeypatch):
+    from app.core import costs
+
+    fixed = breakeven_stop(50.0, 1, 10)  # 2 x $1 / 10 shares = 0.20 of costs
+    monkeypatch.setattr(costs, "PLAN", "tiered")
+    tiered = breakeven_stop(50.0, 1, 10)  # 2 x ($0.35 + $0.032) / 10 = 0.08 (+ 2 bp, SEC fee)
+    assert tiered < fixed and tiered == 50.09
+
+
 @pytest.mark.parametrize(
     ("entry", "side", "shares", "spread", "expected"),
     [
-        (50.0, 1, 10, 0.0, 50.21),  # 2 x $1 / 10 = 0.20 + 2 bp = 0.01 -> up to the next cent
-        (50.0, -1, 10, 0.0, 49.79),  # a short's break-even is below its entry
-        (50.0, 1, 10, 0.05, 50.26),  # plus half the quoted spread
+        (50.0, 1, 10, 0.0, 50.22),  # 2 x $1 / 10 = 0.20 + 2 bp = 0.01 + SEC fee 0.001 -> next cent
+        (50.0, -1, 10, 0.0, 49.78),  # a short's break-even is below its entry
+        (50.0, 1, 10, 0.05, 50.27),  # plus half the quoted spread
         (101.42, 1, 14, 0.0, 101.59),
-        (0.5, 1, 1000, 0.0, 0.5101),  # 2 x $5 / 1000 = 0.01 + 2 bp; $0.0001 ticks
+        (0.5, 1, 1000, 0.0, 0.5102),  # 2 x $5 / 1000 = 0.01 + 2 bp; $0.0001 ticks
     ],
 )
 def test_breakeven_stop_covers_every_cost(entry, side, shares, spread, expected):
     stop = breakeven_stop(entry, side, shares, spread)
     assert stop == expected
-    net = side * (stop - entry) * shares - 2 * commission(shares, entry) - spread * shares
+    sec = 20.6e-6 * shares * entry
+    net = side * (stop - entry) * shares - 2 * commission(shares, entry) - spread * shares - sec
     assert net >= -1e-9  # a stop-out there loses nothing after costs
 
 

@@ -94,6 +94,32 @@ def levels(rows):
     return [lvl for lvl, _ in rows]
 
 
+def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
+    fixed = [
+        {"permId": 1, "shares": 30, "commission": 1.0},
+        {"permId": 2, "shares": 400, "commission": 2.0},
+    ]
+    tiered = [
+        {"permId": 1, "shares": 30, "commission": 0.446},
+        {"permId": 2, "shares": 400, "commission": 2.0},
+    ]
+    assert levels(preflight.check_pricing(fixed, "fixed")) == ["OK"]
+    assert levels(preflight.check_pricing(tiered, "tiered")) == ["OK"]
+    warn = preflight.check_pricing(fixed, "tiered")
+    assert levels(warn) == ["WARN"] and "look fixed" in warn[0][1]
+    assert levels(preflight.check_pricing([], "tiered")) == ["OK"]
+    # a fixed sale also pays the SEC fee: $1.0196 on $951 sold is still fixed
+    sale = [{"permId": 3, "shares": 17, "commission": 1.0196, "side": "SLD", "price": 55.94}]
+    assert levels(preflight.check_pricing(sale, "fixed")) == ["OK"]
+    # partial fills of one order add up; option rows are left out
+    parts = [
+        {"permId": 7, "shares": 10, "commission": 0.5},
+        {"permId": 7, "shares": 10, "commission": 0.5},
+        {"permId": 8, "secType": "OPT", "shares": 1, "commission": 0.2},
+    ]
+    assert levels(preflight.check_pricing(parts, "fixed")) == ["OK"]
+
+
 def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():
     good = {
         "mode": "paper_trading",

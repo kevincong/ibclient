@@ -272,7 +272,7 @@ def replay(trade: dict, ladder: Ladder, path: list[Bar], order: dict | None) -> 
     if exit_px is None:
         last = bars[-1]
         exit_px = (last.open + last.close) / 2 - side * last.half_spread
-    fee = float(trade["commission"]) if trade["commission"] else 2 * max(1.0, 0.005 * shares)
+    fee = float(trade["commission"]) if trade["commission"] else 2 * commission(shares, entry)
     net = side * (exit_px - entry) * shares - fee
     risk = float(trade["risk_usd"]) or risk_r * shares
     return {
