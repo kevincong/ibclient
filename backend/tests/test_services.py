@@ -321,6 +321,25 @@ def test_executions_report_commission_from_stored_fill(monkeypatch):
     monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
     [row] = asyncio.run(order_service.get_executions())
     assert row["commission"] == 1.0 and row["realizedPNL"] == 0.0
+    assert row["liquidity"] is None  # IB sent no flag (lastLiquidity 0)
+
+
+def test_executions_say_whether_a_fill_added_or_removed_liquidity(monkeypatch):
+    """IB's lastLiquidity (1 added, 2 removed, 3 routed out) decides a fill's Tiered cost:
+    a rebate for adding, the venue fee for taking. It is saved with the day's fills."""
+    from ib_async import CommissionReport, Execution, Fill
+
+    def fill(eid, liq):
+        ex = Execution(execId=eid, side="BOT", shares=1.0, price=12.5, orderId=7, lastLiquidity=liq)
+        return Fill(Stock("F", "SMART", "USD"), ex, CommissionReport(), None)
+
+    async def req_executions():
+        return [fill("A", 1), fill("B", 2), fill("C", 3), fill("D", 9)]
+
+    ib = SimpleNamespace(reqExecutionsAsync=req_executions, wrapper=SimpleNamespace(fills={}))
+    monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
+    rows = asyncio.run(order_service.get_executions())
+    assert [r["liquidity"] for r in rows] == ["add", "remove", "routed", None]
 
 
 def _depth_book(monkeypatch, bids=0, asks=0, age=0.0):
