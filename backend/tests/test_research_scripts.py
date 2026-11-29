@@ -44,6 +44,84 @@ def test_mm_judge_runs_on_synthetic_ticks_and_finds_no_edge(tmp_path):
     assert "=> PASS" not in r.stdout  # no edge in the data: it must not pass
 
 
+def _mm():
+    import importlib.util
+
+    sys.path.insert(0, str(JUDGES))
+    spec = importlib.util.spec_from_file_location("mm_judge", JUDGES / "mm_judge.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _day(mm, bid, ask, bs, asz, prints):
+    """A hand-made symbol-day: one quote per second, prints as (second offset, price, size)."""
+    np = pytest.importorskip("numpy")
+    n = len(bid)
+    grid = 1000.0 + np.arange(n, dtype=float)
+    t = np.array([[1000.0 + o, px, sz] for o, px, sz in prints]) if prints else np.zeros((0, 3))
+    bid, ask = np.array(bid, float), np.array(ask, float)
+    mid = (bid + ask) / 2
+    return {
+        "lot": max(1, round(mm.NOTIONAL / mid[0])),
+        "grid": grid,
+        "t": t,
+        "q": None,
+        "qi": None,
+        "bid": bid,
+        "ask": ask,
+        "bs": np.array(bs, float),
+        "asz": np.array(asz, float),
+        "mid": mid,
+        "mp": mid,
+        "sigma": np.zeros(n),
+        "ti": np.searchsorted(t[:, 0], grid + mm.LAT, side="right") if len(t) else np.zeros(n, int),
+    }
+
+
+def test_mm_lot_is_a_fixed_share_count_so_a_round_trip_leaves_no_stray_shares():
+    mm = _mm()
+    # buy 1000 shares at $100.00, the price doubles, sell at $200.01: the old per-fill share count
+    # sold 500 and left 500 shares unmarked (inventory 0 lots, fake P&L); a fixed lot sells 1000
+    P = _day(
+        mm,
+        [100.00, 199.99, 199.99],
+        [100.01, 200.01, 200.01],
+        [0, 0, 0],
+        [0, 0, 0],
+        [(0.5, 99.99, 10), (1.5, 200.02, 10)],
+    )
+    fills, eq, fees = mm.simulate(P, 0.0, 0.0, 0)
+    assert fills == 2 and P["lot"] == 1000
+    assert abs(eq[-1] - (1000 * (200.01 - 100.00) - fees)) < 1e-6
+
+
+def test_mm_behind_the_touch_fills_only_on_a_print_through_it():
+    mm = _mm()
+    assert mm.ahead(99.99, 100.00, 500, +1) == float("inf")  # bid behind the touch: unknown queue
+    assert mm.ahead(100.00, 100.00, 500, +1) == 500  # at the touch: the displayed size
+    assert mm.ahead(100.01, 100.00, 500, +1) == 0  # inside the spread: a new level
+    assert mm.ahead(100.02, 100.03, 500, -1) == 0 and mm.ahead(100.04, 100.03, 500, -1) == float(
+        "inf"
+    )
+
+
+def test_mm_both_sides_may_improve_a_wide_spread():
+    mm = _mm()
+    # spread 4 ticks, r = mid: the buy posts inside at 100.01 and the sell at 100.03 (before: the buy was
+    # capped at the bid while the sell could improve)
+    P = _day(
+        mm,
+        [100.00] * 2,
+        [100.04] * 2,
+        [500] * 2,
+        [500] * 2,
+        [(0.5, 100.01, 2000), (0.6, 100.03, 2000)],
+    )
+    fills, eq, fees = mm.simulate(P, 0.0, 0.0, 0)
+    assert fills == 2 and abs(eq[-1] - (1000 * 0.02 - fees)) < 1e-6
+
+
 def test_the_simulated_trading_day_passes_all_its_checks():
     r = run(ROOT / "scripts" / "simulate_tick_day.py", "--scale", "0.005")
     assert r.returncode == 0, r.stdout[-800:] + r.stderr[-400:]
