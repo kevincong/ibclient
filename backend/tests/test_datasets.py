@@ -83,16 +83,47 @@ def test_scan_flags_unclassified_and_skips_dotfiles(tree):
     assert "[sensitive]" in text
 
 
-def test_backup_plan_is_recordings_only_and_leaves_sensitive_out_by_default(tree):
+def test_backup_plan_lays_the_bucket_out_by_tier(tree):
     plan = dict(backup_plan(tree))
-    assert plan == {
-        "backtest/data/ticks": "recordings/data/ticks",
-        "algo/logs/top_trade_rate_rank.csv": "recordings/journals/top_trade_rate_rank.csv",
+    assert plan["backtest/data/ticks"] == "recordings/data/ticks"
+    assert (
+        plan["algo/logs/top_trade_rate_rank.csv"] == "recordings/journals/top_trade_rate_rank.csv"
+    )
+    # sensitive recordings sit under their own top-level prefix, same sub-layout
+    assert plan["backtest/data/executions"] == "sensitive/data/executions"
+    assert (
+        plan["algo/logs/top_trade_rate_journal.csv"]
+        == "sensitive/journals/top_trade_rate_journal.csv"
+    )
+    assert plan["backtest/data/ttr_dyn"] == "market/ttr_dyn"
+    assert plan["backtest/results/study"] == "derived/study"
+    # state and unclassified items never go
+    assert not any(src.startswith("algo/logs/orb") for src in plan)
+    assert "backtest/data/mystery" not in plan
+    assert all(os.path.exists(os.path.join(tree, src)) for src in plan)
+    assert set(dst.split("/")[0] for dst in plan.values()) <= {
+        "recordings",
+        "sensitive",
+        "market",
+        "derived",
     }
-    full = dict(backup_plan(tree, include_sensitive=True))
-    assert "backtest/data/executions" in full and "algo/logs/top_trade_rate_journal.csv" in full
-    assert not any(src.startswith(("backtest/results", "algo/logs/orb")) for src in full)
-    assert all(os.path.exists(os.path.join(tree, src)) for src in full)
+
+
+def test_sensitive_can_be_left_out(tree):
+    plan = dict(backup_plan(tree, include_sensitive=False))
+    assert not any(dst.startswith("sensitive/") for dst in plan.values())
+    assert "backtest/data/ticks" in plan
+
+
+def test_market_and_derived_get_their_own_prefixes():
+    ds = {e.tier: e for e in CATALOG if e.tier in ("market", "derived")}
+    assert datasets.s3_prefix(ds["market"], "backtest/data/bars30") == "market/bars30"
+    assert datasets.s3_prefix(ds["derived"], "backtest/results/be_ab") == "derived/be_ab"
+    glob = classify("algo/logs/top_trade_rate_journal.csv.bak-20261104")
+    assert (
+        datasets.s3_prefix(glob, "algo/logs/top_trade_rate_journal.csv.bak-20261104")
+        == "sensitive/journals/top_trade_rate_journal.csv.bak-20261104"
+    )
 
 
 def test_real_catalogue_module_has_no_duplicate_patterns_hiding_a_tier():

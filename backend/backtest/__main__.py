@@ -547,7 +547,7 @@ def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
     if args.plan:
-        for src, dst in datasets.backup_plan(BACKEND_DIR, args.sensitive):
+        for src, dst in datasets.backup_plan(BACKEND_DIR, not args.no_sensitive):
             print(f"{src} -> {dst}")
         return
     if args.sync:
@@ -557,7 +557,7 @@ def cmd_data(args):
         from . import offsite
 
         today = datetime.now(ZoneInfo("America/New_York")).date()
-        ok, lines = offsite.run(today, args.dry_run, args.sensitive)
+        ok, lines = offsite.run(today, args.dry_run, not args.no_sensitive)
         print("\n".join(lines))
         if not ok:
             raise SystemExit(1)
@@ -795,7 +795,9 @@ def main() -> None:
     p = sub.add_parser("data", help="the data catalogue: tiers, sizes, what to back up")
     p.add_argument("--plan", action="store_true", help="list what a backup would upload")
     p.add_argument(
-        "--sensitive", action="store_true", help="with --plan: include fills / account data"
+        "--no-sensitive",
+        action="store_true",
+        help="with --plan / --sync: leave out fills and trade books (account data)",
     )
     p.add_argument(
         "--sync",

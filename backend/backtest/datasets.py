@@ -6,15 +6,21 @@ what can be thrown away", kept next to the code so it can't drift:
 - ``recording``: irreplaceable. IB keeps no history of it (books, ticks, scanner lists,
   today's fills, the algos' journals) or the run can't be repeated. Back up every day.
 - ``market``: bars and daily closes fetched from IB for research. Lost = re-fetched
-  (it costs IB pacing time, hours for the big sets), so no backup.
-- ``derived``: results and reports computed from the above. Archive now and then.
+  (hours of IB pacing for the big sets), so it is copied off-machine for convenience.
+- ``derived``: results and reports computed from the above. Copied off-machine too.
 - ``state``: pid markers, env snapshots, console and run logs, ownership ledgers. Never backed up.
 
 ``python -m backtest data`` lists what exists, by tier, with sizes, and exits 1 when
 a folder or file has no entry (add one here). A test ties each data recorder in
 ``algo_service.ALGOS`` to a ``recording`` entry, so a new recorder can't ship without a
-backup decision. ``backup_plan`` is the (dry-run) list of what a sync would upload:
-sensitive recordings (account numbers, fills) are left out unless asked for.
+backup decision. ``backup_plan`` is the list of what a sync uploads (every tier but
+``state``) with each item's S3 prefix; the bucket is laid out by tier at the top level::
+
+    recordings/{data,journals,results}/<name>   irreplaceable, not sensitive
+    sensitive/{data,journals,results}/<name>    irreplaceable, account data (fills, trade books)
+    sensitive/memory/                           Claude's memory folder (research log, register, backlog)
+    market/<name>                               bars and daily closes fetched from IB
+    derived/<name>                              backtest and research outputs
 
 Paths are relative to ``backend/`` and use ``fnmatch`` patterns (``*`` also crosses ``/``).
 """
@@ -26,8 +32,8 @@ from dataclasses import dataclass
 
 TIERS = {
     "recording": "irreplaceable: back up daily",
-    "market": "re-fetchable from IB: no backup",
-    "derived": "computed from the others: archive now and then",
+    "market": "re-fetchable from IB: copied for convenience (hours of pacing)",
+    "derived": "computed from the others: copied, cheap",
     "state": "process state and logs: never backed up",
 }
 
@@ -38,7 +44,7 @@ class Dataset:
     tier: str
     what: str
     regen: str = ""  # how to rebuild it (market / derived)
-    sensitive: bool = False  # account numbers or fills: private bucket only, off by default
+    sensitive: bool = False  # account numbers or fills: goes under ``sensitive/`` in the bucket
     s3: str = ""  # key prefix of a recording: ``recordings/{data,journals,results}/<name>``
 
 
@@ -178,14 +184,26 @@ def scan(backend: str) -> list[dict]:
     return rows
 
 
-def backup_plan(backend: str, include_sensitive: bool = False) -> list[tuple[str, str]]:
-    """(local path relative to backend/, S3 key prefix) of every recording that exists."""
+BACKED_UP = ("recording", "market", "derived")
+
+
+def s3_prefix(entry: Dataset, rel: str) -> str:
+    """Where ``rel`` goes in the bucket: by tier, sensitive recordings under ``sensitive/``."""
+    name = os.path.basename(rel)  # a glob entry's real file name, not its pattern
+    if entry.tier == "recording":
+        kind = entry.s3.split("/")[1]
+        return f"{'sensitive' if entry.sensitive else 'recordings'}/{kind}/{name}"
+    return f"{entry.tier}/{name}"
+
+
+def backup_plan(backend: str, include_sensitive: bool = True) -> list[tuple[str, str]]:
+    """(local path relative to backend/, S3 key prefix) of everything that exists and is backed up."""
     plan = []
     for row in scan(backend):
         e = row["entry"]
-        if e is None or e.tier != "recording" or (e.sensitive and not include_sensitive):
+        if e is None or e.tier not in BACKED_UP or (e.sensitive and not include_sensitive):
             continue
-        plan.append((row["path"], e.s3))
+        plan.append((row["path"], s3_prefix(e, row["path"])))
     return plan
 
 

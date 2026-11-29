@@ -613,8 +613,8 @@ tested rather than remembered:
 
 ```bash
 python -m backtest data                 # what exists, by tier, with sizes; exit 1 if a folder has no entry
-python -m backtest data --plan          # recordings a backup would upload, as local path -> key prefix
-python -m backtest data --plan --sensitive   # plus fills / trade books (account data: private bucket only)
+python -m backtest data --plan          # everything a backup uploads, as local path -> S3 key prefix
+python -m backtest data --plan --no-sensitive   # without fills / trade books (account data)
 ```
 
 A new recorder or data folder needs a `CATALOG` entry (a test ties every recorder in
@@ -623,23 +623,38 @@ decision). Recordings with account numbers or fills are marked `sensitive` and l
 plan unless asked for. Off-machine copies (for example S3) use the `recordings/{data,journals,
 results}/<name>` keys the plan prints, one prefix per source, the date folders kept as they are.
 
-Rules for any off-machine copy (the S3 plan: one private bucket in `ca-central-1`, Standard to
-Glacier Instant Retrieval after 30 days, an upload-only IAM profile with put + list on
-`recordings/*`):
+### Off-machine copy (S3)
+
+One private bucket (public access blocked, encrypted, versioned) in `ca-central-1`, laid out by
+tier at the top level, the local folder names kept underneath:
+
+```
+recordings/{data,journals,results}/<name>   irreplaceable, no account data   (ticks, books, quotes, scans, news, rank csv)
+sensitive/{data,journals,results}/<name>    irreplaceable, account data      (fills, trade journal, option / pairs books, reconcile tallies)
+sensitive/memory/                           Claude's memory folder           (research log, strategy register, backlog)
+market/<name>                               bars and daily closes from IB    (re-fetchable, but hours of pacing)
+derived/<name>                              backtest and research outputs
+```
+
+Never copied: `state` (ledgers, pid markers, env snapshots, run logs: restoring old state would
+confuse a live session), `.env`, keys, code (git has it). Objects move from Standard to Glacier
+Instant Retrieval after 30 days and old versions expire after 30 days (one lifecycle rule for the
+whole bucket). The upload-only IAM user has put on the four prefixes and list on them, no read and
+no delete.
+
+Rules:
 
 - **Finished days only.** Today's folders are still being written; a copy of a growing file is
   re-uploaded every run, and a tick day's `.csv` would sit next to its later `.csv.gz` (the copy
-  can't delete). Upload the day folders before today, after `ticks.compress` has run.
+  can't delete). Anything with today's date in its path is skipped, after `ticks.compress` has run.
 - **Never delete from the bucket side.** The profile has no delete; pruning is a separate,
-  verified, manual step.
-- **Sensitive recordings** (`--sensitive`: fills, trade books) never go to this bucket; they need
-  their own private encrypted one, or stay local.
+  verified, manual step with the admin profile.
 - **Settings in `.env`, keys in `~/.aws/credentials`** (`TICK_S3_BUCKET`, `AWS_PROFILE`, `AWS_REGION`).
 
-`python -m backtest data --sync [--dry-run]` (`backtest/offsite.py`) does this: one `aws s3 sync` per
-recording folder (a single file such as the rank CSV is copied), skipping anything with today's
-date in its path and dotfiles, never `--delete`, always `--profile $AWS_PROFILE`. Without the three
-settings it prints "skipped" and succeeds. `scripts/after_close.sh` runs it as step 9, after the tick
-gzip, and writes `after_close/<day>/s3_sync.txt`; a growing single file (a journal) is re-uploaded each
-run, and bucket versioning keeps the old copy for 30 days. `--sensitive` adds the fills and trade books:
-point it at a different, private bucket (set `TICK_S3_BUCKET` for that run), never the default one.
+`python -m backtest data --sync [--dry-run] [--no-sensitive]` (`backtest/offsite.py`) does this: one
+`aws s3 sync` per folder (a single file such as the rank CSV is copied), skipping dotfiles, never
+`--delete`, always `--profile $AWS_PROFILE`. Without the three settings it prints "skipped" and
+succeeds. `scripts/after_close.sh` runs it last (step 9, after `DONE.txt`, so a slow first upload
+of a few GB never holds the day's data steps) and writes `after_close/<day>/s3_sync.txt`; a growing
+single file (a journal) is re-uploaded each run, and versioning keeps the old copy for 30 days.
+A new catalogue entry is backed up by its tier with no further work.
