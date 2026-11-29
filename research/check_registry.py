@@ -3,13 +3,12 @@
 
 Usage: python research/check_registry.py            (exit 1 and the problems if anything is off)
 
-Also checks research/private/REGISTRY.md (git-ignored, open hypotheses) against research/private/judges when that
-folder exists: the public registry keeps a `private` stub for each of its rows (same ID), so the numbering stays
-append-only in public without showing the idea.
+Also checks a local, git-ignored registry (PRIVATE below) against its own judges when it exists: each of its rows
+has a stub here with the same ID (question `-`, script `none`), so the numbering stays append-only.
 
 Checks: nine columns; IDs R<number>, unique and in order; ISO dates; Verdict in PASS / FAIL / OPEN /
 MEASURED / EXPLORED; Pre-reg in yes / no / n/a; Script is `judges/<file>` (the file must exist),
-`CLI: ...`, `local: <path>`, `none` or `private` (a stub of a row in the private registry); an OPEN or PASS / FAIL row that is pre-registered needs a script
+`CLI: ...`, `local: <path>` or `none`; an OPEN or PASS / FAIL row that is pre-registered needs a script
 or `none` stated; and every judge in `judges/` is listed by at least one row (the helpers excepted),
 so no judge script goes unrecorded.
 """
@@ -80,9 +79,9 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
             used.add(os.path.basename(script))
             if not os.path.exists(os.path.join(judges_dir, os.path.basename(script))):
                 problems.append(f"{rid}: script {script} does not exist")
-        elif not (script.startswith(("CLI: ", "local: ")) or script in ("none", "private")):
+        elif not (script.startswith(("CLI: ", "local: ")) or script == "none"):
             problems.append(
-                f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>', 'none' or 'private'"
+                f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>' or 'none'"
             )
         if verdict in {"PASS", "FAIL"} and pre == "n/a":
             problems.append(f"{rid}: a PASS / FAIL needs pre-reg yes or no, not n/a")
@@ -94,8 +93,8 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
 
 
 def check_private(public: str = REGISTRY, private: str = PRIVATE) -> list[str]:
-    """The private registry on its own, and each public `private` stub matched by a private row
-    of the same ID (and none of the private rows shown in full in public). No private file: []."""
+    """The local registry on its own, and each of its rows matched by a public stub of the same ID
+    (question `-`); a stub with no local row is fine on a clone without it. No local file: []."""
     if not os.path.exists(private):
         return []
     problems = [f"private: {p}" for p in check(private)]
@@ -103,20 +102,17 @@ def check_private(public: str = REGISTRY, private: str = PRIVATE) -> list[str]:
         pub = {r[0]: r for r in rows(f.read()) if len(r) == len(COLUMNS)}
     with open(private) as f:
         priv = {r[0]: r for r in rows(f.read()) if len(r) == len(COLUMNS)}
-    for rid, r in pub.items():
-        if r[8] == "private" and rid not in priv:
-            problems.append(f"{rid}: public stub has no row in the private registry")
     for rid in priv:
         if rid not in pub:
-            problems.append(f"{rid}: private row needs a public stub (script 'private')")
-        elif pub[rid][8] != "private":
+            problems.append(f"{rid}: local row needs a public stub (question '-', script 'none')")
+        elif pub[rid][2] != "-":
             problems.append(f"{rid}: in both registries in full: keep one (publish = replace the stub)")
     return problems
 
 
 def main() -> int:
     problems = check() + check_private()
-    for name, path in (("", REGISTRY), ("private: ", PRIVATE)):
+    for name, path in (("", REGISTRY), ("local: ", PRIVATE)):
         if not os.path.exists(path):
             continue
         with open(path) as f:

@@ -13,8 +13,7 @@ around on design data, not a test (its variants still count against the dataset)
 exploratory result, discount it), or does not apply (`n/a`). **Script:** `judges/<file>` in this
 repo; `CLI: ...` a command of the `backtest` tool; `local: <path>` a script that exists only in the
 git-ignored results folder of the machine that ran it (not reproducible from a clone: move it into
-`judges/` when it is used again); `none` nothing was kept; `private` the row's details and judge are in the git-ignored
-`research/private/` (an open hypothesis: the stub keeps the numbering, the date and the verdict).
+`judges/` when it is used again); `none` nothing was kept.
 
 ## Names and permanence
 
@@ -62,16 +61,16 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R22 | 2026-11-28 | H-PASS2: tune the parameters of passive entries, net of costs | same books | 36 | yes | FAIL | 0 of 30 variants positive on tune; best -2.8 bp | judges/pass_sweep.py |
 | R23 | 2026-11-28 | H-LEAD: does one liquid name's 5-s move lead another's? | Quote Recorder 5-s quotes, 8 pairs, 2 horizons | 16 | yes | FAIL | all 16 correlations within +-0.07 and mostly flip sign between days | judges/lead_lag.py |
 | R24 | 2026-11-28 | Signal and exit exploration on the same books (5 signal kinds x 4 horizons) | book recordings, 4 days | 20 | no | EXPLORED | the ttr signal's mean gross move is negative at 5-60 s with a median of 0; carried by one day | judges/explore_signals.py |
-| R25 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R26 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R27 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R28 | 2026-11-28 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R29 | 2026-11-27 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R30 | 2026-11-25 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R31 | 2026-11-27 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R32 | 2026-11-30 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R33 | 2026-11-29 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
-| R34 | 2026-11-29 | private | private | private | yes | OPEN | pre-registered before its data; details in the private registry | private |
+| R25 | 2026-11-28 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R26 | 2026-11-28 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R27 | 2026-11-28 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R28 | 2026-11-28 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R29 | 2026-11-27 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R30 | 2026-11-25 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R31 | 2026-11-27 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R32 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R33 | 2026-11-29 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R34 | 2026-11-29 | - | - | - | yes | OPEN | pre-registered before its data | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
@@ -86,11 +85,11 @@ means. Approximate.
 | Y0 (2024-11..2025-11) | about 10 |
 | 15-year daily (dm_long, adjusted) | 7 |
 | xasset 15 Y adjusted daily | 20 |
-| sp500px (point-in-time S&P 500) | 28 (+ private pre-registered ones) |
+| sp500px (point-in-time S&P 500) | 28 |
 | vixdata | 20 |
 | lc15 (39 large caps) | 10 |
 | book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) |
-| tick recordings from 11-30 | 0 (private pre-registered ones, unrun) |
+| tick recordings from 11-30 | 0 |
 
 ## Adding an experiment
 

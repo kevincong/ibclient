@@ -9,18 +9,6 @@ Run from the repo root with the project venv; the tick tools need `pip install -
 requirements-research.txt` (numpy). Each reads the recordings in `backend/backtest/data/` of the
 checkout it runs in, so run them in the main checkout where the data is.
 
-## Public and private
-
-This folder holds what is generic: the rules below, the registry format and its checker, the shared
-helpers (`tick_synth.py`, `explore_signals.py`) and the judges of ideas that **failed** (negative
-results cost nothing to share). An **open** hypothesis, one that might be worth something, lives in
-`research/private/` instead: git-ignored like `backend/algo/private/`, with its own `judges/`,
-`tests/` and `REGISTRY.md` in the same format. Its public registry row is a stub (ID, date, verdict,
-script `private`) so the numbering stays append-only; `check_registry.py` checks both and matches
-each stub to its private row. A private idea that FAILS can be published: move its judge to
-`judges/` and copy its row over the stub. The nightly S3 sync backs `research/private/` up under
-`sensitive/private/`.
-
 ## judges/
 
 | Script | Hypothesis (research log) | Data | Usage |
@@ -47,11 +35,7 @@ in the git-ignored results folder of the machine that ran them (marked `local:`)
 ## What lives here, and what does not
 
 This folder holds the research infrastructure and the judges of ideas that were tested and failed:
-they document why things do not work, which is the point of a project that claims no edge. A
-hypothesis that looks promising is a different case: its judge belongs in a private repository,
-written there before its data is read (the commit timestamp keeps the pre-registration credible),
-and a `PASS` row is not published here without the owner's decision. Nothing needs to move today;
-the trigger is the first `PASS` in the registry. Never commit account numbers, bucket names, keys or
+they document why things do not work, which is the point of a project that claims no edge. Never commit account numbers, bucket names, keys or
 personal paths: `backend/backtest/redact.py` masks them in output, and the tests grep for paths.
 
 ## Rules that make a result count
