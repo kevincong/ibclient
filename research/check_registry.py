@@ -3,9 +3,13 @@
 
 Usage: python research/check_registry.py            (exit 1 and the problems if anything is off)
 
+Also checks research/private/REGISTRY.md (git-ignored, open hypotheses) against research/private/judges when that
+folder exists: the public registry keeps a `private` stub for each of its rows (same ID), so the numbering stays
+append-only in public without showing the idea.
+
 Checks: nine columns; IDs R<number>, unique and in order; ISO dates; Verdict in PASS / FAIL / OPEN /
 MEASURED / EXPLORED; Pre-reg in yes / no / n/a; Script is `judges/<file>` (the file must exist),
-`CLI: ...`, `local: <path>` or `none`; an OPEN or PASS / FAIL row that is pre-registered needs a script
+`CLI: ...`, `local: <path>`, `none` or `private` (a stub of a row in the private registry); an OPEN or PASS / FAIL row that is pre-registered needs a script
 or `none` stated; and every judge in `judges/` is listed by at least one row (the helpers excepted),
 so no judge script goes unrecorded.
 """
@@ -17,6 +21,7 @@ from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY = os.path.join(HERE, "REGISTRY.md")
+PRIVATE = os.path.join(HERE, "private", "REGISTRY.md")
 VERDICTS = {"PASS", "FAIL", "OPEN", "MEASURED", "EXPLORED"}
 PREREG = {"yes", "no", "n/a"}
 HELPERS = {"explore_signals.py", "tick_synth.py", "__init__.py"}  # imported by judges, not judges
@@ -75,9 +80,9 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
             used.add(os.path.basename(script))
             if not os.path.exists(os.path.join(judges_dir, os.path.basename(script))):
                 problems.append(f"{rid}: script {script} does not exist")
-        elif not (script.startswith(("CLI: ", "local: ")) or script == "none"):
+        elif not (script.startswith(("CLI: ", "local: ")) or script in ("none", "private")):
             problems.append(
-                f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>' or 'none'"
+                f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>', 'none' or 'private'"
             )
         if verdict in {"PASS", "FAIL"} and pre == "n/a":
             problems.append(f"{rid}: a PASS / FAIL needs pre-reg yes or no, not n/a")
@@ -88,12 +93,36 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
     return problems
 
 
+def check_private(public: str = REGISTRY, private: str = PRIVATE) -> list[str]:
+    """The private registry on its own, and each public `private` stub matched by a private row
+    of the same ID (and none of the private rows shown in full in public). No private file: []."""
+    if not os.path.exists(private):
+        return []
+    problems = [f"private: {p}" for p in check(private)]
+    with open(public) as f:
+        pub = {r[0]: r for r in rows(f.read()) if len(r) == len(COLUMNS)}
+    with open(private) as f:
+        priv = {r[0]: r for r in rows(f.read()) if len(r) == len(COLUMNS)}
+    for rid, r in pub.items():
+        if r[8] == "private" and rid not in priv:
+            problems.append(f"{rid}: public stub has no row in the private registry")
+    for rid in priv:
+        if rid not in pub:
+            problems.append(f"{rid}: private row needs a public stub (script 'private')")
+        elif pub[rid][8] != "private":
+            problems.append(f"{rid}: in both registries in full: keep one (publish = replace the stub)")
+    return problems
+
+
 def main() -> int:
-    problems = check()
-    with open(REGISTRY) as f:
-        table = rows(f.read())
-    counts = {v: sum(1 for r in table if len(r) == 9 and r[6] == v) for v in sorted(VERDICTS)}
-    print(f"{len(table)} experiments: " + ", ".join(f"{n} {v}" for v, n in counts.items()))
+    problems = check() + check_private()
+    for name, path in (("", REGISTRY), ("private: ", PRIVATE)):
+        if not os.path.exists(path):
+            continue
+        with open(path) as f:
+            table = rows(f.read())
+        counts = {v: sum(1 for r in table if len(r) == 9 and r[6] == v) for v in sorted(VERDICTS)}
+        print(f"{name}{len(table)} experiments: " + ", ".join(f"{n} {v}" for v, n in counts.items()))
     for p in problems:
         print("PROBLEM:", p)
     return 1 if problems else 0

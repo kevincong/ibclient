@@ -44,6 +44,7 @@ def _run(tmp_path, **kw):
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     kw.setdefault("memory", "")
+    kw.setdefault("private", [])
     kw.setdefault("state_file", str(tmp_path / "state.json"))
     ok, lines = offsite.run(TODAY, backend=_backend(tmp_path), cfg=CFG, runner=fake, **kw)
     _run.members = members
@@ -92,6 +93,26 @@ def test_memory_folder_goes_under_sensitive_and_only_with_sensitive(tmp_path):
     assert any(c[4] == "s3://b/sensitive/memory" and c[2] == "sync" for c in calls)
     _, _, calls = _run(tmp_path, memory=str(mem), include_sensitive=False)
     assert not any("memory" in c[4] for c in calls)
+
+
+def test_private_folders_go_under_sensitive_private_and_only_with_sensitive(tmp_path):
+    algo, research = tmp_path / "algo" / "private", tmp_path / "rprivate"
+    algo.mkdir(parents=True)
+    research.mkdir()
+    (research / "REGISTRY.md").write_text("x")
+    dirs = [(str(algo), "sensitive/private/algo"), (str(research), "sensitive/private/research"),
+            (str(tmp_path / "missing"), "sensitive/private/none")]  # fmt: skip
+    _, _, calls = _run(tmp_path, private=dirs)
+    dests = {c[4] for c in calls if c[2] == "sync"}
+    assert {"s3://b/sensitive/private/algo", "s3://b/sensitive/private/research"} <= dests
+    assert "s3://b/sensitive/private/none" not in dests  # a folder that isn't there is skipped
+    _, _, calls = _run(tmp_path, private=dirs, include_sensitive=False)
+    assert not any("private" in c[4] for c in calls)
+    # the defaults: next to the backend and the repo's research folder
+    assert offsite.private_dirs("/r/backend") == [
+        ("/r/backend/algo/private", "sensitive/private/algo"),
+        ("/r/research/private", "sensitive/private/research"),
+    ]
 
 
 def test_a_glob_entry_uploads_under_its_real_name():

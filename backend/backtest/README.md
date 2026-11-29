@@ -655,6 +655,7 @@ what as an archive follows how each is used:
 recordings/{data,journals,results}/<name>/...   one object per file   ticks (.csv.gz per day), books, quotes, scans, news, rank csv
 sensitive/{data,journals,results}/<name>/...    one object per file   fills, trade journal, option / pairs books, reconcile tallies
 sensitive/memory/...                            one object per file   Claude's memory folder (research log, register, backlog)
+sensitive/private/{algo,research}/...          one object per file   the git-ignored backend/algo/private and research/private
 market/<name>.tar.gz                            one archive per set   bars and daily closes from IB
 derived/<name>.tar.gz                           one archive per folder  backtest and research outputs
 ```
@@ -665,6 +666,7 @@ derived/<name>.tar.gz                           one archive per folder  backtest
 | Lose the disk: get everything back | all four | `aws s3 sync s3://<bucket>/recordings/ backend/backtest/` per prefix, then the archives below |
 | Restore a bar set or a results folder | `market/`, `derived/` | `aws s3 cp s3://<bucket>/market/scans_bars.tar.gz - \| tar xz -C backend` (paths inside are relative to `backend/`, so it lands where it was) |
 | Restore the research log and register | `sensitive/memory/` | `aws s3 sync s3://<bucket>/sensitive/memory/ ~/.claude/projects/<repo path with - for />/memory/` |
+| Restore the private algos and research | `sensitive/private/` | `aws s3 sync s3://<bucket>/sensitive/private/research/ research/private/` (and `.../algo/` to `backend/algo/private/`) |
 
 Reads need the admin profile: the upload user can only put and list. `recordings/` and
 `sensitive/` stay per file because they grow daily and are read a day at a time. `market/` and

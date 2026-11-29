@@ -80,6 +80,9 @@ backend/
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
+research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md): generic
+                       #   tools and failed ideas only; open hypotheses in research/private/ (git-ignored,
+                       #   same layout, backed up to S3 sensitive/private/)
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md
 .github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync

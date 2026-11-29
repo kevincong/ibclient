@@ -197,6 +197,8 @@ pnpm-debug.log*
 backend/algo/logs
 # Private algos: scripts + registry.json, never published (see backend/algo/README.md)
 backend/algo/private
+# open research hypotheses: judges, tests, registry rows (research/private/README.md, local only)
+research/private
 
 # start.sh process tracking
 .pids

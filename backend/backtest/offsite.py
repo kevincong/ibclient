@@ -2,7 +2,8 @@
 
 What goes: everything ``datasets.backup_plan`` lists (recordings, market data, derived
 results; sensitive ones under ``sensitive/``) plus Claude's memory folder
-(``sensitive/memory/``). Not state, logs, ``.env``, keys or code. Rules, each tested:
+(``sensitive/memory/``) and the git-ignored private folders, ``backend/algo/private`` and
+``research/private`` (``sensitive/private/``). Not state, logs, ``.env``, keys or code. Rules, each tested:
 
 - Finished days only: anything whose path contains today's New York date is
   skipped (a growing file would be re-uploaded every run, and a tick day's
@@ -215,6 +216,18 @@ def memory_dir() -> str:
     return os.environ.get("MEMORY_DIR") or os.path.expanduser(f"~/.claude/projects/{slug}/memory")
 
 
+def private_dirs(backend: str = BACKEND_DIR) -> list[tuple[str, str]]:
+    """The git-ignored private folders (own algos, open research) and their bucket prefixes:
+    not in git, so this copy is their only one off the machine."""
+    return [
+        (os.path.join(backend, "algo", "private"), "sensitive/private/algo"),
+        (
+            os.path.join(os.path.dirname(backend), "research", "private"),
+            "sensitive/private/research",
+        ),
+    ]
+
+
 def run(
     today: date,
     dry_run: bool = False,
@@ -224,6 +237,7 @@ def run(
     runner=subprocess.run,
     memory: str | None = None,
     state_file: str = STATE_FILE,
+    private: list[tuple[str, str]] | None = None,
 ) -> tuple[bool, list[str]]:
     """(all ok, report lines). Missing settings are a skip, not a failure."""
     cfg = settings() if cfg is None else cfg
@@ -234,6 +248,9 @@ def run(
     memory = memory_dir() if memory is None else memory
     if include_sensitive and memory and os.path.isdir(memory):
         plan.append((os.path.relpath(memory, backend), "sensitive/memory"))
+    for folder, key in private_dirs(backend) if private is None else private:
+        if include_sensitive and os.path.isdir(folder):
+            plan.append((os.path.relpath(folder, backend), key))
     lines, ok = [], True
     state = _load_state(state_file)
     for rel, key in [p for p in plan if p[1].endswith(".tar.gz")]:
