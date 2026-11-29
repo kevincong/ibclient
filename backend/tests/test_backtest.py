@@ -3,6 +3,7 @@ backend, and whole-algo runs. No IBKR and no real waiting."""
 
 import asyncio
 import itertools
+import sys
 import time as wall
 from datetime import date, datetime, timedelta
 
@@ -875,3 +876,24 @@ def test_fetch_gives_up_after_a_run_of_empty_weeks(tmp_path, monkeypatch):
     )  # fmt: skip
     assert len(asked) == (fetch.EMPTY_RETRIES + 1) * (fetch.EMPTY_STEPS + 1)
     assert any(s.startswith("NEW: no more bars") for s in said)
+
+
+def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):
+    """`--days 0 --daily ...` must not walk back through 20 days of 1-minute bars: 0 was
+    read as "not given" (`args.days or 20`), costing ~25 s of IB pacing per delisted name."""
+    import backtest.__main__ as cli
+
+    seen = []
+    monkeypatch.setattr(
+        cli.fetch, "fetch", lambda store, backend, symbols, days, **kw: seen.append(days)
+    )
+    for argv, want in (
+        (["--days", "0", "--daily", "1 Y"], 0),
+        (["--daily", "1 Y"], 20),
+        (["--days", "3"], 3),
+    ):
+        monkeypatch.setattr(
+            sys, "argv", ["backtest", "fetch", "--data", str(tmp_path), "--symbols", "SPY", *argv]
+        )
+        cli.main()
+        assert seen[-1] == want, argv
