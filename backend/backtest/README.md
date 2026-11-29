@@ -659,7 +659,7 @@ no delete.
 Rules:
 
 - **Finished days only.** Today's folders are still being written; a copy of a growing file is
-  re-uploaded every run, and a tick day's `.csv` would sit next to its later `.csv.gz` (the copy
+  re-uploaded every run, and a tick day's `.csv` would sit next to its later `.parquet` (the copy
   can't delete). Anything with today's date in its path is skipped, after `ticks.compress` has run.
 - **Archives only when changed.** An archive is rebuilt and uploaded when its signature (file count,
   bytes, newest mtime) differs from the last upload, kept in `backtest/data/.s3_archives.json`

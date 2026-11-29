@@ -606,8 +606,15 @@ is cancelled; the backend buffers 50,000 ticks per symbol, so a recorder
 restart loses only what arrived while it was down (`dropped` is logged).
 Settings: `TREC_SYMBOLS` (SPY,QQQ), `TREC_SECONDS` (2), `TREC_DIR`. Its
 recordings can't be re-fetched: back them up. Expect a few hundred MB a day
-(SPY alone sends hundreds of quote changes a second): `scripts/after_close.sh` gzips every
-finished day (about 4-5x smaller; `backtest.ticks.read` opens either form).
+(SPY alone sends hundreds of quote changes a second): `scripts/after_close.sh` converts every
+finished day, to Parquet when pyarrow is installed (`pip install -r requirements-research.txt`;
+times as integer milliseconds and prices as integer 1/10,000 units, delta-encoded, each value
+verified against the CSV before it is removed; on recorded quotes about 3x smaller than gzip) and
+to gzip otherwise (about 4-5x smaller than the CSV). `backtest.ticks.read` opens any form.
+A day is converted (and then copied to S3) once its New York date is over and its files were idle for
+5 minutes, by `scripts/tick_close.sh` run daily after midnight (00:30): the rule uses the file's date,
+not the session hours, so it holds when trading hours change (the 23-hour sessions planned from
+December 2026 would put ticks into the late evening and overnight files; nothing here needs to change).
 
 ## When to turn algos on and off
 

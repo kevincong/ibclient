@@ -211,11 +211,131 @@ def test_compress_gzips_finished_days_only_and_read_still_works(tmp_path):
             ",".join(ticks.QUOTE_FIELDS) + "\n1.0,10.0,10.01,300,200\n"
         )
     (tmp_path / "notes").mkdir()  # not a day folder: left alone
-    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 1
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10), fmt="gzip") == 1
     assert not (tmp_path / "2026-11-09" / "AAA_quotes.csv").exists()
     assert (tmp_path / "2026-11-09" / "AAA_quotes.csv.gz").exists()
     assert (tmp_path / "2026-11-10" / "AAA_quotes.csv").exists()  # today: still being written
     for day in ("2026-11-09", "2026-11-10"):
         assert ticks.read(day, "AAA", "quotes", str(tmp_path))[0]["ask"] == 10.01
-    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 0  # idempotent
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10), fmt="gzip") == 0  # idempotent
     assert ticks.compress(str(tmp_path / "missing")) == 0
+
+
+pq = pytest.importorskip("pyarrow")
+
+
+def _day(tmp_path, quotes, trades, day="2026-11-09"):
+    d = tmp_path / day
+    d.mkdir(exist_ok=True)
+    (d / "AAA_quotes.csv").write_text(",".join(ticks.QUOTE_FIELDS) + "\n" + quotes)
+    (d / "AAA_trades.csv").write_text(",".join(ticks.TRADE_FIELDS) + "\n" + trades)
+    return d
+
+
+QUOTES = "1795496404.3,723.29,723.38,300,200\n1795496404.301,723.3,723.38,100,200\n1795496405.123,723.3,723.39,1500,40\n"
+TRADES = "1795496404.3,723.335,100,NSDQ,,0,0\n1795496405,723.3199,25.5,ARCA,12 37,1,0\n"
+
+
+def test_parquet_round_trips_every_value_exactly(tmp_path):
+    from datetime import date
+
+    csv_q = None
+    d = _day(tmp_path, QUOTES, TRADES)
+    csv_q, csv_t = (ticks.read("2026-11-09", "AAA", k, str(tmp_path)) for k in ("quotes", "trades"))
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    assert (d / "AAA_quotes.parquet").exists() and not (d / "AAA_quotes.csv").exists()
+    assert not list(d.glob("*.tmp"))
+    assert (
+        ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)) == csv_q
+    )  # same dicts, same floats
+    got_t = ticks.read("2026-11-09", "AAA", "trades", str(tmp_path))
+    assert got_t == csv_t and got_t[1]["size"] == 25.5 and got_t[1]["conditions"] == "12 37"
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 0  # idempotent
+
+
+def test_a_value_that_does_not_round_trip_stays_csv_and_is_gzipped(tmp_path):
+    from datetime import date
+
+    # a price with 5 decimals can't be held as 1/10,000 units exactly
+    d = _day(tmp_path, QUOTES + "1795496406.0,723.123456,723.4,1,1\n", TRADES)
+    before = ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))
+    ticks.compress(str(tmp_path), before=date(2026, 11, 10))
+    assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()
+    assert (d / "AAA_trades.parquet").exists()  # the other file still converts
+    assert ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)) == before
+
+
+def test_non_finite_values_fall_back_to_gzip(tmp_path):
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES + "1795496406.0,nan,723.4,1,1\n", TRADES)
+    ticks.compress(str(tmp_path), before=date(2026, 11, 10))
+    assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()
+
+
+def test_a_torn_last_line_is_dropped_like_read_does(tmp_path):
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES + "1795496406.0,723.5", TRADES)
+    n = len(ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)))
+    ticks.compress(str(tmp_path), before=date(2026, 11, 10))
+    assert (d / "AAA_quotes.parquet").exists()
+    assert len(ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))) == n == 3
+
+
+def test_without_pyarrow_the_days_are_gzipped(tmp_path, monkeypatch):
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES, TRADES)
+    monkeypatch.setattr(ticks, "_have_pyarrow", lambda: False)
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()
+
+
+def test_chunked_conversion_matches_a_single_pass_and_sizes_stay_one_type(tmp_path, monkeypatch):
+    from datetime import date
+
+    rows = "".join(
+        f"{1795496404 + i}.{i % 1000:03d},10.{i % 90:02d},10.{i % 90 + 1:02d},{100 * (i % 7 + 1)},200\n"
+        for i in range(400)
+    )
+    trades = "".join(
+        f"{1795496404 + i},10.{i % 90:02d},{1 if i < 399 else 2.5},NSDQ,,0,0\n" for i in range(400)
+    )
+    d = _day(tmp_path, rows, trades)
+    want_q = ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))
+    want_t = ticks.read("2026-11-09", "AAA", "trades", str(tmp_path))
+    monkeypatch.setattr(ticks, "BLOCK", 2000)  # many chunks per file
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    import pyarrow.parquet as pq
+
+    assert pq.ParquetFile(d / "AAA_quotes.parquet").num_row_groups > 3
+    assert ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)) == want_q
+    got = ticks.read("2026-11-09", "AAA", "trades", str(tmp_path))
+    assert (
+        got == want_t and got[-1]["size"] == 2.5
+    )  # a fractional size in the LAST chunk: whole file is float
+
+
+def test_a_day_is_closed_when_its_date_is_over_and_the_files_are_idle(tmp_path):
+    import os
+    import time
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES, TRADES, day="2020-01-02")
+    assert not ticks.is_closed(str(d), date(2020, 1, 2), date(2020, 1, 2))  # today: still open
+    assert not ticks.is_closed(
+        str(d), date(2020, 1, 2), date(2020, 1, 3)
+    )  # just written: a late tick may come
+    old = time.time() - 3600
+    for f in d.iterdir():
+        os.utime(f, (old, old))
+    assert ticks.is_closed(str(d), date(2020, 1, 2), date(2020, 1, 3))
+    assert ticks.compress(str(tmp_path)) == 2  # the default path: closed days only
+    assert (d / "AAA_quotes.parquet").exists()
+
+
+def test_a_recently_written_past_day_waits_for_the_next_run(tmp_path):
+    d = _day(tmp_path, QUOTES, TRADES, day="2020-01-02")  # a date long gone, files written just now
+    assert ticks.compress(str(tmp_path)) == 0
+    assert (d / "AAA_quotes.csv").exists()
