@@ -4,13 +4,14 @@ Aggressive: long pays the ask, short the bid; passive: rests at own touch and is
 touch moves THROUGH it (bid < our price for a buy): the conservative proxy (a cleared level fills everyone in it).
 Both are marked to the mid H seconds after the entry (so the exit's spread cost is the same in both and left out).
 """
-import os, random, sys
-from bisect import bisect_left, bisect_right
-from collections import defaultdict
-from datetime import date
-
+import os
 import os as _os
+import random
+import sys
 import sys as _sys
+from bisect import bisect_right
+from collections import defaultdict
+
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _sys.path.insert(0, _os.path.join(_ROOT, "backend"))  # backtest.*
 DATA = _os.path.join(_ROOT, "backend", "backtest", "data")
@@ -103,7 +104,7 @@ def main():
 
     summ("ALL", allr)
     by_day = defaultdict(list)
-    for (d, s), v in cells.items():
+    for (d, _s), v in cells.items():
         by_day[d].extend(v)
     for d in sorted(by_day):
         summ(f"day {d}", by_day[d])

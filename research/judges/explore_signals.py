@@ -1,11 +1,13 @@
 """EXPLORATORY (not a test; the variants are counted in the log): which book-signal definitions move the mid in
 their direction, before any cost? Gross signed mid move (bp) at 5 / 15 / 30 / 60 s per signal type.
 Imported by the book judges (cmaker_judge, fade_judge)"""
-import os, sys, statistics as st
+import os
+import os as _os
+import statistics as st
+import sys as _sys
 from bisect import bisect_right
 from collections import defaultdict
 
-import os as _os, sys as _sys
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _sys.path.insert(0, _os.path.join(_ROOT, "backend"))  # backtest.*
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # the sibling judges
@@ -75,7 +77,7 @@ def main():
         acc = {h: [] for h in HS}
         hs = []
         byday = defaultdict(lambda: {h: [] for h in HS})
-        for (d, sym), rows in seen.items():
+        for (d, _sym), rows in seen.items():
             times = [r.ts for r in rows]
             for i, side in detect(rows, kind):
                 r = rows[i]

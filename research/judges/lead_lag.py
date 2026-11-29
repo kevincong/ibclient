@@ -1,10 +1,11 @@
 """H-LEAD: 5-s lead-lag between liquid names (rule in the research log, 2026-11-28 12:3x). Run from the repo root:
 .venv/bin/python research/judges/lead_lag.py"""
-import math, os, statistics as st
-from datetime import date
+import math
+import os
+import statistics as st
+import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "backend", "backtest", "data", "quotes")
-import sys
 
 if not os.path.isdir(ROOT):
     sys.exit(f"no quote recordings in {ROOT}: run this in the checkout that has backend/backtest/data")
@@ -36,7 +37,7 @@ def corr(xs, ys):
         return float("nan")
     mx, my = sum(xs) / n, sum(ys) / n
     sx = math.sqrt(sum((x - mx) ** 2 for x in xs)); sy = math.sqrt(sum((y - my) ** 2 for y in ys))
-    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy) if sx and sy else float("nan")
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=False)) / (sx * sy) if sx and sy else float("nan")
 
 
 data = {d: {s: load(d, s) for s in {x for p in PAIRS for x in p}} for d in DAYS}
@@ -55,7 +56,7 @@ for lead, fol in PAIRS:
                     hs.append((F[k][1] - F[k][0]) / 2 / fm0 * 1e4)
             cors.append(corr(xs, ys))
         thr = sorted(abs(x) for x in X)[int(0.95 * len(X))] if X else 0
-        top = [(1 if x > 0 else -1) * y for x, y in zip(X, Y) if abs(x) >= thr and x != 0]
+        top = [(1 if x > 0 else -1) * y for x, y in zip(X, Y, strict=False) if abs(x) >= thr and x != 0]
         mean_top = st.mean(top) if top else float("nan")
         hs_med = st.median(hs) if hs else float("nan")
         same = all(c > 0 for c in cors) or all(c < 0 for c in cors)

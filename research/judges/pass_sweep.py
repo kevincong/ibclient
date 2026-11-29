@@ -1,11 +1,12 @@
 """H-PASS2: tune the passive-entry parameters on 11-23/24, judge once on 11-25/27 (rule in the research log).
 Run from the repo root:  .venv/bin/python research/judges/pass_sweep.py"""
-import itertools, os, sys
+import itertools
+import os
+import os as _os
+import sys as _sys
 from bisect import bisect_right
 from datetime import date
 
-import os as _os
-import sys as _sys
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 _sys.path.insert(0, _os.path.join(_ROOT, "backend"))  # backtest.*
 DATA = _os.path.join(_ROOT, "backend", "backtest", "data")
@@ -119,7 +120,7 @@ def main():
         s = stats(run((ne, h, t, c), JUDGE)); print(f"  neighbour enter={ne}: n={s['n']} pas {s['pas']:+.2f} agg {s['agg']:+.2f}")
     for nh in (x for x in HS if abs(HS.index(x) - HS.index(h)) == 1):
         s = stats(run((e, nh, t, c), JUDGE)); print(f"  neighbour H={nh}: n={s['n']} pas {s['pas']:+.2f} agg {s['agg']:+.2f}")
-    rs, cells = run(pick, JUDGE, per_cell=True)
+    _rs, cells = run(pick, JUDGE, per_cell=True)
     best = max(cells, key=lambda k: sum(p for _, p, _ in cells[k]))
     rest = [x for k, v in cells.items() if k != best for x in v]
     s = stats(rest)

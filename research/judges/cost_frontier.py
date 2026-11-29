@@ -1,19 +1,26 @@
 """H-COST: round-trip cost (bp of notional) by symbol and order size, RTH, from recorded 5-s quotes.
 Cost = 2 x commission (IBKR Pro fixed: $0.005/sh, min $1, max 1% of value) + 1 half-spread entry-and-exit crossing (taker both ways = full spread).
 Reports taker (cross both) and maker-entry (cross exit only) round trips; min edge to break even."""
-import csv, glob, os, statistics
-from datetime import datetime
+import csv
+import glob
+import os
+import statistics
+
 Q = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "backend", "backtest", "data", "quotes")
 def rth(ny): h, m = int(ny[11:13]), int(ny[14:16]); return 570 <= h*60+m < 960
 def comm(sh, px): return min(max(0.005*sh, 1.0), 0.01*sh*px)
 rows = {}
 for f in sorted(glob.glob(f"{Q}/*/*.csv")):
     sym = os.path.basename(f)[:-4]
-    for r in csv.DictReader(open(f)):
-        try: b, a = float(r["bid"]), float(r["ask"])
-        except ValueError: continue
-        if r["live"] != "True" or a <= b or not rth(r["ny"]): continue
-        rows.setdefault(sym, []).append((b, a))
+    with open(f) as fh:
+        for r in csv.DictReader(fh):
+            try:
+                b, a = float(r["bid"]), float(r["ask"])
+            except ValueError:
+                continue
+            if r["live"] != "True" or a <= b or not rth(r["ny"]):
+                continue
+            rows.setdefault(sym, []).append((b, a))
 print("sym  n  px  spread_bp(med)  | round-trip bp taker / maker-entry at $5k $20k $100k $200k $500k")
 for sym, v in sorted(rows.items()):
     px = statistics.median((b+a)/2 for b, a in v); sp = statistics.median((a-b)/((a+b)/2)*1e4 for b, a in v)
