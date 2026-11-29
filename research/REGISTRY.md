@@ -38,6 +38,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | H-TICK1 | tick-level signals, version 1 | R27 |
 | H-QFILL | queue-aware passive fills at tick level | R28 |
 | H-MM | Avellaneda-Stoikov two-sided market making with inventory skew, at tick level | R33 |
+| H-IDX | S&P 500 index changes: post-inclusion reversal of additions, post-deletion rebound of deletions | R34 |
 
 <!-- registry:start -->
 | ID | Date | Question | Data | Variants | Pre-reg | Verdict | Evidence | Script |
@@ -75,6 +76,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R31 | 2026-11-27 | Top trade rate exit ladder X5 / S5 on 5-second paths | forward paper days, 5 | 0 | yes | OPEN | validity gate first, then tune and judge | local: results/ttr_exit_replay/x5s5_judge.py.txt |
 | R32 | 2026-11-30 | Top trade rate short time stop ST10 (ten minutes) | forward paper days from 11-30 | 0 | yes | OPEN | back to 0 if it fails its judge | none |
 | R33 | 2026-11-29 | H-MM: Avellaneda-Stoikov two-sided quoting (inventory skew, optional microprice) on SPY / QQQ, pessimistic queue | tick days not used by R28; after R28's judge | 0 | yes | OPEN | pass per symbol: net >= +0.3 bp per fill, >= 300 fills, t >= 3 on 5-min blocks, net > 0 every judge day; 12 tune cells; dropped unrun if R28 FAILs; judge corrected 11-29 before any tick file existed (fixed lot size, behind-touch queue, symmetric quotes that never share a price) | judges/mm_judge.py |
+| R34 | 2026-11-29 | H-IDX: S&P 500 additions short / deletions long vs SPY from the day-0 close, N = 5 / 10 / 20 days, 15 bp cost | point-in-time membership (fja05680, pinned) + IB daily adjusted bars; tune day 0 < 2015, judge 2015..2026-08 | 0 | yes | OPEN | pass per side: judge mean net > 0, t >= 2 over event dates, >= 100 events, >= 60% of years positive, still > 0 without the 5 best dates; written before any event return was read | judges/index_event_judge.py |
 <!-- registry:end -->
 
 ## Variants tried per dataset
@@ -89,7 +91,7 @@ means. Approximate.
 | Y0 (2024-11..2025-11) | about 10 |
 | 15-year daily (dm_long, adjusted) | 7 |
 | xasset 15 Y adjusted daily | 20 |
-| sp500px (point-in-time S&P 500) | 28 |
+| sp500px (point-in-time S&P 500) | 28 (+ H-IDX's 6, pre-registered: the first on its index-change events) |
 | vixdata | 20 |
 | lc15 (39 large caps) | 10 |
 | book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) |
