@@ -14,6 +14,7 @@ from the repo root; the Python ones use the project venv (`.venv/bin/python scri
 | [`aws_bootstrap.sh`](aws_bootstrap.sh) | Creates the private bucket, its lifecycle rule and the upload-only IAM user. Prints the commands; `--apply` runs them; refuses the root user; never creates an access key | once per bucket | only with `--apply` |
 | [`disk_report.py`](disk_report.py) | Data size by tier, free disk, and an estimate of days until full from the tick growth | weekly, or when the disk gets low | no |
 | [`rotate_logs.sh`](rotate_logs.sh) | Gzips and empties `logs/*.log` over `MAX_MB`, keeps the newest `KEEP` archives | weekly, or from a scheduler | trims `logs/` only |
+| [`simulate_tick_day.py`](simulate_tick_day.py) | Regression test of the tick pipeline: a simulated day through the real recorder, the closed-day rule, Parquet, exact read-back; `--scale` sets the size, `--s3 --admin-profile P` adds the real sync, verify, download and cleanup (deletes its own test objects) | after changing the recorder, `ticks.py`, `offsite.py` or the AWS setup | only with `--s3` (test objects, deleted at the end) |
 | [`pnl_check.py`](pnl_check.py) | Scorecard vs each algo's own logged exit P&L (step 7 of `after_close.sh`) | by `after_close.sh` | no |
 | [`sync_wiki.py`](sync_wiki.py) | Mirrors the repo's markdown to the GitHub wiki | by CI on every push to `main` | the wiki |
 
@@ -32,6 +33,8 @@ from the repo root; the Python ones use the project venv (`.venv/bin/python scri
   (bootstrap) or the live repo folder (restore).
 - **Dry runs first.** `restore_from_s3.sh --dry-run`, `aws_bootstrap.sh` (prints unless
   `--apply`), `rotate_logs.sh --dry-run`, `python -m backtest data --sync --dry-run`.
+
+The scripts that judge hypotheses live in [research/](../research/README.md), not here.
 
 Details and the surrounding procedures: [docs/runbook.md](../docs/runbook.md) (checks, after the
 close) and [docs/data.md](../docs/data.md) (the data, the backup, restoring).

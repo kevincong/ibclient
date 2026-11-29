@@ -128,6 +128,10 @@ Rules, each tested (`backend/backtest/offsite.py`, `python -m backtest data --sy
   DuckDB can still read them) and old versions expire after 30 days. At a few hundred MB of CSV a
   tick day this is cents a month; check the S3 pricing page for your region.
 
+After changing the tick recorder, the Parquet conversion or the sync, run
+`scripts/simulate_tick_day.py` (a full simulated day, local; add `--s3 --admin-profile <admin>` to
+exercise the bucket too: it uploads a few fake 2019-dated objects and deletes them again).
+
 Check it with `scripts/verify_backup.py` (lists the bucket, reports anything a sync promises that
 is missing; output is masked) and `scripts/preflight.py` (also reports the last sync's result).
 `scripts/disk_report.py` shows the local data by tier and the days until the disk is full.

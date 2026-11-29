@@ -56,6 +56,16 @@ def test_mask_hides_accounts_arns_keys_emails_webhooks_and_the_home_folder():
     assert "[aws-account]" in out and "[account]" in out and "~/proj" in out
 
 
+def test_mask_keeps_long_object_keys_but_hides_secret_like_strings():
+    key = "recordings/data/book_ttr/2026-11-27/SOME-LONG-NAME_WITH_PARTS.csv"
+    assert mask(f"missing: {key}") == f"missing: {key}"
+    secret = (
+        "wJalrXUtnFEMI" + "/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    )  # 40 chars of the shape of an AWS secret key
+    assert len(secret) == 40 and secret not in mask(f"secret {secret} end")
+    assert "[token]" in mask("sha " + "a1" * 25)
+
+
 def test_the_sync_report_masks_error_text_and_hides_the_bucket(tmp_path):
     (tmp_path / "backtest/data/scans/2026-11-30").mkdir(parents=True)
     (tmp_path / "backtest/data/scans/2026-11-30/HOT.csv").write_text("x")

@@ -18,7 +18,16 @@ RULES = [
     (re.compile(r"(?<=::)\d{12}(?=:)"), "[aws-account]"),  # inside an ARN
     (re.compile(r"\b\d{12}\b"), "[aws-account]"),  # a bare AWS account number
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
-    (re.compile(r"\b[A-Za-z0-9_/+=-]{40,}\b"), "[token]"),
+    (
+        re.compile(r"\b[A-Za-z0-9_+=-]{40,}\b"),
+        "[token]",
+    ),  # no "/": a long object key is a path, not a secret
+    (
+        re.compile(
+            r"(?<![\w/+=.-])(?=[A-Za-z0-9/+=]*\d)(?=[A-Za-z0-9/+=]*[a-z])(?=[A-Za-z0-9/+=]*[A-Z])[A-Za-z0-9/+=]{40}(?![\w/+=.-])"
+        ),
+        "[secret]",
+    ),  # an AWS secret access key
 ]
 
 
