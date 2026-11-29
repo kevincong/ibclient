@@ -109,6 +109,12 @@ def foreign_order_text(order, what: str) -> str:
     )
 
 
+# IB's Execution.lastLiquidity: whether the fill added liquidity (a resting order, rebated on
+# IBKR Tiered) or removed it (took the quote, charged the venue fee); "routed" = sent on to another
+# venue. Unknown / 0 -> None.
+LIQUIDITY = {1: "add", 2: "remove", 3: "routed"}
+
+
 class OrderService:
     def __init__(self) -> None:
         self._open_orders_lock = asyncio.Lock()
@@ -479,6 +485,7 @@ class OrderService:
                     "exchange": e.exchange,
                     "commission": _num(c.commission) if c and c.execId else None,
                     "realizedPNL": _num(c.realizedPNL) if c and c.execId else None,
+                    "liquidity": LIQUIDITY.get(e.lastLiquidity),
                 }
             )
         rows.sort(key=lambda r: r["time"] or "")

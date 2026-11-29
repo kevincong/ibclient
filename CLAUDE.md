@@ -285,7 +285,9 @@ contents (PR #88 wiped the backtest data this way).
   fills / rejection messages (`GET /orders/{order_id}`, which also carries an
   adjustable stop's `triggerPrice` / `adjustedStopPrice` / `adjustedOrderType` /
   `adjustedTrailingAmount`), today's executions
-  with commissions (`GET /orders/executions`), cancel by id
+  with commissions and the fill's `liquidity` (`add` / `remove` / `routed`, IB's
+  `lastLiquidity`: what a fill costs on Tiered; saved with the day's fills, and
+  `scripts/preflight.py` prints the mix) (`GET /orders/executions`), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
   are per client and IB refuses, error 10147, a cancel of another client's
   order while it keeps working, so a TWS / MCP-server order is a 400 naming
