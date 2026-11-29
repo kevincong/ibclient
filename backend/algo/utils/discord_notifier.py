@@ -17,7 +17,9 @@ Discord server through incoming webhooks, one per channel, from the repo-root
   open positions with their owner and stop status, the hour's
   fill count, and anything that needs the user.
 - ``DISCORD_WEBHOOK_ALERTS``: at once, and again every DN_REALERT_MINUTES
-  while it lasts: TWS / IB server disconnected, market data not live during a
+  while it lasts: TWS / IB server disconnected (with why TWS refused the backend and what to
+  do, from /health ``connect_error``, e.g. 10141: accept the paper-trading disclaimer), market
+  data not live during a
   session, an owned position whose stops cover it not exactly once (where a
   stop is expected), an algo that stopped running.
 
@@ -148,6 +150,11 @@ def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
     found = {}
     if not health.get("ib_connected"):
         found["tws"] = "🔴 TWS / IB Gateway disconnected"
+        err = health.get("connect_error")  # why TWS refused the last attempt (#211)
+        if err:
+            code = err.get("code")
+            what = err.get("hint") or err.get("message") or ""
+            found["tws"] += f" — IB error {code if code is not None else '?'}: {what}"
     elif health.get("ib_server_connected") is False:
         found["ib_server"] = "🔴 TWS cut off from IB's servers"
     md = health.get("market_data") or {}

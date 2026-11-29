@@ -99,6 +99,24 @@ def test_alerts_fire_on_change_and_not_every_poll(dn, monkeypatch):
     assert any("disconnected" in x for x in lines)
 
 
+def test_the_tws_alert_says_why_tws_refused_the_connection():
+    from utils import discord_notifier as mod
+
+    err = {"code": 10141, "message": "Paper trading disclaimer must first be accepted",
+           "hint": "accept the paper-trading disclaimer in TWS", "at": 1.0}  # fmt: skip
+    found = mod.health_alerts({"ib_connected": False, "connect_error": err}, NOW)
+    assert found["tws"] == (
+        "🔴 TWS / IB Gateway disconnected — IB error 10141: accept the paper-trading disclaimer in TWS"
+    )
+    no_hint = {"code": None, "message": "ConnectionRefusedError: refused", "hint": None}
+    found = mod.health_alerts({"ib_connected": False, "connect_error": no_hint}, NOW)
+    assert found["tws"].endswith("IB error ?: ConnectionRefusedError: refused")
+    # no reason known (an older backend, or none recorded yet): the plain alert, same key
+    assert mod.health_alerts({"ib_connected": False}, NOW) == {
+        "tws": "🔴 TWS / IB Gateway disconnected"
+    }
+
+
 def test_a_restart_inside_the_grace_period_never_alerts(dn, monkeypatch):
     from utils import discord_notifier as mod
 
