@@ -122,6 +122,47 @@ def test_mm_both_sides_may_improve_a_wide_spread():
     assert fills == 2 and abs(eq[-1] - (1000 * 0.02 - fees)) < 1e-6
 
 
+def test_index_event_judge_measures_known_moves_and_drops_renames(tmp_path):
+    from datetime import date, timedelta
+
+    cal, d = [], date(2014, 11, 3)
+    while len(cal) < 80:  # weekdays: the judge takes its calendar from SPY's bars
+        if d.weekday() < 5:
+            cal.append(d.isoformat())
+        d += timedelta(days=1)
+    (tmp_path / "1day").mkdir()
+
+    def bars(sym, price):  # price(i) for calendar day i
+        rows = ["date,open,high,low,close,volume"]
+        rows += [f"{day},1,1,1,{price(i)},1" for i, day in enumerate(cal)]
+        (tmp_path / "1day" / f"{sym}.csv").write_text("\n".join(rows) + "\n")
+
+    bars("SPY", lambda i: 100.0)
+    bars("XXX", lambda i: 50.0 if i <= 9 else 49.0)  # added (tune): -200 bp vs SPY after day 0
+    bars("OLD", lambda i: 30.0)  # OLD -> NEW is a rename: same close on day 0
+    bars("NEW", lambda i: 30.0)
+    bars("YYY", lambda i: 20.0 if i <= 49 else 20.4)  # added (judge): +200 bp
+    bars("BBB", lambda i: 10.0 if i <= 49 else 10.1)  # deleted (judge): +100 bp
+    members = tmp_path / "members.csv"
+    members.write_text(
+        "date,tickers\n"
+        f'{cal[5]},"AAA,BBB,OLD"\n'
+        f'{cal[10]},"AAA,BBB,NEW,XXX"\n'
+        f'{cal[50]},"AAA,NEW,XXX,YYY"\n'
+    )
+    judge = JUDGES / "index_event_judge.py"
+    listed = run(judge, "--list", "--members", members)
+    assert listed.stdout.split() == ["BBB", "NEW", "OLD", "SPY", "XXX", "YYY"]
+    r = run(judge, "--members", members, "--data", tmp_path)
+    out = r.stdout
+    assert r.returncode == 0, r.stderr[-400:]
+    assert "renames dropped 2" in out
+    assert "tune N= 5: dates   1 mean net  +185.0 bp" in out  # short: +200 - 15 cost
+    assert "PICK N=5: judge dates 1 events 1 mean net -215.0 bp" in out
+    assert "B deletions (long vs SPY): 1 events, priced 1 (100%)" in out
+    assert "PRE-REGISTERED VERDICT: A FAIL; B FAIL" in out  # far too few events to pass
+
+
 def test_the_simulated_trading_day_passes_all_its_checks():
     r = run(ROOT / "scripts" / "simulate_tick_day.py", "--scale", "0.005")
     assert r.returncode == 0, r.stdout[-800:] + r.stderr[-400:]
