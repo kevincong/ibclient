@@ -104,6 +104,7 @@ derived/<name>.tar.gz                           one archive per folder  backtest
 
 | Use | Where | How |
 |---|---|---|
+| Restore everything into a scratch folder | all | `scripts/restore_from_s3.sh --dest DIR --profile <admin> [--only TIER] [--dry-run]` |
 | Look at or analyse one tick day | `recordings/` | `aws s3 cp s3://<bucket>/recordings/data/ticks/2026-12-01/ . --recursive` |
 | Lose the disk: get everything back | all four | `aws s3 sync s3://<bucket>/recordings/ backend/backtest/` per prefix, then the archives |
 | Restore a bar set or a results folder | `market/`, `derived/` | `aws s3 cp s3://<bucket>/market/scans_bars.tar.gz - \| tar xz -C backend` (paths inside are relative to `backend/`) |
@@ -127,6 +128,10 @@ Rules, each tested (`backend/backtest/offsite.py`, `python -m backtest data --sy
   DuckDB can still read them) and old versions expire after 30 days. At a few hundred MB of CSV a
   tick day this is cents a month; check the S3 pricing page for your region.
 
+Check it with `scripts/verify_backup.py` (lists the bucket, reports anything a sync promises that
+is missing; output is masked) and `scripts/preflight.py` (also reports the last sync's result).
+`scripts/disk_report.py` shows the local data by tier and the days until the disk is full.
+
 When it runs: `scripts/after_close.sh` runs the sync last (step 9, after `DONE.txt`, so a slow
 upload never holds the day's data steps), and `scripts/tick_close.sh` (convert the closed tick
 days, then sync) runs once a day after midnight New York time. Output lands in
@@ -134,8 +139,10 @@ days, then sync) runs once a day after midnight New York time. Output lands in
 
 ## Set up the bucket
 
-Use an IAM user or SSO profile with admin rights (not the root account's keys) for the setup, and
-a second, upload-only user for the platform. Replace the names and the region.
+`scripts/aws_bootstrap.sh --bucket NAME --region REGION --profile <admin-profile>` prints these
+commands (idempotent; `--apply` runs them; it refuses the root user and never creates a key). By
+hand: use an IAM user or SSO profile with admin rights (not the root account's keys) for the
+setup, and a second, upload-only user for the platform. Replace the names and the region.
 
 ```bash
 export B=<unique-bucket-name> R=<region>
