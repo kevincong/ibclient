@@ -173,7 +173,10 @@ contents (PR #88 wiped the backtest data this way).
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts.
   `GET /health` reports `ib_connected`, `ib_server_connected`, `mode`,
-  `client_id`, the market `session` and `ny_time`, and `market_data`
+  `client_id`, the market `session` and `ny_time`, `market_data`, and while
+  disconnected `connect_error` (the IB error that refused the last attempt with a
+  hint, e.g. 10141 = accept the paper-trading disclaimer in TWS; 502 = TWS not
+  running / API off; 326 = every client id in use; `scripts/preflight.py` prints it)
 - Many API clients on one TWS login are fine (backend, MCP servers). What
   hurts is a second *login* on the same IBKR username (typically the IBKR
   mobile app or the web portal): IBKR streams market data to one session at a

@@ -25,6 +25,12 @@ ERR_MAX_TICKERS = 101  # the account's market-data lines are all taken
 ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
 ERR_SERVER_RESTORED = 1102
 ERR_CLIENT_ID_IN_USE = 326
+# What the user has to do in TWS when a connection is refused, by IB error code.
+CONNECT_HINTS = {
+    10141: "accept the paper-trading disclaimer in TWS (shown after each paper login)",
+    502: "TWS / IB Gateway is not running, or its API is off (Configure > API > Settings)",
+    ERR_CLIENT_ID_IN_USE: "every client id of the pool is in use (IB_CLIENT_ID_POOL)",
+}
 CONNECT_TIMEOUT = 10
 # "No market data during competing live session": the same IBKR username is
 # logged in elsewhere (e.g. the IBKR mobile app) and holds the live market
@@ -116,6 +122,8 @@ class IBConnection:
         # on the reference symbol's live request): data_feed probes to check.
         self.data_suspect_callbacks: list = []
         self.live_data_at: float | None = None  # last quote with live data
+        # Why the last connection attempt failed ({code, message, hint, at}); None once connected.
+        self.connect_error: dict | None = None
 
     @property
     def connected(self) -> bool:
@@ -129,16 +137,22 @@ class IBConnection:
         self.mode = settings["mode"]
         base, pool = settings["client_id"], settings["client_id_pool"]
         ib = None
+        errors: list[tuple[int | None, str]] = []
         for client_id in range(base, base + pool):
-            ib, in_use = await self._try_connect(settings, client_id)
+            ib, in_use = await self._try_connect(settings, client_id, errors)
             if ib is not None:
                 break
             if not in_use:
+                self._record_connect_error(errors)
                 return None  # TWS down / unreachable: the reconnect loop retries
             log.info("clientId %s already in use; trying %s", client_id, client_id + 1)
         if ib is None:
             log.warning("All clientIds %s-%s are in use", base, base + pool - 1)
+            self._record_connect_error(
+                [(ERR_CLIENT_ID_IN_USE, f"client ids {base}-{base + pool - 1} in use")]
+            )
             return None
+        self.connect_error = None
         self.client_id = client_id
 
         # Use delayed-frozen data so price requests still return a value
@@ -152,16 +166,35 @@ class IBConnection:
         log.info("Connected to IBKR (%s, clientId %s)", self.mode, client_id)
         return ib
 
+    def _record_connect_error(self, errors: list[tuple[int | None, str]]) -> None:
+        """Keep the most telling reason: the last IB error code with a hint, else the last one."""
+        if not errors:
+            errors = [(None, "no answer from TWS / IB Gateway")]
+        code, message = next(
+            ((c, m) for c, m in reversed(errors) if c in CONNECT_HINTS), errors[-1]
+        )
+        self.connect_error = {
+            "code": code,
+            "message": message,
+            "hint": CONNECT_HINTS.get(code) if code is not None else None,
+            "at": time.time(),
+        }
+
     @staticmethod
-    async def _try_connect(settings: dict, client_id: int) -> tuple[IB | None, bool]:
+    async def _try_connect(
+        settings: dict, client_id: int, errors: list | None = None
+    ) -> tuple[IB | None, bool]:
         """(connected IB, False) on success; (None, True) when TWS says the
         client id is taken (error 326 — returned at once instead of waiting
-        out the timeout); (None, False) on any other failure."""
+        out the timeout); (None, False) on any other failure. IB errors seen
+        while connecting, and the failure itself, are appended to ``errors``."""
         ib = IB()
         sync_tws_order_fields(ib)  # before connecting: open orders arrive at login
         in_use = asyncio.Event()
 
-        def on_error(_req_id, code, _msg, _contract):
+        def on_error(_req_id, code, msg, _contract):
+            if errors is not None:
+                errors.append((code, msg))
             if code == ERR_CLIENT_ID_IN_USE:
                 in_use.set()
 
@@ -190,6 +223,8 @@ class IBConnection:
             connecting.result()
         except Exception as e:
             log.warning("Failed to connect to TWS/Gateway (%s): %s", settings["mode"], e)
+            if errors is not None:
+                errors.append((None, f"{type(e).__name__}: {e}".rstrip(": ")))
             ib.disconnect()
             return None, False
         return ib, False
