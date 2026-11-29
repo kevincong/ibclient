@@ -41,3 +41,63 @@ def test_the_simulated_trading_day_passes_all_its_checks():
     assert r.returncode == 0, r.stdout[-800:] + r.stderr[-400:]
     assert "all checks passed" in r.stdout and "[FAIL]" not in r.stdout
     assert "sandbox deleted" in r.stdout
+
+
+# --- the experiment registry ---------------------------------------------------------------------
+
+
+def _registry():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "check_registry", ROOT / "research" / "check_registry.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_real_registry_is_valid_and_lists_every_judge():
+    reg = _registry()
+    assert reg.check() == []
+
+
+def test_the_registry_checker_catches_each_kind_of_mistake(tmp_path):
+    reg = _registry()
+    judges = tmp_path / "judges"
+    judges.mkdir()
+    (judges / "a_judge.py").write_text("")
+    (judges / "orphan_judge.py").write_text("")
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    good = "| R1 | 2026-11-28 | q | d | 1 | yes | FAIL | e | judges/a_judge.py |\n"
+    bad = [
+        ("| R1 | 2026-11-28 | q | d | 1 | yes | FAIL | e | judges/a_judge.py |\n", "duplicate ID"),
+        ("| R2 | 28-11-2026 | q | d | 1 | yes | FAIL | e | none |\n", "not YYYY-MM-DD"),
+        ("| R3 | 2026-11-28 | q | d | 1 | yes | MAYBE | e | none |\n", "verdict"),
+        ("| R4 | 2026-11-28 | q | d | 1 | sort of | FAIL | e | none |\n", "pre-reg"),
+        (
+            "| R5 | 2026-11-28 | q | d | 1 | yes | FAIL | e | judges/missing.py |\n",
+            "does not exist",
+        ),
+        ("| R6 | 2026-11-28 | q | d | 1 | yes | FAIL | e | somewhere |\n", "script must be"),
+        ("| R7 | 2026-11-28 | q | d | 1 | n/a | PASS | e | none |\n", "needs pre-reg yes or no"),
+        ("| R8 | 2026-11-28 | q | d | 1 | yes | FAIL | e |\n", "columns"),
+        (
+            "| R2 | 2026-11-28 | q | d | 1 | yes | OPEN | e | none |\n| R2 | 2026-11-28 | q | d | 1 | yes | OPEN | e | none |\n",
+            "duplicate ID",
+        ),
+    ]
+    for row, expect in bad:
+        path = tmp_path / "REGISTRY.md"
+        path.write_text(head + good + row + "<!-- registry:end -->\n")
+        problems = reg.check(str(path), str(judges))
+        assert any(expect in p for p in problems), (expect, problems)
+        assert any(
+            "orphan_judge.py is not listed" in p for p in problems
+        )  # an unlisted judge is flagged
+    path.write_text(
+        head
+        + good
+        + "| R2 | 2026-11-28 | q | d | 1 | yes | OPEN | e | judges/orphan_judge.py |\n<!-- registry:end -->\n"
+    )
+    assert reg.check(str(path), str(judges)) == []

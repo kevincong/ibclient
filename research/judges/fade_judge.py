@@ -1,6 +1,6 @@
 """H-FADE judge (pre-registered 2026-11-28, run ONCE on fresh days): sell into a depth-weighted bid-heavy book / buy into
 an ask-heavy one (the ttr signal inverted), cross the spread in, cross out after H = 30 s, $1 / order at $20k (1 bp round trip).
-Usage (from the repo root):  .venv/bin/python research/judges/ fade_judge.py 2026-11-30,2026-12-01,...   (days with book / book_ttr recordings)
+Usage (from the repo root):  .venv/bin/python research/judges/fade_judge.py 2026-11-30,2026-12-01,...   (days with book / book_ttr recordings)
 Dry run on the 11-23..27 days is exploratory only."""
 import os, statistics as st, sys
 from bisect import bisect_right
