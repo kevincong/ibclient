@@ -1,8 +1,8 @@
 """Off-machine copy of the recordings to S3 (`python -m backtest data --sync`).
 
-What goes: the recordings of ``datasets.backup_plan`` (sensitive ones only with
-``include_sensitive``, and then to a private bucket of their own, not the
-default one). Rules, each tested:
+What goes: everything ``datasets.backup_plan`` lists (recordings, market data, derived
+results; sensitive ones under ``sensitive/``) plus Claude's memory folder
+(``sensitive/memory/``). Not state, logs, ``.env``, keys or code. Rules, each tested:
 
 - Finished days only: anything whose path contains today's New York date is
   skipped (a growing file would be re-uploaded every run, and a tick day's
@@ -52,7 +52,7 @@ def commands(
         local = os.path.join(backend, rel)
         if str(today) in rel:
             continue
-        key = prefix.rsplit("/", 1)[0] + "/" + os.path.basename(rel)  # a glob entry's real name
+        key = prefix  # the plan already names the real file, not a glob
         dest = f"s3://{cfg['TICK_S3_BUCKET']}/{key}"
         if os.path.isdir(local):
             cmd = ["aws", "s3", "sync", local, dest, "--exclude", f"*{today}*", "--exclude", "*/.*"]
@@ -74,13 +74,20 @@ def commands(
     return cmds
 
 
+def memory_dir() -> str:
+    """Claude Code's memory folder of this repo: ``~/.claude/projects/<repo path with - for />/memory``."""
+    slug = os.path.dirname(BACKEND_DIR).replace("/", "-")
+    return os.environ.get("MEMORY_DIR") or os.path.expanduser(f"~/.claude/projects/{slug}/memory")
+
+
 def run(
     today: date,
     dry_run: bool = False,
-    include_sensitive: bool = False,
+    include_sensitive: bool = True,
     backend: str = BACKEND_DIR,
     cfg: dict[str, str] | None = None,
     runner=subprocess.run,
+    memory: str | None = None,
 ) -> tuple[bool, list[str]]:
     """(all ok, report lines). Missing settings are a skip, not a failure."""
     cfg = settings() if cfg is None else cfg
@@ -88,6 +95,9 @@ def run(
     if missing:
         return True, [f"skipped: {', '.join(missing)} not set (.env)"]
     plan = datasets.backup_plan(backend, include_sensitive)
+    memory = memory_dir() if memory is None else memory
+    if include_sensitive and memory and os.path.isdir(memory):
+        plan.append((os.path.relpath(memory, backend), "sensitive/memory"))
     lines, ok = [], True
     for cmd in commands(plan, backend, cfg, today, dry_run):
         r = runner(cmd, capture_output=True, text=True, timeout=3600)

@@ -51,6 +51,6 @@ fi
 [ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
 # 8) gzip the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text); read() opens either form
 $PY -c "from backtest import ticks; print(ticks.compress(), 'tick files compressed')" > $OUT/ticks_gzip.txt 2>&1
-# 9) off-site copy of the finished recording days to S3 (skipped until TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION are in .env); never deletes
-$PY -m backtest data --sync > $OUT/s3_sync.txt 2>&1
 echo "done $(date)" > $OUT/DONE.txt
+# 9) off-site copy to S3 of everything backed up (recordings, sensitive, market, derived, memory), finished days only; after DONE so a slow upload never holds the data steps (skipped until TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION are in .env); never deletes
+$PY -m backtest data --sync > $OUT/s3_sync.txt 2>&1

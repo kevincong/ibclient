@@ -17,6 +17,10 @@ def _backend(tmp_path):
     (tmp_path / "algo/logs/top_trade_rate_rank.csv").write_text("x")
     (tmp_path / "algo/logs/top_trade_rate_journal.csv").write_text("x")  # sensitive
     (tmp_path / "backtest/data/executions").mkdir(exist_ok=True)  # sensitive
+    (tmp_path / "backtest/data/ttr_dyn").mkdir(exist_ok=True)  # market
+    (tmp_path / "backtest/results/study").mkdir(parents=True, exist_ok=True)  # derived
+    (tmp_path / "backtest/results/study/out.txt").write_text("x")
+    (tmp_path / "algo/logs/orb.pid").write_text("1")  # state
     return str(tmp_path)
 
 
@@ -27,6 +31,7 @@ def _run(tmp_path, **kw):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
+    kw.setdefault("memory", "")
     ok, lines = offsite.run(TODAY, backend=_backend(tmp_path), cfg=CFG, runner=fake, **kw)
     return ok, lines, calls
 
@@ -53,12 +58,26 @@ def test_folders_sync_files_copy_and_keys_follow_the_catalogue(tmp_path):
     assert by_dest["s3://b/recordings/journals/top_trade_rate_rank.csv"] == "cp"
 
 
-def test_sensitive_only_when_asked(tmp_path):
+def test_everything_backed_up_goes_by_tier_and_sensitive_can_be_skipped(tmp_path):
     _, _, calls = _run(tmp_path)
     dests = [c[4] for c in calls]
-    assert not any("executions" in d or "journal.csv" in d for d in dests)
-    _, _, calls = _run(tmp_path, include_sensitive=True)
-    assert any("executions" in c[4] for c in calls)
+    assert any(d.startswith("s3://b/sensitive/data/executions") for d in dests)
+    assert any(d.startswith("s3://b/sensitive/journals/top_trade_rate_journal.csv") for d in dests)
+    assert any(d == "s3://b/market/ttr_dyn" for d in dests)
+    assert any(d == "s3://b/derived/study" for d in dests)
+    assert not any("orb.pid" in d for d in dests)  # state never goes
+    _, _, calls = _run(tmp_path, include_sensitive=False)
+    assert not any(c[4].startswith("s3://b/sensitive/") for c in calls)
+
+
+def test_memory_folder_goes_under_sensitive_and_only_with_sensitive(tmp_path):
+    mem = tmp_path / "mem"
+    mem.mkdir()
+    (mem / "strategy-research-log.md").write_text("x")
+    _, _, calls = _run(tmp_path, memory=str(mem))
+    assert any(c[4] == "s3://b/sensitive/memory" and c[2] == "sync" for c in calls)
+    _, _, calls = _run(tmp_path, memory=str(mem), include_sensitive=False)
+    assert not any("memory" in c[4] for c in calls)
 
 
 def test_a_glob_entry_uploads_under_its_real_name():
