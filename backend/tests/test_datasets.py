@@ -95,8 +95,8 @@ def test_backup_plan_lays_the_bucket_out_by_tier(tree):
         plan["algo/logs/top_trade_rate_journal.csv"]
         == "sensitive/journals/top_trade_rate_journal.csv"
     )
-    assert plan["backtest/data/ttr_dyn"] == "market/ttr_dyn"
-    assert plan["backtest/results/study"] == "derived/study"
+    assert plan["backtest/data/ttr_dyn"] == "market/ttr_dyn.tar.gz"
+    assert plan["backtest/results/study"] == "derived/study.tar.gz"
     # state and unclassified items never go
     assert not any(src.startswith("algo/logs/orb") for src in plan)
     assert "backtest/data/mystery" not in plan
@@ -117,8 +117,8 @@ def test_sensitive_can_be_left_out(tree):
 
 def test_market_and_derived_get_their_own_prefixes():
     ds = {e.tier: e for e in CATALOG if e.tier in ("market", "derived")}
-    assert datasets.s3_prefix(ds["market"], "backtest/data/bars30") == "market/bars30"
-    assert datasets.s3_prefix(ds["derived"], "backtest/results/be_ab") == "derived/be_ab"
+    assert datasets.s3_prefix(ds["market"], "backtest/data/bars30") == "market/bars30.tar.gz"
+    assert datasets.s3_prefix(ds["derived"], "backtest/results/be_ab") == "derived/be_ab.tar.gz"
     glob = classify("algo/logs/top_trade_rate_journal.csv.bak-20261104")
     assert (
         datasets.s3_prefix(glob, "algo/logs/top_trade_rate_journal.csv.bak-20261104")

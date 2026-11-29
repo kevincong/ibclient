@@ -19,8 +19,8 @@ backup decision. ``backup_plan`` is the list of what a sync uploads (every tier 
     recordings/{data,journals,results}/<name>   irreplaceable, not sensitive
     sensitive/{data,journals,results}/<name>    irreplaceable, account data (fills, trade books)
     sensitive/memory/                           Claude's memory folder (research log, register, backlog)
-    market/<name>                               bars and daily closes fetched from IB
-    derived/<name>                              backtest and research outputs
+    market/<name>.tar.gz                        bars and daily closes fetched from IB, one archive per set
+    derived/<name>.tar.gz                       backtest and research outputs, one archive per folder
 
 Paths are relative to ``backend/`` and use ``fnmatch`` patterns (``*`` also crosses ``/``).
 """
@@ -193,7 +193,7 @@ def s3_prefix(entry: Dataset, rel: str) -> str:
     if entry.tier == "recording":
         kind = entry.s3.split("/")[1]
         return f"{'sensitive' if entry.sensitive else 'recordings'}/{kind}/{name}"
-    return f"{entry.tier}/{name}"
+    return f"{entry.tier}/{name}.tar.gz"  # market / derived: static sets, one archive each
 
 
 def backup_plan(backend: str, include_sensitive: bool = True) -> list[tuple[str, str]]:
