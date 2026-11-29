@@ -555,6 +555,12 @@ def cmd_tickcheck(args) -> None:
         sys.exit(1)
 
 
+def cmd_fees(args) -> None:
+    from . import fees
+
+    print(fees.main(args.day, args.plan, args.dir or fees.EXECUTIONS_DIR))
+
+
 def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
@@ -826,6 +832,12 @@ def main() -> None:
     p.add_argument("--dir", help="tick folder (default backtest/data/ticks)")
     p.add_argument("--symbols", help="comma-separated (default: every symbol of the day)")
     p.set_defaults(func=cmd_tickcheck)
+
+    p = sub.add_parser("fees", help="IB's charged commissions vs the fee model, per order")
+    p.add_argument("day", nargs="?", help="YYYY-MM-DD (default: the latest saved day)")
+    p.add_argument("--plan", choices=("fixed", "tiered"), help="default: IB_PRICING")
+    p.add_argument("--dir", help="executions folder (default backtest/data/executions)")
+    p.set_defaults(func=cmd_fees)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)
