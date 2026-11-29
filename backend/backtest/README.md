@@ -622,3 +622,16 @@ A new recorder or data folder needs a `CATALOG` entry (a test ties every recorde
 decision). Recordings with account numbers or fills are marked `sensitive` and left out of the
 plan unless asked for. Off-machine copies (for example S3) use the `recordings/{data,journals,
 results}/<name>` keys the plan prints, one prefix per source, the date folders kept as they are.
+
+Rules for any off-machine copy (the S3 plan: one private bucket in `ca-central-1`, Standard to
+Glacier Instant Retrieval after 30 days, an upload-only IAM profile with put + list on
+`recordings/*`):
+
+- **Finished days only.** Today's folders are still being written; a copy of a growing file is
+  re-uploaded every run, and a tick day's `.csv` would sit next to its later `.csv.gz` (the copy
+  can't delete). Upload the day folders before today, after `ticks.compress` has run.
+- **Never delete from the bucket side.** The profile has no delete; pruning is a separate,
+  verified, manual step.
+- **Sensitive recordings** (`--sensitive`: fills, trade books) never go to this bucket; they need
+  their own private encrypted one, or stay local.
+- **Settings in `.env`, keys in `~/.aws/credentials`** (`TICK_S3_BUCKET`, `AWS_PROFILE`, `AWS_REGION`).
