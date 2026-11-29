@@ -290,3 +290,52 @@ def test_without_pyarrow_the_days_are_gzipped(tmp_path, monkeypatch):
     monkeypatch.setattr(ticks, "_have_pyarrow", lambda: False)
     assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
     assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()
+
+
+def test_chunked_conversion_matches_a_single_pass_and_sizes_stay_one_type(tmp_path, monkeypatch):
+    from datetime import date
+
+    rows = "".join(
+        f"{1795496404 + i}.{i % 1000:03d},10.{i % 90:02d},10.{i % 90 + 1:02d},{100 * (i % 7 + 1)},200\n"
+        for i in range(400)
+    )
+    trades = "".join(
+        f"{1795496404 + i},10.{i % 90:02d},{1 if i < 399 else 2.5},NSDQ,,0,0\n" for i in range(400)
+    )
+    d = _day(tmp_path, rows, trades)
+    want_q = ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))
+    want_t = ticks.read("2026-11-09", "AAA", "trades", str(tmp_path))
+    monkeypatch.setattr(ticks, "BLOCK", 2000)  # many chunks per file
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    import pyarrow.parquet as pq
+
+    assert pq.ParquetFile(d / "AAA_quotes.parquet").num_row_groups > 3
+    assert ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)) == want_q
+    got = ticks.read("2026-11-09", "AAA", "trades", str(tmp_path))
+    assert (
+        got == want_t and got[-1]["size"] == 2.5
+    )  # a fractional size in the LAST chunk: whole file is float
+
+
+def test_a_day_is_closed_when_its_date_is_over_and_the_files_are_idle(tmp_path):
+    import os
+    import time
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES, TRADES, day="2020-01-02")
+    assert not ticks.is_closed(str(d), date(2020, 1, 2), date(2020, 1, 2))  # today: still open
+    assert not ticks.is_closed(
+        str(d), date(2020, 1, 2), date(2020, 1, 3)
+    )  # just written: a late tick may come
+    old = time.time() - 3600
+    for f in d.iterdir():
+        os.utime(f, (old, old))
+    assert ticks.is_closed(str(d), date(2020, 1, 2), date(2020, 1, 3))
+    assert ticks.compress(str(tmp_path)) == 2  # the default path: closed days only
+    assert (d / "AAA_quotes.parquet").exists()
+
+
+def test_a_recently_written_past_day_waits_for_the_next_run(tmp_path):
+    d = _day(tmp_path, QUOTES, TRADES, day="2020-01-02")  # a date long gone, files written just now
+    assert ticks.compress(str(tmp_path)) == 0
+    assert (d / "AAA_quotes.csv").exists()

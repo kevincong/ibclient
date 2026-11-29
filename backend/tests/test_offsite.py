@@ -166,3 +166,13 @@ def test_dry_run_builds_and_uploads_nothing(tmp_path):
     assert not any(c[4].endswith(".tar.gz") for c in calls)
     assert any("would upload" in line for line in lines)
     assert not (tmp_path / "state.json").exists()
+
+
+def test_tick_csvs_never_upload_only_converted_days(tmp_path):
+    _, _, calls = _run(tmp_path)
+    ticks = next(c for c in calls if c[4] == "s3://b/recordings/data/ticks")
+    assert "*.csv" in ticks and "*.tmp" in ticks
+    other = next(
+        c for c in calls if c[4] == "s3://b/recordings/data/scans" or c[4].endswith("data/scanner")
+    )
+    assert "*.csv" not in other

@@ -67,6 +67,10 @@ def commands(
         if os.path.isdir(local):
             cmd = ["aws", "s3", "sync", local, dest, "--exclude", f"*{today}*", "--exclude", "*/.*"]
             cmd += ["--exclude", ".*"]
+            if (
+                rel == "backtest/data/ticks"
+            ):  # only converted days: a CSV is a day still open or waiting
+                cmd += ["--exclude", "*.csv", "--exclude", "*.tmp"]
         elif os.path.isfile(local):
             cmd = ["aws", "s3", "cp", local, dest]
         else:
