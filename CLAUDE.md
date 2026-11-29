@@ -177,7 +177,9 @@ contents (PR #88 wiped the backtest data this way).
   `client_id`, the market `session` and `ny_time`, `market_data`, and while
   disconnected `connect_error` (the IB error that refused the last attempt with a
   hint, e.g. 10141 = accept the paper-trading disclaimer in TWS; 502 = TWS not
-  running / API off; 326 = every client id in use; `scripts/preflight.py` prints it)
+  running / API off; 326 = every client id in use; `scripts/preflight.py` prints it,
+  the dashboard's not-connected banner shows it, and MCP `get_status` reports the MCP
+  server's own as `connection.connect_error`)
 - Many API clients on one TWS login are fine (backend, MCP servers). What
   hurts is a second *login* on the same IBKR username (typically the IBKR
   mobile app or the web portal): IBKR streams market data to one session at a

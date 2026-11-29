@@ -127,6 +127,13 @@ export default function TopBar() {
           </b>
           {' — '}no live market data. Algos have paused new entries and software stops; broker-side stops stay at IB. The
           backend reconnects on its own once TWS is back.
+          {health.connect_error && (
+            <div className="mt-0.5">
+              TWS refused the connection: <b>IB error {health.connect_error.code ?? '?'}</b>
+              {' — '}
+              {health.connect_error.hint ?? health.connect_error.message}
+            </div>
+          )}
         </div>
       )}
       {!isError && health?.market_data?.live === false && !linkDown && (
