@@ -210,7 +210,7 @@ def to_parquet(src: str) -> bool:
                     use_dictionary=[k for k in TEXT if k in out.column_names],
                     column_encoding=enc,
                 )
-            writer.write_table(out)  # one row group per chunk
+            writer.write_table(out, row_group_size=out.num_rows)  # exactly one row group per chunk
         writer.close()
         pf = pq.ParquetFile(tmp)  # the file as written, against a fresh pass over the CSV
         if pf.metadata.num_rows != rows or pf.num_row_groups == 0:

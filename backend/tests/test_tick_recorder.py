@@ -339,3 +339,27 @@ def test_a_recently_written_past_day_waits_for_the_next_run(tmp_path):
     d = _day(tmp_path, QUOTES, TRADES, day="2020-01-02")  # a date long gone, files written just now
     assert ticks.compress(str(tmp_path)) == 0
     assert (d / "AAA_quotes.csv").exists()
+
+
+def test_a_chunk_over_pyarrows_default_row_group_size_still_converts(tmp_path):
+    """Found by a full simulated day: pyarrow splits a write of more than 1,048,576 rows into
+    several row groups, which broke the one-group-per-chunk verification and silently sent every
+    real day (SPY has more quote rows than that) to gzip."""
+    from datetime import date
+
+    import pyarrow.parquet as pq
+
+    n = 1_100_000
+    d = tmp_path / "2026-11-09"
+    d.mkdir()
+    with open(d / "AAA_quotes.csv", "w") as f:
+        f.write(",".join(ticks.QUOTE_FIELDS) + "\n")
+        f.writelines(
+            f"{1795496404 + i * 0.001:.3f},10.0{i % 9},10.1{i % 7},100,200\n" for i in range(n)
+        )
+    (d / "AAA_trades.csv").write_text(",".join(ticks.TRADE_FIELDS) + "\n" + TRADES)
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    assert (d / "AAA_quotes.parquet").exists() and not (d / "AAA_quotes.csv.gz").exists()
+    assert pq.ParquetFile(d / "AAA_quotes.parquet").metadata.num_rows == n
+    rows = ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))
+    assert len(rows) == n and rows[-1]["ts"] == round(1795496404 + (n - 1) * 0.001, 3)
