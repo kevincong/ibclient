@@ -620,6 +620,25 @@ around them. It also prints the spread in ticks, the unreported and the sub-penn
 (context only: midpoint and retail executions are legitimately fractional). Exit status 1 on any
 FAIL. Thresholds are for names that quote many times a second (SPY / QQQ).
 
+## Charged commissions vs the fee model (`fees.py`)
+
+`python -m backtest fees [DAY] [--plan fixed|tiered] [--dir DIR]` compares each stock order of a
+saved day (`data/executions/DAY.json`, default the latest) with `app.core.costs.order_cost` under
+the plan (default `IB_PRICING`). It prints:
+
+- the totals, the median error and the orders within 1 cent;
+- the same, by the order's liquidity (every fill added / removed / routed, mixed, unknown), by
+  price (under $2.50, where venues charge more and the model doesn't), and by owner (`orderRef`);
+- the 5 worst orders.
+
+On tiered, it also prints the venue fee per share IB applied to single-class orders, backed out as
+charged minus commission, clearing and SEC fee (the model assumes +$0.003 taking, -$0.0015
+adding); orders where the 1% cap or the zero floor binds are left out of that estimate. Fills in
+`excluded.json` (e2e tests, fee probes) are listed on their own, after the day's orders.
+
+On the Fixed days 11-24 and 11-27 every order is within 1 cent. It is the check to run before
+setting `IB_PRICING=tiered`, and whenever a day's fees look off.
+
 ## What to back up: the data catalogue
 
 `backtest/datasets.py` puts everything the platform writes in one of four tiers, so
