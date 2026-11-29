@@ -211,11 +211,82 @@ def test_compress_gzips_finished_days_only_and_read_still_works(tmp_path):
             ",".join(ticks.QUOTE_FIELDS) + "\n1.0,10.0,10.01,300,200\n"
         )
     (tmp_path / "notes").mkdir()  # not a day folder: left alone
-    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 1
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10), fmt="gzip") == 1
     assert not (tmp_path / "2026-11-09" / "AAA_quotes.csv").exists()
     assert (tmp_path / "2026-11-09" / "AAA_quotes.csv.gz").exists()
     assert (tmp_path / "2026-11-10" / "AAA_quotes.csv").exists()  # today: still being written
     for day in ("2026-11-09", "2026-11-10"):
         assert ticks.read(day, "AAA", "quotes", str(tmp_path))[0]["ask"] == 10.01
-    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 0  # idempotent
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10), fmt="gzip") == 0  # idempotent
     assert ticks.compress(str(tmp_path / "missing")) == 0
+
+
+pq = pytest.importorskip("pyarrow")
+
+
+def _day(tmp_path, quotes, trades, day="2026-11-09"):
+    d = tmp_path / day
+    d.mkdir(exist_ok=True)
+    (d / "AAA_quotes.csv").write_text(",".join(ticks.QUOTE_FIELDS) + "\n" + quotes)
+    (d / "AAA_trades.csv").write_text(",".join(ticks.TRADE_FIELDS) + "\n" + trades)
+    return d
+
+
+QUOTES = "1795496404.3,723.29,723.38,300,200\n1795496404.301,723.3,723.38,100,200\n1795496405.123,723.3,723.39,1500,40\n"
+TRADES = "1795496404.3,723.335,100,NSDQ,,0,0\n1795496405,723.3199,25.5,ARCA,12 37,1,0\n"
+
+
+def test_parquet_round_trips_every_value_exactly(tmp_path):
+    from datetime import date
+
+    csv_q = None
+    d = _day(tmp_path, QUOTES, TRADES)
+    csv_q, csv_t = (ticks.read("2026-11-09", "AAA", k, str(tmp_path)) for k in ("quotes", "trades"))
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    assert (d / "AAA_quotes.parquet").exists() and not (d / "AAA_quotes.csv").exists()
+    assert not list(d.glob("*.tmp"))
+    assert (
+        ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)) == csv_q
+    )  # same dicts, same floats
+    got_t = ticks.read("2026-11-09", "AAA", "trades", str(tmp_path))
+    assert got_t == csv_t and got_t[1]["size"] == 25.5 and got_t[1]["conditions"] == "12 37"
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 0  # idempotent
+
+
+def test_a_value_that_does_not_round_trip_stays_csv_and_is_gzipped(tmp_path):
+    from datetime import date
+
+    # a price with 5 decimals can't be held as 1/10,000 units exactly
+    d = _day(tmp_path, QUOTES + "1795496406.0,723.123456,723.4,1,1\n", TRADES)
+    before = ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))
+    ticks.compress(str(tmp_path), before=date(2026, 11, 10))
+    assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()
+    assert (d / "AAA_trades.parquet").exists()  # the other file still converts
+    assert ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)) == before
+
+
+def test_non_finite_values_fall_back_to_gzip(tmp_path):
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES + "1795496406.0,nan,723.4,1,1\n", TRADES)
+    ticks.compress(str(tmp_path), before=date(2026, 11, 10))
+    assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()
+
+
+def test_a_torn_last_line_is_dropped_like_read_does(tmp_path):
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES + "1795496406.0,723.5", TRADES)
+    n = len(ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path)))
+    ticks.compress(str(tmp_path), before=date(2026, 11, 10))
+    assert (d / "AAA_quotes.parquet").exists()
+    assert len(ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))) == n == 3
+
+
+def test_without_pyarrow_the_days_are_gzipped(tmp_path, monkeypatch):
+    from datetime import date
+
+    d = _day(tmp_path, QUOTES, TRADES)
+    monkeypatch.setattr(ticks, "_have_pyarrow", lambda: False)
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10)) == 2
+    assert (d / "AAA_quotes.csv.gz").exists() and not (d / "AAA_quotes.parquet").exists()

@@ -49,7 +49,7 @@ fi
 [ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
 # 7) the scorecard vs each algo's own logged exit P&L (catches mis-paired fills or mis-booked exits; CHECK lines need a look)
 [ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
-# 8) gzip the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text); read() opens either form
+# 8) convert the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text): Parquet when pyarrow is installed (requirements-research.txt), else gzip; read() opens any form
 $PY -c "from backtest import ticks; print(ticks.compress(), 'tick files compressed')" > $OUT/ticks_gzip.txt 2>&1
 echo "done $(date)" > $OUT/DONE.txt
 # 9) off-site copy to S3 of everything backed up (recordings, sensitive, market, derived, memory), finished days only; after DONE so a slow upload never holds the data steps (skipped until TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION are in .env); never deletes
