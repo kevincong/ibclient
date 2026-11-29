@@ -105,22 +105,22 @@ def test_the_registry_checker_catches_each_kind_of_mistake(tmp_path):
     assert reg.check(str(path), str(judges)) == []
 
 
-def test_private_rows_are_public_stubs_matched_in_the_private_registry(tmp_path):
+def test_local_rows_are_matched_by_public_stubs(tmp_path):
     reg = _registry()
     head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
     end = "<!-- registry:end -->\n"
-    stub = "| R2 | 2026-11-29 | private | private | private | yes | OPEN | e | private |\n"
+    stub = "| R2 | 2026-11-29 | - | - | - | yes | OPEN | pre-registered before its data | none |\n"
     full = "| R2 | 2026-11-29 | the idea | data | 6 | yes | OPEN | rule | judges/x_judge.py |\n"
-    pub, priv = tmp_path / "REGISTRY.md", tmp_path / "private" / "REGISTRY.md"
+    pub, loc = tmp_path / "REGISTRY.md", tmp_path / "local" / "REGISTRY.md"
     (tmp_path / "judges").mkdir()
-    (tmp_path / "private" / "judges").mkdir(parents=True)
-    (tmp_path / "private" / "judges" / "x_judge.py").write_text("")
+    (tmp_path / "local" / "judges").mkdir(parents=True)
+    (tmp_path / "local" / "judges" / "x_judge.py").write_text("")
     pub.write_text(head + stub + end)
-    assert reg.check(str(pub)) == []  # 'private' is a valid script in public
-    assert reg.check_private(str(pub), str(priv)) == []  # no private folder (a clone): fine
-    priv.write_text(head + full + end)
-    assert reg.check_private(str(pub), str(priv)) == []
-    pub.write_text(head + end)  # a private row without its public stub breaks the numbering
-    assert any("needs a public stub" in p for p in reg.check_private(str(pub), str(priv)))
+    assert reg.check(str(pub)) == []  # a stub is a valid public row
+    assert reg.check_private(str(pub), str(loc)) == []  # no local registry (a clone): fine
+    loc.write_text(head + full + end)
+    assert reg.check_private(str(pub), str(loc)) == []
+    pub.write_text(head + end)  # a local row without its public stub breaks the numbering
+    assert any("needs a public stub" in p for p in reg.check_private(str(pub), str(loc)))
     pub.write_text(head + full.replace("judges/x_judge.py", "none") + end)
-    assert any("in both registries in full" in p for p in reg.check_private(str(pub), str(priv)))
+    assert any("in both registries in full" in p for p in reg.check_private(str(pub), str(loc)))

@@ -98,7 +98,6 @@ level with the local folder names underneath:
 recordings/{data,journals,results}/<name>/...   one object per file   ticks (.parquet per day), books, quotes, scans, news
 sensitive/{data,journals,results}/<name>/...    one object per file   fills, trade journal, option / pairs books, reconcile tallies
 sensitive/memory/...                            one object per file   Claude's memory folder (research log, register, backlog)
-sensitive/private/{algo,research}/...          one object per file   the git-ignored backend/algo/private and research/private
 market/<name>.tar.gz                            one archive per set   bars and daily closes from IB
 derived/<name>.tar.gz                           one archive per folder  backtest and research outputs
 ```
@@ -110,7 +109,6 @@ derived/<name>.tar.gz                           one archive per folder  backtest
 | Lose the disk: get everything back | all four | `aws s3 sync s3://<bucket>/recordings/ backend/backtest/` per prefix, then the archives |
 | Restore a bar set or a results folder | `market/`, `derived/` | `aws s3 cp s3://<bucket>/market/scans_bars.tar.gz - \| tar xz -C backend` (paths inside are relative to `backend/`) |
 | Restore the research log and register | `sensitive/memory/` | `aws s3 sync s3://<bucket>/sensitive/memory/ ~/.claude/projects/<repo path with - for />/memory/` |
-| Restore the private algos and research | `sensitive/private/` | `aws s3 sync s3://<bucket>/sensitive/private/research/ research/private/` (and `.../algo/` to `backend/algo/private/`) |
 
 Rules, each tested (`backend/backtest/offsite.py`, `python -m backtest data --sync [--dry-run] [--no-sensitive]`):
 
