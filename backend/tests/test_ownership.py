@@ -287,6 +287,21 @@ def test_mcp_get_status_reports_algo_owned_symbols(tmp_path, monkeypatch):
     assert algo_mod  # module import for monkeypatch target sanity
 
 
+def test_mcp_get_status_says_why_tws_refused_the_connection(monkeypatch):
+    import json
+
+    import mcp_server
+
+    err = {"code": 10141, "message": "Paper trading disclaimer must first be accepted",
+           "hint": "accept the paper-trading disclaimer in TWS", "at": 1.0}  # fmt: skip
+    conn = mcp_server.ib_connection
+    monkeypatch.setattr(type(conn), "connected", property(lambda self: False))
+    monkeypatch.setattr(conn, "connect_error", err)
+    status = json.loads(asyncio.run(mcp_server.get_status()))
+    assert status["connection"]["connect_error"]["code"] == 10141
+    assert "disclaimer" in status["connection"]["connect_error"]["hint"]
+
+
 def test_mcp_orders_are_tagged_manual(monkeypatch):
     import mcp_server
     from app.core.order_tags import ORDER_REF

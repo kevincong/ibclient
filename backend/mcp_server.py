@@ -125,7 +125,8 @@ async def connect() -> str:
 
 @mcp.tool()
 async def get_status() -> str:
-    """Platform status: IBKR connection (and this server's client id), whether
+    """Platform status: IBKR connection (and this server's client id; when it is down,
+    ``connect_error`` says why TWS refused it and what to do), whether
     market data is live, the US market session, and which algos are running
     and which symbols each one owns. Check before placing or closing orders."""
 
@@ -143,6 +144,9 @@ async def get_status() -> str:
                 "ib_server_connected": ib_connection.connected and ib_connection.server_connected,
                 "mode": ib_connection.mode,
                 "client_id": ib_connection.client_id,
+                # why TWS refused this server's connection and what to do (e.g. 10141: accept
+                # the paper-trading disclaimer in TWS); None while connected
+                "connect_error": None if ib_connection.connected else ib_connection.connect_error,
             },
             "market_data": data_feed.market_data_status(),
             "session": session(now),
