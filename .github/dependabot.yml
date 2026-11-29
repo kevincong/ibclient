@@ -7,6 +7,7 @@ updates:
     groups:
       python-minor-patch:
         update-types: [minor, patch]
+        exclude-patterns: [mypy]  # its own PR: a new mypy can flag unchanged code, so its fixes stay separate
   - package-ecosystem: npm
     directory: /frontend
     schedule: {interval: weekly}
