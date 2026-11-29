@@ -12,7 +12,7 @@ def make(root, days, k, seed=1):
         for i in range(1, len(ts)): m[i] = m[i-1] * np.exp(-dt[i] / 3.0) + rng.normal(0, 0.35) * np.sqrt(1 - np.exp(-2 * dt[i] / 3.0))
         m = np.clip(m, -0.95, 0.95)
         mid = 700 * np.exp(np.cumsum(k * m * dt * 1e-4 + rng.normal(0, 1e-4 * 0.4, len(ts)) * np.sqrt(dt) ))
-        bid = np.round(mid, 2) - 0.005; ask = bid + 0.01
+        bid = np.floor(mid * 100) / 100; ask = np.round(bid + 0.01, 2)  # whole cents, one-tick spread, as SPY / QQQ quote
         bs = np.round(500 * (1 + m)); a_s = np.round(500 * (1 - m))
         for sym in ("SPY", "QQQ"):
             f = os.path.join(root, day); os.makedirs(f, exist_ok=True)
