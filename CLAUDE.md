@@ -120,8 +120,8 @@ pytest
 mypy
 
 # Lint / format (config in ruff.toml)
-ruff check backend
-ruff format backend
+ruff check backend scripts research/judges research/check_registry.py   # as CI
+ruff format backend scripts             # CI checks the format of these (research scripts keep their compact style)
 
 # Frontend
 cd frontend && npm run lint && npm run build

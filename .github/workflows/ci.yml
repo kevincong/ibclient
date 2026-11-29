@@ -18,8 +18,8 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: ruff check backend
-      - run: ruff format --check backend
+      - run: ruff check backend scripts research/judges research/check_registry.py
+      - run: ruff format --check backend scripts
       - run: mypy  # the gated modules in mypy.ini; known-error modules are listed there and skipped
       - run: pytest  # no IBKR needed: mocked backend + in-process ASGI
 
