@@ -635,3 +635,11 @@ Glacier Instant Retrieval after 30 days, an upload-only IAM profile with put + l
 - **Sensitive recordings** (`--sensitive`: fills, trade books) never go to this bucket; they need
   their own private encrypted one, or stay local.
 - **Settings in `.env`, keys in `~/.aws/credentials`** (`TICK_S3_BUCKET`, `AWS_PROFILE`, `AWS_REGION`).
+
+`python -m backtest data --sync [--dry-run]` (`backtest/offsite.py`) does this: one `aws s3 sync` per
+recording folder (a single file such as the rank CSV is copied), skipping anything with today's
+date in its path and dotfiles, never `--delete`, always `--profile $AWS_PROFILE`. Without the three
+settings it prints "skipped" and succeeds. `scripts/after_close.sh` runs it as step 9, after the tick
+gzip, and writes `after_close/<day>/s3_sync.txt`; a growing single file (a journal) is re-uploaded each
+run, and bucket versioning keeps the old copy for 30 days. `--sensitive` adds the fills and trade books:
+point it at a different, private bucket (set `TICK_S3_BUCKET` for that run), never the default one.

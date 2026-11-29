@@ -550,6 +550,18 @@ def cmd_data(args):
         for src, dst in datasets.backup_plan(BACKEND_DIR, args.sensitive):
             print(f"{src} -> {dst}")
         return
+    if args.sync:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from . import offsite
+
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        ok, lines = offsite.run(today, args.dry_run, args.sensitive)
+        print("\n".join(lines))
+        if not ok:
+            raise SystemExit(1)
+        return
     text, unknown = datasets.report(BACKEND_DIR)
     print(text)
     if unknown:
@@ -785,6 +797,12 @@ def main() -> None:
     p.add_argument(
         "--sensitive", action="store_true", help="with --plan: include fills / account data"
     )
+    p.add_argument(
+        "--sync",
+        action="store_true",
+        help="copy the finished days of the recordings to S3 (TICK_S3_BUCKET, AWS_PROFILE, AWS_REGION in .env)",
+    )
+    p.add_argument("--dry-run", action="store_true", help="with --sync: show, don't upload")
     p.set_defaults(func=cmd_data)
 
     p = sub.add_parser("info", help="what the data folder holds")
