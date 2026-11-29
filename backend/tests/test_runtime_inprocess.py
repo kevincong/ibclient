@@ -1,0 +1,110 @@
+"""``utils.runtime`` in-process: the stop / flatten signals, a crash, ``close`` always running, and
+the logger. ``test_algo_runtime.py`` covers SIGINT with the signal ignored in a real subprocess; these
+run ``run_algo`` inside pytest (so they are measured) and deliver real signals to the test process."""
+
+import asyncio
+import os
+import signal
+
+import pytest
+
+from utils import run_logger, runtime
+from utils.runtime import make_logger, run_algo
+
+
+class FakeAlgo:
+    """Runs until cancelled; sends itself ``sig`` shortly after starting when asked."""
+
+    def __init__(self, sig=None, crash=None, finish=False):
+        self.sig, self.crash, self.finish = sig, crash, finish
+        self.events: list[str] = []
+
+    async def run(self):
+        self.events.append("run")
+        loop = asyncio.get_running_loop()
+        if self.sig:
+            loop.call_later(0.05, os.kill, os.getpid(), self.sig)
+        if self.crash:
+            await asyncio.sleep(0.01)
+            raise self.crash
+        if self.finish:
+            return
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            self.events.append("run cancelled")
+            raise
+
+    async def flatten_owned(self):
+        self.events.append("flatten")
+
+    async def close(self):
+        self.events.append("close")
+
+
+@pytest.fixture
+def lines():
+    out: list[str] = []
+    return out
+
+
+def go(algo, lines):
+    run_algo(algo, lines.append)
+    return algo.events
+
+
+def test_sigterm_stops_the_run_closes_and_does_not_flatten(lines):
+    events = go(FakeAlgo(sig=signal.SIGTERM), lines)
+    assert events == ["run", "run cancelled", "close"]
+    assert lines == ["stopping (terminated)"]
+
+
+def test_sigint_is_handled_like_sigterm(lines):
+    events = go(FakeAlgo(sig=signal.SIGINT), lines)
+    assert events == ["run", "run cancelled", "close"] and lines == ["stopping (terminated)"]
+
+
+def test_the_flatten_signal_cancels_the_run_then_closes_only_its_own_positions_then_closes(lines):
+    events = go(FakeAlgo(sig=runtime.FLATTEN_SIGNAL), lines)
+    assert events == ["run", "run cancelled", "flatten", "close"]  # the order is the contract
+    assert lines == [
+        "flatten requested: stopping and closing this algo's positions",
+        "flatten finished; stopping",
+    ]
+
+
+def test_a_run_that_ends_by_itself_still_closes(lines):
+    assert go(FakeAlgo(finish=True), lines) == ["run", "close"]
+    assert lines == []
+
+
+def test_a_crash_surfaces_and_the_algo_is_still_closed(lines):
+    algo = FakeAlgo(crash=RuntimeError("boom"))
+    with pytest.raises(RuntimeError, match="boom"):
+        run_algo(algo, lines.append)
+    assert algo.events == ["run", "close"]
+
+
+def test_a_keyboard_interrupt_is_logged_and_swallowed(lines, monkeypatch):
+    def interrupted(coro):
+        coro.close()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runtime.asyncio, "run", interrupted)
+    run_algo(FakeAlgo(), lines.append)
+    assert lines == ["stopping (keyboard interrupt)"]
+
+
+def test_handlers_are_removed_with_the_loop_so_a_second_run_works(lines):
+    for _ in range(2):
+        assert go(FakeAlgo(sig=signal.SIGTERM), lines)[-1] == "close"
+
+
+def test_make_logger_prints_and_appends_to_the_run_file(monkeypatch, capsys):
+    written = []
+    monkeypatch.setattr(run_logger, "write_line", lambda name, line: written.append((name, line)))
+    log = make_logger("some_algo", "%H")
+    log("hello")
+    out = capsys.readouterr().out
+    assert out.startswith("[") and out.strip().endswith("hello")
+    assert written and written[0][0] == "some_algo" and written[0][1].endswith("hello")
