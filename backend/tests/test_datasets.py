@@ -132,3 +132,11 @@ def test_real_catalogue_module_has_no_duplicate_patterns_hiding_a_tier():
         for earlier in CATALOG[:i]:
             if earlier.tier != later.tier and datasets.fnmatch.fnmatch(later.path, earlier.path):
                 pytest.fail(f"{earlier.path} ({earlier.tier}) shadows {later.path} ({later.tier})")
+
+
+def test_the_sp500_membership_download_is_backed_up_as_market_data():
+    from backtest import datasets
+
+    entry = datasets.classify("backtest/data/sp500")
+    assert entry is not None and entry.tier == "market" and not entry.sensitive
+    assert "SOURCE.txt" in entry.regen

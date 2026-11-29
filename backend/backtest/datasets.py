@@ -117,6 +117,19 @@ CATALOG: list[Dataset] = [
         "ttr_5s", "5-s bars of each ttr trade window", "python -m backtest exits fetch --days DAY"
     ),
     _mkt("l2calib", "bars of the recorded book names", "scripts/after_close.sh step 6"),
+    _mkt(
+        "sp500px",
+        "daily adjusted bars of S&P 500 members and index-event names",
+        "python -m backtest fetch --data backtest/data/sp500px --daily '20 Y' --adjusted --symbols ...",
+    ),
+    # --- external downloads (not IB): re-downloadable from a pinned source, but a third-party
+    # repo can be rewritten or removed, and a pre-registered test must re-read the same file;
+    # lost once in the 11-23 wipe while uncatalogued, so it is copied like market data
+    _mkt(
+        "sp500",
+        "point-in-time S&P 500 membership (github.com/fja05680/sp500, MIT)",
+        "download the commit in backtest/data/sp500/SOURCE.txt (components.csv, ticker_start_end.csv)",
+    ),
     _mkt("bars30", "30-day 1-min bars"),
     _mkt("orb20y", "ORB 20-name set, bars"),
     _mkt("orb1123", "ORB 11-23 set, bars"),
