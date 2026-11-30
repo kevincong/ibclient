@@ -70,6 +70,7 @@ CATALOG: list[Dataset] = [
     _rec("ticks", "tick-by-tick SPY / QQQ quotes and trades (tick_recorder)"),
     _rec("book", "1-s Level 2 books of the scanner names (book_recorder)"),
     _rec("book_ttr", "books top_trade_rate read while trading (TTR_RECORD_BOOKS)"),
+    _rec("book_ofi", "books order_flow_imbalance read while trading (OFI_RECORD_BOOKS)"),
     _rec("quotes", "5-s quotes in every session (quote_recorder)"),
     _rec("scans", "IB scanner snapshots (scan_recorder)"),
     _rec("scanner", "each day's scanner universe"),

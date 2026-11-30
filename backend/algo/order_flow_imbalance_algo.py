@@ -84,6 +84,9 @@ COOLDOWN_SECONDS = 90  # after any exit, let the book re-form
 # Execution
 QUOTE_BUFFER_PCT = 0.0002  # cross the touch by 0.02% — books here are penny-wide
 MAX_SPREAD_PCT = 0.0004  # >0.04% spread eats the whole target; skip
+# Save every book read (~every 2 s) in the book recorder's format to backtest/data/book_ofi/,
+# so new signals can be replayed on the real books of the symbol it trades (off in backtests).
+RECORD_BOOKS = os.environ.get("OFI_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_HINT_EVERY = 150  # remind about the L2 subscription every ~5 min of failures
 
 log = make_logger("order_flow_imbalance")
@@ -117,6 +120,8 @@ class OrderFlowImbalanceAlgo:
         self.trades_today = 0
         self._day: date | None = None
         self._depth_failures = 0
+        self._book_writer = None  # backtest.book.BookWriter, opened on the first recorded read
+        self._record_failed = False
         self._running = False
 
     async def close(self) -> None:
@@ -145,15 +150,36 @@ class OrderFlowImbalanceAlgo:
         bid_sz, ask_sz = bids[0]["size"], asks[0]["size"]
         if bid <= 0 or ask <= bid or bid_sz + ask_sz <= 0:
             return None
+        imbalance = (bid_depth - ask_depth) / (bid_depth + ask_depth)
+        self._record_book(symbol, bids, asks, imbalance)
         return BookRead(
             bid=bid,
             ask=ask,
-            imbalance=(bid_depth - ask_depth) / (bid_depth + ask_depth),
+            imbalance=imbalance,
             # Stoikov microprice: big resting bid size pulls fair value toward
             # the ask (the bid is where the pressure is, the ask is where it
             # is headed).
             microprice=(bid * ask_sz + ask * bid_sz) / (bid_sz + ask_sz),
         )
+
+    def _record_book(self, symbol: str, bids: list, asks: list, imbalance: float) -> None:
+        if not RECORD_BOOKS:
+            return
+        from backtest.book import OFI_BOOK_DIR, BookWriter, merge_levels
+
+        try:
+            if self._book_writer is None:
+                self._book_writer = BookWriter(OFI_BOOK_DIR)
+            b = merge_levels(bids, True, DEPTH_ROWS)
+            a = merge_levels(asks, False, DEPTH_ROWS)
+            now = now_ny()
+            self._book_writer.write(
+                now.date(), symbol, now.timestamp(), b[0][0], a[0][0], imbalance, b, a
+            )
+        except Exception as e:  # a recording problem never stops trading
+            if not self._record_failed:
+                log(f"[{symbol}] book recording failed: {type(e).__name__}: {e}")
+            self._record_failed = True
 
     # --- entries ---
 

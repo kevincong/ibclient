@@ -898,7 +898,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   microprice, and scalps long when the book is persistently buy-imbalanced.
   Small target/stop, imbalance-flip and time exits, resting broker disaster
   stop, daily trade/loss caps, flat 10 min before the close. Requires an IBKR
-  Level 2 depth subscription (ArcaBook/TotalView).
+  Level 2 depth subscription (ArcaBook/TotalView). `OFI_RECORD_BOOKS=1` (pinned
+  in its `run_env`) saves every book it reads to `backtest/data/book_ofi/` in the
+  recorder's format (off in backtests), so new signals can be replayed on the
+  real books of the symbol it trades.
 
 - `option_regime_algo.py` — regime-driven defined-risk options on liquid ETFs
   (`OPT_SYMBOLS`, default SPY/QQQ/IWM/GLD/TLT), RTH, held for weeks. Per
