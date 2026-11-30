@@ -245,15 +245,43 @@ def _finite(col) -> bool:
     return col.null_count == 0 and bool(pc.all(pc.is_finite(col)).as_py())
 
 
+class _Count:
+    """A write-only sink that only counts bytes (the size gzip would write)."""
+
+    def __init__(self) -> None:
+        self.n = 0
+
+    def write(self, b) -> int:
+        self.n += len(b)
+        return len(b)
+
+    def flush(self) -> None:
+        pass
+
+
+def gzip_size(path: str, level: int = 6) -> int:
+    """Bytes ``gzip -<level>`` would make of a file, without writing one."""
+    sink = _Count()
+    with open(path, "rb") as fi, gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=level) as fo:
+        shutil.copyfileobj(fi, fo, 1 << 20)
+    return sink.n
+
+
 def compress(
-    root: str = TICK_DIR, before: date | None = None, fmt: str = "auto", idle: bool | None = None
+    root: str = TICK_DIR,
+    before: date | None = None,
+    fmt: str = "auto",
+    idle: bool | None = None,
+    sizes: list[dict] | None = None,
 ) -> int:
     """Convert the CSVs of every closed day folder: ``fmt`` "auto" = Parquet when pyarrow is
     installed (verified value for value, see the module doc), gzip otherwise or for a file that
     doesn't verify; "gzip" forces gzip. ``read`` opens any form. A day is closed (``is_closed``)
     once its New York date is over and nothing was written for a few minutes; ``before`` (a date)
     overrides that for tests and backfills: every day before it, no idle check. Returns the
-    number of files converted; a file already converted is left alone."""
+    number of files converted; a file already converted is left alone. ``sizes``, when given, gets
+    one row per converted file: the CSV's bytes, what gzip -6 makes of it and what was kept (the
+    Parquet or the .gz), the measure behind keeping Parquet at all (``size_report``)."""
     today = before or datetime.now(NY).date()
     check_idle = before is None if idle is None else idle
     done = 0
@@ -269,13 +297,48 @@ def compress(
             if not name.endswith(".csv"):
                 continue
             src, tmp = os.path.join(folder, name), os.path.join(folder, name + ".gz.tmp")
+            row = None
+            if sizes is not None:
+                row = {"file": f"{day}/{name}", "csv": os.path.getsize(src), "gzip": gzip_size(src)}
+                sizes.append(row)
             if fmt == "auto" and _have_pyarrow() and to_parquet(src):
                 os.remove(src)
                 done += 1
+                if row is not None:
+                    pq = src[: -len(".csv")] + ".parquet"
+                    row |= {"kept": "parquet", "kept_bytes": os.path.getsize(pq)}
                 continue
             with open(src, "rb") as fi, gzip.open(tmp, "wb", compresslevel=6) as fo:
                 shutil.copyfileobj(fi, fo)
             os.replace(tmp, src + ".gz")  # complete or absent, never half a file
             os.remove(src)
             done += 1
+            if row is not None:
+                row |= {"kept": "gzip", "kept_bytes": os.path.getsize(src + ".gz")}
     return done
+
+
+PARQUET_MIN_SAVING = 0.25  # PR #195: Parquet stays only if >= 25% smaller than gzip -6
+
+
+def size_report(sizes: list[dict]) -> str:
+    """Per file and in total: CSV, gzip -6 and the kept file, and the verdict of the PR #195 rule
+    on the Parquet files (keep Parquet only when it is at least 25% smaller than gzip)."""
+    if not sizes:
+        return "size: no files converted"
+    lines = []
+    for r in sizes:
+        lines.append(
+            f"size: {r['file']}: csv {r['csv'] / 1e6:.1f} MB, gzip -6 {r['gzip'] / 1e6:.1f} MB, "
+            f"{r.get('kept', '?')} {r.get('kept_bytes', 0) / 1e6:.1f} MB"
+        )
+    pq = [r for r in sizes if r.get("kept") == "parquet"]
+    if pq:
+        g, k = sum(r["gzip"] for r in pq), sum(r["kept_bytes"] for r in pq)
+        saving = 1 - k / g if g else 0.0
+        verdict = "keep Parquet" if saving >= PARQUET_MIN_SAVING else "PROPOSE gzip (rule not met)"
+        lines.append(
+            f"size: parquet {k / 1e6:.1f} MB vs gzip -6 {g / 1e6:.1f} MB of the same CSVs: "
+            f"{saving:.0%} smaller ({len(pq)} files) -> {verdict} (rule: >= {PARQUET_MIN_SAVING:.0%})"
+        )
+    return "\n".join(lines)
