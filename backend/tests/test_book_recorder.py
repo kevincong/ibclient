@@ -1,6 +1,7 @@
 """The Level 2 recorder, its file format and the edge measurement."""
 
 import asyncio
+import random
 from datetime import date, datetime
 
 import httpx
@@ -222,6 +223,67 @@ def test_edge_measurement_recovers_the_simulators_edge(tmp_path):
     assert 0.2 < result["sim_edge"] < 0.4
     text = edge.format_report(result)
     assert "sim.edge 0." in text and "Too little data" in text
+
+
+def test_robust_stats_show_when_a_few_symbol_days_carry_the_mean():
+    def part(label, moves):
+        return {"label": label, "signals": {5: [(m, 1.0) for m in moves]}}
+
+    # one day carries the mean; ten more days with 10 signals each average zero
+    parts = [part("d0 BIG", [100.0, 80.0])]
+    parts += [part(f"d{i} X", [1.0, -1.0] * 5) for i in range(1, 11)]
+    parts += [part("d11 Y", [5.0]), part("d12 Z", [4.0]), part("d13 W", [])]
+    r = edge._robust(parts, 5)
+    assert r["median_bps"] == 1.0  # 104 moves: 50 at -1, 50 at +1, then 4, 5, 80, 100
+    assert r["trimmed_bps"] < 0.2  # 10 cut at each end, the outliers among them
+    assert [label for label, _ in r["top_days"]] == ["d0 BIG", "d11 Y", "d12 Z"]
+    assert r["ex_top_bps"] == pytest.approx(0.0) and r["ex_top_signals"] == 100
+    assert r["top_share"] == pytest.approx(1.0)  # everything above zero is in the top 3
+    for p in parts:
+        p |= {"reads": 1, "single": {5: edge.Corr()}, "mean": {5: edge.Corr()}}
+    summary = edge._summary(parts, (5,), random.Random(1))
+    assert summary["horizons"][0]["move_bps"] > 1.5  # the plain mean looks like an edge
+    assert edge._robust([part("d0 A", [])], 5) == {}
+    # a negative mean: the top days are the ones pulling it down
+    neg = edge._robust([part("a", [-50.0]), part("b", [1.0, 1.0]), part("c", [-1.0])], 5)
+    assert [label for label, _ in neg["top_days"]][:2] == ["a", "c"] and neg[
+        "top_share"
+    ] == pytest.approx(1.0)
+
+
+def test_edge_report_shows_the_robust_block():
+    base = {
+        "reads": 1000,
+        "book_dir": "b",
+        "days": 1,
+        "symbol_days": 1,
+        "enter": 0.6,
+        "last_min": 0.45,
+        "calibration": [],
+    }
+    row = {
+        "horizon": 5,
+        "reads": 1000,
+        "corr": 0.1,
+        "corr_interval": None,
+        "corr_mean": 0.1,
+        "corr_mean_interval": None,
+        "signals": 3,
+        "hit_rate": 1.0,
+        "move_bps": 2.0,
+        "move_t": 1.0,
+        "half_spread_bps": 1.0,
+        "robust": {
+            "median_bps": 1.0,
+            "trimmed_bps": 1.5,
+            "ex_top_bps": None,
+            "ex_top_signals": 0,
+            "top_days": [("2026-11-30 AAA", 6.0)],
+            "top_share": 1.0,
+        },
+    }
+    text = edge.format_report(base | {"horizons": [row]})
+    assert "carried by a few" in text and "2026-11-30 AAA +6" in text and "100%" in text
 
 
 def test_edge_report_without_recordings(tmp_path):

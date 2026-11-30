@@ -21,6 +21,7 @@ Three read-outs:
 import itertools
 import math
 import random
+import statistics
 from bisect import bisect_right
 from datetime import date, datetime, time
 
@@ -191,12 +192,43 @@ def _summary(parts: list[dict], horizons: tuple[int, ...], rng: random.Random) -
                 "move_bps": avg,
                 "move_t": avg / (sd / math.sqrt(n)) if sd else None,
                 "half_spread_bps": sum(spreads) / n if n else None,
+                "robust": _robust(parts, h),
             }
         )
     return {
         "symbol_days": sum(1 for p in parts if p["reads"]),
         "reads": sum(p["reads"] for p in parts),
         "horizons": rows,
+    }
+
+
+TRIM = 0.1  # the trimmed mean drops this share of the signal moves at each end
+TOP_DAYS = 3  # the mean is also shown without the symbol-days that drive it most
+
+
+def _robust(parts: list[dict], h: int) -> dict:
+    """Whether a few moves or a few symbol-days carry the average move after a signal: the
+    median, a trimmed mean, and the mean without the TOP_DAYS symbol-days that push it most in
+    its own direction (largest summed moves of the total's sign), with their labels and their
+    share of the total."""
+    by_day = [(p.get("label", "?"), [m for m, _ in p["signals"][h]]) for p in parts]
+    moves = sorted(m for _, ms in by_day for m in ms)
+    n = len(moves)
+    if not n:
+        return {}
+    k = int(n * TRIM)
+    kept = moves[k : n - k] or moves
+    total = sum(moves)
+    sign = 1 if total >= 0 else -1
+    ranked = sorted((d for d in by_day if d[1]), key=lambda d: sign * sum(d[1]), reverse=True)
+    top, rest = ranked[:TOP_DAYS], [m for _, ms in ranked[TOP_DAYS:] for m in ms]
+    return {
+        "median_bps": statistics.median(moves),
+        "trimmed_bps": sum(kept) / len(kept),
+        "ex_top_bps": sum(rest) / len(rest) if rest else None,
+        "ex_top_signals": len(rest),
+        "top_days": [(label, sum(ms)) for label, ms in top],
+        "top_share": sum(sum(ms) for _, ms in top) / total if total else None,
     }
 
 
@@ -297,6 +329,7 @@ def measure(
     horizons = tuple(sorted({*horizons, sim_horizon}))
     parts = [
         measure_series(read(day, symbol, book_dir), horizons, enter, last_min)
+        | {"label": f"{day} {symbol}"}
         for day, symbol in pairs
     ]
     result = _summary(parts, horizons, rng)
@@ -369,6 +402,24 @@ def format_report(result: dict) -> str:
             f"{row['horizon']:>6} s{row['signals']:>9}{hit:>10} "
             f"{row['move_bps']:>+15.1f} bps{t:>7}{row['half_spread_bps']:>9.1f} bps"
         )
+    robust = [r for r in result["horizons"] if r.get("robust")]
+    if robust:
+        lines += [
+            "",
+            f"Is the average move carried by a few? (median, {TRIM:.0%}-trimmed mean, mean without "
+            f"the {TOP_DAYS} symbol-days that push the mean most its way, and their share of the total)",
+            f"{'horizon':>8}{'mean':>8}{'median':>9}{'trimmed':>9}{'ex-top':>9}{'top share':>11}"
+            "  top symbol-days",
+        ]
+        for row in robust:
+            r = row["robust"]
+            share = f"{r['top_share']:.0%}" if r["top_share"] is not None else "-"
+            top = ", ".join(f"{label} {s:+.0f}" for label, s in r["top_days"])
+            lines.append(
+                f"{row['horizon']:>6} s{row['move_bps']:>+8.1f}{r['median_bps']:>+9.1f}"
+                f"{r['trimmed_bps']:>+9.1f}"
+                f"{_bps(r['ex_top_bps']):>9}{share:>11}  {top}"
+            )
     if result["calibration"]:
         h = result["sim_horizon"]
         lines += [
@@ -394,6 +445,10 @@ def format_report(result: dict) -> str:
             f"{MIN_READS:,}+ reads (a few full sessions).",
         ]
     return "\n".join(lines)
+
+
+def _bps(value: float | None) -> str:
+    return "-" if value is None else f"{value:+.1f}"
 
 
 def _num(value: float | None) -> str:

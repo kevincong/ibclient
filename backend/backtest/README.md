@@ -504,7 +504,12 @@ it as recordings accumulate):
    and for the 5-read mean, with a 90% interval from resampling symbol-days;
 2. what followed the entry signal: how often the mid went its way, by how
    many basis points, next to the half-spread an entry pays;
-3. the same measurement on the simulator's own book at `sim.edge` 0, 0.1,
+3. whether a few carry that average: the median move, a 10%-trimmed mean, and
+   the mean without the 3 symbol-days that push it most in its own direction,
+   named, with their share of the total (on 11-23..27 one symbol-day, STAK on
+   11-25, was ~70% of the 30-s total; without the top 3 the mean went from
+   -18.2 to -1.7 bps). Read these before a decision rests on the mean;
+4. the same measurement on the simulator's own book at `sim.edge` 0, 0.1,
    0.2 and 0.3 (30 recorded symbol-days, about a minute), and from that the
    `sim.edge` the recordings correspond to. Backtest with that value (and the
    ends of its interval). The interval covers the recordings' noise, not the
