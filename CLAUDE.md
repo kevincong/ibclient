@@ -132,7 +132,7 @@ python -m backtest fetch --data backtest/data/adj --symbols SPY,BIL --days 1 --d
 python -m backtest fetch --symbols SPY,QQQ --ext --quotes   # plus IB's real bid/ask bars (1min_bidask/): the simulator then quotes real spreads
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
-python -m backtest edge                            # the book's real edge, from book_recorder.py recordings
+python -m backtest edge                            # the book's real edge, from book_recorder.py recordings (+ median / trimmed / without the top-3 symbol-days)
 python -m backtest calibrate                       # simulated vs recorded books, side by side
 python -m backtest spreads --data backtest/data/ext  # simulated vs recorded quoted spreads, by session window
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
