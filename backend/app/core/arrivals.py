@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.core.market_calendar import NY
-from app.core.market_data import market_data
+from app.core.market_data import market_data, market_depth
 
 log = logging.getLogger(__name__)
 
@@ -46,21 +46,38 @@ def _price(value) -> float | None:
     return v if math.isfinite(v) and v > 0 else None
 
 
-def quote(contract) -> dict | None:
-    """{bid, ask, age_s} of the contract's streaming line, None without one
-    or without a two-sided quote. ``age_s`` = seconds since the line's last
-    update (a quiet name can be quoted correctly but long ago)."""
-    ticker = market_data.peek(contract)
-    if ticker is None:
-        return None
-    bid, ask = _price(getattr(ticker, "bid", None)), _price(getattr(ticker, "ask", None))
-    if bid is None or ask is None or ask < bid:
-        return None
+def _age(ticker) -> float | None:
     stamp = getattr(ticker, "time", None)
-    age = None
     if isinstance(stamp, datetime) and stamp.tzinfo is not None:
-        age = round(max(0.0, (datetime.now(UTC) - stamp).total_seconds()), 3)
-    return {"bid": bid, "ask": ask, "age_s": age}
+        return round(max(0.0, (datetime.now(UTC) - stamp).total_seconds()), 3)
+    return None
+
+
+def _top(levels) -> float | None:
+    try:
+        return _price(next(iter(levels)).price)
+    except StopIteration, AttributeError, TypeError:
+        return None
+
+
+def quote(contract) -> dict | None:
+    """{bid, ask, age_s, src} of what the backend already streams for the contract,
+    None without a two-sided quote. ``src`` "quote": its market-data line (the
+    NBBO); "depth": no such line, but its Level 2 book is open (the order-flow
+    algo prices off the book and never asks /market/quote), so the book's top
+    level is used. The depth feed covers only some venues, so its touch can be
+    wider than the NBBO. ``age_s`` = seconds since the line's last update."""
+    ticker = market_data.peek(contract)
+    if ticker is not None:
+        bid, ask = _price(getattr(ticker, "bid", None)), _price(getattr(ticker, "ask", None))
+        if bid is not None and ask is not None and ask >= bid:
+            return {"bid": bid, "ask": ask, "age_s": _age(ticker), "src": "quote"}
+    book = market_depth.peek(contract)
+    if book is not None:
+        bid, ask = _top(getattr(book, "domBids", None)), _top(getattr(book, "domAsks", None))
+        if bid is not None and ask is not None and ask >= bid:
+            return {"bid": bid, "ask": ask, "age_s": _age(book), "src": "depth"}
+    return None
 
 
 def place(ib, contract, order):
@@ -131,7 +148,12 @@ def _reload() -> None:
             try:
                 r = json.loads(line)
                 key = (int(r["client"]), int(r["order"]))
-                arrival = {"bid": float(r["bid"]), "ask": float(r["ask"]), "age_s": r.get("age_s")}
+                arrival = {
+                    "bid": float(r["bid"]),
+                    "ask": float(r["ask"]),
+                    "age_s": r.get("age_s"),
+                    "src": r.get("src", "quote"),
+                }
             except ValueError, KeyError, TypeError:
                 continue  # a torn last line from a write in progress
             if key not in _arrivals:
@@ -150,12 +172,14 @@ def lookup(client_id, order_id) -> dict | None:
 
 
 def fields(client_id, order_id) -> dict:
-    """The execution-row fields: arrivalBid / arrivalAsk / arrivalAgeS (None = unknown)."""
+    """The execution-row fields: arrivalBid / arrivalAsk / arrivalAgeS / arrivalSource
+    ("quote" or "depth"; None = unknown)."""
     a = lookup(client_id, order_id) or {}
     return {
         "arrivalBid": a.get("bid"),
         "arrivalAsk": a.get("ask"),
         "arrivalAgeS": a.get("age_s"),
+        "arrivalSource": a.get("src"),
     }
 
 

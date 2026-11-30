@@ -300,8 +300,9 @@ contents (PR #88 wiped the backtest data this way).
   with commissions and the fill's `liquidity` (`add` / `remove` / `routed`, IB's
   `lastLiquidity`: what a fill costs on Tiered; saved with the day's fills, and
   `scripts/preflight.py` prints the mix) and its order's arrival quote
-  (`arrivalBid` / `arrivalAsk` / `arrivalAgeS`, `app/core/arrivals.py`: the
-  bid / ask streaming when this backend sent a stock market or limit order, the
+  (`arrivalBid` / `arrivalAsk` / `arrivalAgeS` / `arrivalSource`, `app/core/arrivals.py`: the
+  bid / ask streaming when this backend sent a stock market or limit order (`quote`: its
+  market-data line; `depth`: without one, the top of its open Level 2 book, e.g. order flow's), the
   bracket entry included, its children not; read from a line already open,
   never requested, so null when the symbol wasn't streaming, for other
   clients' orders without a saved line; kept in memory and appended to
