@@ -9,7 +9,8 @@ and recorder that should run is running, not stale and not on an outdated env; f
 the S3 backup settings, the credentials of the upload profile, a root default AWS profile; and
 that the last after-close / tick-close S3 sync was recent and without FAILED lines; and that the
 commissions of the last saved paper day look like the plan in IB_PRICING (a plan switch takes a
-day, and a paper account may keep its own).
+day, and a paper account may keep its own); and that the last tick day's after-close `tickcheck`
+had no FAIL.
 """
 
 import argparse
@@ -125,6 +126,27 @@ def check_last_sync(root: str, today: date, max_age_days: int = 3) -> list[tuple
                 )
             )
     return out
+
+
+def check_last_tickcheck(root: str) -> list[tuple[str, str]]:
+    """The newest after-close tickcheck.txt: WARN when it didn't end with exit 0 (a recorder
+    problem to fix before the open; that day is left out of the tick judges)."""
+    days = sorted(glob.glob(os.path.join(root, "backtest", "results", "after_close", "20*-*-*")))
+    files = [os.path.join(d, "tickcheck.txt") for d in days]
+    files = [f for f in files if os.path.exists(f)]
+    if not files:
+        return []  # no tick day checked yet: nothing to say
+    f = files[-1]
+    day = os.path.basename(os.path.dirname(f))
+    with open(f) as fh:
+        lines = fh.read().splitlines()
+    last = lines[-1].strip() if lines else ""
+    if last == "exit 0":
+        warns = sum(1 for line in lines if line.lstrip().startswith("[WARN]"))
+        return [(OK, f"tickcheck of {day}: no FAIL ({warns} WARN line(s))")]
+    fails = [line.strip() for line in lines if line.lstrip().startswith("[FAIL]")]
+    first = f", first: {fails[0][:90]}" if fails else ""
+    return [(WARN, f"tickcheck of {day}: {last or 'empty'}, {len(fails)} FAIL line(s){first}")]
 
 
 def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
@@ -295,6 +317,7 @@ def main() -> int:
     from app.core import costs
 
     results += check_pricing(last_saved_fills(os.path.join(ROOT, "backend")), costs.PLAN)
+    results += check_last_tickcheck(os.path.join(ROOT, "backend"))
     if not args.skip_aws:
         from backtest import offsite
 

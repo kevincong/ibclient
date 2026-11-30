@@ -263,6 +263,26 @@ def test_preflight_last_sync_reads_the_newest_after_close_folder(tmp_path):
     assert preflight.check_last_sync(str(tmp_path / "none"), TODAY)[0][0] == "WARN"
 
 
+def test_preflight_reads_the_newest_tickcheck(tmp_path):
+    assert preflight.check_last_tickcheck(str(tmp_path)) == []  # no tick day checked yet
+    base = tmp_path / "backtest/results/after_close"
+    (base / "2026-11-30").mkdir(parents=True)
+    (base / "2026-11-30/tickcheck.txt").write_text(
+        "2026-11-30 SPY: WARN (quotes 9)\n  [WARN] repeats: 3 quote rows repeated\nexit 0\n"
+    )
+    rows = preflight.check_last_tickcheck(str(tmp_path))
+    assert levels(rows) == ["OK"] and "1 WARN" in rows[0][1]
+    (base / "2026-12-01").mkdir()  # a newer day without a tick folder has no tickcheck.txt
+    (base / "2026-12-02").mkdir()
+    (base / "2026-12-02/tickcheck.txt").write_text(
+        "2026-12-02 SPY: FAIL (quotes 9)\n  [FAIL] coverage: first quote 10:41\nexit 1\n"
+    )
+    rows = preflight.check_last_tickcheck(str(tmp_path))
+    assert levels(rows) == ["WARN"] and "2026-12-02" in rows[0][1] and "coverage" in rows[0][1]
+    (base / "2026-12-02/tickcheck.txt").write_text("Traceback ...\n")  # crashed: no exit line
+    assert levels(preflight.check_last_tickcheck(str(tmp_path))) == ["WARN"]
+
+
 # --- verify_backup -----------------------------------------------------------------------------
 
 
