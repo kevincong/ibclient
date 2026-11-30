@@ -98,6 +98,21 @@ End-to-end tests on paper trade under the algo's tag: list their fills'
 `execId`s in `backend/backtest/data/executions/excluded.json`
 (`[{"execId": "...", "reason": "..."}]`) so the scorecard leaves them out.
 
+### Fee probe (paper)
+
+```bash
+.venv/bin/python scripts/fee_probe.py --maker SYM_A --taker SYM_B --dry-run   # guards only
+.venv/bin/python scripts/fee_probe.py --maker SYM_A --taker SYM_B             # RTH; ~10 min with the resting BUY
+```
+
+Checks what IBKR charges against `app/core/costs.py` on a few tagged (`probe:tiered`) paper round
+trips. `--maker` is a liquid $20-100 stock: its BUY rests at the bid (an add, a rebate on Tiered).
+`--taker` is a liquid stock under $2.50, round-tripped through the touch. It refuses unless the
+backend is on paper with a DU account in RTH with live data, and unless neither symbol is held, an
+algo's, or on the TOP_TRADE_RATE list. It ends flat and adds the fills to `excluded.json` itself.
+Run it after a pricing change or a trading-hours change, then run `python -m backtest fees <day> --plan
+tiered` on the saved day.
+
 ## Check the platform, the backup and the disk
 
 ```bash
