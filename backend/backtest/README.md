@@ -646,6 +646,24 @@ adding); orders where the 1% cap or the zero floor binds are left out of that es
 On the Fixed days 11-24 and 11-27 every order is within 1 cent. It is the check to run before
 setting `IB_PRICING=tiered`, and whenever a day's fees look off.
 
+## Execution quality vs the arrival quote (`execq.py`)
+
+`python -m backtest execq [DAY ...] [--dir DIR]` measures each stock order of the saved day(s)
+(default the latest) against the quote it was sent into: the `arrivalBid` / `arrivalAsk` the
+backend saved on its fills (`app/core/arrivals.py`). Per order, from the average fill price:
+
+- `bp`: signed distance from the arrival mid in basis points (positive = paid: bought above or
+  sold below the mid);
+- half-spreads (`hs`): 1 = filled at the far touch (a plain marketable order), 0 = at the mid,
+  below 0 = a passive fill, above 1 = beyond the touch (the book moved or the order swept);
+- `$`: shares x the signed distance.
+
+It prints the coverage (orders measured; without an arrival: stops, bracket children, an order
+not preceded by a streaming quote, another client's; arrivals older than 5 s are counted, not
+measured), then the medians and the dollar total by owner, liquidity and session, the 5 costliest
+orders, and the `excluded.json` fills apart. Days saved before the arrival quote existed (up to
+11-30) have no arrivals, so the report says "none measured".
+
 ## What to back up: the data catalogue
 
 `backtest/datasets.py` puts everything the platform writes in one of four tiers, so
