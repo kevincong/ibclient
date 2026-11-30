@@ -201,6 +201,33 @@ def test_tick_recorder_is_registered_as_a_non_trading_tool():
     assert SimpleNamespace(**entry).records["dir"] == "ticks"
 
 
+def test_tick_recorder_is_watched_in_every_session_it_records(tmp_path):
+    """It records RTH and EXT: a pre-market stall must turn it stale (preflight, Discord),
+    not only one in regular hours. IB sends no overnight ticks, so overnight is not watched."""
+    import os
+    from datetime import datetime
+
+    from app.core.market_calendar import NY
+    from app.services import algo_service as svc
+
+    entry = next(a for a in svc.ALGOS if a["key"] == "tick_recorder")
+    assert set(entry["records"]["sessions"]) == set(entry["sessions"])
+    folder = tmp_path / "ticks" / "2026-11-30"
+    folder.mkdir(parents=True)
+    path = folder / "SPY_quotes.csv"
+    path.write_text("x")
+    wrote = datetime(2026, 11, 30, 5, 0, tzinfo=NY).timestamp()
+    os.utime(path, (wrote, wrote))
+    pre = svc.recording_status(
+        entry["records"], datetime(2026, 11, 30, 5, 10, tzinfo=NY), str(tmp_path)
+    )
+    assert pre["expected"] and pre["stale"]
+    night = svc.recording_status(
+        entry["records"], datetime(2026, 11, 30, 22, 0, tzinfo=NY), str(tmp_path)
+    )
+    assert not night["expected"] and not night["stale"]
+
+
 def test_compress_gzips_finished_days_only_and_read_still_works(tmp_path):
     from datetime import date
 
