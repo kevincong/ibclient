@@ -668,7 +668,8 @@ backend saved on its fills (`app/core/arrivals.py`). Per order, from the average
 
 It prints the coverage (orders measured; without an arrival: stops, bracket children, an order
 not preceded by a streaming quote, another client's; arrivals older than 5 s are counted, not
-measured), then the medians and the dollar total by owner, liquidity and session, the 5 costliest
+measured), then the medians and the dollar total by owner, liquidity, session and arrival source
+(`quote` = the NBBO line, `depth` = the top of an open Level 2 book, partial venues), the 5 costliest
 orders, and the `excluded.json` fills apart. Days saved before the arrival quote existed (up to
 11-30) have no arrivals, so the report says "none measured".
 

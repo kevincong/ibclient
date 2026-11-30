@@ -69,7 +69,7 @@ def load(folder: str, day: str) -> list[dict]:
         return []
 
 
-ARRIVAL_FIELDS = ("arrivalBid", "arrivalAsk", "arrivalAgeS")
+ARRIVAL_FIELDS = ("arrivalBid", "arrivalAsk", "arrivalAgeS", "arrivalSource")
 
 
 def save(folder: str, executions: list[dict]) -> dict[str, int]:

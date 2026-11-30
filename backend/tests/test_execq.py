@@ -87,3 +87,13 @@ def test_report_groups_and_puts_excluded_fills_apart(tmp_path):
 def test_a_day_with_no_arrivals_says_so():
     text = execq.report([_fill("a", 1, "BOT", 10, 10.0)])
     assert "1 orders, none measured" in text and "1 without an arrival" in text
+
+
+def test_arrivals_are_grouped_by_source():
+    fills = [
+        _fill("a", 1, "BOT", 100, 10.02, 10.00, 10.02),  # no source field: a quote arrival
+        _fill("b", 2, "BOT", 100, 10.02, 10.00, 10.04) | {"arrivalSource": "depth"},
+    ]
+    text = execq.report(fills)
+    assert "arrival source quote: 1 of 1 measured" in text
+    assert "arrival source depth: 1 of 1 measured" in text

@@ -31,11 +31,20 @@ def _ticker(bid, ask, age=0.5):
     return SimpleNamespace(bid=bid, ask=ask, time=datetime.now(UTC) - timedelta(seconds=age))
 
 
+class _Lines(dict):
+    books: dict
+
+
 @pytest.fixture
 def streaming(monkeypatch):
     """Which conIds the backend streams: {conId: ticker}."""
-    lines: dict = {}
+    lines = _Lines()
     monkeypatch.setattr(arrivals, "market_data", SimpleNamespace(peek=lambda c: lines.get(c.conId)))
+    books: dict = {}  # conId -> open Level 2 book: streaming.books
+    monkeypatch.setattr(
+        arrivals, "market_depth", SimpleNamespace(peek=lambda c: books.get(c.conId))
+    )
+    lines.books = books
     arrivals.clear()
     yield lines
     arrivals.clear()
@@ -176,3 +185,43 @@ def test_a_disk_error_never_stops_an_order(streaming, monkeypatch, tmp_path):
     streaming[1] = _ticker(500.0, 500.02)
     trade = arrivals.place(FakeIB(), Stock("SPY", "SMART", "USD", conId=1), MarketOrder("BUY", 1))
     assert trade.order.orderId and arrivals.lookup(1, trade.order.orderId)["bid"] == 500.0
+
+
+def _book(bids, asks, age=0.3):
+    level = lambda p: SimpleNamespace(price=p, size=100.0)  # noqa: E731
+    return SimpleNamespace(
+        domBids=[level(p) for p in bids],
+        domAsks=[level(p) for p in asks],
+        time=datetime.now(UTC) - timedelta(seconds=age),
+    )
+
+
+def test_without_a_quote_line_the_open_depth_book_gives_the_arrival(streaming):
+    """The order-flow algo prices off /market/depth and never asks /market/quote: 0 of its 4
+    orders had an arrival on 11-30. The top of its open book stands in, marked "depth"."""
+    soxx = Stock("SOXX", "SMART", "USD", conId=3)
+    streaming.books[3] = _book([137.60, 137.59], [137.63, 137.64])
+    trade = arrivals.place(FakeIB(), soxx, LimitOrder("BUY", 36, 137.65))
+    a = arrivals.lookup(1, trade.order.orderId)
+    assert (a["bid"], a["ask"], a["src"]) == (137.60, 137.63, "depth")
+    assert arrivals.fields(1, trade.order.orderId)["arrivalSource"] == "depth"
+
+
+def test_the_quote_line_wins_over_the_book_and_an_empty_book_is_no_arrival(streaming):
+    spy, qqq = Stock("SPY", "SMART", "USD", conId=1), Stock("QQQ", "SMART", "USD", conId=2)
+    streaming[1] = _ticker(500.0, 500.01)
+    streaming.books[1] = _book([499.99], [500.03])
+    streaming.books[2] = _book([], [600.0])  # one-sided: no arrival
+    ib = FakeIB()  # one IB: distinct order ids
+    a = arrivals.place(ib, spy, MarketOrder("BUY", 1))
+    b = arrivals.place(ib, qqq, MarketOrder("BUY", 1))
+    assert arrivals.lookup(1, a.order.orderId)["src"] == "quote"
+    assert arrivals.lookup(1, b.order.orderId) is None
+
+
+def test_a_saved_line_without_a_source_reads_as_quote(streaming):
+    """Lines written before the source existed (11-30 morning) were all quote lines."""
+    path = arrivals.DIR / f"{arrivals.datetime.now(arrivals.NY).date()}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"client": 1, "order": 9, "bid": 1.0, "ask": 1.01}) + "\n")
+    assert arrivals.lookup(1, 9)["src"] == "quote"

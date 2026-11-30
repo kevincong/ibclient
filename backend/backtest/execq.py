@@ -17,7 +17,9 @@ mid:
 Reported for the day(s): how many orders carry an arrival (coverage; an order without
 one wasn't preceded by a streaming quote, or was a stop / bracket child), then the
 medians and the dollar total by owner (``orderRef``), liquidity (``add`` / ``remove`` /
-``routed`` / ``mixed`` from IB's ``lastLiquidity``) and session (at the first fill).
+``routed`` / ``mixed`` from IB's ``lastLiquidity``), session (at the first fill) and arrival
+source (``quote``: the NBBO line; ``depth``: the top of an open Level 2 book, which covers only
+some venues and can be wider; rows saved before the source existed read as ``quote``).
 Arrivals older than ``STALE_S`` seconds are counted, not measured: the line may have
 moved since. The fills in ``excluded.json`` (e2e tests, fee probes) are reported on
 their own.
@@ -63,6 +65,7 @@ def order_rows(fills: list[dict]) -> list[dict]:
         bid = _num(with_arrival.get("arrivalBid")) if with_arrival else None
         ask = _num(with_arrival.get("arrivalAsk")) if with_arrival else None
         age = _num(with_arrival.get("arrivalAgeS")) if with_arrival else None
+        source = (with_arrival.get("arrivalSource") or "quote") if with_arrival else "none"
         side = _side(fs)
         row = {
             "order": key,
@@ -76,6 +79,7 @@ def order_rows(fills: list[dict]) -> list[dict]:
             "bid": bid,
             "ask": ask,
             "age_s": age,
+            "source": source,
             "status": "measured",
             "cost_bp": None,
             "cost_hs": None,
@@ -140,6 +144,7 @@ def report(fills: list[dict], excluded: dict[str, str] | None = None) -> str:
     lines += _grouped(day, lambda r: r["owner"], "owner")
     lines += _grouped(day, lambda r: r["liquidity"], "liquidity")
     lines += _grouped(day, lambda r: r["session"], "session")
+    lines += _grouped(day, lambda r: r["source"], "arrival source")
     measured = [r for r in day if r["status"] == "measured"]
     if measured:
         lines.append("  costliest orders:")
