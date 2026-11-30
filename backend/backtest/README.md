@@ -625,6 +625,13 @@ around them. It also prints the spread in ticks, the unreported and the sub-penn
 (context only: midpoint and retail executions are legitimately fractional). Exit status 1 on any
 FAIL. Thresholds are for names that quote many times a second (SPY / QQQ).
 
+Non-positive values and far prints are judged on the regular session only, the judges' window.
+Outside it they are context: `ext_bad_quotes` (the stream's first row at 04:00 is one-sided, an
+ask of 0) and `ext_far_prints`, the share of extended-hours prints away from the quote (on the
+first real day, 2026-11-30 pre-market, about half of SPY's and QQQ's, nearly all FINRA TRF
+reports with the Form T condition: off-exchange, legitimately away from the lit quote). A
+one-sided row inside the session still FAILs: a bid of 0 passes the judges' `ask > bid` filter.
+
 ## Charged commissions vs the fee model (`fees.py`)
 
 `python -m backtest fees [DAY] [--plan fixed|tiered] [--dir DIR]` compares each stock order of a

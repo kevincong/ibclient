@@ -10,7 +10,12 @@
 - coverage of the regular session: the first and last quote vs the open and the close (a recorder
   started late or died early), the longest silence between quotes, the count of silences > 60 s;
 - prints far outside the prevailing quote (more than 5 ticks beyond it; IB stamps many prints
-  to the whole second, so a print is compared with the widest quote of the second around it);
+  to the whole second, so a print is compared with the widest quote of the second around it),
+  regular session only: outside it most prints are FINRA Form T reports, away from the quote
+  by nature (their share is the ``ext_far_prints`` stat);
+- the quote values and prints are judged on the regular session (the judges' window); a
+  one-sided row outside it (the stream's first row at 04:00 has an ask of 0) is counted in
+  ``ext_bad_quotes``, not failed;
 - context, never a problem: spread in ticks (median, share at one tick), unreported prints,
   sub-penny prints (midpoint and retail executions are legitimately fractional).
 
@@ -51,6 +56,15 @@ def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
     t = T.read(day, symbol, "trades", root)
     checks: list[tuple[str, str, str]] = []
     stats: dict = {"quotes": len(q), "trades": len(t)}
+    d = date.fromisoformat(str(day))
+    trading = is_trading_day(d)
+    o = datetime.combine(d, RTH_OPEN, NY).timestamp()
+    c = datetime.combine(d, rth_close(d), NY).timestamp() if trading else o
+
+    def regular(ts: float) -> bool:
+        """In the regular session (every row on a non-trading day): what the judges read."""
+        return not trading or o <= ts <= c
+
     if not q:
         checks.append(("FAIL", "files", "no quotes recorded"))
         return {"stats": stats, "checks": checks}
@@ -73,9 +87,11 @@ def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
     # quote sanity
     crossed = sum(1 for r in q if r["bid"] > r["ask"])
     locked = sum(1 for r in q if r["bid"] == r["ask"])
-    bad = sum(
-        1 for r in q if r["bid"] <= 0 or r["ask"] <= 0 or r["bid_size"] < 0 or r["ask_size"] < 0
-    )
+    bad_rows = [
+        r for r in q if r["bid"] <= 0 or r["ask"] <= 0 or r["bid_size"] < 0 or r["ask_size"] < 0
+    ]
+    bad = sum(1 for r in bad_rows if regular(r["ts"]))
+    stats["ext_bad_quotes"] = len(bad_rows) - bad
     off = sum(1 for r in q if _off_grid(r["bid"]) or _off_grid(r["ask"]))
     checks.append(
         (
@@ -84,16 +100,20 @@ def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
             f"{crossed} crossed and {locked} locked quotes of {len(q)} ({_rate(crossed + locked, len(q)):.2%})",
         )
     )
-    checks.append(("FAIL" if bad else "OK", "values", f"{bad} quotes with a price or size <= 0"))
+    checks.append(
+        (
+            "FAIL" if bad else "OK",
+            "values",
+            f"{bad} regular-session quotes with a price or size <= 0 (a one-sided row: a bid of 0 "
+            f"passes the judges' ask > bid filter), {stats['ext_bad_quotes']} outside it",
+        )
+    )
     checks.append(
         (_level(_rate(off, len(q)), 0.0, 0.001), "grid", f"{off} quotes off the $0.01 grid")
     )
 
     # regular-session coverage
-    d = date.fromisoformat(str(day))
-    if is_trading_day(d):
-        o = datetime.combine(d, RTH_OPEN, NY).timestamp()
-        c = datetime.combine(d, rth_close(d), NY).timestamp()
+    if trading:
         ts = [r["ts"] for r in q]
         i, j = bisect_left(ts, o), bisect_right(ts, c)
         rth = q[i:j] if not back else [r for r in q if o <= r["ts"] <= c]
@@ -139,25 +159,37 @@ def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
     # prints against the quote
     if t:
         ts = [r["ts"] for r in q]
-        far = n = 0
+        far = n = ext_far = ext_n = 0
         for r in t:
             if r["unreported"]:
                 continue
+            inside = regular(r["ts"])
             a, b = bisect_left(ts, r["ts"] - 1) - 1, bisect_right(ts, r["ts"] + 1)
             window = q[max(a, 0) : b]
             if not window:
                 continue
-            n += 1
-            lo = min(w["bid"] for w in window) - FAR_TICKS * TICK
-            hi = max(w["ask"] for w in window) + FAR_TICKS * TICK
-            far += not lo <= r["price"] <= hi
+            good = [w for w in window if w["bid"] > 0 and w["ask"] > 0]
+            if not good:
+                continue
+            lo = min(w["bid"] for w in good) - FAR_TICKS * TICK
+            hi = max(w["ask"] for w in good) + FAR_TICKS * TICK
+            away = not lo <= r["price"] <= hi
+            if inside:
+                n, far = n + 1, far + away
+            else:
+                ext_n, ext_far = ext_n + 1, ext_far + away
         checks.append(
             (
                 _level(_rate(far, n), 0.005, 0.05),
                 "prints",
-                f"{far} of {n} reported prints more than {FAR_TICKS} ticks outside the quote",
+                f"{far} of {n} reported regular-session prints more than {FAR_TICKS} ticks "
+                "outside the quote",
             )
         )
+        # Context only: outside regular hours most reported prints are FINRA TRF reports with
+        # the Form T condition, off-exchange and often away from the lit quote (11-30
+        # pre-market: about half of SPY's / QQQ's).
+        stats["ext_far_prints"] = round(_rate(ext_far, ext_n), 3)
         stats["unreported"] = round(_rate(sum(1 for r in t if r["unreported"]), len(t)), 3)
         stats["subpenny_prints"] = round(
             _rate(sum(1 for r in t if _off_grid(r["price"])), len(t)), 3
