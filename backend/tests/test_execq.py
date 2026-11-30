@@ -1,6 +1,7 @@
 """backtest execq: fills vs the arrival mid, on hand-made known-answer orders."""
 
 import json
+from datetime import datetime
 
 import pytest
 from backtest import execq
@@ -97,3 +98,83 @@ def test_arrivals_are_grouped_by_source():
     text = execq.report(fills)
     assert "arrival source quote: 1 of 1 measured" in text
     assert "arrival source depth: 1 of 1 measured" in text
+
+
+def _bars(store, symbol, daily, minutes):
+    """daily: {date: (low, close)}; minutes: [(HH:MM New York on 2026-11-30, low)]."""
+    store.save(
+        symbol,
+        [
+            {"date": d, "open": c, "high": c, "low": lo, "close": c, "volume": 1}
+            for d, (lo, c) in daily.items()
+        ],
+        kind="1day",
+    )
+    store.save(
+        symbol,
+        [
+            {
+                "date": f"2026-11-30 {hm}:00",
+                "open": lo,
+                "high": lo,
+                "low": lo,
+                "close": lo,
+                "volume": 1,
+            }
+            for hm, lo in minutes
+        ],
+    )
+
+
+def _ssr_book(tmp_path):
+    from backtest.data import DataStore
+
+    store = DataStore(str(tmp_path))
+    calm = {"2026-11-25": (99.0, 100.0), "2026-11-27": (98.0, 100.0)}  # 11-26 is Thanksgiving
+    _bars(store, "DROP", calm, [("09:30", 95.0), ("09:31", 89.9), ("09:32", 92.0)])
+    _bars(
+        store, "CARRY", {"2026-11-25": (99.0, 100.0), "2026-11-27": (89.0, 91.0)}, [("09:30", 92.0)]
+    )
+    _bars(store, "CALM", calm, [("09:30", 99.0), ("09:31", 99.5)])
+    _bars(store, "GAP", {"2026-11-27": (98.0, 100.0)}, [("09:30", 99.0)])  # 11-25 missing
+    return execq.SsrBook([str(tmp_path)])
+
+
+def test_ssr_from_a_regular_session_drop_carry_over_and_missing_bars(tmp_path):
+    book = _ssr_book(tmp_path)
+
+    def at(hms):
+        return datetime.fromisoformat(f"2026-11-30T{hms}-05:00").timestamp()
+
+    assert book.restricted("DROP", at("09:31:30")) is False  # 09:31 (low 89.9) not finished yet
+    assert book.restricted("DROP", at("09:32:30")) is True
+    assert book.restricted("CARRY", at("09:30:10")) is True  # yesterday's 89 <= 0.9 x 100
+    assert book.restricted("CARRY", at("07:00:00")) is True  # all day, pre-market included
+    assert book.restricted("CALM", at("09:31:30")) is False
+    assert book.restricted("DROP", at("07:00:00")) is False  # no trigger before the open
+    assert book.restricted("DROP", at("09:30:20")) is None  # no finished minute yet
+    assert book.restricted("GAP", at("09:31:00")) is None  # 11-25 missing
+    assert book.restricted("NONE", at("09:31:00")) is None
+
+
+def test_short_sales_follow_the_account_position_and_get_their_ssr_line(tmp_path):
+    def fill(eid, order, side, shares, hm, symbol="DROP"):
+        f = _fill(eid, order, side, shares, 90.0, 90.0, 90.02)
+        f.update(symbol=symbol, time=f"2026-11-30T{hm}:00-05:00")
+        return f
+
+    prior = [fill("p", 9, "BOT", 10, "10:00", symbol="CALM")]  # long CALM from an earlier day
+    fills = [
+        fill("a", 1, "BOT", 50, "09:33"),
+        fill("b", 2, "SLD", 50, "09:40"),  # sells the long: not a short sale
+        fill("c", 3, "SLD", 20, "09:45"),  # flat -> short
+        fill("d", 4, "SLD", 10, "09:50", symbol="CALM"),  # sells the earlier long
+        fill("e", 5, "SLD", 5, "09:55", symbol="CALM"),  # now flat -> short
+    ]
+    rows = execq.order_rows(fills)
+    execq.mark_short_sales(rows, fills, prior)
+    short = {r["order"]: r["short"] for r in rows}
+    assert short == {1: False, 2: False, 3: True, 4: False, 5: True}
+    text = execq.report(fills, {}, prior, _ssr_book(tmp_path))
+    assert "short sales, SSR restricted: 1 of 1 measured" in text
+    assert "short sales, SSR not restricted: 1 of 1 measured" in text
