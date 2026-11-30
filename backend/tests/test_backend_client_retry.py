@@ -69,3 +69,36 @@ def test_idle_connections_are_dropped_before_the_backend_drops_them():
     assert client.KEEPALIVE_SECONDS < 5
     pool = BackendClient(log=print).http._transport._pool
     assert pool._keepalive_expiry == client.KEEPALIVE_SECONDS
+
+
+def test_a_path_that_keeps_failing_is_logged_once_then_every_15_min_then_on_recovery(monkeypatch):
+    """The backend without IB over a weekend: one line per outage, not one per poll."""
+    from app.core import clock
+
+    now = [1000.0]
+    monkeypatch.setattr(clock, "monotonic", lambda: now[0])
+    state = {"up": False}
+
+    def handler(request):
+        if state["up"]:
+            return httpx.Response(200, json={"success": True, "data": []})
+        return httpx.Response(503, request=request)
+
+    client, logged = _client(handler)
+    for _ in range(100):  # 100 polls 5 s apart: 495 s
+        assert asyncio.run(client.get("/positions/")) is None
+        now[0] += 5
+    assert len(logged) == 1 and logged[0].startswith("GET /positions/ failed: HTTPStatusError")
+    assert asyncio.run(client.get("/other")) is None  # another path logs its own first failure
+    assert len(logged) == 2
+    for _ in range(100):  # past 15 min since the first line: one summary
+        asyncio.run(client.get("/positions/"))
+        now[0] += 5
+    assert len(logged) == 3 and "failed 1" in logged[2] and "repeats not logged" in logged[2]
+    state["up"] = True
+    assert asyncio.run(client.get("/positions/")) is not None
+    assert logged[3].startswith("GET /positions/ answers again after 200 failures")
+    assert asyncio.run(client.get("/positions/")) is not None and len(logged) == 4
+    state["up"] = False
+    asyncio.run(client.get("/positions/"))  # a new outage: logged at once again
+    assert len(logged) == 5 and logged[4].startswith("GET /positions/ failed: HTTPStatusError")

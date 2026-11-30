@@ -18,6 +18,10 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
 KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
+# A GET that keeps failing (the backend without IB over a weekend: 1,755 identical lines
+# from one algo, 2026-11-27..29) is logged once, then once per this many seconds, then
+# once when it answers again.
+REPEAT_LOG_SECONDS = 900.0
 
 
 # IB order states that mean "no longer working and never will be".
@@ -54,6 +58,8 @@ class BackendClient:
         self._data_live, self._data_checked_at = True, float("-inf")
         self.ledger = OwnershipLedger(owner) if owner and ledger else None
         self._last_positions: dict[str, dict] = {}
+        # path -> [first failure (monotonic), failures, last logged (monotonic)]
+        self._failing: dict[str, list[float]] = {}
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
         self.headers = {"X-Order-Ref": algo_ref(owner)} if owner else {}
@@ -78,22 +84,52 @@ class BackendClient:
         server was just closing (6 of 84 requests at a 5.0 s period, none at
         4.0 s, measured 2026-11-23). ``KEEPALIVE_SECONDS`` removes the race;
         the retry covers a restart. GETs are safe to repeat; POSTs (orders)
-        are never retried."""
+        are never retried.
+
+        A path that keeps failing is logged on its first failure, then at most once
+        per ``REPEAT_LOG_SECONDS`` with the count, and once when it answers again."""
         for attempt in (1, 2):
             try:
                 r = await self.http.get(path, params=params, headers=self.headers)
                 r.raise_for_status()
-                return r.json()
+                data = r.json()
             except (httpx.ReadError, httpx.RemoteProtocolError) as e:
                 if attempt == 1:
                     continue
                 error = e
             except Exception as e:
                 error = e
+            else:
+                self._answered(path)
+                return data
             if not quiet:
-                self.log(f"GET {path} failed: {type(error).__name__}: {error}")
+                self._failed(path, error)
             return None
         return None
+
+    def _failed(self, path: str, error: Exception) -> None:
+        now = clock.monotonic()
+        state = self._failing.get(path)
+        text = f"{type(error).__name__}: {error}"
+        if state is None:
+            self._failing[path] = [now, 1, now]
+            self.log(f"GET {path} failed: {text}")
+            return
+        state[1] += 1
+        if now - state[2] >= REPEAT_LOG_SECONDS:
+            state[2] = now
+            self.log(
+                f"GET {path} failed {int(state[1])} times in {(now - state[0]) / 60:.0f} min "
+                f"(repeats not logged), last: {text}"
+            )
+
+    def _answered(self, path: str) -> None:
+        state = self._failing.pop(path, None)
+        if state is not None and state[1] > 1:
+            self.log(
+                f"GET {path} answers again after {int(state[1])} failures over "
+                f"{(clock.monotonic() - state[0]) / 60:.0f} min"
+            )
 
     async def post(self, path: str, payload: dict | None = None) -> dict | None:
         try:
