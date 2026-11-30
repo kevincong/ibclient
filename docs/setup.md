@@ -166,7 +166,8 @@ The Discord notifier posts to your phone: every fill, an hourly summary
 whether each has a stop) and immediate alerts (TWS disconnected, data lost,
 missing or doubled stop, an algo died, new errors in a log). It places no
 orders. A restart or redeploy doesn't alert: backend / TWS / algo-stopped
-alerts wait 3 minutes (`DN_GRACE_SECONDS`).
+alerts wait 3 minutes (`DN_GRACE_SECONDS`), and a missing or doubled stop waits 20 seconds
+(`DN_PROT_GRACE_SECONDS`): an algo's own exit leaves a position without a stop for a few seconds.
 
 Make a **private** server just for yourself:
 
@@ -193,7 +194,7 @@ Make a **private** server just for yourself:
    *alerts* on for everything, *fills* and *highlights* as you like.
 
 Options (`.env`, defaults shown): `DN_POLL_SECONDS=5`,
-`DN_HIGHLIGHT_HOURS=4,21`, `DN_REALERT_MINUTES=30`, `DN_GRACE_SECONDS=180`.
+`DN_HIGHLIGHT_HOURS=4,21`, `DN_REALERT_MINUTES=30`, `DN_GRACE_SECONDS=180`, `DN_PROT_GRACE_SECONDS=20`.
 
 ## Claude, phone and the research loop (optional)
 
