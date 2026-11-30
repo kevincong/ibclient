@@ -8,6 +8,7 @@ from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
+from app.core.routing import OVERNIGHT_VENUE
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
 from app.services.order_service import foreign_order_text, is_foreign, order_service
@@ -15,9 +16,6 @@ from app.services.order_service import foreign_order_text, is_foreign, order_ser
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.
 EXT_HOURS_SLIPPAGE_PCT = 0.005
-
-# IBKR's overnight venue (20:00-04:00 ET); requires overnight trading permission.
-OVERNIGHT_VENUE = "OVERNIGHT"
 
 # How long to wait for resting exit orders to confirm cancellation before
 # re-reading the position and flattening what's left.

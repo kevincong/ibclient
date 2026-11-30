@@ -160,7 +160,7 @@ signal the symbol has to calm down again before the next one.
 
 **Sessions.** Any of RTH, EXT (pre-market 4:00–9:30 and after-hours
 16:00–20:00) and OVERNIGHT (20:00–4:00, routed to IB's `OVERNIGHT` venue,
-needs overnight permission), chosen per run: `TTR_SESSIONS=RTH,EXT` or the
+or SMART with `IB_OVERNIGHT_VENUE=SMART`; needs overnight permission), chosen per run: `TTR_SESSIONS=RTH,EXT` or the
 checkboxes in the dashboard's Start dialog. Default RTH only. New entries stop
 15 min, and positions are flattened 5 min, before the *enabled block* ends —
 the real close for RTH only (12:55 on a 13:00 early-close day), 20:00 for

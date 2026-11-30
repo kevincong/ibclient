@@ -158,6 +158,21 @@ def test_close_overnight_routes_to_overnight_venue(fake_ib, monkeypatch):
     assert order.action == "SELL" and order.lmtPrice == 199.0 and order.outsideRth
 
 
+def test_close_overnight_follows_the_venue_setting(fake_ib, monkeypatch):
+    """IB_OVERNIGHT_VENUE=SMART (app/core/routing.py) sends the overnight close through SMART."""
+    stock = Stock("TSLA", "", "USD", conId=7)
+    ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT")
+
+    async def quote(contract):
+        return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
+
+    monkeypatch.setattr(market_service, "get_contract_quote", quote)
+    monkeypatch.setattr(position_mod, "OVERNIGHT_VENUE", "SMART")
+    result = asyncio.run(position_service.close_position("TSLA"))
+    contract, order = ib.placed[0]
+    assert contract.exchange == "SMART" and result["exchange"] == "SMART" and order.outsideRth
+
+
 def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):
     """A rejected order goes 'Inactive'; wait_fill must not block until the
     20s timeout."""
