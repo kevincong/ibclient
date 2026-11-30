@@ -8,21 +8,34 @@ requested and the arrival is unknown (None), so placing an order never waits.
 
 Stock market and limit orders only (a bracket's entry, not its children): a
 stop's quote at placement says nothing about where it triggered. Kept in
-memory per (client id, order id), the key IB's executions carry, so a backend
-restart forgets the arrivals of orders sent before it (their fills then show
-none).
+memory per (client id, order id), the key IB's executions carry, and appended
+to ``backtest/data/arrivals/<New York date>.jsonl``: the backend reloads on every
+merged .py change, and on 2026-11-30 a reload at 08:56 emptied the memory, so
+three pre-market orders' fills lost their arrival. A lookup that misses reads
+today's and yesterday's files again when they changed (which also picks up the
+MCP servers' orders, sent from their own processes). Writing never holds up or
+breaks an order: a failed write is logged and the order goes out as before.
 """
 
+import json
+import logging
 import math
+import os
 from collections import OrderedDict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+from app.core.market_calendar import NY
 from app.core.market_data import market_data
+
+log = logging.getLogger(__name__)
 
 STAMPED_TYPES = ("MKT", "LMT")
 MAX_KEPT = 20_000  # a busy paper day sends a few thousand orders
+DIR = Path(__file__).resolve().parents[2] / "backtest" / "data" / "arrivals"
 
 _arrivals: OrderedDict[tuple[int, int], dict] = OrderedDict()
+_read: dict[str, float] = {}  # file -> mtime when last read
 
 
 def _price(value) -> float | None:
@@ -63,18 +76,77 @@ def place(ib, contract, order):
     if arrival is not None:
         client_id = getattr(getattr(ib, "client", None), "clientId", None)
         if client_id is not None:
-            _arrivals[(int(client_id), int(trade.order.orderId))] = arrival
-            while len(_arrivals) > MAX_KEPT:
-                _arrivals.popitem(last=False)
+            key = (int(client_id), int(trade.order.orderId))
+            _keep(key, arrival)
+            _append(key, arrival)
     return trade
 
 
-def lookup(client_id, order_id) -> dict | None:
-    """The arrival quote of one of this backend's orders, None if unknown."""
+def _keep(key: tuple[int, int], arrival: dict) -> None:
+    _arrivals[key] = arrival
+    while len(_arrivals) > MAX_KEPT:
+        _arrivals.popitem(last=False)
+
+
+def _path(day) -> Path:
+    return DIR / f"{day.isoformat()}.jsonl"
+
+
+def _append(key: tuple[int, int], arrival: dict) -> None:
+    """One line per stamped order; never raises (an order must not fail on a disk error)."""
+    row = {
+        "client": key[0],
+        "order": key[1],
+        **arrival,
+        "ts": round(datetime.now(UTC).timestamp(), 3),
+    }
     try:
-        return _arrivals.get((int(client_id), int(order_id)))
+        DIR.mkdir(parents=True, exist_ok=True)
+        with open(_path(datetime.now(NY).date()), "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError as e:
+        log.warning("arrival quote of order %s not saved: %s", key, e)
+
+
+def _reload() -> None:
+    """Read yesterday's and today's files where they changed since the last read.
+    In-memory entries win (they are this process's own, written the same moment)."""
+    today = datetime.now(NY).date()
+    for day in (today - timedelta(days=1), today):
+        path = _path(day)
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            continue
+        if _read.get(str(path)) == mtime:
+            continue
+        _read[str(path)] = mtime
+        try:
+            with open(path) as f:
+                lines = f.readlines()
+        except OSError as e:
+            log.warning("arrival quotes in %s not read: %s", path, e)
+            continue
+        for line in lines:
+            try:
+                r = json.loads(line)
+                key = (int(r["client"]), int(r["order"]))
+                arrival = {"bid": float(r["bid"]), "ask": float(r["ask"]), "age_s": r.get("age_s")}
+            except ValueError, KeyError, TypeError:
+                continue  # a torn last line from a write in progress
+            if key not in _arrivals:
+                _keep(key, arrival)
+
+
+def lookup(client_id, order_id) -> dict | None:
+    """The arrival quote of an order, None if unknown."""
+    try:
+        key = (int(client_id), int(order_id))
     except TypeError, ValueError:
         return None
+    if key not in _arrivals:
+        _reload()
+    return _arrivals.get(key)
 
 
 def fields(client_id, order_id) -> dict:
@@ -88,4 +160,6 @@ def fields(client_id, order_id) -> dict:
 
 
 def clear() -> None:
+    """Forget what is in memory (the files stay)."""
     _arrivals.clear()
+    _read.clear()

@@ -304,7 +304,9 @@ contents (PR #88 wiped the backtest data this way).
   bid / ask streaming when this backend sent a stock market or limit order, the
   bracket entry included, its children not; read from a line already open,
   never requested, so null when the symbol wasn't streaming, for other
-  clients' orders and after a backend restart; also on `GET /orders/{id}`;
+  clients' orders without a saved line; kept in memory and appended to
+  `backtest/data/arrivals/<day>.jsonl` (a recording), so a backend reload or restart doesn't
+  lose them; also on `GET /orders/{id}`;
   saved with the day's fills, and a later save without it keeps it)
   (`GET /orders/executions`), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
