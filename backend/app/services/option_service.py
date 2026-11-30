@@ -61,6 +61,9 @@ CANDIDATE_STRIKES = 2
 _SIGN_REFERENCES = (("net_mid", "mid"), ("net_natural", "natural"), ("net_model", "model value"))
 SHARED_STRIKE_CANDIDATES = 5  # each side, for legs sharing a strike across expiries
 DEFAULT_IV = 0.35
+# Re-screen a strategy's strikes at the quoted options' median IV when the screening
+# IV is off from it by more than this share of it.
+IV_RESCREEN_GAP = 0.5
 MAX_QUOTE_CONTRACTS = 60
 # A symbol whose history can't be read (new listing, no data permission) is
 # not asked again for this long, so quotes don't wait on it every call.
@@ -423,21 +426,45 @@ class OptionService:
             raise BadRequestError("back_expiry must be after the front expiry")
 
         spot, iv = await self._spot_and_iv(symbol)
-        wanted: set[tuple[str, float, str]] = set()
         # Each leg is screened on its own expiration's strike grid. Legs
         # sharing one strike across expiries (calendars) need a strike both
         # months list, so look wider to reach the coarser month's grid.
         grids = {e: await self._strikes_for(chain, e) for e in set(slots.values())}
         shared = {i for i, leg in enumerate(spec.legs) if leg.same_strike_as is not None}
         shared |= {spec.legs[i].same_strike_as for i in shared}
-        for i, leg in enumerate(spec.legs):
-            e = slots[leg.slot]
-            t = _years_to(e, now)
-            width = SHARED_STRIKE_CANDIDATES if i in shared else CANDIDATE_STRIKES
-            for k in self._candidate_strikes(leg, grids[e], spot, t, iv, width):
-                wanted.add((e, k, leg.right))
+
+        def screen(vol: float) -> set[tuple[str, float, str]]:
+            out = set()
+            for i, leg in enumerate(spec.legs):
+                e = slots[leg.slot]
+                width = SHARED_STRIKE_CANDIDATES if i in shared else CANDIDATE_STRIKES
+                for k in self._candidate_strikes(
+                    leg, grids[e], spot, _years_to(e, now), vol, width
+                ):
+                    out.add((e, k, leg.right))
+            return out
+
+        wanted = screen(iv)
         items = await self._option_contracts(chain, sorted(wanted))
         rows = await self._snapshot(items, spot, iv)
+        # The screening IV is the underlying's (IB's implied-vol history, else realized
+        # vol). When the quoted options' own IV is far from it, the screened strikes
+        # sit nowhere near the target deltas (QQQ 2026-11-30: history 1.26 vs quoted
+        # ~0.27 put a "0.60-delta" bear put spread leg 25% in the money): screen again
+        # at the quoted IV and quote the strikes that adds.
+        quoted = sorted(r["iv"] for r in rows if r.get("iv"))
+        if quoted:
+            quoted_iv = quoted[len(quoted) // 2]
+            if abs(quoted_iv - iv) > IV_RESCREEN_GAP * quoted_iv:
+                log.info(
+                    "%s: screening IV %.2f vs quoted %.2f: screening again", symbol, iv, quoted_iv
+                )
+                iv = quoted_iv
+                more = screen(iv) - wanted
+                if more:
+                    extra = await self._option_contracts(chain, sorted(more))
+                    items = [*items, *extra]
+                    rows = [*rows, *await self._snapshot(extra, spot, iv)]
         by_slot = {slot: [r for r in rows if r["expiry"] == e] for slot, e in slots.items()}
         try:
             legs = strategies.select_legs(spec, by_slot, spot)

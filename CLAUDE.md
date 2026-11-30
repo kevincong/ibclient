@@ -385,7 +385,8 @@ contents (PR #88 wiped the backtest data this way).
     `strategy: "auto"` use it
   - Build/price (`POST /options/strategy/preview`, `POST
     /options/order/preview`): expiry by target DTE, candidate strikes by
-    Black-Scholes delta at current IV, then strikes by quoted delta; returns
+    Black-Scholes delta at current IV (screened again at the quoted options' median IV when
+    that is more than 50% off), then strikes by quoted delta; returns
     signed `net_mid` / `net_natural` (+ debit, - credit), position greeks and
     `risk` (`core/option_math.risk_profile`: P/L at the earliest expiry, later
     legs valued with Black-Scholes, stock legs at spot; max profit/loss,
