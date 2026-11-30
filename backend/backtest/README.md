@@ -656,7 +656,7 @@ setting `IB_PRICING=tiered`, and whenever a day's fees look off.
 
 ## Execution quality vs the arrival quote (`execq.py`)
 
-`python -m backtest execq [DAY ...] [--dir DIR]` measures each stock order of the saved day(s)
+`python -m backtest execq [DAY ...] [--dir DIR] [--bars DIR,...]` measures each stock order of the saved day(s)
 (default the latest) against the quote it was sent into: the `arrivalBid` / `arrivalAsk` the
 backend saved on its fills (`app/core/arrivals.py`). Per order, from the average fill price:
 
@@ -672,6 +672,18 @@ measured), then the medians and the dollar total by owner, liquidity, session an
 (`quote` = the NBBO line, `depth` = the top of an open Level 2 book, partial venues), the 5 costliest
 orders, and the `excluded.json` fills apart. Days saved before the arrival quote existed (up to
 11-30) have no arrivals, so the report says "none measured".
+
+Short sales are also grouped by SEC Rule 201 (the short sale restriction, SSR): restricted, not
+restricted, or unknown. Under SSR a short sale can't take the bid, so it rests a tick above it
+and fills passively or later. A sell counts as a short sale when the account's position in the
+symbol before it is zero or short, summed over every saved day's fills (IB nets shares by
+symbol; a long older than the saved fills reads as a short). The state comes from saved bars
+(`--bars`, default `scans_bars,ttr_dyn`, which `after_close.sh` fetches before it runs `execq`):
+restricted when the previous trading day's regular-session low was <= 0.9 x the close before it
+(a trigger lasts the rest of its day and the next), or when a regular-session minute finished
+before the order had a low <= 0.9 x the previous close (the trigger is set in regular hours only,
+[SEC Rule 201 FAQ](https://www.sec.gov/divisions/marketreg/rule201faq.htm) 1.2). Missing bars
+give unknown, and IB's bar lows can differ by cents from the listing market's trigger price.
 
 ## What to back up: the data catalogue
 

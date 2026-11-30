@@ -82,7 +82,7 @@ recorder's names and the recorded scans, runs `scripts/pnl_check.py`
 leaves `TICKCHECK_FAIL.txt`, `scripts/preflight.py` warns about it before the next open, and the
 tick judges leave that day out). From the saved fills it also writes `fees.txt` (`backtest fees`
 on the fixed and the tiered plan) and `execq.txt` (`backtest execq`: each order vs its arrival
-quote). A tick day the after-midnight `tick_close.sh` missed is converted in step 8 with the same
+quote, short sales by SSR state from the bars fetched in the earlier steps). A tick day the after-midnight `tick_close.sh` missed is converted in step 8 with the same
 gzip -6 size report (`ticks_gzip.txt`).
 Output: `backend/backtest/results/after_close/<day>/`. Run the scorecard again
 after 20:00 so after-hours fills (soxl) are saved: a day saved before its
