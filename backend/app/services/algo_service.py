@@ -421,7 +421,9 @@ NO_BROKER_STOPS = {
     "news_sentiment",
     "option_regime",
 }
-_PROTECTIVE_TYPES = {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"}
+# FIX PEGGED: how IB reports an adjustable stop after its trigger turned it into a trail
+# (top trade rate's broker exits; SNDK 2026-11-30 read "NO stop" from then until its exit).
+_PROTECTIVE_TYPES = {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT", "FIX PEGGED"}
 _DONE = {"Cancelled", "ApiCancelled", "Filled", "Inactive"}
 
 

@@ -1,7 +1,8 @@
 // Derived, trader-facing views over the raw backend data.
 
 const WORKING = new Set(['PendingSubmit', 'ApiPending', 'PreSubmitted', 'Submitted'])
-const PROTECTIVE = new Set(['STP', 'STP LMT', 'TRAIL', 'TRAIL LIMIT'])
+// FIX PEGGED: how IB reports an adjustable stop once its trigger turned it into a trail.
+const PROTECTIVE = new Set(['STP', 'STP LMT', 'TRAIL', 'TRAIL LIMIT', 'FIX PEGGED'])
 
 /**
  * Account-summary rows summed by tag across accounts, in the account's base
