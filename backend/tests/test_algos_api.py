@@ -400,9 +400,18 @@ def test_protection_flags_doubled_and_missing_stops(tmp_path):
     """Paper 2026-11-27: ORB's restart left AVGO / TSLA / QCOM with two live
     SELL stops each (found by hand). /algos/ now says so per owned symbol."""
     _ledger(tmp_path, "orb", {"AVGO": 3, "TSLA": 1, "QCOM": 4, "META": 2})
-    _ledger(tmp_path, "top_trade_rate", {"SOXX": 3, "SNDK": -6})
+    _ledger(tmp_path, "top_trade_rate", {"SOXX": 3, "SNDK": -6, "HPE": -33})
     _ledger(tmp_path, "etf_dual_momentum", {"SCHX": 72})
-    held = {"AVGO": 3, "TSLA": 1, "QCOM": 4, "META": 2, "SOXX": 41, "SNDK": -6, "SCHX": 72}
+    held = {
+        "AVGO": 3,
+        "TSLA": 1,
+        "QCOM": 4,
+        "META": 2,
+        "SOXX": 41,
+        "SNDK": -6,
+        "HPE": -33,
+        "SCHX": 72,
+    }
     orders = [
         _order(1, "AVGO", "SELL", "STP", 3, "algo:orb"),
         _order(2, "AVGO", "SELL", "STP", 3, "algo:orb"),  # the doubled stop
@@ -413,6 +422,8 @@ def test_protection_flags_doubled_and_missing_stops(tmp_path):
         _order(7, "SOXX", "SELL", "STP", 3, "algo:top_trade_rate"),
         _order(8, "SOXX", "SELL", "STP", 38, "algo:order_flow_imbalance"),  # another algo's
         _order(9, "SNDK", "BUY", "STP LMT", 6, "algo:top_trade_rate"),
+        # an adjustable stop IB has turned into a trail (paper 2026-11-30: SNDK read "NO stop")
+        _order(10, "HPE", "BUY", "FIX PEGGED", 33, "algo:top_trade_rate"),
     ]
     service = AlgoService(log_dir=str(tmp_path))
     by = {a["key"]: a for a in service.list_algos(held=held, orders=orders)}
@@ -428,6 +439,7 @@ def test_protection_flags_doubled_and_missing_stops(tmp_path):
     t = by["top_trade_rate"]["protection"]
     assert t["SOXX"]["status"] == "ok" and t["SOXX"]["covered"] == 3  # ofi's stop isn't ttr's
     assert t["SNDK"]["status"] == "ok"  # a short is covered by BUY stops
+    assert t["HPE"]["status"] == "ok"  # a converted adjustable stop still protects
     dm = by["etf_dual_momentum"]["protection"]["SCHX"]
     assert (dm["status"], dm["expected"]) == ("none", False)  # no stop by design
     assert by["book_recorder"]["protection"] is None  # records only
