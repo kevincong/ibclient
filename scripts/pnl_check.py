@@ -14,18 +14,25 @@ import json
 import os
 import re
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 PNL = re.compile(r"(?:\bpnl=|realized=)([+-]?\d+(?:\.\d+)?)")
 STAMP = re.compile(r"^\[(?:(\d\d)-(\d\d) )?(\d\d):(\d\d):(\d\d)\]")
 RUN_FILE = re.compile(r"_(\d{8})_\d{6}\.log$")
+NY = ZoneInfo("America/New_York")
 
 
 def logged(key: str, day: str, logs: str) -> tuple[float, int]:
     """Sum and count of ``key``'s exit lines dated ``day`` across its run logs.
 
     Lines stamped ``[MM-DD HH:MM:SS]`` carry their date; ``[HH:MM:SS]`` lines
-    take the run file's start date, plus one day each time the clock wraps.
+    take the run file's start date, plus one day each time the clock wraps. A
+    wrap only says a midnight passed, not how many: an algo silent over a weekend
+    wraps once from Friday to Monday. So the lines after the last wrap take the
+    file's last-write date (New York) when that is later: the day a run is
+    checked is the day its log was last written (2026-11-30: gap continuation's
+    and ORB's Monday exits read as Saturday's and were flagged).
     """
     total, n = 0.0, 0
     target = date.fromisoformat(day)
@@ -36,26 +43,32 @@ def logged(key: str, day: str, logs: str) -> tuple[float, int]:
         d = date(int(m[1][:4]), int(m[1][4:6]), int(m[1][6:]))
         if d > target:
             continue
-        last = None
+        written = datetime.fromtimestamp(os.path.getmtime(path), NY).date()
+        rows = []  # (date, wrap segment or None for dated lines, line)
+        last, segment = None, 0
         with open(path, errors="replace") as f:
             for line in f:
                 st = STAMP.match(line)
                 if not st:
                     continue
                 if st[1]:
-                    current = date(d.year, int(st[1]), int(st[2]))
-                else:
-                    hms = st[3] + st[4] + st[5]
-                    if last is not None and hms < last:
-                        d += timedelta(days=1)
-                    last = hms
-                    current = d
-                if current != target or ("exited" not in line and "closed" not in line):
+                    rows.append((date(d.year, int(st[1]), int(st[2])), None, line))
                     continue
-                p = PNL.search(line)
-                if p:
-                    total += float(p[1])
-                    n += 1
+                hms = st[3] + st[4] + st[5]
+                if last is not None and hms < last:
+                    d += timedelta(days=1)
+                    segment += 1
+                last = hms
+                rows.append((d, segment, line))
+        for current, seg, line in rows:
+            if seg == segment and written > current:
+                current = written  # the last stretch of time-only lines
+            if current != target or ("exited" not in line and "closed" not in line):
+                continue
+            p = PNL.search(line)
+            if p:
+                total += float(p[1])
+                n += 1
     return round(total, 2), n
 
 
