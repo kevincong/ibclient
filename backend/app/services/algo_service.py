@@ -332,8 +332,10 @@ ALGOS = [
         "sessions": ["RTH", "EXT"],
         "horizon": "Data",
         "trades": False,
-        # SPY quotes change many times a second in RTH; quiet for 5 min = lost data.
-        "records": {"dir": "ticks", "sessions": ["RTH"], "stale_seconds": 300},
+        # SPY / QQQ quotes change several times a second in RTH and pre-market alike
+        # (11-30 04:00-04:31: longest gap between quote rows 3.4 s, between prints 29 s);
+        # quiet for 5 min in either session it records = lost data.
+        "records": {"dir": "ticks", "sessions": ["RTH", "EXT"], "stale_seconds": 300},
     },
     {
         "key": "scan_recorder",
