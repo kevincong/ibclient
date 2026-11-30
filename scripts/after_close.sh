@@ -58,8 +58,15 @@ if [ -d backtest/data/ticks/$DAY ]; then
   echo "exit $TC" >> $OUT/tickcheck.txt
   [ $TC = 0 ] || cp $OUT/tickcheck.txt $OUT/TICKCHECK_FAIL.txt
 fi
-# 8) convert the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text): Parquet when pyarrow is installed (requirements-research.txt), else gzip; read() opens any form
-$PY -c "from backtest import ticks; print(ticks.compress(), 'tick files compressed')" > $OUT/ticks_gzip.txt 2>&1
+# 7c) the day's saved fills: charged commissions vs the fee model on both plans (by liquidity, price, session, owner),
+# and execution quality vs each order's arrival quote (bp / half-spreads / $ by owner, liquidity, session). Read-only
+# on the saved executions; no IB request. A day without fills just says so
+$PY -m backtest fees $DAY --plan fixed > $OUT/fees.txt 2>&1
+$PY -m backtest fees $DAY --plan tiered >> $OUT/fees.txt 2>&1
+$PY -m backtest execq $DAY > $OUT/execq.txt 2>&1
+# 8) convert the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text): Parquet when pyarrow is installed (requirements-research.txt), else gzip; read() opens any form.
+# Normally tick_close.sh did it after midnight; a day it missed is converted here, with the same gzip -6 size report (PR #195 rule)
+$PY -c "from backtest import ticks; s = []; n = ticks.compress(sizes=s); print(n, 'tick files compressed'); print(ticks.size_report(s))" > $OUT/ticks_gzip.txt 2>&1
 echo "done $(date)" > $OUT/DONE.txt
 # 9) off-site copy to S3 of everything backed up (recordings, sensitive, market, derived, memory), finished days only; after DONE so a slow upload never holds the data steps (skipped until TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION are in .env); never deletes
 $PY -m backtest data --sync > $OUT/s3_sync.txt 2>&1
