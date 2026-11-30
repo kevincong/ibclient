@@ -140,6 +140,7 @@ Simulation parameters:
 | `spread_bps`, `spread_vol_k`, `spread_liq_k` | 0, 0.10, 3.0 | quoted spread model, fitted 2026-11-17 to 10,578 real quotes on 296 symbols (median 6.6 bps vs 7.2 real; the old 1.5 + 0.05 x range gave 3.9). `sim.spread_bps=1.5 sim.spread_vol_k=0.05 sim.spread_liq_k=0` reproduces the old model |
 | `latency` | 0.3 | seconds from an order request to its arrival |
 | `passive_fill` | `through` | resting limits fill when the touch crosses them; `touch`: when the last price reaches them (optimistic) |
+| `ssr` | `0` | SEC Rule 201: once a stock trades 10% under the prior close in the regular session (and all the next day), a sell that opens or adds to a short is re-priced a tick above the bid and rests. Off until the 12-03 / 12-04 judges have run (they use this simulator as frozen); live, 22 of 46 short entries 11-24..27 were under it, filling at the ask side |
 | `fee_per_share`, `fee_min`, `fee_max_pct` | 0.005, 1.0, 0.01 | IBKR Pro fixed commissions, per order |
 | `portfolio_refresh` | 60 | seconds between `/positions/` price updates (IB's portfolio prices lag; top trade rate manages exits off them) |
 
