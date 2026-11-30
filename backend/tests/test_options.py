@@ -743,3 +743,23 @@ def test_strikes_are_screened_again_at_the_quoted_iv_when_the_estimate_is_far_of
     assert abs(abs(long_put["delta"]) - 0.60) < 0.1
     assert abs(abs(short_put["delta"]) - 0.30) < 0.1
     assert long_put["strike"] > short_put["strike"]
+
+
+def test_the_chain_for_one_expiry_lists_that_expirations_own_strikes(monkeypatch):
+    chain = {"symbol": "XYZ", "tradingClass": "XYZ", "multiplier": "100",
+             "expirations": ["20270115"], "strikes": [float(k) for k in range(90, 111)]}  # fmt: skip
+
+    async def base(symbol):
+        return chain
+
+    async def strikes_for(c, expiry):
+        return [90.0, 95.0, 100.0, 105.0, 110.0]
+
+    monkeypatch.setattr(option_service, "_chain", base)
+    monkeypatch.setattr(option_service, "_strikes_for", strikes_for)
+    assert asyncio.run(option_service.get_chain("XYZ")) is chain  # the union, as before
+    one = asyncio.run(option_service.get_chain("XYZ", "20270115"))
+    assert one["strikes"] == [90.0, 95.0, 100.0, 105.0, 110.0] and one["expiry"] == "20270115"
+    assert chain["strikes"][1] == 91.0  # the cached union is untouched
+    with pytest.raises(BadRequestError, match="no 20261231 expiration"):
+        asyncio.run(option_service.get_chain("XYZ", "20261231"))

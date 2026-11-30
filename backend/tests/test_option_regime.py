@@ -157,7 +157,7 @@ def desk(monkeypatch):
     today = market_calendar.now_ny().date()
     exps = [(today + timedelta(days=d)).strftime("%Y%m%d") for d in (17, 31, 45, 66)]
 
-    async def get_chain(symbol):
+    async def get_chain(symbol, expiry=None):
         return {
             "symbol": symbol,
             "underlyingConId": 1,
@@ -484,3 +484,52 @@ def test_algo_is_registered():
 
     entry = next(a for a in ALGOS if a["key"] == "option_regime")
     assert entry["script"] == "option_regime_algo.py"
+
+
+def test_narrowing_steps_along_the_expirations_own_strikes(desk):
+    """QQQ 2026-11-30: the chain's strikes are every expiration's union ($1 apart from
+    the weeklies) while the Jan monthly lists $5 strikes. Narrowing a 680/630 put spread
+    along the union tried widths like 49, 39 ... 1 that Jan doesn't list (no such
+    option), never the $5 one that fit the budget, and the algo skipped all day."""
+    algo = desk.make_algo()
+    expiry = "20270115"
+    union = [float(k) for k in range(50, 111)]
+    listed = [float(k) for k in range(50, 111, 5)]
+    asked = []
+
+    async def option_chain(symbol, expiry_=None):
+        return {"strikes": listed if expiry_ == expiry else union}, None
+
+    async def option_price_legs(symbol, legs, quantity):
+        strikes = [leg["strike"] for leg in legs]
+        asked.append(strikes)
+        if any(k not in listed for k in strikes):
+            return None, f"{symbol}: no such option(s)"
+        width = abs(strikes[0] - strikes[1])
+        return {"legs": legs, "risk": {"max_loss": 50.0 * width}}, None  # debit = half the width
+
+    algo.backend.option_chain = option_chain
+    algo.backend.option_price_legs = option_price_legs
+    legs = [
+        {
+            "action": "BUY",
+            "right": "P",
+            "strike": 100.0,
+            "expiry": expiry,
+            "ratio": 1,
+            "delta": -0.6,
+        },
+        {
+            "action": "SELL",
+            "right": "P",
+            "strike": 60.0,
+            "expiry": expiry,
+            "ratio": 1,
+            "delta": -0.2,
+        },
+    ]
+    priced = {"strategy": "bear_put_spread", "bias": "bearish", "legs": legs}
+    fitted = run(algo._narrow("XYZ", priced, 300.0))
+    assert fitted is not None and fitted["risk"]["max_loss"] == 250.0
+    assert [leg["strike"] for leg in fitted["legs"]] == [100.0, 95.0]
+    assert all(k in listed for strikes in asked for k in strikes)  # never an unlisted strike

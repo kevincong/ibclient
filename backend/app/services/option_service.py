@@ -118,10 +118,19 @@ class OptionService:
 
     # --- chain ---
 
-    async def get_chain(self, symbol: str) -> dict:
+    async def get_chain(self, symbol: str, expiry: str | None = None) -> dict:
         """Expirations and strikes of the underlying's SMART-routed option
         class (the one whose trading class is the symbol itself, i.e. the
-        standard monthlies/weeklies rather than adjusted deliverables)."""
+        standard monthlies/weeklies rather than adjusted deliverables).
+        ``expiry``: ``strikes`` is that expiration's own grid."""
+        chain = await self._chain(symbol)
+        if expiry is None:
+            return chain
+        if expiry not in chain["expirations"]:
+            raise BadRequestError(f"{symbol} has no {expiry} expiration")
+        return chain | {"expiry": expiry, "strikes": await self._strikes_for(chain, expiry)}
+
+    async def _chain(self, symbol: str) -> dict:
         cached = self._chain_cache.get(symbol)
         if cached and time.monotonic() - cached[0] < CHAIN_CACHE_SECONDS:
             return cached[1]

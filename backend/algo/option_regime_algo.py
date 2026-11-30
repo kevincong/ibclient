@@ -689,17 +689,24 @@ class OptionRegimeAlgo:
                 ):
                     far = j if abs(a.get("delta") or 0) >= abs(b.get("delta") or 0) else i
                     pairs.append((i + j - far, far))
-        chain, _ = await self.backend.option_chain(symbol)
-        if not pairs or not chain:
+        if not pairs:
             return None
+        # Each moving leg steps along its own expiration's strikes: the chain's union
+        # mixes in weeklies' $1 strikes a monthly doesn't list (QQQ 2026-11-30: a Jan
+        # 680/679 put spread can't be priced; 680/675, $280, fits $300 but was never tried).
+        grids: dict[str, list[float]] = {}
+        for expiry in {legs[m]["expiry"] for _, m in pairs}:
+            chain, _ = await self.backend.option_chain(symbol, expiry)
+            if not chain:
+                return None
+            grids[expiry] = chain["strikes"]
         # Per pair: {width: strike} for its moving leg, current strike included.
         widths = []
         for anchor, moving in pairs:
             at, now = legs[anchor]["strike"], legs[moving]["strike"]
             lo, hi = sorted((at, now))
-            widths.append(
-                {abs(k - at): k for k in [*chain["strikes"], now] if lo <= k <= hi and k != at}
-            )
+            listed = grids[legs[moving]["expiry"]]
+            widths.append({abs(k - at): k for k in [*listed, now] if lo <= k <= hi and k != at})
         current = max(abs(legs[m]["strike"] - legs[a]["strike"]) for a, m in pairs)
         # Common target widths, widest first: every pair takes its widest
         # strike within the target, so a condor's wings shrink together.

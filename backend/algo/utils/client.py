@@ -566,9 +566,12 @@ class BackendClient:
         """Trend / volatility regime and the strategy it calls for."""
         return await self.call("GET", f"/options/regime/{symbol}")
 
-    async def option_chain(self, symbol: str) -> tuple[dict | None, str | None]:
-        """Listed expirations and strikes."""
-        return await self.call("GET", f"/options/chain/{symbol}")
+    async def option_chain(
+        self, symbol: str, expiry: str | None = None
+    ) -> tuple[dict | None, str | None]:
+        """Listed expirations and strikes (``expiry``: that expiration's own strikes)."""
+        path = f"/options/chain/{symbol}" + (f"?expiry={expiry}" if expiry else "")
+        return await self.call("GET", path)
 
     async def option_preview(
         self, symbol: str, strategy: str, **params

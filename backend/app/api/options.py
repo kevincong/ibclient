@@ -40,9 +40,11 @@ async def close_option_position(con_id: int, req: OptionCloseRequest | None = No
 
 
 @router.get("/chain/{symbol}")
-async def get_chain(symbol: Symbol):
-    """Expirations and strikes of the symbol's listed options."""
-    return ok(await option_service.get_chain(symbol))
+async def get_chain(symbol: Symbol, expiry: str | None = None):
+    """Expirations and strikes of the symbol's listed options. ``expiry``
+    (YYYYMMDD): ``strikes`` is that expiration's own grid instead of the union
+    of every expiration's (a monthly often lists $5 strikes where weeklies list $1)."""
+    return ok(await option_service.get_chain(symbol, expiry))
 
 
 @router.get("/quotes/{symbol}")
