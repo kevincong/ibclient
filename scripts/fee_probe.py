@@ -186,16 +186,32 @@ async def taker_leg(c, sym: str, shares: int, log) -> None:
         log(f"{sym}: SELL {filled} marketable -> filled {(res or {}).get('filled')}")
 
 
-async def end_flat(c, symbols: list[str], log) -> list[str]:
+SETTLE_S, SETTLE_STEP_S = 10.0, 2.0  # how long /positions/ may lag the last fill
+
+
+async def _held(c, sym: str, settle: float = SETTLE_S) -> float:
+    """The position in ``sym`` once it has had ``settle`` seconds to catch up: /positions/
+    follows IB's portfolio updates, which lag the fills (2026-11-30: read 1 s after the last
+    T sell it still showed +100, and a close found nothing to close)."""
+    waited = 0.0
+    while True:
+        pos = (await c.positions_or_none() or {}).get(sym) or {}
+        held = float(pos.get("position") or 0)
+        if not held or waited >= settle:
+            return held
+        await asyncio.sleep(SETTLE_STEP_S)
+        waited += SETTLE_STEP_S
+
+
+async def end_flat(c, symbols: list[str], log, settle: float = SETTLE_S) -> list[str]:
     """Close whatever the account still holds of a probe symbol -> symbols not flat."""
     left = []
     for sym in symbols:
-        pos = (await c.positions_or_none() or {}).get(sym)
-        if pos and float(pos.get("position") or 0):
-            log(f"{sym}: {pos['position']} still held, closing")
+        held = await _held(c, sym, settle)
+        if held:
+            log(f"{sym}: {held:g} still held after {settle:g} s, closing")
             await c.close_symbol(sym)
-            pos = (await c.positions_or_none() or {}).get(sym)
-            if pos and float(pos.get("position") or 0):
+            if await _held(c, sym, settle):
                 left.append(sym)
     return left
 
