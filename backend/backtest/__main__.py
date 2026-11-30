@@ -561,6 +561,12 @@ def cmd_fees(args) -> None:
     print(fees.main(args.day, args.plan, args.dir or fees.EXECUTIONS_DIR))
 
 
+def cmd_execq(args) -> None:
+    from . import execq
+
+    print(execq.main(args.days, args.dir or execq.EXECUTIONS_DIR))
+
+
 def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
@@ -838,6 +844,11 @@ def main() -> None:
     p.add_argument("--plan", choices=("fixed", "tiered"), help="default: IB_PRICING")
     p.add_argument("--dir", help="executions folder (default backtest/data/executions)")
     p.set_defaults(func=cmd_fees)
+
+    p = sub.add_parser("execq", help="each order's fills vs the arrival mid it was sent into")
+    p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest saved day)")
+    p.add_argument("--dir", help="executions folder (default backtest/data/executions)")
+    p.set_defaults(func=cmd_execq)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)
