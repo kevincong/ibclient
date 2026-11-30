@@ -20,8 +20,9 @@ Discord server through incoming webhooks, one per channel, from the repo-root
   while it lasts: TWS / IB server disconnected (with why TWS refused the backend and what to
   do, from /health ``connect_error``, e.g. 10141: accept the paper-trading disclaimer), market
   data not live during a
-  session, an owned position whose stops cover it not exactly once (where a
-  stop is expected), an algo that stopped running.
+  session, an owned position whose stops cover it not exactly once for DN_PROT_GRACE_SECONDS
+  (20; where a stop is expected: an algo's own exit leaves seconds without one), an algo that
+  stopped running.
 
 - ``DISCORD_WEBHOOK_CLAUDE``: never posted by the loop. ``note`` posts one
   status note there (the research loop's updates):
@@ -66,6 +67,11 @@ REALERT_MINUTES = float(os.environ.get("DN_REALERT_MINUTES", "30"))
 # for seconds: these alerts wait until the condition has lasted this long.
 GRACE_SECONDS = float(os.environ.get("DN_GRACE_SECONDS", "180"))
 GRACE_KEYS = ("backend", "tws", "ib_server", "stopped:")
+# An algo's own exits leave a position without a stop for a few seconds: a time-stop
+# close cancels the stop and then sells, and after a stop fills the account's position
+# takes seconds to reach 0 (top trade rate 2026-11-30: alerts on positions that were
+# being closed). A stop alert waits until the gap has lasted this long.
+PROT_GRACE_SECONDS = float(os.environ.get("DN_PROT_GRACE_SECONDS", "20"))
 LIMIT = 1900  # Discord allows 2000 characters per message
 
 log = make_logger("discord_notifier")
@@ -330,6 +336,8 @@ class DiscordNotifier:
             first = self.since.setdefault(key, now)
             if key.startswith(GRACE_KEYS) and now - first < GRACE_SECONDS:
                 continue  # probably a restart: wait and see
+            if key.startswith("prot:") and now - first < PROT_GRACE_SECONDS:
+                continue  # probably the algo's own exit in progress
             self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
         due = {k: t for k, t in self.pending_alerts.items() if self._due(k)}
         if due and await self.send("alerts", list(due.values())):

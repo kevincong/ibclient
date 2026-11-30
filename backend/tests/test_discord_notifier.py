@@ -79,17 +79,19 @@ def test_alerts_fire_on_change_and_not_every_poll(dn, monkeypatch):
         "ib_server_connected": True,
         "market_data": {"live": False, "blocked": []},
     }
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
     lines = run(n.check_alerts(health, algos))
-    assert any("AVGO 3 sh has stops for MORE" in x for x in lines) and any(
-        "not live" in x for x in lines
-    )
+    assert any("not live" in x for x in lines)
+    assert not any("AVGO" in x for x in lines)  # a stop gap waits out its own grace
+    t["now"] += mod.PROT_GRACE_SECONDS + 1
+    lines = run(n.check_alerts(health, algos))
+    assert any("AVGO 3 sh has stops for MORE" in x for x in lines)
     assert not any("SCHX" in x for x in lines)  # no stop by design isn't an alert
     assert (
         run(n.check_alerts(health, algos)) == []
     )  # still open: no repeat before the re-alert time
     # Restart-like outages wait out the grace period before they alert.
-    t = {"now": 1000.0}
-    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
     algos[0]["running"] = False
     down = {"ib_connected": False}
     assert not any("stopped" in x or "disconnected" in x for x in run(n.check_alerts(down, algos)))
@@ -255,3 +257,26 @@ def test_note_posts_to_claude_updates(monkeypatch):
     assert run(mod.note("[Deploy] #157 deployed")) and posted == [
         ("claude", "[Deploy] #157 deployed")
     ]
+
+
+def test_a_stop_gap_from_the_algos_own_exit_never_alerts(dn, monkeypatch):
+    """A time-stop close cancels the stop, then sells: a few seconds of "NO stop"."""
+    from utils import discord_notifier as mod
+
+    _, n = dn
+    t = {"now": 100.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
+    ok = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+    gap = {"NBIS": {"shares": -5, "status": "none", "expected": True}}
+    algos = [{"key": "top_trade_rate", "trades": True, "running": True, "protection": gap}]
+    assert run(n.check_alerts(ok, algos)) == []
+    t["now"] += 5
+    assert run(n.check_alerts(ok, algos)) == []
+    algos[0]["protection"] = {}  # closed
+    t["now"] += 5
+    assert run(n.check_alerts(ok, algos)) == [] and n.sent_messages == []
+    # a real gap that lasts is still reported
+    algos[0]["protection"] = gap
+    assert run(n.check_alerts(ok, algos)) == []
+    t["now"] += mod.PROT_GRACE_SECONDS + 1
+    assert any("NBIS -5 sh has NO stop" in x for x in run(n.check_alerts(ok, algos)))

@@ -751,7 +751,8 @@ read from the repo-root `.env` (git-ignored, never logged):
 - `DISCORD_WEBHOOK_ALERTS`: at once, then every `DN_REALERT_MINUTES` (30)
   while it lasts: backend / TWS / IB server down; data not live in a session;
   an owned position whose stops don't cover it exactly once where a stop is
-  expected; an algo that stopped; new error lines in an algo's run log; a data
+  expected, for at least `DN_PROT_GRACE_SECONDS` (20: an algo's own exit cancels its
+  stop seconds before the close fills); an algo that stopped; new error lines in an algo's run log; a data
   recorder that should be recording but has gone quiet.
 - `DISCORD_WEBHOOK_CLAUDE`: never posted by the loop; `python
   backend/algo/utils/discord_notifier.py note "text"` posts one status note
