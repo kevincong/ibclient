@@ -49,6 +49,15 @@ fi
 [ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
 # 7) the scorecard vs each algo's own logged exit P&L (catches mis-paired fills or mis-booked exits; CHECK lines need a look)
 [ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
+# 7b) data quality of today's tick recording (order, crossed quotes, regular-session coverage, gaps) while a recorder
+# problem can still be fixed before the next open; tick judges leave out a day with a FAIL. Seconds per symbol-day.
+# A FAIL never stops the routine: tickcheck.txt ends with the exit status, and a FAIL also leaves TICKCHECK_FAIL.txt
+if [ -d backtest/data/ticks/$DAY ]; then
+  $PY -m backtest tickcheck $DAY > $OUT/tickcheck.txt 2>&1
+  TC=$?
+  echo "exit $TC" >> $OUT/tickcheck.txt
+  [ $TC = 0 ] || cp $OUT/tickcheck.txt $OUT/TICKCHECK_FAIL.txt
+fi
 # 8) convert the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text): Parquet when pyarrow is installed (requirements-research.txt), else gzip; read() opens any form
 $PY -c "from backtest import ticks; print(ticks.compress(), 'tick files compressed')" > $OUT/ticks_gzip.txt 2>&1
 echo "done $(date)" > $OUT/DONE.txt

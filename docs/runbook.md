@@ -76,8 +76,11 @@ cd backend && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python -m backtest scorecar
 `after_close.sh` checks paper first (writes `ABORT.txt` otherwise), then saves
 today's fills (IB keeps today's only), ORB's reconcile row, the bars of every
 name top trade rate ranked, the 5-second bars of its trade windows, the book
-recorder's names and the recorded scans, and finally runs `scripts/pnl_check.py`
-(the scorecard vs each algo's own logged P&L; `CHECK` lines need a look).
+recorder's names and the recorded scans, runs `scripts/pnl_check.py`
+(the scorecard vs each algo's own logged P&L; `CHECK` lines need a look) and, on a tick day,
+`python -m backtest tickcheck <day>` (`tickcheck.txt`, ending with its exit status; a FAIL also
+leaves `TICKCHECK_FAIL.txt`, `scripts/preflight.py` warns about it before the next open, and the
+tick judges leave that day out).
 Output: `backend/backtest/results/after_close/<day>/`. Run the scorecard again
 after 20:00 so after-hours fills (soxl) are saved: a day saved before its
 after-hours close is flagged and its open lots are dropped from the trips.
