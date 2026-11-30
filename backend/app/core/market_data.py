@@ -247,6 +247,15 @@ class _Pool:
     def active(self) -> int:
         return len(self._subs)
 
+    def peek(self, contract):
+        """The ticker of a live subscription to the contract, or None. Never
+        subscribes: for reading what the backend already streams."""
+        ib = ib_connection.get_ib()
+        if ib is not self._ib or ib_connection.epoch != self._epoch:
+            return None  # subscriptions of an older session
+        sub = self._subs.get(getattr(contract, "conId", None))
+        return None if sub is None or sub.dead else sub.ticker
+
     def drop_all(self) -> None:
         """Cancel and forget every subscription, so the next use re-requests
         from scratch. After a competing session lets go of the live feed,

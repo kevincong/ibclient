@@ -295,7 +295,14 @@ contents (PR #88 wiped the backtest data this way).
   `adjustedTrailingAmount`), today's executions
   with commissions and the fill's `liquidity` (`add` / `remove` / `routed`, IB's
   `lastLiquidity`: what a fill costs on Tiered; saved with the day's fills, and
-  `scripts/preflight.py` prints the mix) (`GET /orders/executions`), cancel by id
+  `scripts/preflight.py` prints the mix) and its order's arrival quote
+  (`arrivalBid` / `arrivalAsk` / `arrivalAgeS`, `app/core/arrivals.py`: the
+  bid / ask streaming when this backend sent a stock market or limit order, the
+  bracket entry included, its children not; read from a line already open,
+  never requested, so null when the symbol wasn't streaming, for other
+  clients' orders and after a backend restart; also on `GET /orders/{id}`;
+  saved with the day's fills, and a later save without it keeps it)
+  (`GET /orders/executions`), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
   are per client and IB refuses, error 10147, a cancel of another client's
   order while it keeps working, so a TWS / MCP-server order is a 400 naming

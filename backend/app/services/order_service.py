@@ -3,6 +3,7 @@ import logging
 
 from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 
+from app.core import arrivals
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
@@ -136,7 +137,7 @@ class OrderService:
     async def place_market_order(self, symbol: str, action: str, quantity: int):
         ib = ib_connection.order_ib()
         contract = await contracts.stock(symbol)
-        trade = ib.placeOrder(contract, tagged(MarketOrder(action, quantity)))
+        trade = arrivals.place(ib, contract, tagged(MarketOrder(action, quantity)))
         return self._order_result(trade, orderType="MARKET")
 
     async def place_limit_order(
@@ -162,7 +163,7 @@ class OrderService:
         if oca_group:
             order.ocaGroup = oca_group
             order.ocaType = oca_type or 1
-        trade = ib.placeOrder(contract, tagged(order))
+        trade = arrivals.place(ib, contract, tagged(order))
 
         if wait_fill:
             # Marketable limits usually fill in well under a second; a tight
@@ -201,13 +202,13 @@ class OrderService:
         stop_price = round_to_tick(stop_price)
         if limit_price is None:
             order = StopOrder(action, quantity, stop_price, tif=tif, outsideRth=outside_rth)
-            trade = ib.placeOrder(contract, tagged(order))
+            trade = arrivals.place(ib, contract, tagged(order))
             return self._order_result(trade, orderType="STOP", stopPrice=stop_price, tif=tif)
         limit_price = round_to_tick(limit_price)
         order = StopLimitOrder(
             action, quantity, limit_price, stop_price, tif=tif, outsideRth=outside_rth
         )
-        trade = ib.placeOrder(contract, tagged(order))
+        trade = arrivals.place(ib, contract, tagged(order))
         return self._order_result(
             trade, orderType="STOP_LIMIT", stopPrice=stop_price, limitPrice=limit_price, tif=tif
         )
@@ -238,7 +239,7 @@ class OrderService:
             stop_price = round_to_tick(stop_price)
             order.trailStopPrice = stop_price
 
-        trade = ib.placeOrder(contract, tagged(order))
+        trade = arrivals.place(ib, contract, tagged(order))
         return self._order_result(
             trade,
             orderType="TRAIL",
@@ -323,7 +324,7 @@ class OrderService:
             else:
                 stop.adjustedOrderType = "STP"
         legs.append(stop)
-        trades = [ib.placeOrder(contract, tagged(o)) for o in legs]
+        trades = [arrivals.place(ib, contract, tagged(o)) for o in legs]
         parent_trade, stop_trade = trades[0], trades[-1]
 
         if wait_fill:
@@ -422,7 +423,7 @@ class OrderService:
             trade = next((t for t in ib.trades() if t.order.orderId == order_id), None)
         if trade is None:
             raise NotFoundError(f"Order {order_id} not found")
-        return trade_info(trade)
+        return trade_info(trade) | arrivals.fields(trade.order.clientId, trade.order.orderId)
 
     async def cancel_order(self, order_id: int):
         """Cancel a live order by its orderId.
@@ -486,6 +487,7 @@ class OrderService:
                     "commission": _num(c.commission) if c and c.execId else None,
                     "realizedPNL": _num(c.realizedPNL) if c and c.execId else None,
                     "liquidity": LIQUIDITY.get(e.lastLiquidity),
+                    **arrivals.fields(e.clientId, e.orderId),
                 }
             )
         rows.sort(key=lambda r: r["time"] or "")
@@ -536,7 +538,7 @@ class OrderService:
             order_qty = quantity
             order_kind = "new_short" if (action == "SELL" and current_position <= 0) else "new"
 
-        trade = ib.placeOrder(contract, tagged(MarketOrder(action, order_qty)))
+        trade = arrivals.place(ib, contract, tagged(MarketOrder(action, order_qty)))
         return {
             "symbol": symbol,
             "price": price,
