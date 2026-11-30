@@ -130,6 +130,42 @@ def test_taker_leg_round_trips_through_the_touch_and_end_flat_closes_leftovers()
     assert c.held["LOW"] == 0
 
 
+def test_a_position_read_that_lags_the_fills_is_not_closed():
+    """11-30: /positions/ still showed +100 T a second after the sell filled; the probe tried
+    to close it (404: nothing held) and reported NOT FLAT. A lagging read settles first."""
+
+    class Lagging(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.reads, self.closed = 0, []
+
+        async def positions_or_none(self):
+            self.reads += 1
+            return {"T": {"position": 100.0}} if self.reads <= 2 else {}
+
+        async def close_symbol(self, sym):
+            self.closed.append(sym)
+            return False
+
+    c = Lagging()
+    assert asyncio.run(fp.end_flat(c, ["T"], lambda m: None)) == []
+    assert c.closed == [] and c.reads == 3
+
+
+def test_a_position_that_stays_is_closed_and_one_that_cannot_be_is_reported():
+    c = FakeClient()
+    c.held["ABC"] = 5
+    assert asyncio.run(fp.end_flat(c, ["ABC"], lambda m: None)) == [] and not c.held["ABC"]
+
+    class Stuck(FakeClient):
+        async def close_symbol(self, sym):
+            return False
+
+    s = Stuck()
+    s.held["ABC"] = 5
+    assert asyncio.run(fp.end_flat(s, ["ABC"], lambda m: None)) == ["ABC"]
+
+
 def _fill(oid, side, shares, price, liq, commission, eid):
     return {
         "orderId": oid,
