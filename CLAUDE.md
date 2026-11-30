@@ -169,7 +169,10 @@ contents (PR #88 wiped the backtest data this way).
   `IB_CLIENT_ID_OFFSET`, `IB_CLIENT_ID_POOL`, `IB_PRICING` (the account's IBKR Pro
   commission plan, `fixed` default or `tiered`: `app/core/costs.py` prices break-even stops,
   hedges and the backtester's fills with it; `scripts/preflight.py` warns when the last saved
-  day's commissions look like the other plan), `IB_MAX_MKT_LINES` (streaming
+  day's commissions look like the other plan), `IB_OVERNIGHT_VENUE` (`OVERNIGHT` default or
+  `SMART`: where the algos' overnight orders and the backend's overnight closes go,
+  `app/core/routing.py`; a switch for the 2026-12-06 23x5 hours if IBKR refuses orders sent to
+  its `OVERNIGHT` venue), `IB_MAX_MKT_LINES` (streaming
   quote lines this process may hold: IBKR allows 100 per account across the
   backend, every MCP server and TWS's own windows; backend 50, MCP server 10;
   on error 101 the process stops at 5 below what it held for 15 min)

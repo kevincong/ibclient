@@ -8,6 +8,7 @@ only through ``clock`` / ``now_ny`` so the backtester can drive it.
 
 from app.core import clock
 from app.core.market_calendar import NY, close_shifted, is_rth, now_ny, session, session_end
+from app.core.routing import OVERNIGHT_VENUE
 
 __all__ = [
     "NY",
@@ -21,13 +22,10 @@ __all__ = [
     "session_end",
 ]
 
-# IBKR's overnight session venue (20:00-04:00 ET); requires overnight permission.
-OVERNIGHT_VENUE = "OVERNIGHT"
-
 
 def order_flags(session_name: str) -> dict:
     """Limit-order routing fields for a session: RTH plain SMART; extended
-    hours SMART with outside_rth; overnight routed to the OVERNIGHT venue."""
+    hours SMART with outside_rth; overnight routed to OVERNIGHT_VENUE (``IB_OVERNIGHT_VENUE``, app/core/routing.py)."""
     if session_name == "RTH":
         return {"outside_rth": False, "tif": "DAY", "exchange": "SMART"}
     if session_name == "EXT":
