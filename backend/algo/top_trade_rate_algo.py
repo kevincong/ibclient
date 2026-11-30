@@ -1963,26 +1963,46 @@ class TopTradeRateAlgo:
         polled /positions/ price only moves on IB's slow portfolio updates, so
         it misses most of a trade's range. Bars overlapping the entry or exit
         minute are skipped: part of their range is from outside the trade. A
-        slow or failed request leaves the tracked values plus the exit price."""
+        slow or failed request leaves the tracked values plus the exit price.
+
+        Each minute's print range is clipped to its quote envelope (the same
+        minute's BID_ASK bar: high = highest ask, low = lowest bid; checked
+        against recorded ticks 2026-11-30): a bad or off-exchange print
+        beyond any quote made journal R multiples of 20+. A minute without a
+        quote bar keeps its print range. Journal only: the position is closed."""
         highs, lows = [pos.high_price, exit_price], [pos.low_price, exit_price]
         held_seconds = (pos.exit_at - pos.entry_time).total_seconds()
         # IB returns nothing for very short durations, and 86400 S is its "S" limit.
         duration = f"{int(min(max(held_seconds + 120, 3600), 86400))} S"
         try:
-            bars = await asyncio.wait_for(
-                self.backend.history(pos.symbol, "1 min", duration, use_rth=False),
+            bars, quote_bars = await asyncio.wait_for(
+                asyncio.gather(
+                    self.backend.history(pos.symbol, "1 min", duration, use_rth=False),
+                    self.backend.history(pos.symbol, "1 min", duration, use_rth=False, quotes=True),
+                ),
                 EXCURSION_TIMEOUT_SECONDS,
             )
         except TimeoutError:
-            bars = []
+            bars, quote_bars = [], []
+        envelope = {}
+        for qb in quote_bars:
+            try:
+                envelope[str(qb["date"])] = (float(qb["low"]), float(qb["high"]))
+            except KeyError, TypeError, ValueError:
+                continue
         for bar in bars:
             try:
                 start = datetime.fromisoformat(str(bar["date"]))
                 if start.tzinfo is None:
                     start = start.replace(tzinfo=pos.exit_at.tzinfo)
                 if pos.entry_time < start and start + timedelta(minutes=1) <= pos.exit_at:
-                    highs.append(float(bar["high"]))
-                    lows.append(float(bar["low"]))
+                    high, low = float(bar["high"]), float(bar["low"])
+                    lowest_bid, highest_ask = envelope.get(str(bar["date"]), (low, high))
+                    if 0 < lowest_bid <= highest_ask:
+                        high = min(max(high, lowest_bid), highest_ask)
+                        low = max(min(low, highest_ask), lowest_bid)
+                    highs.append(high)
+                    lows.append(low)
             except KeyError, TypeError, ValueError:
                 continue
         pos.high_price, pos.low_price = max(highs), min(lows)
@@ -2087,8 +2107,16 @@ class TopTradeRateAlgo:
         commission: float | None,
     ) -> None:
         """One CSV row per closed trade: features at entry, outcome in R, and how
-        far it went for/against us (MFE/MAE) — the data to tune thresholds on."""
-        await self._refine_excursion(pos, exit_price)
+        far it went for/against us (MFE/MAE) — the data to tune thresholds on.
+
+        A trade that closed while the algo was stopped and has no exit fill
+        (IB keeps only today's) has no known exit time: ``exit_at`` is when the
+        restart noticed it, possibly days later. Its bars would measure moves
+        after the real exit (11-24: -12.6 / -16.0 / +12.1 R on trades that
+        realized -0.1..-0.3 R), so it keeps the excursion tracked while it was
+        managed."""
+        if not (reason == "closed_while_stopped" and commission is None):
+            await self._refine_excursion(pos, exit_price)
         risk = pos.initial_shares * pos.entry_price * pos.stop_pct
         unit = pos.entry_price * pos.stop_pct  # one R per share
         now = pos.exit_at  # with approximate P&L, when the close was noticed

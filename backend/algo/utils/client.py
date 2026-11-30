@@ -187,9 +187,17 @@ class BackendClient:
         return [e for e in data.get("data", []) if _is_stock(e)]
 
     async def history(
-        self, symbol: str, bar_size: str, duration: str, use_rth: bool, adjusted: bool = False
+        self,
+        symbol: str,
+        bar_size: str,
+        duration: str,
+        use_rth: bool,
+        adjusted: bool = False,
+        quotes: bool = False,
     ) -> list[dict]:
-        """Bars, oldest first. ``adjusted``: dividend-adjusted (total return)."""
+        """Bars, oldest first. ``adjusted``: dividend-adjusted (total return).
+        ``quotes``: IB BID_ASK bars (open / close = the bar's average bid / ask,
+        high = its highest ask, low = its lowest bid)."""
         params = {
             "bar_size": bar_size,
             "duration": duration,
@@ -197,6 +205,8 @@ class BackendClient:
         }
         if adjusted:
             params["adjusted"] = "true"
+        if quotes:
+            params["quotes"] = "true"
         data = await self.get(f"/market/history/{symbol}", params=params)
         if not data or not data.get("success"):
             return []

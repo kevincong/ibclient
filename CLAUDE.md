@@ -772,7 +772,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   5 min of a session change, 15-min back-off after an unfilled entry; re-checked when a signal fires. Each closed trade is
   journaled (`logs/top_trade_rate_journal.csv`, old file kept as `.bak-*` when the
   columns change) with side, entry imbalance, real fills + commissions, R multiple
-  and MFE/MAE (from 1-min bars), including trades that closed while the algo was
+  and MFE/MAE (from 1-min bars, each minute's print range clipped to its BID_ASK bar: highest
+  ask / lowest bid; a close noticed after a restart without fills keeps the excursion tracked
+  while it was managed, since its exit time is unknown), including trades that closed while the algo was
   stopped (`closed_while_stopped`).
 - `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
   (one side at a time or flat) across RTH, extended, and overnight sessions.
