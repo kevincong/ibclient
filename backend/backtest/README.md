@@ -693,7 +693,7 @@ tested rather than remembered:
 
 | Tier | Meaning | Examples | Policy |
 |---|---|---|---|
-| `recording` | irreplaceable: IB keeps no history, or the run can't be repeated | `ticks`, `book`, `book_ttr`, `quotes`, `scans`, `scanner`, `executions`, `news`, the top_trade_rate journal / rank / turns files | back up daily |
+| `recording` | irreplaceable: IB keeps no history, or the run can't be repeated | `ticks`, `book`, `book_ttr`, `book_ofi`, `quotes`, `scans`, `scanner`, `executions`, `news`, the top_trade_rate journal / rank / turns files | back up daily |
 | `market` | bars and daily closes fetched from IB for research | `scans_bars`, `ttr_dyn`, `bars30`, `orb20y`, `ext`, daily sets | no backup: re-fetch (hours of IB pacing for the big ones) |
 | `derived` | results computed from the others | `backtest/results/*` | archive now and then; the research log holds the conclusions |
 | `state` | pids, env snapshots, console and run logs, ownership ledgers | `algo/logs/*` | never |

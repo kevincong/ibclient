@@ -684,6 +684,7 @@ If you start/stop them manually:
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
+| `OFI_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ofi/`; the dashboard's Start sets it) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
 | `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|

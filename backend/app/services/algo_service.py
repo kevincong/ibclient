@@ -184,7 +184,10 @@ ALGOS = [
         "microprice; small target/stop, daily trade and loss caps.",
         "sessions": ["RTH"],
         "horizon": "Scalp",
-        "run_env": {"OFI_SYMBOLS": PAPER_SYMBOLS["order_flow_imbalance"]},
+        "run_env": {
+            "OFI_SYMBOLS": PAPER_SYMBOLS["order_flow_imbalance"],
+            "OFI_RECORD_BOOKS": "1",  # the books it really traded on (backtest/data/book_ofi)
+        },
     },
     {
         "key": "news_sentiment",
