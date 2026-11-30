@@ -372,7 +372,8 @@ contents (PR #88 wiped the backtest data this way).
     10 min): 1 Y of daily bars → trend `strong_uptrend` / `uptrend` / `range` /
     `downtrend` / `strong_downtrend` (close vs EMA20/50, EMA20 slope, ADX ≥ 25
     strong, ≥ 18 moderate), volatility `low` / `normal` / `high` from IV rank
-    (IB `OPTION_IMPLIED_VOLATILITY` history; realized-vol rank fallback), and
+    (IB `OPTION_IMPLIED_VOLATILITY` history, a daily print over 2.5x (or under 1/2.5) the median of
+    the 10 before it dropped as bad, `indicators.iv_bad_prints`; realized-vol rank fallback), and
     `squeeze` (range with HV10/HV60 < 0.7)
   - Strategies (`core/option_strategies.py`, `GET /options/strategies`):
     catalog with legs by target |delta| and DTE — long call/put, bull/bear

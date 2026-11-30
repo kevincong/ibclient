@@ -128,6 +128,19 @@ def test_classify_strong_uptrend_and_downtrend():
     assert trend_regime.classify(_bars(down))["trend"] == "strong_downtrend"
 
 
+def test_a_bad_iv_print_is_not_the_current_iv():
+    """IB's QQQ implied-vol bar of 2026-11-30: 1.2592 after ~0.2-0.3 all year."""
+    flat = [100 + (i % 3) * 0.2 for i in range(120)]
+    history = [0.20 + 0.01 * (i % 7) for i in range(250)] + [0.309, 1.2592]
+    r = trend_regime.classify(_bars(flat), history)
+    ind = r["indicators"]
+    assert ind["iv"] == 0.309 and ind["iv_bad_prints"] == 1
+    kept, dropped = trend_regime.clean_iv([0.2, 0.21, 0.22, 0.2, 0.21, 0.05, 0.6, 0.25, 0.3, 0.38])
+    assert dropped == 2 and 0.05 not in kept and 0.6 not in kept
+    assert kept[-1] == 0.38  # a real rise (under 2.5x the recent median) is kept
+    assert trend_regime.clean_iv([1.2, 0.3]) == ([1.2, 0.3], 0)  # too little history to judge
+
+
 def test_classify_range_with_iv_rank():
     flat = [100 + (i % 2) + 0.5 * math.sin(i / 7) for i in range(250)]
     iv = [0.2 + 0.1 * (i % 50) / 50 for i in range(249)] + [0.29]

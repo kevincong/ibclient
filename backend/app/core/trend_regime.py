@@ -99,6 +99,32 @@ def _round(v, nd=4):
     return None if v is None else round(v, nd)
 
 
+# A daily implied-vol print this many times above (or below 1/x) the median of the 10
+# values before it is a bad print, not a regime: IB's QQQ bar of 2026-11-30 read 1.2592
+# (open = high = low = close) after 0.31 the day before, a one-year median of 0.21 and
+# options quoting ~0.27, which ranked QQQ's IV at 100 and called its volatility "high".
+IV_JUMP = 2.5
+IV_JUMP_LOOKBACK = 10
+
+
+def clean_iv(history: list[float]) -> tuple[list[float], int]:
+    """The usable implied-vol values (positive, finite, not a bad print) and how many
+    prints were dropped as jumps."""
+    kept: list[float] = []
+    dropped = 0
+    for v in history:
+        if v is None or v != v or v <= 0:
+            continue
+        recent = sorted(kept[-IV_JUMP_LOOKBACK:])
+        if len(recent) >= 5:
+            m = recent[len(recent) // 2]
+            if v > IV_JUMP * m or v < m / IV_JUMP:
+                dropped += 1
+                continue
+        kept.append(v)
+    return kept, dropped
+
+
 def classify(bars: list[dict], iv_history: list[float] | None = None) -> dict:
     """Trend and volatility regime from daily bars (oldest first, dicts with
     ``high``/``low``/``close``) and an optional daily implied-vol series
@@ -140,8 +166,9 @@ def classify(bars: list[dict], iv_history: list[float] | None = None) -> dict:
 
     iv = None
     iv_rank = {"rank": None, "percentile": None}
+    iv_dropped = 0
     if iv_history:
-        clean = [v for v in iv_history if v is not None and v == v and v > 0]
+        clean, iv_dropped = clean_iv(iv_history)
         if clean:
             iv = clean[-1]
             iv_rank = rank(clean, iv)
@@ -183,5 +210,6 @@ def classify(bars: list[dict], iv_history: list[float] | None = None) -> dict:
             "iv_rank": iv_rank["rank"],
             "iv_percentile": iv_rank["percentile"],
             "iv_hv_ratio": _round(iv / hv20, 3) if iv and hv20 else None,
+            "iv_bad_prints": iv_dropped,
         },
     }
