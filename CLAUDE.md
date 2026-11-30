@@ -361,7 +361,8 @@ contents (PR #88 wiped the backtest data this way).
   `primaryExchange` and `longName` (cached per symbol)
 - Options (`/options/*`, `services/option_service.py`):
   - Chain (`GET /options/chain/{symbol}`: SMART expirations + strikes of the
-    symbol's own trading class, cached 1 h) and quotes (`GET
+    symbol's own trading class, cached 1 h; `?expiry=` = that expiration's own strikes, not the
+    union of every expiration's) and quotes (`GET
     /options/quotes/{symbol}?expiry=&right=&strikes=&around=`: bid/ask/mid,
     IV, delta/gamma/theta/vega from IB model greeks, Black-Scholes fallback
     marked `greeks_source: model`). Option tickers use their own pool
@@ -906,7 +907,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   options; no calendars, stock-backed strategies or cash-secured puts),
   previews one unit, and if its max loss exceeds `OPT_RISK_PER_TRADE` ($300)
   narrows the spread (`_narrow`: the further-OTM leg of each vertical pair
-  moves toward the other, to the widest common width that fits) before
+  moves toward the other along that expiration's own strikes, to the widest common width
+  that fits) before
   sizing by max loss. Gates: live data and live option quotes, no preview
   warnings, crossing cost ≤ 15% of premium, reward:risk ≥ 0.20 credit / 0.65
   debit, fees ≤ 15% of target; caps: one trade per underlying, 4 open,

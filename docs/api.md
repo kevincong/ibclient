@@ -18,7 +18,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
 | GET  | `/positions/` | Positions |
 | POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |
-| GET  | `/options/strategies`, `/options/chain/{symbol}`, `/options/quotes/{symbol}` | Strategy catalog + playbook, expirations/strikes, quotes with IV and greeks |
+| GET  | `/options/strategies`, `/options/chain/{symbol}` (`?expiry=`), `/options/quotes/{symbol}` | Strategy catalog + playbook, expirations/strikes (one expiration's own with `expiry`), quotes with IV and greeks |
 | GET  | `/options/regime/{symbol}`, `/options/recommend/{symbol}` | Trend/volatility regime and the strategy it calls for (built and priced) |
 | POST | `/options/strategy/preview`, `/options/strategy` | Build (`auto` or a named strategy, optional `max_risk` sizing) / place it as one combo order |
 | POST | `/options/order/preview`, `/options/order` | Price / place explicit legs, incl. closes and rolls (signed limit: + debit, - credit) |
