@@ -91,7 +91,8 @@ curl -s 'localhost:8000/backtests/scorecard?day=2026-11-27' | jq '.data.rows[] |
 
 Step 9 copies everything worth keeping to S3 (skipped until the bucket settings are in `.env`;
 see [docs/data.md](data.md)), and `scripts/tick_close.sh` converts the closed tick days and syncs
-once a day after midnight New York time. Check `after_close/<day>/s3_sync.txt` and `ticks_close.txt`:
+once a day after midnight New York time (`ticks_close.txt` also lists each converted file's CSV,
+gzip -6 and kept size, and the PR #195 verdict: Parquet stays only if >= 25% smaller than gzip). Check `after_close/<day>/s3_sync.txt` and `ticks_close.txt`:
 a `FAILED` line is retried by the next run.
 
 End-to-end tests on paper trade under the algo's tag: list their fills'

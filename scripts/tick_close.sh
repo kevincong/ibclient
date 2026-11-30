@@ -12,5 +12,6 @@ OUT=$B/backtest/results/after_close/$(TZ=America/New_York date +%F)
 mkdir -p $OUT
 export PYTHONDONTWRITEBYTECODE=1
 cd $B
-$PY -c "from backtest import ticks; print(ticks.compress(), 'tick files converted')" >> $OUT/ticks_close.txt 2>&1
+# the gzip -6 size of each CSV is measured before it is converted (PR #195 rule: Parquet only if >= 25% smaller)
+$PY -c "from backtest import ticks; s = []; n = ticks.compress(sizes=s); print(n, 'tick files converted'); print(ticks.size_report(s))" >> $OUT/ticks_close.txt 2>&1
 $PY -m backtest data --sync >> $OUT/ticks_close.txt 2>&1

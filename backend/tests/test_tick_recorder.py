@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+import gzip
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -363,3 +364,25 @@ def test_a_chunk_over_pyarrows_default_row_group_size_still_converts(tmp_path):
     assert pq.ParquetFile(d / "AAA_quotes.parquet").metadata.num_rows == n
     rows = ticks.read("2026-11-09", "AAA", "quotes", str(tmp_path))
     assert len(rows) == n and rows[-1]["ts"] == round(1795496404 + (n - 1) * 0.001, 3)
+
+
+def test_compress_measures_gzip_before_converting_and_reports_the_rule(tmp_path):
+    from datetime import date
+
+    _day(tmp_path, QUOTES * 400, TRADES * 400)
+    src = tmp_path / "2026-11-09" / "AAA_quotes.csv"
+    expected = len(gzip.compress(src.read_bytes(), compresslevel=6))
+    assert abs(ticks.gzip_size(str(src)) - expected) <= 16  # same bytes, header fields may differ
+    sizes: list[dict] = []
+    assert ticks.compress(str(tmp_path), before=date(2026, 11, 10), sizes=sizes) == 2
+    by = {r["file"]: r for r in sizes}
+    q = by["2026-11-09/AAA_quotes.csv"]
+    assert q["kept"] == "parquet" and q["csv"] > q["gzip"] > 0 and q["kept_bytes"] > 0
+    text = ticks.size_report(sizes)
+    assert "gzip -6" in text and "rule: >= 25%" in text
+    assert ("keep Parquet" in text) != ("PROPOSE gzip" in text)
+    fake = [{"file": "f", "csv": 100, "gzip": 100, "kept": "parquet", "kept_bytes": 80}]
+    assert "PROPOSE gzip" in ticks.size_report(fake)  # 20% smaller is not enough
+    fake[0]["kept_bytes"] = 75
+    assert "keep Parquet" in ticks.size_report(fake)
+    assert ticks.size_report([]) == "size: no files converted"
