@@ -107,3 +107,31 @@ def test_a_missing_day_fails_and_the_command_exits_1(tmp_path):
         text=True,
     )
     assert r.returncode == 1 and "[FAIL] files" in r.stdout, r.stdout + r.stderr
+
+
+def test_pre_market_one_sided_quotes_and_form_t_prints_are_context_not_failures(tmp_path):
+    """The real 11-30 pre-market: the stream's first row has an ask of 0, and about half the
+    reported prints are FINRA Form T reports away from the lit quote. The judges read the
+    regular session only, so neither fails the day; both are counted."""
+    q, t = _clean()
+    pre = OPEN - 5.5 * 3600  # 04:00
+    early_q = [[pre, 600.0, 0.0, 1000, 0]] + [
+        [pre + i, 600.0, 600.05, 300, 400] for i in range(1, 60)
+    ]
+    early_t = [[pre + i + 0.5, 601.0, 50, "FINRA", "T", 0, 0] for i in range(1, 50, 2)]
+    _write(tmp_path, early_q + q, early_t + t)
+    res = tickcheck.check(DAY, "SPY", str(tmp_path))
+    assert all(lvl == "OK" for lvl, _, _ in res["checks"]), res["checks"]
+    # 25 Form T prints a dollar away, and the clean day's print just after the close
+    assert res["stats"]["ext_bad_quotes"] == 1 and res["stats"]["ext_far_prints"] == round(
+        25 / 26, 3
+    )
+
+
+def test_a_one_sided_quote_in_the_regular_session_fails(tmp_path):
+    """A bid of 0 passes the judges' ask > bid filter and halves the mid: a recorder restart
+    mid-session can write one, so the day must not reach a judge unchecked."""
+    q, t = _clean()
+    q[500][1], q[500][3] = 0.0, 0
+    _write(tmp_path, q, t)
+    assert _levels(tmp_path)["values"] == "FAIL"
