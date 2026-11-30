@@ -269,6 +269,17 @@ def no_run_log_files(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_arrivals(tmp_path, monkeypatch):
+    """Arrival quotes go to a per-test folder, never backend/backtest/data/arrivals."""
+    from app.core import arrivals
+
+    monkeypatch.setattr(arrivals, "DIR", tmp_path / "arrivals")
+    arrivals.clear()
+    yield
+    arrivals.clear()
+
+
+@pytest.fixture(autouse=True)
 def isolated_ownership_ledgers(tmp_path, monkeypatch):
     """Algos' ownership ledgers (logs/<key>.owned.json) live in a per-test
     temp dir: a test's fake fills must never be adopted by a real algo."""

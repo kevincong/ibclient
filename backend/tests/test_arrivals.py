@@ -137,3 +137,42 @@ def test_order_status_shows_its_arrival(streaming, monkeypatch):
     )
     row = asyncio.run(order_service.get_order(trade.order.orderId))
     assert (row["arrivalBid"], row["arrivalAsk"]) == (500.0, 500.02)
+
+
+def test_arrivals_survive_a_backend_reload(streaming):
+    """11-30: a reload at 08:56 (a merged .py change) emptied memory and three pre-market
+    fills lost their arrival. Each stamp is also appended to the day's file."""
+    ib = FakeIB()
+    streaming[1] = _ticker(500.0, 500.02)
+    trade = arrivals.place(ib, Stock("SPY", "SMART", "USD", conId=1), MarketOrder("BUY", 1))
+    arrivals.clear()  # what a reload does to the module's memory
+    a = arrivals.lookup(1, trade.order.orderId)
+    assert (a["bid"], a["ask"]) == (500.0, 500.02)
+    [line] = (
+        (arrivals.DIR / f"{arrivals.datetime.now(arrivals.NY).date()}.jsonl")
+        .read_text()
+        .splitlines()
+    )
+    assert json.loads(line)["order"] == trade.order.orderId
+
+
+def test_another_process_lines_are_read_and_a_torn_line_is_skipped(streaming):
+    """An MCP server stamps its own orders from its own process into the same file."""
+    path = arrivals.DIR / f"{arrivals.datetime.now(arrivals.NY).date()}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"client": 101, "order": 7, "bid": 10.0, "ask": 10.01, "age_s": 0.3})
+        + "\n"
+        + '{"client": 101, "order": 8, "bi'  # a write in progress
+    )
+    assert arrivals.lookup(101, 7)["ask"] == 10.01
+    assert arrivals.lookup(101, 8) is None
+
+
+def test_a_disk_error_never_stops_an_order(streaming, monkeypatch, tmp_path):
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    monkeypatch.setattr(arrivals, "DIR", blocker / "arrivals")  # mkdir fails: a file is in the way
+    streaming[1] = _ticker(500.0, 500.02)
+    trade = arrivals.place(FakeIB(), Stock("SPY", "SMART", "USD", conId=1), MarketOrder("BUY", 1))
+    assert trade.order.orderId and arrivals.lookup(1, trade.order.orderId)["bid"] == 500.0
