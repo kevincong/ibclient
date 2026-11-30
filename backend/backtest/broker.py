@@ -14,6 +14,11 @@ Orders are evaluated once per simulated second against ``synth.MarketSim``:
 * Orders without ``outside_rth`` only work in the regular session; DAY orders
   are cancelled when the date changes.
 * Commissions follow IBKR Pro fixed pricing, per order.
+* With ``sim.ssr=1``, SEC Rule 201: a sell that opens or adds to a short while the
+  symbol is restricted (``MarketSim.ssr``) can't execute at or below the bid. When it
+  arrives its limit (a market order: none) is raised to a tick above the bid, as the
+  exchanges re-price such orders, and it rests there like any limit. The re-priced
+  level stays put when the bid moves (no further sliding).
 
 Not modelled: queue position, market impact beyond the visible levels, short
 availability, margin, rejections.
@@ -60,6 +65,7 @@ class Order:
     rested: bool = False  # a limit that has had its chance to take liquidity
     triggered: bool = False  # a stop that has become a market order
     best: float | None = None  # a trail's reference price
+    ssr: bool = False  # re-priced above the bid under Rule 201 (sim.ssr)
 
     @property
     def working(self) -> bool:
@@ -209,6 +215,13 @@ class SimBroker:
                 return
             order.triggered = True
 
+        if self.params.ssr and not order.rested and self._restricted_short(order, sec):
+            floor = round_to_tick(bid + s.tick)
+            order.type, order.limit = "LMT", max(order.limit or 0.0, floor)
+            order.rested = True  # it can't take the bid: it rests from the start
+            order.ssr = True
+            return
+
         if order.type != "LMT":
             self._take(order, sec, None)
         elif not order.rested:
@@ -220,6 +233,12 @@ class SimBroker:
                 crossed = last <= order.limit if buy else last >= order.limit
             if crossed:
                 self._fill(order, order.remaining, order.limit, sec)
+
+    def _restricted_short(self, order: Order, sec: int) -> bool:
+        """A sell that opens or adds to a short, on a symbol under Rule 201 now."""
+        if order.action != "SELL" or self.positions.get(order.symbol, Position()).qty > 0:
+            return False
+        return self.market.ssr(order.symbol, sec)
 
     def _take(self, order: Order, sec: int, limit: float | None) -> None:
         """Fill against the visible book, level by level, up to ``limit``."""

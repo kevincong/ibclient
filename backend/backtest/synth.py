@@ -87,6 +87,12 @@ class SimParams:
     latency: float = 0.3  # seconds between an order request and its arrival
     passive_fill: str = "through"  # resting limits fill when the touch crosses them
     # ("touch": already when the last price reaches them — optimistic)
+    # SEC Rule 201 (short-sale price test): once a stock trades 10% under the prior
+    # close in the regular session, and all of the next day, a short sale can't execute
+    # at or below the bid (SimBroker reprices it a tick above and it rests). Off by
+    # default until the 12-03 / 12-04 judges (they run on this simulator as frozen);
+    # on live paper, 22 of 46 short entries 11-24..27 were under it (results/ssr).
+    ssr: bool = False
     fee_plan: str = ""  # IBKR Pro plan: "fixed" / "tiered"; "" = the account's (IB_PRICING)
     fee_per_share: float = 0.005  # fixed pricing (sweepable; tiered uses app.core.costs)
     fee_min: float = 1.0  # per order
@@ -288,6 +294,7 @@ class MarketSim:
         self._series: dict[tuple[str, date], DaySeries | None] = {}
         self._current: dict[str, DaySeries] = {}  # the series last used per symbol
         self._rth: dict[date, tuple[float, float] | None] = {}
+        self._ssr: dict[tuple[str, date], float | None] = {}
 
     # --- per-second data ---
 
@@ -386,6 +393,38 @@ class MarketSim:
                     kept.append(bar)
             bars = kept
         return bars
+
+    def ssr_from(self, symbol: str, t: float) -> float | None:
+        """The second from which SEC Rule 201 restricts short sales of ``symbol`` on
+        the day of ``t``: the day's start when yesterday triggered it (yesterday's low
+        <= 0.9 x the close before), else the first regular-session second whose price
+        is <= 0.9 x yesterday's close; None when it doesn't apply that day (or the
+        daily bars to tell are missing). Cached per symbol-day."""
+        day = ny_date(t)
+        key = (symbol, day)
+        if key in self._ssr:
+            return self._ssr[key]
+        past = [b for b in self.daily_bars(symbol, t) if ny_date(b.ts) < day]
+        start = None
+        s = self.series(symbol, t)
+        if len(past) >= 2 and s is not None:
+            prev, before = past[-1], past[-2]
+            if prev.low <= 0.9 * before.close:
+                start = float(s.t0)
+            else:
+                level = 0.9 * prev.close
+                for i, px in enumerate(s.px):
+                    sec = s.t0 + i
+                    if s.is_rth(sec) and px <= level:
+                        start = float(sec)
+                        break
+        self._ssr[key] = start
+        return start
+
+    def ssr(self, symbol: str, t: float) -> bool:
+        """Whether Rule 201 restricts short sales of ``symbol`` at ``t``."""
+        start = self.ssr_from(symbol, t)
+        return start is not None and t >= start
 
     def daily_bars(self, symbol: str, t: float) -> list[Bar]:
         """Daily bars up to and including the day of ``t`` (today's so far)."""

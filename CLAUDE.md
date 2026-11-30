@@ -583,7 +583,8 @@ time (about a second per trading day). `SimHTTP` replaces
   the median trade is under 5 shares.
 - Broker (`broker.py`): limits take the book then rest; stops / trails /
   IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating;
-  DAY expiry; IBKR Pro commissions; lagging `/positions/` prices.
+  DAY expiry; IBKR Pro commissions; lagging `/positions/` prices; with
+  `sim.ssr=1` SEC Rule 201 (a short under the restriction rests a tick above the bid).
 - `runner.py`: one window per trading day in parallel worker processes
   (continuous for the multi-day algos); overrides are algo constants
   (`NAME=`), simulation parameters (`sim.NAME=`) or import-time env vars
