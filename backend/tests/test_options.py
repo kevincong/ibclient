@@ -715,3 +715,31 @@ def test_option_orders_and_closes_are_refused_while_ib_servers_are_unreachable(o
     with pytest.raises(NotConnectedError):
         asyncio.run(option_service.close_position(call.conId))
     assert opt_ib.placed == []
+
+
+def test_strikes_are_screened_again_at_the_quoted_iv_when_the_estimate_is_far_off(
+    opt_ib, monkeypatch
+):
+    """QQQ 2026-11-30: IB's implied-vol history read 1.26 while the options quoted
+    ~0.27, so a bear put spread's 0.60-delta long put was screened (and bought) 25%
+    in the money. A second screen at the quoted IV puts both legs near their targets."""
+    opt_ib.chain["strikes"] = [float(k) for k in range(40, 161, 2)]
+
+    async def bad_regime(symbol):
+        return {
+            "trend": "downtrend",
+            "volatility": "high",
+            "squeeze": False,
+            "indicators": {"iv": 1.26, "hv20": 0.25},
+            "recommendation": strategies.recommend(
+                {"trend": "downtrend", "volatility": "high", "squeeze": False}
+            ),
+        }
+
+    monkeypatch.setattr(option_service, "get_regime", bad_regime)
+    built = asyncio.run(option_service.build_strategy("XYZ", "bear_put_spread"))
+    long_put, short_put = (leg for leg in built["legs"])
+    assert long_put["action"] == "BUY" and short_put["action"] == "SELL"
+    assert abs(abs(long_put["delta"]) - 0.60) < 0.1
+    assert abs(abs(short_put["delta"]) - 0.30) < 0.1
+    assert long_put["strike"] > short_put["strike"]
