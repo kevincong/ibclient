@@ -69,10 +69,14 @@ def load(folder: str, day: str) -> list[dict]:
         return []
 
 
+ARRIVAL_FIELDS = ("arrivalBid", "arrivalAsk", "arrivalAgeS")
+
+
 def save(folder: str, executions: list[dict]) -> dict[str, int]:
     """Merge executions into their day's file; returns {day: fills in file}.
     A row already saved is replaced only by one that knows its commission
-    (IB reports commissions a moment after the fill)."""
+    (IB reports commissions a moment after the fill). A saved arrival quote
+    survives a later save without one (the backend restarted in between)."""
     by_day: dict[str, list[dict]] = {}
     for e in executions:
         by_day.setdefault(ny_day(e["time"]), []).append(e)
@@ -82,6 +86,13 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
         for e in rows:
             old = kept.get(e["execId"])
             if old is None or old.get("commission") is None or e.get("commission") is not None:
+                if (
+                    old is not None
+                    and e.get("arrivalBid") is None
+                    and old.get("arrivalBid") is not None
+                ):
+                    # a backend restart forgets arrivals: keep the one saved before it
+                    e = e | {k: old.get(k) for k in ARRIVAL_FIELDS}
                 kept[e["execId"]] = e
         rows = sorted(kept.values(), key=lambda e: (_when(e["time"]), e["execId"]))
         os.makedirs(folder, exist_ok=True)
