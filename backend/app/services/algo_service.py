@@ -548,7 +548,15 @@ _KINDS = [
         ),
     ),
     ("error", re.compile(r"error|failed|FAILED|unavailable", re.IGNORECASE)),
-    ("fill", re.compile(r"\bfilled\b|\bentered\b|BOUGHT|rotated in|pair open|partial fill")),
+    # order flow's entry ("scalp open 36 @ 137.62 (target ... stop ...)") and the pairs residual book's legs
+    # ("residual open short vs XLV (...): SELL 32/32"; "SELL 0/4" = nothing filled) are fills too
+    (
+        "fill",
+        re.compile(
+            r"\bfilled\b|\bentered\b|BOUGHT|rotated in|pair open|partial fill|scalp open"
+            r"|residual (?:open|hedge)\b.*: (?:BUY|SELL) [1-9]\d*/"
+        ),
+    ),
     (
         "exit",
         re.compile(r"\bexited\b|\bexit\b|closed|SOLD|rotated out|flatten|banked|unwinding"),
