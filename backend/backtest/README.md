@@ -633,6 +633,15 @@ first real day, 2026-11-30 pre-market, about half of SPY's and QQQ's, nearly all
 reports with the Form T condition: off-exchange, legitimately away from the lit quote). A
 one-sided row inside the session still FAILs: a bid of 0 passes the judges' `ask > bid` filter.
 
+`ext_max_silence_s` (and `ext_max_silence_at`, New York time) is the longest stretch of the
+extended sessions with neither a quote nor a print: what the Tick Recorder's staleness alert sees
+(its newest file's age; `records.stale_seconds`, 300 s). Context only. On 2026-11-30 it was
+34 s (SPY) and 23 s (QQQ), both in 17:00-18:00: quotes paused for up to 110 s while the index
+futures took their daily break, but prints kept coming and still fell inside the last quote, so
+the quote held still rather than went missing. `after_close.sh` runs tickcheck at about 16:37,
+before the after-hours session ends; `scripts/tick_close.sh` runs it again on the whole day just
+closed (`after_close/<day>/tickcheck_full.txt`).
+
 ## Charged commissions vs the fee model (`fees.py`)
 
 `python -m backtest fees [DAY] [--plan fixed|tiered] [--dir DIR]` compares each stock order of a
