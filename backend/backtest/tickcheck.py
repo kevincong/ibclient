@@ -17,7 +17,12 @@
   one-sided row outside it (the stream's first row at 04:00 has an ask of 0) is counted in
   ``ext_bad_quotes``, not failed;
 - context, never a problem: spread in ticks (median, share at one tick), unreported prints,
-  sub-penny prints (midpoint and retail executions are legitimately fractional).
+  sub-penny prints (midpoint and retail executions are legitimately fractional), and
+  ``ext_max_silence_s`` / ``ext_max_silence_at``: the longest stretch of the extended sessions
+  with neither a quote nor a print, which is what the Tick Recorder's staleness alert sees (its
+  newest file's age). On 11-30 it was under 35 s for SPY / QQQ: quotes paused for up to
+  110 s in 17:00-18:00 (the index futures' daily break; the prints then still fell inside the
+  last quote, so the quote held still rather than went missing) while prints kept coming.
 
 Each check is OK, WARN or FAIL; the exit status is 1 when anything FAILs. Thresholds are for
 SPY / QQQ class names, which quote many times a second in the regular session.
@@ -48,6 +53,18 @@ def _off_grid(p: float) -> bool:
 
 def _level(value: float, warn: float, fail: float) -> str:
     return "FAIL" if value > fail else "WARN" if value > warn else "OK"
+
+
+def _ext_silence(q: list, t: list, o: float, c: float, stats: dict) -> None:
+    """The longest stretch outside the regular session without a quote or a print. The step
+    across the regular session (last pre-market row -> first after-hours row) isn't one."""
+    ext = sorted(r["ts"] for rows in (q, t) for r in rows if not o <= r["ts"] <= c)
+    gaps = [(b - a, a) for a, b in pairwise(ext) if not (a < o and b > c)]
+    if not gaps:
+        return
+    big, at = max(gaps)
+    stats["ext_max_silence_s"] = round(big, 1)
+    stats["ext_max_silence_at"] = datetime.fromtimestamp(at, NY).strftime("%H:%M:%S")
 
 
 def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
@@ -155,6 +172,9 @@ def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
                         break
                 stats["spread_median_ticks"] = med
                 stats["spread_one_tick"] = round(_rate(spreads.get(1, 0), n), 3)
+
+    if trading:
+        _ext_silence(q, t, o, c, stats)
 
     # prints against the quote
     if t:

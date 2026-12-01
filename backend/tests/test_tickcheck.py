@@ -135,3 +135,21 @@ def test_a_one_sided_quote_in_the_regular_session_fails(tmp_path):
     q[500][1], q[500][3] = 0.0, 0
     _write(tmp_path, q, t)
     assert _levels(tmp_path)["values"] == "FAIL"
+
+
+def test_the_longest_extended_hours_silence_is_reported_across_quotes_and_prints(tmp_path):
+    """What the Tick Recorder's staleness alert sees: a stretch with neither a quote nor a print.
+    A quote pause covered by prints isn't one, and the step across the regular session isn't."""
+    q, t = _clean()
+    t = [r for r in t if r[0] <= CLOSE]  # the clean day's print just after the close
+    pre = OPEN - 3600  # 08:30
+    post = CLOSE + 3600  # 17:00
+    early_q = [[pre + i * 5, 600.0, 600.05, 300, 400] for i in range(10)]  # 08:30:00-08:30:45
+    late_q = [[post, 600.0, 600.05, 300, 400], [post + 100, 600.0, 600.05, 300, 400]]
+    late_t = [[post + 40, 600.02, 10, "FINRA", "T", 1, 0]]  # a print splits the 100 s pause
+    late_q.append([post + 400, 600.0, 600.05, 300, 400])  # 300 s with nothing at all
+    _write(tmp_path, early_q + q + late_q, t + late_t)
+    res = tickcheck.check(DAY, "SPY", str(tmp_path))
+    assert res["stats"]["ext_max_silence_s"] == 300.0
+    assert res["stats"]["ext_max_silence_at"] == "17:01:40"
+    assert all(lvl == "OK" for lvl, _, _ in res["checks"]), res["checks"]
