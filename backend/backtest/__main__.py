@@ -555,6 +555,15 @@ def cmd_tickcheck(args) -> None:
         sys.exit(1)
 
 
+def cmd_tickfeatures(args) -> None:
+    from . import tickcheck, tickfeatures
+
+    root = args.dir or tickfeatures.T.TICK_DIR
+    day = args.day or tickcheck.days(root)[-1]
+    syms = args.symbols.split(",") if args.symbols else tickcheck.symbols_on(day, root)
+    print(tickfeatures.run(day, syms, args.out, root))
+
+
 def cmd_fees(args) -> None:
     from . import fees
 
@@ -839,6 +848,13 @@ def main() -> None:
     p.add_argument("--dir", help="tick folder (default backtest/data/ticks)")
     p.add_argument("--symbols", help="comma-separated (default: every symbol of the day)")
     p.set_defaults(func=cmd_tickcheck)
+
+    p = sub.add_parser("tickfeatures", help="per-second features + forward returns of a tick day")
+    p.add_argument("day", nargs="?", help="YYYY-MM-DD (default: the latest recorded day)")
+    p.add_argument("--out", required=True, help="folder for <DAY>_<SYMBOL>.csv")
+    p.add_argument("--dir", help="tick folder (default backtest/data/ticks)")
+    p.add_argument("--symbols", help="comma-separated (default: every symbol of the day)")
+    p.set_defaults(func=cmd_tickfeatures)
 
     p = sub.add_parser("fees", help="IB's charged commissions vs the fee model, per order")
     p.add_argument("day", nargs="?", help="YYYY-MM-DD (default: the latest saved day)")

@@ -642,6 +642,18 @@ the quote held still rather than went missing. `after_close.sh` runs tickcheck a
 before the after-hours session ends; `scripts/tick_close.sh` runs it again on the whole day just
 closed (`after_close/<day>/tickcheck_full.txt`).
 
+## Per-second features from tick days (`tickfeatures.py`)
+
+`python -m backtest tickfeatures [DAY] --out DIR [--dir DIR] [--symbols SPY,QQQ]` writes one row per second of
+the regular session to `DIR/<DAY>_<SYMBOL>.csv`: the quote at the end of the second (mid, spread, top-of-book
+sizes, their imbalance, the size-weighted microprice vs the mid, quote age and updates), the second's
+buy / sell volume (reported prints, Lee-Ready as `app/core/order_flow.py`), unreported volume (mostly odd lots)
+and prints, 5 / 30 s flow imbalance and mid returns, and the labels `fwd_1` / `fwd_5` / `fwd_30` / `fwd_60`
+(the mid's move h seconds ahead, bp). Every feature uses rows stamped at or before the end of its second; only
+the `fwd_*` columns look ahead. It also prints each feature's correlation with `fwd_5` and `fwd_30`, as a
+description: a study judges its features on days it didn't look at. A full SPY + QQQ day (2026-11-30: 6.9M
+and 13M quote rows) takes about 35 s and 5.4 GB of memory (`ticks.read` loads a whole day).
+
 ## Charged commissions vs the fee model (`fees.py`)
 
 `python -m backtest fees [DAY] [--plan fixed|tiered] [--dir DIR]` compares each stock order of a
