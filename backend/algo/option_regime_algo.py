@@ -296,6 +296,7 @@ class OptionRegimeAlgo:
         self._retry_at: dict[str, float] = {}  # symbol -> epoch it may be tried again
         self._attempts: dict[tuple[str, str], int] = {}  # (day, symbol) -> entry orders sent
         self._noted: dict[str, float] = {}
+        self._narrow_note = ""  # why the last _narrow found nothing (for the skip line)
         self._running = False
 
     async def close(self) -> None:
@@ -680,6 +681,7 @@ class OptionRegimeAlgo:
         toward the other along the listed strikes. That cuts a credit
         spread's width and a debit spread's cost alike."""
         legs = priced["legs"]
+        self._narrow_note = "nothing to narrow (no vertical pair)"
         pairs = []  # (anchor index, moving index)
         for i, a in enumerate(legs):
             for j in range(i + 1, len(legs)):
@@ -696,8 +698,9 @@ class OptionRegimeAlgo:
         # 680/679 put spread can't be priced; 680/675, $280, fits $300 but was never tried).
         grids: dict[str, list[float]] = {}
         for expiry in {legs[m]["expiry"] for _, m in pairs}:
-            chain, _ = await self.backend.option_chain(symbol, expiry)
+            chain, err = await self.backend.option_chain(symbol, expiry)
             if not chain:
+                self._narrow_note = f"no strikes for {expiry} ({err})"
                 return None
             grids[expiry] = chain["strikes"]
         # Per pair: {width: strike} for its moving leg, current strike included.
@@ -714,15 +717,22 @@ class OptionRegimeAlgo:
         if len(targets) > NARROW_TRIES:
             last = len(targets) - 1
             targets = [targets[round(i * last / (NARROW_TRIES - 1))] for i in range(NARROW_TRIES)]
+        tried: list[str] = []  # what each narrower version cost, for the skip line
         for target in targets:
             narrower = order_legs(legs)
             for (_, moving), by in zip(pairs, widths, strict=True):
                 fits = [w for w in by if w <= target]
                 narrower[moving]["strike"] = by[max(fits) if fits else min(by)]
-            fitted, _ = await self.backend.option_price_legs(symbol, narrower, 1)
+            fitted, err = await self.backend.option_price_legs(symbol, narrower, 1)
             max_loss = ((fitted or {}).get("risk") or {}).get("max_loss")
             if max_loss is not None and max_loss <= budget:
                 return fitted | {"strategy": priced["strategy"], "bias": priced.get("bias")}
+            tried.append(
+                f"{target:g} wide ${max_loss:,.0f}"
+                if max_loss is not None
+                else f"{target:g} wide unpriced ({err or 'no max loss'})"
+            )
+        self._narrow_note = "tried " + "; ".join(tried) if tried else "no narrower width listed"
         return None
 
     async def _build(self, symbol: str, strategy: str, budget: float) -> tuple[dict | None, str]:
@@ -738,7 +748,7 @@ class OptionRegimeAlgo:
             if priced is None:
                 return None, (
                     f"one unit risks ${per_unit:,.0f}, over the ${budget:,.0f} budget, "
-                    "and no narrower version fits"
+                    f"and no narrower version fits: {self._narrow_note}"
                 )
         return priced, ""
 

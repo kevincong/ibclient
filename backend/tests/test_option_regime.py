@@ -533,3 +533,50 @@ def test_narrowing_steps_along_the_expirations_own_strikes(desk):
     assert fitted is not None and fitted["risk"]["max_loss"] == 250.0
     assert [leg["strike"] for leg in fitted["legs"]] == [100.0, 95.0]
     assert all(k in listed for strikes in asked for k in strikes)  # never an unlisted strike
+
+
+def test_a_failed_narrowing_says_what_it_tried(desk):
+    """12-01 10:01: GLD skipped with 'no narrower version fits' though a $2 spread ($147.50)
+    fit the budget when re-run minutes later: the line didn't say what the tries had cost."""
+    algo = desk.make_algo()
+    expiry = "20270115"
+    listed = [float(k) for k in range(90, 111)]
+
+    async def option_chain(symbol, expiry_=None):
+        return {"strikes": listed}, None
+
+    async def option_price_legs(symbol, legs, quantity):
+        width = abs(legs[0]["strike"] - legs[1]["strike"])
+        if width <= 2:
+            return None, f"{symbol}: no quotes"
+        return {"legs": legs, "risk": {"max_loss": 100.0 * width}}, None
+
+    algo.backend.option_chain = option_chain
+    algo.backend.option_price_legs = option_price_legs
+    legs = [
+        {
+            "action": "SELL",
+            "right": "C",
+            "strike": 100.0,
+            "expiry": expiry,
+            "ratio": 1,
+            "delta": 0.3,
+        },
+        {
+            "action": "BUY",
+            "right": "C",
+            "strike": 110.0,
+            "expiry": expiry,
+            "ratio": 1,
+            "delta": 0.15,
+        },
+    ]
+    priced = {"strategy": "bear_call_spread", "bias": "bearish", "legs": legs}
+    assert run(algo._narrow("XYZ", priced, 250.0)) is None
+    assert algo._narrow_note.startswith("tried 9 wide $900")
+    assert algo._narrow_note.endswith(
+        "1 wide unpriced (XYZ: no quotes)"
+    )  # 6 of the widths are tried
+    single = {"strategy": "long_put", "legs": legs[:1]}
+    assert run(algo._narrow("XYZ", single, 250.0)) is None
+    assert algo._narrow_note == "nothing to narrow (no vertical pair)"
