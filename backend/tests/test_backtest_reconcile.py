@@ -313,3 +313,20 @@ def test_sim_vs_real_compares_like_with_like_fees(tmp_path):
     t = reconcile.totals(str(path), "x")
     assert t["real_pnl"] == pytest.approx(-0.05) and t["real_pnl_fixed"] == pytest.approx(-1.03)
     assert t["real_pnl_vs_sim"] == pytest.approx(-1.03)
+
+
+def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_design():
+    """12-01: ttr trades ~20-30 a day by design (simulated 10-38, real 19-34) and soxl 3-11 (its backtest
+    halves); the bands still catch an algo that stopped trading or runs away."""
+
+    def per_day(key, trades, days=5):
+        lines = reconcile.check(
+            _totals(days, trades, -2.5 * trades, 0, 0.0), [], reconcile.EXPECTATIONS[key]
+        )
+        return next(status for status, line in lines if line.startswith("real trades per day"))
+
+    assert per_day("top_trade_rate", 131) == "OK"  # 26.2 a day, the 11-24..12-01 paper average
+    assert per_day("top_trade_rate", 40) == "OUTSIDE"  # 8 a day: stuck
+    assert per_day("top_trade_rate", 350) == "OUTSIDE"  # 70 a day: runaway
+    assert per_day("soxl_soxs", 43) == "OK"  # 8.6 a day
+    assert per_day("soxl_soxs", 80) == "OUTSIDE"  # 16 a day
