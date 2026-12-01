@@ -23,8 +23,8 @@ RUN_FILE = re.compile(r"_(\d{8})_\d{6}\.log$")
 NY = ZoneInfo("America/New_York")
 
 
-def logged(key: str, day: str, logs: str) -> tuple[float, int]:
-    """Sum and count of ``key``'s exit lines dated ``day`` across its run logs.
+def day_lines(key: str, day: str, logs: str) -> list[str]:
+    """``key``'s run-log lines dated ``day``, across its run logs, in file order.
 
     Lines stamped ``[MM-DD HH:MM:SS]`` carry their date; ``[HH:MM:SS]`` lines
     take the run file's start date, plus one day each time the clock wraps. A
@@ -34,13 +34,13 @@ def logged(key: str, day: str, logs: str) -> tuple[float, int]:
     checked is the day its log was last written (2026-11-30: gap continuation's
     and ORB's Monday exits read as Saturday's and were flagged).
     """
-    total, n = 0.0, 0
+    out = []
     target = date.fromisoformat(day)
     for path in sorted(glob.glob(os.path.join(logs, f"{key}_2*.log"))):
         m = RUN_FILE.search(path)
         if not m:
             continue
-        d = date(int(m[1][:4]), int(m[1][4:6]), int(m[1][6:]))
+        d = start = date(int(m[1][:4]), int(m[1][4:6]), int(m[1][6:]))
         if d > target:
             continue
         written = datetime.fromtimestamp(os.path.getmtime(path), NY).date()
@@ -51,8 +51,11 @@ def logged(key: str, day: str, logs: str) -> tuple[float, int]:
                 st = STAMP.match(line)
                 if not st:
                     continue
-                if st[1]:
-                    rows.append((date(d.year, int(st[1]), int(st[2])), None, line))
+                if st[
+                    1
+                ]:  # dated: its own month and day; a month before the file's start is next year
+                    mo, dd = int(st[1]), int(st[2])
+                    rows.append((date(d.year + (mo < start.month), mo, dd), None, line))
                     continue
                 hms = st[3] + st[4] + st[5]
                 if last is not None and hms < last:
@@ -63,12 +66,21 @@ def logged(key: str, day: str, logs: str) -> tuple[float, int]:
         for current, seg, line in rows:
             if seg == segment and written > current:
                 current = written  # the last stretch of time-only lines
-            if current != target or ("exited" not in line and "closed" not in line):
-                continue
-            p = PNL.search(line)
-            if p:
-                total += float(p[1])
-                n += 1
+            if current == target:
+                out.append(line.rstrip("\n"))
+    return out
+
+
+def logged(key: str, day: str, logs: str) -> tuple[float, int]:
+    """Sum and count of ``key``'s exit lines (``pnl=`` / ``realized=``) dated ``day``."""
+    total, n = 0.0, 0
+    for line in day_lines(key, day, logs):
+        if "exited" not in line and "closed" not in line:
+            continue
+        p = PNL.search(line)
+        if p:
+            total += float(p[1])
+            n += 1
     return round(total, 2), n
 
 

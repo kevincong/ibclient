@@ -50,3 +50,14 @@ def test_a_log_written_the_day_it_started_is_unchanged(tmp_path):
         "[10:15:00] [DIA] exited ~@ 1 realized=-0.76",
     ], "2026-11-30T10:15:00")  # fmt: skip
     assert pc.logged("vwap_reversion", "2026-11-30", str(tmp_path)) == (-0.76, 1)
+
+
+def test_dated_lines_cross_the_year_end(tmp_path):
+    _log(tmp_path, "soxl_soxs_20261231_200000.log", [
+        "[12-31 20:00:00] algo running",
+        "[01-04 10:00:00] [SOXL] exited ~@ 1 realized=+3.00",
+    ], "2027-01-04T10:00:00")  # fmt: skip
+    assert pc.logged("soxl_soxs", "2027-01-04", str(tmp_path)) == (3.0, 1)
+    assert pc.day_lines("soxl_soxs", "2026-12-31", str(tmp_path)) == [
+        "[12-31 20:00:00] algo running"
+    ]
