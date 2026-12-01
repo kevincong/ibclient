@@ -322,3 +322,30 @@ def test_the_note_command_never_opens_a_run_log(monkeypatch):
     monkeypatch.setattr(mod.DiscordNotifier, "_post", refused)
     assert run(mod.note("hello")) is False
     assert to_run_log == []
+
+
+def test_the_notifier_never_alerts_on_its_own_log(dn):
+    """12-01 15:55-16:01: an alert about another algo's errors was logged as 'posted to alerts: ...
+    error line(s) ...', read back as a new error in the notifier's own log, and alerted on every poll (78
+    alerts). Its own log is never a source of error alerts; another algo's still is, with the text shown."""
+    _, n = dn
+    health = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+
+    def algos(errors):
+        return [
+            {"key": "discord_notifier", "trades": False, "running": True,
+             "last_run": {"file": "dn_1.log", "counts": {"error": errors},
+                          "last_line": {"time": "16:00:28", "text": "posted to alerts: 🟠 x: 1 new error line(s)"}}},
+            {"key": "top_trade_rate", "trades": True, "running": True,
+             "last_run": {"file": "ttr_1.log", "counts": {"error": errors},
+                          "last_line": {"time": "15:55:03", "text": "[WMB] session-end flatten failed"}}},
+        ]  # fmt: skip
+
+    assert run(n.check_alerts(health, algos(1))) == []  # baseline
+    lines = run(n.check_alerts(health, algos(5)))
+    assert not any("discord_notifier" in x for x in lines)
+    assert any(
+        "top_trade_rate: 4 new error line(s)" in x
+        and "(last line: [WMB] session-end flatten failed)" in x
+        for x in lines
+    )

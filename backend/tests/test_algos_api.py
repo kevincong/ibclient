@@ -41,6 +41,14 @@ def test_classify_event_kinds():
     assert classify("flatten requested: stopping and closing this algo's positions") == "info"
     assert classify("flatten finished; stopping") == "info"
     assert classify("algo running via http://x | stop=1.5x30mVol") == "info"
+    # order flow's entry line mentions its stop; the pairs residual book logs filled / requested shares (#259)
+    assert classify("[SOXX] scalp open 36 @ 137.62 (target +0.06% stop -0.05%)") == "fill"
+    assert classify("[BMY] residual open short vs XLV (s=+1.68, beta 1.11): SELL 32/32") == "fill"
+    assert classify("[XLE] residual hedge 0 -> 28: BUY 28/28") == "fill"
+    assert classify("[AMGN] residual open short vs XLV (s=+1.70, beta 1.52): SELL 0/4") == "order"
+    # the notifier's record of a posted message quotes "error" but is not one (12-01 alert loop)
+    assert classify("posted to alerts: 🟠 top_trade_rate: 2 new error line(s) in its log") == "info"
+    assert classify("posted to fills: `15:11:03` top_trade_rate entry BUY 21 WMB @ 70.90") == "info"
     assert classify("end-of-day flatten: closing 2 position(s)") == "exit"
     # The backend restarting for a deploy (11-27 12:15): not an algo error.
     assert (
