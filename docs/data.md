@@ -31,6 +31,21 @@ it can follow 2 symbols. The data therefore grows with the number of days, not w
 names. IB's historical ticks cannot backfill a day (1,000 ticks per request), so a day not
 recorded live is lost.
 
+What the sizes mean (measured on SPY / QQQ, 2026-11-30):
+- **Quote sizes are shares, round lots only.** Every bid / ask size is a whole number of round
+  lots, and none is smaller than one. Since November 2025 the round lot depends on the price:
+  100 shares up to $250, 40 up to $1,000, 10 up to $10,000, then 1, so SPY and QQQ quote in
+  multiples of 40. Odd-lot orders resting at the touch aren't in the quoted size. A print at an
+  unchanged bid shrinks the bid size by about the print's size or more (lower quartile 1.0x,
+  median 1.1x for SPY and 1.6x for QQQ; cancels and the 40-share rounding add the rest), never by
+  a hundredth of it, so the units are shares, not lots.
+- **Prints include odd lots, and IB flags every one `unreported`.** In SPY's regular session
+  on that day, 319k of 626k prints were odd lots (under 40 shares), all flagged `unreported`.
+  They were 7% of the volume. So a reader that drops `unreported` prints also drops the odd lots.
+- **The Level 2 book (Book Recorder) does show odd lots.** In the recorded books, 4% of the
+  levels are smaller than a round lot and 25-33% aren't a multiple of one. An odd-lot signal has
+  to come from the books, not from the tick quotes.
+
 ## Four tiers
 
 `python -m backtest data` lists everything the platform writes, with sizes, by tier

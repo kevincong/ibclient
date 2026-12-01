@@ -15,6 +15,10 @@ dictionary-encoded. Decoding divides by 1000 / 10,000, which gives the double ne
 exactly as ``float()`` of the CSV text does, and the converter verifies every value against the
 CSV before the CSV is removed; a file that doesn't round-trip stays CSV and is gzipped.
 
+Sizes are shares. Quote sizes count round lots only (100 shares up to $250, 40 up to $1,000 ...:
+SPY and QQQ quote in multiples of 40), so odd-lot orders at the touch are invisible; prints
+include odd lots, and IB flags every odd-lot print ``unreported`` (docs/data.md).
+
 When a day is finished does not depend on the trading hours: files are partitioned by New York
 calendar date (the recorder writes each tick to the file of its own date), so a day is closed
 once that date is over and its files were idle for a few minutes (``is_closed``). That holds
