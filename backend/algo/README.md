@@ -757,7 +757,11 @@ read from the repo-root `.env` (git-ignored, never logged):
   recorder that should be recording but has gone quiet.
 - `DISCORD_WEBHOOK_CLAUDE`: never posted by the loop; `python
   backend/algo/utils/discord_notifier.py note "text"` posts one status note
-  (the research loop's updates).
+  (the research loop's updates); it prints instead of logging, so it never opens a run log or
+  touches the running notifier's pid marker.
+
+Every message posted is also written to the notifier's run log (`posted to <channel>: ...`, the
+first 5 lines), so an alert seen in Discord can be found afterwards.
 
 Robustness: a failed post pauses that channel (10 s doubling to 5 min) and
 nothing is lost meanwhile: unsent fills stay unsent, an alert stays pending, a

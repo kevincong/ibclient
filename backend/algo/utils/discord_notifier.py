@@ -184,9 +184,20 @@ def protection_alerts(algo: dict) -> dict[str, str]:
     }
 
 
+POSTED_LOG_LINES = 5  # lines of each posted message copied into the run log
+
+
 class DiscordNotifier:
-    def __init__(self, send: Callable[[str, str], Awaitable[bool]] | None = None) -> None:
-        self.backend = BackendClient(log=log)
+    def __init__(
+        self,
+        send: Callable[[str, str], Awaitable[bool]] | None = None,
+        say: Callable[[str], None] | None = None,
+    ) -> None:
+        # Where this instance's messages go: the run log for the running notifier; `print` for the
+        # one-shot `note` command, which must not open a run log (that also rewrites the running
+        # notifier's pid marker, so the dashboard would lose it).
+        self.say = say or log
+        self.backend = BackendClient(log=self.say)
         self.hooks = webhooks()
         self._send = send or self._post
         self._http = httpx.AsyncClient(timeout=20)
@@ -239,10 +250,10 @@ class DiscordNotifier:
                     continue
                 if r.status_code < 300:
                     return True
-                log(f"{channel}: Discord answered {r.status_code}")
+                self.say(f"{channel}: Discord answered {r.status_code}")
                 return False
             except httpx.HTTPError as e:
-                log(f"{channel}: post failed ({type(e).__name__})")
+                self.say(f"{channel}: post failed ({type(e).__name__})")
                 await asyncio.sleep(2)
         return False
 
@@ -262,11 +273,17 @@ class DiscordNotifier:
             await asyncio.sleep(0)  # yield between messages
         if ok:
             self.failures[channel] = 0
+            # what was posted, so an alert the user saw can be found in the run log
+            shown = " | ".join(line[:120] for line in lines[:POSTED_LOG_LINES])
+            more = (
+                f" (+{len(lines) - POSTED_LOG_LINES} more)" if len(lines) > POSTED_LOG_LINES else ""
+            )
+            self.say(f"posted to {channel}: {shown}{more}")
         else:
             n = self.failures.get(channel, 0) + 1
             self.failures[channel] = n
             self.paused_until[channel] = now + min(300.0, 10.0 * 2 ** (n - 1))
-            log(
+            self.say(
                 f"{channel}: post failed ({n} in a row); retrying in {self.paused_until[channel] - now:.0f} s"
             )
         return ok
@@ -479,7 +496,7 @@ class DiscordNotifier:
 
 async def note(text: str) -> bool:
     """Post one status note to #claude-updates (DISCORD_WEBHOOK_CLAUDE)."""
-    n = DiscordNotifier()
+    n = DiscordNotifier(say=print)  # never the run log: see DiscordNotifier.__init__
     try:
         return await n.send("claude", [text])
     finally:

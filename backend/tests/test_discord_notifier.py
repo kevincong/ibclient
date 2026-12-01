@@ -280,3 +280,45 @@ def test_a_stop_gap_from_the_algos_own_exit_never_alerts(dn, monkeypatch):
     assert run(n.check_alerts(ok, algos)) == []
     t["now"] += mod.PROT_GRACE_SECONDS + 1
     assert any("NBIS -5 sh has NO stop" in x for x in run(n.check_alerts(ok, algos)))
+
+
+def test_every_posted_message_is_logged(dn, monkeypatch):
+    """11-30: the user got 'no stop' alerts nobody could find afterwards; each post now leaves a run-log line."""
+    _, n = dn
+    logged = []
+    n.say = logged.append
+    assert run(n.send("alerts", ["SNDK -10 sh has NO stop"]))
+    assert logged == ["posted to alerts: SNDK -10 sh has NO stop"]
+    logged.clear()
+    assert run(n.send("fills", [f"fill {i}" for i in range(7)]))
+    assert logged == ["posted to fills: fill 0 | fill 1 | fill 2 | fill 3 | fill 4 (+2 more)"]
+
+
+def test_a_failed_post_is_not_logged_as_posted(dn, monkeypatch):
+    _, n = dn
+    logged = []
+    n.say = logged.append
+
+    async def down(channel, text):
+        return False
+
+    n._send = down
+    assert not run(n.send("alerts", ["x"]))
+    assert not any(line.startswith("posted to") for line in logged)
+
+
+def test_the_note_command_never_opens_a_run_log(monkeypatch):
+    """A `note` run that logged would create a run-log file and rewrite the running notifier's pid
+    marker (run_logger.write_line); a failed note did that before 12-01."""
+    from utils import discord_notifier as mod
+
+    to_run_log = []
+    monkeypatch.setattr(mod, "log", to_run_log.append)  # the run-log logger
+    monkeypatch.setattr(mod, "webhooks", lambda env_path=None: {"claude": "c"})
+
+    async def refused(self, channel, text):
+        return False  # Discord refuses: the failure path logs too
+
+    monkeypatch.setattr(mod.DiscordNotifier, "_post", refused)
+    assert run(mod.note("hello")) is False
+    assert to_run_log == []
