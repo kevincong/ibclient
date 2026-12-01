@@ -567,7 +567,11 @@ _KINDS = [
 ]
 # Process lifecycle lines (start banner, stop/flatten requests) are info,
 # whatever words they contain ("stop=1.5x", "closing ... positions").
-_LIFECYCLE = re.compile(r"^(algo running via|flatten requested|flatten finished|stopping \()")
+# "posted to ..." = the Discord notifier's record of a message it sent (#262): the message itself may say
+# "error" (an alert about another algo's errors) and must not count as one (12-01 15:55 alert loop).
+_LIFECYCLE = re.compile(
+    r"^(algo running via|flatten requested|flatten finished|stopping \(|posted to [a-z]+: )"
+)
 _LINE = re.compile(r"^\[(?P<time>[\d\-: ]+)\]\s*(?P<text>.*)$")
 _SYMBOL = re.compile(r"^\[(?P<sym>[A-Z0-9./]+)\]")
 _REALIZED = re.compile(r"(?:realized|pnl)=(?P<v>[+-]?\d+(?:\.\d+)?)")

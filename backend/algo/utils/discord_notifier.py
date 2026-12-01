@@ -184,6 +184,7 @@ def protection_alerts(algo: dict) -> dict[str, str]:
     }
 
 
+SELF_KEY = "discord_notifier"  # this tool's registry key
 POSTED_LOG_LINES = 5  # lines of each posted message copied into the run log
 
 
@@ -375,10 +376,18 @@ class DiscordNotifier:
             run = a.get("last_run") or {}
             errors = (run.get("counts") or {}).get("error") or 0
             seen = self.errors_seen.get(a["key"])
-            if seen is not None and seen[0] == run.get("file") and errors > seen[1]:
+            # never on its own log: its lines quote the alerts it posts (12-01 15:55: an alert about
+            # errors, logged as posted, read back as a new error -> an alert every poll)
+            if (
+                a["key"] != SELF_KEY
+                and seen is not None
+                and seen[0] == run.get("file")
+                and errors > seen[1]
+            ):
+                last = run.get("last_line") or ""
+                last = last.get("text", "") if isinstance(last, dict) else str(last)
                 found[f"errors:{a['key']}:{errors}"] = (
-                    f"🟠 {a['key']}: {errors - seen[1]} new error line(s) in its log "
-                    f"(last line: {str(run.get('last_line') or '')[:200]})"
+                    f"🟠 {a['key']}: {errors - seen[1]} new error line(s) in its log (last line: {last[:200]})"
                 )
             self.errors_seen[a["key"]] = (run.get("file"), errors)
             rec = a.get("recording") or {}
