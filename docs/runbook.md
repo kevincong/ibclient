@@ -77,8 +77,8 @@ cd backend && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python -m backtest scorecar
 today's fills (IB keeps today's only), ORB's reconcile row, the bars of every
 name top trade rate ranked, the 5-second bars of its trade windows, the book
 recorder's names and the recorded scans, runs `scripts/pnl_check.py` (the scorecard vs each algo's own logged P&L; `CHECK` lines need a look) and
-`scripts/algo_activity.py` (`activity.txt`: per algo the day's orders / fills / skips / errors, and an IDLE line
-for an algo without a fill in 3 trading days, with its most frequent skip reasons) and, on a tick day,
+`scripts/algo_activity.py` (`activity.txt`: per algo the day's orders / fills / skips / errors, its top skips on a
+day without a fill, and an IDLE line for an algo without a fill in 3 / 10 / 20 / 65 trading days by horizon) and, on a tick day,
 `python -m backtest tickcheck <day>` (`tickcheck.txt`, ending with its exit status; a FAIL also
 leaves `TICKCHECK_FAIL.txt`, `scripts/preflight.py` warns about it before the next open, and the
 tick judges leave that day out). From the saved fills it also writes `fees.txt` (`backtest fees`

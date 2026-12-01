@@ -8,13 +8,15 @@ order / fill / exit / risk / skip / error / info). Per trading algo of the regis
 day's counts, the last fill and the most frequent skip and error lines (symbols and numbers
 blanked, so "[QQQ] skip: width 5.00 > 300" and "[SPY] skip: width 2.50 > 300" count together).
 
-IDLE = no fill on the day nor on the N trading days before it (default 2, so 3 days in a row),
-with the reasons it gave. A daily or multi-week algo can be idle by design (``horizon`` is shown);
-the line says what it was waiting for, so a silent bug (option_regime skipped QQQ 11-27..30 on an
-unlisted strike width, unnoticed for 4 days) shows up the first evening it matters.
+IDLE = no fill on the day nor on the trading days before it, N days in a row by the algo's registry
+horizon (``IDLE_DAYS``: 3 for scalp / intraday, 10 multi-day, 20 multi-week, 65 multi-month; ``--idle-days``
+overrides it for all), with the reasons it gave. An algo without a fill on the day also gets a line with its
+most frequent skips, whatever its horizon, so a silent bug (option_regime skipped QQQ 11-27..30 on an unlisted
+strike width, unnoticed for 4 days) shows up the first evening.
 """
 
 import argparse
+import glob
 import os
 import re
 import sys
@@ -75,14 +77,30 @@ def previous_trading_days(day: str, n: int) -> list[str]:
     return out
 
 
+def first_log_day(key: str, logs: str) -> str:
+    """The start date of the algo's oldest run log ("9999-12-31" if none)."""
+    days = []
+    for path in glob.glob(os.path.join(logs, f"{key}_2*.log")):
+        m = re.search(r"_(\d{4})(\d{2})(\d{2})_\d{6}\.log$", path)
+        if m:
+            days.append(f"{m[1]}-{m[2]}-{m[3]}")
+    return min(days, default="9999-12-31")
+
+
 def top(counter: Counter) -> str:
     return "; ".join(f"'{r}' x{n}" for r, n in counter.most_common(TOP)) or "none"
 
 
-def report(day: str, logs: str, idle_days: int = 2) -> str:
-    out = [
-        f"algo activity {day} (run-log lines dated that day; IDLE = no fill on it and the {idle_days} trading days before)"
-    ]
+# Trading days without a fill before an algo reads IDLE, by its registry horizon: an intraday algo
+# quiet for 3 days is news, a monthly rotation quiet for 3 days is normal.
+IDLE_DAYS = {"Scalp": 3, "Intraday": 3, "Multi-day": 10, "Multi-week": 20, "Multi-month": 65}
+DEFAULT_IDLE_DAYS = 3
+
+
+def report(day: str, logs: str, idle_days: int | None = None) -> str:
+    """``idle_days`` (in a row, the day included) overrides the per-horizon ``IDLE_DAYS``."""
+    rule = f"{idle_days} trading days" if idle_days else "3 / 10 / 20 / 65 trading days by horizon"
+    out = [f"algo activity {day} (run-log lines dated that day; IDLE = no fill in {rule})"]
     idle = []
     for a in ALGOS:
         if not a.get("trades", True):
@@ -100,15 +118,21 @@ def report(day: str, logs: str, idle_days: int = 2) -> str:
             )
             if k["error"]:
                 out.append(f"      errors: {top(act['errors'])}")
+            if not k["fill"] and k["skip"]:  # what it waited for today, whatever its horizon
+                out.append(f"      skips: {top(act['skips'])}")
         if k["fill"]:
             continue
-        before = [activity(key, d, logs) for d in previous_trading_days(day, idle_days)]
+        n = idle_days or IDLE_DAYS.get(a.get("horizon") or "", DEFAULT_IDLE_DAYS)
+        window = previous_trading_days(day, n - 1)
+        if window and first_log_day(key, logs) > window[-1]:
+            continue  # too little history to call it idle yet
+        before = [activity(key, d, logs) for d in window]
         if any(b["kinds"]["fill"] for b in before):
             continue
         skips = act["skips"] + sum((b["skips"] for b in before), Counter())
         quiet = sum(1 for b in [act, *before] if not b["lines"])
         idle.append(
-            f"  IDLE {key} ({a.get('horizon') or '?'}): no fill in {idle_days + 1} trading days"
+            f"  IDLE {key} ({a.get('horizon') or '?'}): no fill in {n} trading days"
             + (f", {quiet} of them without a log line" if quiet else "")
             + f" | top skips: {top(skips)}"
         )
@@ -119,7 +143,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("day")
     ap.add_argument("logs")
-    ap.add_argument("--idle-days", type=int, default=2)
+    ap.add_argument(
+        "--idle-days", type=int, help="override the per-horizon IDLE_DAYS for every algo"
+    )
     a = ap.parse_args()
     print(mask(report(a.day, a.logs, a.idle_days)))  # error lines can quote paths or ids
     return 0
