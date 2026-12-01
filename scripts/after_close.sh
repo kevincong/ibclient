@@ -50,7 +50,7 @@ fi
 # 7) the scorecard vs each algo's own logged exit P&L (catches mis-paired fills or mis-booked exits; CHECK lines need a look)
 [ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
 # 7a) each trading algo's day from its run logs (orders, fills, skips with their top reasons, errors); IDLE = no fill in
-# 3 trading days, with what it was waiting for (option_regime skipped QQQ 11-27..30 unnoticed)
+# 3 / 10 / 20 / 65 trading days by horizon, with what it was waiting for (option_regime skipped QQQ 11-27..30 unnoticed)
 $PY $ROOT/scripts/algo_activity.py $DAY algo/logs > $OUT/activity.txt 2>&1
 # 7b) data quality of today's tick recording (order, crossed quotes, regular-session coverage, gaps) while a recorder
 # problem can still be fixed before the next open; tick judges leave out a day with a FAIL. Seconds per symbol-day.
