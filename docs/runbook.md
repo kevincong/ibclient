@@ -53,6 +53,13 @@ Restart an algo (stop, wait ~10 s, start) after a PR that changes it or its
 `run_env`, ideally while it holds nothing (`owned` = `{}`); a restart adopts
 open positions, and after any restart with positions check its `protection`.
 
+`./start.sh stop` stops every algo too (SIGINT, as above) and saves which were
+running, with their sessions, to `logs/stopped_algos.txt`. `start`, `restart`
+and `deploy` never start algos; they print `NOT RUNNING: ... algo(s) stopped by
+'./start.sh stop'` while that file lists any. `./start.sh resume` starts them
+again through the backend (each with its pinned `run_env`) and keeps only the
+ones that failed in the file.
+
 ## Pick up merged PRs (deploy)
 
 ```bash
