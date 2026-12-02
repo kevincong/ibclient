@@ -129,7 +129,10 @@ export default function OrderBookCard({ selected, algos, onSelectSymbol }) {
               <button
                 key={s}
                 type="button"
-                onClick={() => setTab(s)}
+                onClick={() => {
+                  setTab(s)
+                  onSelectSymbol?.(s) // the chart, ticket and options panel follow the book
+                }}
                 className={clsx('rounded-md border px-2 py-1 text-xs', s === shown ? 'border-accent text-accent' : 'border-line text-ink-2 hover:bg-surface-2')}
               >
                 {s}

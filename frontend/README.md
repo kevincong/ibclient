@@ -26,7 +26,8 @@ standalone algos.
   (from the algos' ownership ledgers).
 - **Order book**: Level 2 for the books the backend already streams (IBKR
   allows 3 at once and top trade rate, order flow and the Book Recorder hold
-  them), so it never asks IB for one: a tab per book, a 10-level ladder with
+  them), so it never asks IB for one: a tab per book (clicking one also
+  makes it the selected symbol, so the chart above shows it), a 10-level ladder with
   each level's exchange and size bars, spread / mid / microprice, the
   depth-weighted imbalance gauge with top trade rate's entry thresholds, and
   who reads the book. Polls `/market/depth/active` and `?peek=true` only

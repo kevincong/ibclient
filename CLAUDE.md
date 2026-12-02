@@ -530,7 +530,8 @@ contents (PR #88 wiped the backtest data this way).
   protective stop); dashboard orders are tagged `manual:dashboard`
 - Order book card (`OrderBookCard.jsx`, below the Protect card): Level 2 of the books the
   backend already streams (top trade rate's, order flow's, the Book Recorder's; IBKR allows
-  3 and they hold them), read with `peek` so it never takes a line: a tab per book, a 10-level
+  3 and they hold them), read with `peek` so it never takes a line: a tab per book (clicking one also selects that
+  symbol for the chart, ticket and options panel), a 10-level
   ladder with exchange and size bars, spread / mid / microprice, the imbalance gauge with top
   trade rate's entry thresholds (0.6 / 0.45) and who reads the book; polls only while open
 - Options panel for the selected symbol (`OptionsPanel.jsx`): regime read-out
