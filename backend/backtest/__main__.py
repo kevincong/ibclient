@@ -161,7 +161,7 @@ def cmd_run(args) -> None:
         note = f"  ERROR {result['error']}" if result["error"] else ""
         print(f"  {result['label']}: {len(result['trades'])} trades {pnl:+.2f}{note}", flush=True)
 
-    print(f"{args.algo}: {len(spans)} window(s), {args.jobs} worker(s)")
+    print(f"{args.algo}: {len(spans)} window(s), up to {args.jobs} workers by free memory")
     combined = _combine(runner.run_many(tasks, args.jobs, progress))
     print(report.format_summary(combined["summary"]))
     for error in combined["errors"]:
@@ -188,7 +188,7 @@ def cmd_sweep(args) -> None:
     tasks, spans = _tasks(args, combos, None)
     print(
         f"{args.algo}: {len(combos)} combination(s) x {len(spans)} window(s) = "
-        f"{len(tasks)} runs, {args.jobs} worker(s)"
+        f"{len(tasks)} runs, up to {args.jobs} workers by free memory"
     )
     started = wall.monotonic()
     count = 0
@@ -655,7 +655,12 @@ def main() -> None:
         )
         p.add_argument("--continuous", action="store_true", help="one run across all days")
         p.add_argument("--set", action="append", metavar="NAME=VALUE", help="override (repeatable)")
-        p.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
+        p.add_argument(
+            "--jobs",
+            type=int,
+            default=os.cpu_count() or 1,
+            help="most worker processes at once (fewer while free memory is short)",
+        )
         p.add_argument("--out", help="results folder (default backtest/results/<run>)")
 
     p = sub.add_parser("run", help="one backtest")

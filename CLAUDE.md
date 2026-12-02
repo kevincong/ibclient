@@ -614,7 +614,10 @@ time (about a second per trading day). `SimHTTP` replaces
   DAY expiry; IBKR Pro commissions; lagging `/positions/` prices; with
   `sim.ssr=1` SEC Rule 201 (a short under the restriction rests a tick above the bid).
 - `runner.py`: one window per trading day in parallel worker processes
-  (continuous for the multi-day algos); overrides are algo constants
+  (continuous for the multi-day algos); `--jobs` (default one per CPU) is only the most at
+  once: `backtest/workers.py` starts 2, measures each finished worker's peak memory and adds
+  workers while free memory minus a 4 GB reserve (`BACKTEST_MEM_RESERVE_GB`) fits another
+  (x1.3), none new below 25% free (12-02 08:02: 13 workers of 3-5 GB froze the Mac); overrides are algo constants
   (`NAME=`), simulation parameters (`sim.NAME=`) or import-time env vars
   (`env.NAME=`). The algo's ledger / journal files go to a temp folder per
   run, never `backend/algo/logs/`.

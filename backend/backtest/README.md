@@ -412,6 +412,9 @@ after 20:00 (the 20:07 evening save) so no day is incomplete.
 - `server.py` — the backend's REST surface over those two (`SimHTTP` replaces
   `BackendClient.http`).
 - `runner.py` — runs an algo for a window; workers are fresh processes.
+- `workers.py` — how many workers run at once: `--jobs` is the upper bound; it starts 2,
+  learns each finished worker's peak memory and adds workers only while free memory (minus a
+  4 GB reserve, `BACKTEST_MEM_RESERVE_GB`) fits one more; nothing new below 25% free.
   The algo's ledger / journal / open-trade files go to a temp folder per run,
   never `backend/algo/logs/`.
 - `report.py` — statistics. `book.py` / `edge.py` / `calibrate.py` —
