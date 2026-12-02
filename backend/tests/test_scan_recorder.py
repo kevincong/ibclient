@@ -3,6 +3,7 @@
 import asyncio
 from datetime import date, datetime
 
+import pytest
 from backtest import scans
 
 from app.core.market_calendar import NY
@@ -116,3 +117,30 @@ def test_status_line_is_an_error_on_the_card_only_when_scans_failed():
 
     assert classify(sr.status_line(12, 0)) == "info"
     assert classify(sr.status_line(12, 2)) == "error"
+
+
+def test_a_failure_is_reported_in_one_summary_only(monkeypatch):
+    """The summary counts failures since the previous one: an old failure must not turn
+    every later summary into a new error line (one Discord alert each)."""
+    lines: list[str] = []
+    monkeypatch.setattr(sr, "log", lines.append)
+    rec = sr.ScanRecorder()
+    t = [0.0]
+    monkeypatch.setattr(sr.clock, "monotonic", lambda: t[0])
+
+    async def check():
+        pass
+
+    async def stop(_):
+        t[0] += sr.STATUS_SECONDS
+        if len(lines) >= 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(rec, "check", check)
+    monkeypatch.setattr(sr.asyncio, "sleep", stop)
+    rec.failed = 1  # a scan failed before the first summary
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(rec.run())
+    summaries = lines[1:]
+    assert "1 scans failed" in summaries[0]
+    assert all("failed" not in s for s in summaries[1:]), summaries

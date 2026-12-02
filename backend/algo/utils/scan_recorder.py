@@ -38,10 +38,14 @@ log = make_logger("scan_recorder")
 
 
 def status_line(snapshots: int, failed: int) -> str:
-    """The periodic summary. Failures are named only when there are some: the
-    dashboard card files any line saying "failed" under errors."""
+    """The periodic summary. ``failed`` = scans failed since the previous summary,
+    named only when there are some: the dashboard card files any line saying
+    "failed" under errors, and the Discord notifier alerts on each new one, so a
+    running total would re-alert on one old failure every summary until the
+    process restarts (12-02: a 15:26 request during a backend restart alerted at
+    15:50 and again at 16:20)."""
     line = f"{snapshots} snapshots written"
-    return f"{line}, {failed} scans failed" if failed else line
+    return f"{line}, {failed} scans failed since the last summary" if failed else line
 
 
 def query(job: scans.Job) -> dict:
@@ -60,6 +64,7 @@ class ScanRecorder:
         self.done: dict[tuple[str, str], set[str]] = {}  # (day, code) -> slots
         self.snapshots = 0
         self.failed = 0
+        self._failed_reported = 0  # self.failed at the last summary
         self._status_at = 0.0
 
     async def close(self) -> None:
@@ -111,7 +116,8 @@ class ScanRecorder:
             mono = clock.monotonic()
             if mono - self._status_at >= STATUS_SECONDS:
                 self._status_at = mono
-                log(status_line(self.snapshots, self.failed))
+                log(status_line(self.snapshots, self.failed - self._failed_reported))
+                self._failed_reported = self.failed
             await asyncio.sleep(CHECK_SECONDS)
 
 
