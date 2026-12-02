@@ -217,8 +217,22 @@ deploy() {
         2) return 0 ;;
         *) echo "Not deployed."; return 1 ;;
     esac
+    local before
+    before=$(git rev-parse HEAD)
     git merge -q --ff-only origin/main || { echo "Fast-forward failed; not deployed."; return 1; }
     echo "Now at $(git log --oneline -1)"
+    if ! git diff --quiet "$before" HEAD -- start.sh; then
+        # This shell still runs the functions it read before the pull: restart
+        # with the new script, or a change to how the servers start waits for
+        # the next restart (12-02: #269's reload settings needed a second one).
+        echo "start.sh changed: restarting with the new one."
+        exec bash "$PROJECT_DIR/start.sh" deploy-restart
+    fi
+    deploy_restart
+}
+
+deploy_restart() {
+    # The second half of a deploy: restart the servers and report.
     stop
     sleep 1
     start
@@ -285,6 +299,10 @@ case "$1" in
         ;;
     deploy-check)
         deploy_check
+        ;;
+    deploy-restart)
+        # used by deploy after a pull that changed this script
+        deploy_restart
         ;;
     logs)
         # Follow the servers' output (Ctrl+C stops following, not the servers).

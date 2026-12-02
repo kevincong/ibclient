@@ -110,7 +110,7 @@ fastapi dev backend/main.py
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
 scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
-./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart, check /health; lists running algos whose pinned run_env changed (restart them)
+./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest
