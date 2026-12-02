@@ -23,12 +23,12 @@ import os
 import shutil
 import sys
 import tempfile
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import date, datetime, time
 
 from app.core.market_calendar import NY, is_trading_day
 
-from . import vclock
+from . import vclock, workers
 from .broker import SimBroker, trip_row
 from .data import DataStore
 from .news import NEWS_DIR, SimNews
@@ -231,15 +231,53 @@ def windows(
     return [(str(d), at(d, hours[0]), at(d, hours[1])) for d in days]
 
 
-def run_many(tasks: list[dict], jobs: int, progress=None) -> list[dict]:
-    """Run tasks in worker processes (a fresh interpreter each)."""
-    results = []
+def _measured(task: dict) -> tuple[dict, float]:
+    """A worker's result and its peak memory (one task per process: the task's own)."""
+    result = _worker(task)
+    return result, workers.peak_rss_mb()
+
+
+WAIT_SECONDS = 2.0  # re-read free memory this often while workers run
+
+
+def run_many(
+    tasks: list[dict],
+    jobs: int,
+    progress=None,
+    *,
+    fn=_measured,
+    meter=workers.read_memory,
+    say=lambda text: print(text, file=sys.stderr, flush=True),
+) -> list[dict]:
+    """Run tasks in worker processes (a fresh interpreter each), results in task order.
+
+    ``jobs`` is the most at once; how many actually run is decided from free memory as
+    workers finish (``backtest/workers.py``), so a sweep can't take the machine's memory."""
+    if not tasks:
+        return []
+    cap = workers.WorkerCap(jobs=min(jobs, len(tasks)))
+    results: list[dict | None] = [None] * len(tasks)
+    pending = list(enumerate(tasks))
+    running: dict = {}  # future -> task index
+    shown = None
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(
         max_workers=max(1, min(jobs, len(tasks))), mp_context=context, max_tasks_per_child=1
     ) as pool:
-        for result in pool.map(_worker, tasks):
-            results.append(result)
-            if progress:
-                progress(result)
-    return results
+        while pending or running:
+            target = cap.decide(len(running), meter())
+            if target != shown and pending:
+                say(f"workers: {target} at once ({cap.last_reason})")
+                shown = target
+            while pending and len(running) < target:
+                i, task = pending.pop(0)
+                running[pool.submit(fn, task)] = i
+            done, _ = wait(running, timeout=WAIT_SECONDS, return_when=FIRST_COMPLETED)
+            for future in done:
+                i = running.pop(future)
+                result, peak = future.result()
+                cap.note_peak(peak)
+                results[i] = result
+                if progress:
+                    progress(result)
+    return [r for r in results if r is not None]
