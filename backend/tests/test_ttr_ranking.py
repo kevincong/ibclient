@@ -93,32 +93,36 @@ def ranked_algo(broker, monkeypatch):
     return tt, algo, names
 
 
-def test_depth_goes_to_the_top_ranked_and_turns_last(ranked_algo, monkeypatch):
+def test_depth_follows_each_scans_best_ranked_names(ranked_algo, monkeypatch):
+    """Each scan the lines go to that minute's best-ranked names: a name that
+    stays at the top keeps its line (and its reads), a name that leaves the
+    scanner gives it up at once, and each watch's end is logged with why."""
     tt, algo, names = ranked_algo
     clock_now = {"t": 1000.0}
     monkeypatch.setattr(tt.clock, "monotonic", lambda: clock_now["t"])
-
-    async def scan():
-        await algo.refresh_watch(names)
+    rows = []
+    monkeypatch.setattr(tt.run_logger, "append_csv", lambda name, row: rows.append(row))
 
     async def run():
-        await scan()
+        await algo.refresh_watch(names)
         first = list(algo.watching)
-        clock_now["t"] += 60  # still inside the turn
-        await scan()
-        same = list(algo.watching)
-        clock_now["t"] += tt.TURN_SECONDS  # turn over: the third top name gets a line
-        await scan()
+        algo.watching[first[0]].samples.append(0.1)  # a read to carry over
+        clock_now["t"] += 60
+        await algo.refresh_watch(names)  # same list: same names keep their lines
+        same = dict(algo.watching)
+        clock_now["t"] += 60
+        await algo.refresh_watch([s for s in names if s != "S5"])  # the top name left the list
         after = list(algo.watching)
         await algo.backend.aclose()
         return first, same, after
 
     first, same, after = asyncio.run(run())
-    top3 = [c.symbol for c in algo.ranked[:3]]
-    assert set(top3) == {"S5", "S4", "S3"}  # tightest spreads
-    assert set(first) <= set(top3) and len(first) == 2
-    assert same == first
-    assert set(top3) - set(first) <= set(after)
+    top = [c.symbol for c in algo.ranked]
+    assert set(first) == {"S5", "S4"}  # tightest spreads rank best
+    assert list(same) == first and 0.1 in same[first[0]].samples
+    assert "S5" not in after and len(after) == 2 and set(after) == set(top[:2])
+    ends = {r["symbol"]: r["event"] for r in rows if str(r.get("event", "")).startswith("end")}
+    assert ends == {"S5": "end: off scanner"}
     assert not set(after) & {"S0", "S1", "S2"}  # the bottom never gets depth
 
 
@@ -162,7 +166,8 @@ def test_ranking_logs_every_ranked_name(ranked_algo, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
-    assert {name for name, _ in rows} == {"top_trade_rate_rank"}
+    assert {name for name, _ in rows} == {"top_trade_rate_rank", "top_trade_rate_turns"}
+    rows = [(name, r) for name, r in rows if name == "top_trade_rate_rank"]
     assert sorted(r["symbol"] for _, r in rows) == sorted(names)
     assert sum(r["watched"] for _, r in rows) == 3
     assert all(r["mid"] for _, r in rows)
