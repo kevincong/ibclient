@@ -22,12 +22,14 @@ def test_every_entry_has_a_known_tier_and_recordings_have_a_destination():
 
 
 def test_every_data_recorder_is_a_recording_entry():
-    """A new recorder can't ship without a backup decision."""
+    """A new recorder can't ship without a backup decision: a recording, unless its
+    registry entry says ``backup: False`` (then it must be a ``state`` entry, never synced)."""
     for algo in ALGOS:
         if "records" not in algo:
             continue
         entry = classify(f"backtest/data/{algo['records']['dir']}")
-        assert entry is not None and entry.tier == "recording", algo["key"]
+        tier = "recording" if algo["records"].get("backup", True) else "state"
+        assert entry is not None and entry.tier == tier, algo["key"]
 
 
 def test_fills_and_trade_books_are_marked_sensitive():
