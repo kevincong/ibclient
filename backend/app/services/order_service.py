@@ -65,7 +65,7 @@ def trade_info(trade) -> dict:
         or None,
         "action": o.action,
         "orderType": o.orderType,
-        "quantity": float(o.totalQuantity),
+        "quantity": _num(o.totalQuantity) or 0.0,
         "limitPrice": _price(o.lmtPrice),
         "auxPrice": _price(o.auxPrice),
         "trailingPercent": _price(o.trailingPercent),
@@ -127,7 +127,7 @@ class OrderService:
             "orderId": trade.order.orderId,
             "symbol": trade.contract.symbol,
             "action": trade.order.action,
-            "quantity": int(trade.order.totalQuantity),
+            "quantity": int(_num(trade.order.totalQuantity) or 0),
             "status": trade.orderStatus.status,
             **extra,
         }
@@ -354,11 +354,14 @@ class OrderService:
     async def all_open_orders(self) -> list:
         """TWS's own list of every open order in the account, asked for now.
 
-        One request at a time: ib_async keeps a single slot for this answer, so
-        of two overlapping ones the first is never answered and the second can
-        get only the rest of the first's list. An order missing from a list is
-        taken for gone (``_retire_foreign_orders``). The wait for the slot counts
-        toward the timeout, so a silent TWS can't build up a queue."""
+        One request at a time, each sent fresh: a caller that has just cancelled
+        needs a list newer than its cancel (ib_async 2 also kept a single slot for
+        the answer, so of two overlapping requests the first was never answered).
+        An order missing from a list is taken for gone (``_retire_foreign_orders``).
+        The wait for the lock counts toward the timeout, so a silent TWS can't
+        build up a queue. ib_async 3 keeps a timed-out request waiting for its
+        answer: the next answer TWS sends goes to it, the one after to the next
+        caller (a TWS that hung answers what it held, in order)."""
         ib = ib_connection.get_ib()
 
         async def ask():
@@ -395,10 +398,13 @@ class OrderService:
             if order.clientId == own or id(trade) in still_open:
                 continue
             filled = sum(
-                f.execution.shares for f in ib.fills() if f.execution.permId == order.permId
+                _num(f.execution.shares) or 0.0
+                for f in ib.fills()
+                if f.execution.permId == order.permId
             )
             status = trade.orderStatus
-            if order.permId and filled >= order.totalQuantity > 0:
+            total = _num(order.totalQuantity) or 0.0
+            if order.permId and filled >= total > 0:
                 status.status, status.filled, status.remaining = "Filled", filled, 0.0
             else:
                 status.status = "Cancelled"
@@ -484,7 +490,7 @@ class OrderService:
                     "orderRef": e.orderRef or None,
                     "permId": e.permId,
                     "exchange": e.exchange,
-                    "commission": _num(c.commission) if c and c.execId else None,
+                    "commission": _num(c.commissionAndFees) if c and c.execId else None,
                     "realizedPNL": _num(c.realizedPNL) if c and c.execId else None,
                     "liquidity": LIQUIDITY.get(e.lastLiquidity),
                     **arrivals.fields(e.clientId, e.orderId),
@@ -501,7 +507,7 @@ class OrderService:
         ib = ib_connection.get_ib()
         for pos in ib.positions():
             if pos.contract.symbol == symbol and pos.contract.secType == "STK":
-                return int(pos.position)
+                return int(_num(pos.position) or 0)
         return 0
 
     async def place_quick_order(self, symbol: str, action: str):

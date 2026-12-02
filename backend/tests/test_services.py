@@ -322,7 +322,7 @@ def test_executions_report_commission_from_stored_fill(monkeypatch):
         ex = Execution(execId="E1", side="BOT", shares=1.0, price=12.5, orderId=7)
         cr = CommissionReport()
         if commission is not None:
-            cr = CommissionReport(execId="E1", commission=commission, realizedPNL=0.0)
+            cr = CommissionReport(execId="E1", commissionAndFees=commission, realizedPNL=0.0)
         return Fill(Stock("F", "SMART", "USD"), ex, cr, None)
 
     stored = fill(commission=1.0)
@@ -601,7 +601,8 @@ def test_stop_limit_order_maps_to_ib_stp_lmt(fake_ib, stub_contracts):
     )
 
     (_, stp) = ib.placed[-1]
-    assert stp.orderType == "STP LMT" and stp.auxPrice == 140.0 and stp.lmtPrice == 137.21
+    assert stp.orderType == "STP LMT"
+    assert float(stp.auxPrice) == 140.0 and float(stp.lmtPrice) == 137.21
     assert stp.outsideRth and stp.tif == "GTC"
     assert result["orderType"] == "STOP_LIMIT" and result["limitPrice"] == 137.21
 
