@@ -280,6 +280,16 @@ def isolated_arrivals(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_conn_events(tmp_path, monkeypatch):
+    """The IB connection history goes to a per-test folder, never backend/backtest/data/ib_events."""
+    from app.core import conn_events
+
+    monkeypatch.setattr(conn_events, "DIR", tmp_path / "ib_events")
+    yield
+    conn_events.enable(False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_ownership_ledgers(tmp_path, monkeypatch):
     """Algos' ownership ledgers (logs/<key>.owned.json) live in a per-test
     temp dir: a test's fake fills must never be adopted by a real algo."""

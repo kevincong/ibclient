@@ -76,6 +76,7 @@ CATALOG: list[Dataset] = [
     _rec("scanner", "each day's scanner universe"),
     _rec("executions", "today's fills, saved nightly: IB keeps one day", sensitive=True),
     _rec("arrivals", "the quote each stock order was sent into (app/core/arrivals.py)"),
+    _rec("ib_events", "the backend's IB connection changes (app/core/conn_events.py)"),
     _rec("news", "headline archive (IB keeps about 6 months)"),
     _rec("news8", "headline archive, 8 symbols (IB keeps about 6 months)"),
     _rec(

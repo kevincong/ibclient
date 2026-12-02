@@ -620,6 +620,18 @@ above). Limits: fills are modelled (stop or gapped open, less the half spread),
 manual / outage exits are not modelled (`stop`, `trail`, `eod` only).
 
 
+## IB connection outages (`ib_events.py`)
+
+The backend appends each change of its IB connection to `backtest/data/ib_events/<day>.jsonl`
+(`app/core/conn_events.py`, a recording): its own start and clean stop, the API session to TWS
+connected / lost, failed connection attempts (one line per new error message, not per retry),
+TWS's link to IB's servers lost / restored, and the live feed lost to a competing login / restored.
+`python -m backtest outages [DAY ...] [--dir DIR]` turns a day into spans: `down` (no session, or
+TWS cut off from IB), `off` (the backend stopped), `unknown` (nothing recorded) and `data lost`,
+and the regular-session minutes each covers. A day starts in the state the previous recorded day
+ended in. Read it before a judge or a scorecard reads a day the algos may have sat out: the
+algos pause entries in all four states. Recorded from 2026-12-02; earlier days are `unknown`.
+
 ## Checking recorded tick days (`tickcheck.py`)
 
 `python -m backtest tickcheck [DAY ...] [--dir DIR] [--symbols SPY,QQQ]` reads each symbol's
