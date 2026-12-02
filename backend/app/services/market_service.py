@@ -3,11 +3,13 @@ import time
 from datetime import UTC, datetime
 
 from app.core.contracts import contracts
-from app.core.errors import BadRequestError, MarketDataError
+from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.market_calendar import NY
 from app.core.market_data import market_data, market_depth
+from app.core.order_book import book_imbalance, microprice
 from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
+from app.core.order_tags import ORDER_REF
 from app.core.polling import poll_until
 from app.core.tick_stream import tick_streams
 
@@ -299,6 +301,7 @@ class MarketService:
         """
         contract = await contracts.stock(symbol)
         async with market_depth.ticker(contract, num_rows, smart_depth) as ticker:
+            market_depth.note_reader(contract, ORDER_REF.get())
             await self._wait_for_book(ticker, contract, num_rows)
             bids = [
                 {"price": float(lvl.price), "size": float(lvl.size)}
@@ -321,6 +324,63 @@ class MarketService:
                 "Level 2 depth subscription (e.g. NYSE ArcaBook / Nasdaq TotalView)"
             )
         return {"symbol": symbol, "bids": bids, "asks": asks}
+
+    def depth_streaming(self) -> list[dict]:
+        """The books already streaming (IBKR allows 3 at once), with who reads each:
+        what the dashboard can show without taking a depth line."""
+        out = []
+        for book in market_depth.streaming():
+            c = book["contract"]
+            out.append(
+                {
+                    "symbol": c.symbol,
+                    "conId": c.conId,
+                    "rows": book["rows"],
+                    "smart_depth": book["smart"],
+                    "age_s": round(book["age_s"], 1),
+                    "readers": {r: round(age, 1) for r, age in sorted(book["readers"].items())},
+                }
+            )
+        return sorted(out, key=lambda b: b["symbol"])
+
+    async def peek_depth(self, symbol: str, num_rows: int = 10) -> dict:
+        """The book of ``symbol`` if the backend already streams it, else 404. Never
+        subscribes and never counts as a read, so it can't take one of IBKR's 3 depth
+        lines or keep a book an algo has left from being given up."""
+        contract = await contracts.stock(symbol)
+        ticker = market_depth.peek(contract)
+        if ticker is None:
+            raise NotFoundError(
+                f"No book streaming for {symbol}: the dashboard only shows the books an algo or "
+                "the Book Recorder is reading (IBKR allows 3 at once)"
+            )
+
+        def side(levels) -> list[dict]:
+            return [
+                {
+                    "price": float(lvl.price),
+                    "size": float(lvl.size),
+                    "exchange": lvl.marketMaker or "",
+                }
+                for lvl in list(levels)[:num_rows]
+                if valid_price(lvl.price)
+            ]
+
+        bids, asks = side(ticker.domBids), side(ticker.domAsks)
+        best_bid = max((b["price"] for b in bids), default=None)
+        best_ask = min((a["price"] for a in asks), default=None)
+        return {
+            "symbol": symbol,
+            "bids": bids,
+            "asks": asks,
+            "spread": None
+            if best_bid is None or best_ask is None
+            else round(best_ask - best_bid, 6),
+            # top trade rate's and the Book Recorder's reading: 5 prices a side, level i x 0.6^i
+            "imbalance": book_imbalance(bids, asks, 5, 0.6),
+            "microprice": microprice(bids, asks),
+            "age_s": round(market_depth.age(contract), 1),
+        }
 
     async def get_history(
         self,

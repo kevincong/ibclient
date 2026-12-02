@@ -306,19 +306,49 @@ class _DepthPool(_Pool):
     def __init__(self, budget: _LineBudget | None = None) -> None:
         super().__init__(budget)
         self._started: dict[int, float] = {}
+        # conId -> {reader tag (the request's X-Order-Ref, e.g. algo:top_trade_rate): last read}
+        self._readers: dict[int, dict[str, float]] = {}
 
     def age(self, contract) -> float:
         """Seconds since this contract's current subscription started."""
         return time.monotonic() - self._started.get(contract.conId, -math.inf)
 
+    def note_reader(self, contract, reader: str | None) -> None:
+        """Who read this book (``None``: a client that sends no tag)."""
+        self._readers.setdefault(contract.conId, {})[reader or "untagged"] = time.monotonic()
+
+    def streaming(self) -> list[dict]:
+        """The books IB is streaming to this backend now: contract, rows, SMART or not,
+        seconds since subscribed, and each reader with seconds since its last read."""
+        if ib_connection.get_ib() is not self._ib or ib_connection.epoch != self._epoch:
+            return []
+        now = time.monotonic()
+        out = []
+        for key, sub in self._subs.items():
+            if sub.dead:
+                continue
+            readers = self._readers.get(key, {})
+            out.append(
+                {
+                    "contract": sub.contract,
+                    "rows": sub.params[1],
+                    "smart": sub.params[2],
+                    "age_s": now - self._started.get(key, now),
+                    "readers": {r: now - t for r, t in readers.items()},
+                }
+            )
+        return out
+
     def _subscribe(self, ib, contract, params):
         _, num_rows, smart = params
         self._started[contract.conId] = time.monotonic()
+        self._readers.pop(contract.conId, None)  # a new subscription: no reads yet
         # reqMktDepth clears the ticker's DOM itself.
         return ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart)
 
     def _cancel(self, ib, contract, params):
         self._started.pop(contract.conId, None)
+        self._readers.pop(contract.conId, None)
         ib.cancelMktDepth(contract, isSmartDepth=params[2])
 
     def ticker(self, contract, num_rows: int, smart: bool):

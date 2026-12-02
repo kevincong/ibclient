@@ -345,7 +345,12 @@ contents (PR #88 wiped the backtest data this way).
   volume, not tradable; `quotes=true` = IB `BID_ASK` bars: open / close = the
   bar's average bid / ask), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
-  subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant)
+  subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant;
+  `GET /market/depth/active` lists the books streaming now with each reader's `X-Order-Ref` and
+  seconds since its last read, and `?peek=true` returns a streaming book only (404 otherwise)
+  with each level's exchange, spread, imbalance and microprice: it never subscribes nor counts as
+  a read, so it can't take one of the 3 lines or keep an abandoned book alive; the imbalance math
+  is `app/core/order_book.py`, which `utils.indicators` re-exports for the algos)
 - Order flow: `GET /market/flow/{symbol}?seconds=60` — buy- vs sell-initiated
   volume (Lee-Ready: quote rule against the prevailing bid/ask, tick test as
   fallback) from IB historical TRADES + BID_ASK ticks, unreported prints
@@ -523,6 +528,11 @@ contents (PR #88 wiped the backtest data this way).
   volume, gap up / down, halted; the Scan Recorder's filters) + chart + order ticket (live quote with DELAYED/FROZEN
   tag, spread gate, bracket orders with risk-based sizing, one-click
   protective stop); dashboard orders are tagged `manual:dashboard`
+- Order book card (`OrderBookCard.jsx`, below the Protect card): Level 2 of the books the
+  backend already streams (top trade rate's, order flow's, the Book Recorder's; IBKR allows
+  3 and they hold them), read with `peek` so it never takes a line: a tab per book, a 10-level
+  ladder with exchange and size bars, spread / mid / microprice, the imbalance gauge with top
+  trade rate's entry thresholds (0.6 / 0.45) and who reads the book; polls only while open
 - Options panel for the selected symbol (`OptionsPanel.jsx`): regime read-out
   and suggested strategy; strategy builder (`Auto` or a catalog strategy,
   contracts or max-loss sizing, DTE) and a chain view for picking up to 4

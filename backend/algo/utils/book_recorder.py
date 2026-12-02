@@ -84,7 +84,8 @@ log = make_logger("book_recorder")
 
 class BookRecorder:
     def __init__(self) -> None:
-        self.backend = BackendClient(log=log)
+        # owner only names its reads on /market/depth/active (it places no orders, keeps no ledger)
+        self.backend = BackendClient(log=log, owner="book_recorder", ledger=False)
         self.writer = BookWriter(RECORD_DIR)
         self.watching: list[str] = []
         self.following: dict[str, float] = {}  # symbol -> clock time its quote track ends
