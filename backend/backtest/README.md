@@ -628,9 +628,10 @@ manual / outage exits are not modelled (`stop`, `trail`, `eod` only).
 The backend appends each change of its IB connection to `backtest/data/ib_events/<day>.jsonl`
 (`app/core/conn_events.py`, a recording): its own start and clean stop, the API session to TWS
 connected / lost, failed connection attempts (one line per new error message, not per retry),
-TWS's link to IB's servers lost / restored, and the live feed lost to a competing login / restored.
-`python -m backtest outages [DAY ...] [--dir DIR]` turns a day into spans: `down` (no session, or
-TWS cut off from IB), `off` (the backend stopped), `unknown` (nothing recorded) and `data lost`,
+TWS's link to IB's servers lost / restored, the live feed lost to a competing login / restored, and
+TWS connected but not answering its API (two missed heartbeats; dated from the first) / answering again.
+`python -m backtest outages [DAY ...] [--dir DIR]` turns a day into spans: `down` (no session,
+TWS cut off from IB, or TWS hung), `off` (the backend stopped), `unknown` (nothing recorded) and `data lost`,
 and the regular-session minutes each covers. A day starts in the state the previous recorded day
 ended in. Read it before a judge or a scorecard reads a day the algos may have sat out: the
 algos can't enter while it is `down` or `off` and pause entries while `data lost`; `unknown` says
