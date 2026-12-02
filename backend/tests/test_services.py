@@ -376,7 +376,9 @@ def _depth_book(monkeypatch, bids=0, asks=0, age=0.0):
     monkeypatch.setattr(
         market_mod,
         "market_depth",
-        SimpleNamespace(ticker=use, age=lambda c: age, drop_idle=lambda c: None),
+        SimpleNamespace(
+            ticker=use, age=lambda c: age, drop_idle=lambda c: None, note_reader=lambda c, r: None
+        ),
     )
     monkeypatch.setattr(market_mod.contracts, "stock", stock)
     return ticker

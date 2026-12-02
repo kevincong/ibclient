@@ -16,6 +16,15 @@ export const useScanner = (scan) => usePoll(['scanner', scan.key], scan.path, 60
 export const useAlgos = () => usePoll(['algos'], '/algos/', 5000)
 export const useAlgoLog = (key, live) =>
   usePoll(['algos', key, 'log'], `/algos/${key}/log?lines=400`, live ? 3000 : false, { enabled: !!key })
+/** The Level 2 books the backend already streams (IBKR allows 3) and who reads each. */
+export const useDepthActive = (enabled) =>
+  usePoll(['depth', 'active'], '/market/depth/active', enabled ? 2000 : false, { enabled, retry: false })
+/** One streaming book, read without taking a depth line (`peek`: 404 when it isn't streaming). */
+export const useDepthPeek = (symbol, enabled) =>
+  usePoll(['depth', 'peek', symbol], `/market/depth/${symbol}?peek=true&num_rows=10`, enabled ? 1000 : false, {
+    enabled: enabled && !!symbol,
+    retry: false,
+  })
 export const useQuote = (symbol) =>
   usePoll(['quote', symbol], `/market/quote/${symbol}`, 3000, { enabled: !!symbol, retry: false })
 

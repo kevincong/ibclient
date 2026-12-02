@@ -1,35 +1,8 @@
 """Indicator math shared by the algos: EMA, Wilder's RSI and the
-depth-weighted Level 2 book imbalance."""
+depth-weighted Level 2 book imbalance (defined in ``app.core.order_book``, which the
+backend's order-book view uses too)."""
 
-
-def _price_levels(rows: list[dict], best_first_key, levels: int) -> list[float]:
-    """Sizes of the best ``levels`` prices, merging rows at the same price:
-    SMART depth lists a price once per exchange."""
-    sizes: dict[float, float] = {}
-    for row in rows:
-        sizes[row["price"]] = sizes.get(row["price"], 0.0) + row["size"]
-    return [sizes[p] for p in sorted(sizes, key=best_first_key)[:levels]]
-
-
-def book_imbalance(
-    bids: list[dict], asks: list[dict], levels: int = 5, decay: float = 0.6
-) -> float | None:
-    """Depth-weighted book imbalance in [-1, 1], positive when bids outweigh
-    asks: (B - A) / (B + A), with level i weighted ``decay ** i`` so the touch
-    dominates (Cont/Kukanov/Stoikov). None for an empty, one-sided or crossed
-    book, which says nothing about pressure."""
-    if not bids or not asks:
-        return None
-    if max(b["price"] for b in bids) >= min(a["price"] for a in asks):
-        return None
-    bid_depth = sum(
-        size * decay**i for i, size in enumerate(_price_levels(bids, lambda p: -p, levels))
-    )
-    ask_depth = sum(
-        size * decay**i for i, size in enumerate(_price_levels(asks, lambda p: p, levels))
-    )
-    total = bid_depth + ask_depth
-    return (bid_depth - ask_depth) / total if total > 0 else None
+from app.core.order_book import _price_levels, book_imbalance  # noqa: F401  (one definition)
 
 
 def ema(values: list[float], period: int) -> float:

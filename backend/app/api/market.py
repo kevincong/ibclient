@@ -54,11 +54,28 @@ async def get_relative_volume(symbol: Symbol, use_rth: bool = True):
     return ok(await market_service.get_relative_volume(symbol, use_rth))
 
 
+@router.get("/depth/active")
+async def get_depth_active():
+    """The Level 2 books the backend streams now (IBKR allows 3 at once) and who reads
+    each one (the readers' X-Order-Ref, e.g. ``algo:top_trade_rate``; seconds since
+    each one's last read). Reading this never requests anything from IB."""
+    return ok(market_service.depth_streaming())
+
+
 @router.get("/depth/{symbol}")
 async def get_depth(
-    symbol: Symbol, num_rows: int = Query(5, ge=1, le=20), smart_depth: bool = True
+    symbol: Symbol,
+    num_rows: int = Query(5, ge=1, le=20),
+    smart_depth: bool = True,
+    peek: bool = False,
 ):
-    """Level 2 order book (top-of-book depth ladder) for microstructure algos."""
+    """Level 2 order book (top-of-book depth ladder) for microstructure algos.
+
+    ``peek=true`` (the dashboard): only a book already streaming, 404 otherwise; it never
+    subscribes and doesn't count as a read, so it can't take a depth line, and adds each
+    level's exchange, the spread, the depth-weighted imbalance and the microprice."""
+    if peek:
+        return ok(await market_service.peek_depth(symbol, num_rows))
     return ok(await market_service.get_depth(symbol, num_rows, smart_depth))
 
 

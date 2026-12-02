@@ -13,6 +13,7 @@ import AlgosPanel from './components/AlgosPanel'
 import BacktestPanel from './components/BacktestPanel'
 import ScorecardCard from './components/ScorecardCard'
 import OptionsPanel from './components/OptionsPanel'
+import OrderBookCard from './components/OrderBookCard'
 import ProtectCard from './components/ProtectCard'
 import { Badge, Card } from './components/ui'
 import { SCANS, scanByKey } from './lib/scans'
@@ -240,6 +241,8 @@ export default function App() {
         </div>
 
         <ProtectCard candidates={protectCandidates} hedgeHoldings={hedgeHoldings} live={live} />
+
+        <OrderBookCard selected={selected} algos={algos.data} onSelectSymbol={setPicked} />
 
         <OptionsPanel symbol={selected} positions={optionRows} live={live} onSelectSymbol={setPicked} />
 

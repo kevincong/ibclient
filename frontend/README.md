@@ -24,6 +24,13 @@ standalone algos.
   (price > $5, average volume > 1M, market cap > $1B), so they are the lists
   the algos are backtested on. A bot icon marks symbols an algo owns
   (from the algos' ownership ledgers).
+- **Order book**: Level 2 for the books the backend already streams (IBKR
+  allows 3 at once and top trade rate, order flow and the Book Recorder hold
+  them), so it never asks IB for one: a tab per book, a 10-level ladder with
+  each level's exchange and size bars, spread / mid / microprice, the
+  depth-weighted imbalance gauge with top trade rate's entry thresholds, and
+  who reads the book. Polls `/market/depth/active` and `?peek=true` only
+  while the card is open.
 - **Chart**: live candles for the selected symbol from the backend's own IBKR
   bars (`LiveChart.jsx`, TradingView's open-source Lightweight Charts): no
   exchange delay. `GET /market/history` is reloaded every 20 s and the live
@@ -168,6 +175,7 @@ src/
     ├── ProtectCard.jsx      # protect an unprotected manual position (stop, option, or market hedge)
     ├── ScorecardCard.jsx    # paper scorecard: real algo trades after fees vs their expectation
     ├── OptionsPanel.jsx     # regime, strategy builder, chain legs, preview + order, positions
+    ├── OrderBookCard.jsx    # Level 2 of the books already streaming (peek: never takes a depth line)
     ├── PayoffChart.jsx      # P/L-at-expiry diagram (SVG, hover + keyboard read-out)
     ├── BacktestPanel.jsx    # backtest list, run / sweep form, stats, breakdowns, trades
     ├── BacktestCharts.jsx   # equity curve, daily P&L bars, a trade on its bars (SVG)
