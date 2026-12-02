@@ -346,7 +346,7 @@ def test_auto_strategy_follows_regime_and_places_credit_combo(opt_ib):
     actions = {leg.action for leg in contract.comboLegs}
     assert actions == {"BUY", "SELL"}
     assert order.action == "BUY" and order.totalQuantity == 2
-    assert order.lmtPrice < 0 and result["limitPrice"] == order.lmtPrice
+    assert order.lmtPrice < 0 and result["limitPrice"] == float(order.lmtPrice)
     # Short put above the long put; defined risk.
     legs = result["position"]["legs"]
     short = next(leg for leg in legs if leg["action"] == "SELL")
@@ -384,7 +384,7 @@ def test_single_short_put_is_a_plain_sell(opt_ib):
     result = asyncio.run(option_service.place_legs_order("XYZ", legs))
     contract, order = opt_ib.placed[0]
     assert contract.secType == "OPT" and order.action == "SELL" and order.lmtPrice > 0
-    assert result["limitPrice"] == -order.lmtPrice  # reported signed: a credit
+    assert result["limitPrice"] == -float(order.lmtPrice)  # reported signed: a credit
 
 
 def test_naked_short_call_refused_and_wrong_sign_limit(opt_ib):
