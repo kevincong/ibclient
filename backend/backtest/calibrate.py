@@ -23,12 +23,19 @@ from utils.indicators import book_imbalance
 
 from .book import BOOK_DIR, read, recorded
 from .data import DataStore
-from .edge import MAX_GAP, SIGNAL_REFRACTORY, WINDOW
+from .edge import MAX_GAP, WINDOW
 from .synth import MarketSim, SimParams, tick_size
 
 MIN_READS = 200  # per symbol-day
 TICK_CONSTRAINED_BPS = 4.0
 LAGS = (1, 5, 30)
+# top trade rate's entry rule (top_trade_rate_algo: ENTER_IMBALANCE, ENTER_LAST_MIN,
+# FRESH_LEAN_BELOW; a test keeps them equal): a 5-read mean past ENTER with the latest
+# read past LAST_MIN, and only after the mean was seen inside +-CALM_BELOW in the same
+# watch (a book leaning since before we looked is no signal); a signal spends the lean.
+ENTER = 0.6
+LAST_MIN = 0.45
+CALM_BELOW = 0.25
 # name, label, format
 STATS = [
     ("imb_sd", "imbalance spread (sd)", "{:.2f}"),
@@ -37,7 +44,7 @@ STATS = [
     ("acf1", "persistence after 1 s", "{:.2f}"),
     ("acf5", "persistence after 5 s", "{:.2f}"),
     ("acf30", "persistence after 30 s", "{:.2f}"),
-    ("signals_hr", "entry signals per hour", "{:.0f}"),
+    ("signals_hr", "entry signals per hour (pooled)", "{:.1f}"),
     ("quote_moves", "seconds in which the mid moves", "{:.0%}"),
     ("vol_bps", "mid volatility, bps per second", "{:.1f}"),
     ("spread_bps", "touch spread, bps (feed, not the quote)", "{:.1f}"),
@@ -58,7 +65,12 @@ def _corr(pairs: list[tuple[float, float]]) -> float | None:
     return sum((a - ma) * (b - mb) for a, b in pairs) / math.sqrt(va * vb)
 
 
-def series_stats(rows: list[Row], enter: float = 0.5, last_min: float = 0.35) -> dict:
+def series_stats(
+    rows: list[Row],
+    enter: float = ENTER,
+    last_min: float = LAST_MIN,
+    calm_below: float = CALM_BELOW,
+) -> dict:
     """The statistics of one symbol-day's book reads (time order)."""
     imb = [r[3] for r in rows]
     mids = [(r[1] + r[2]) / 2 for r in rows]
@@ -75,18 +87,23 @@ def series_stats(rows: list[Row], enter: float = 0.5, last_min: float = 0.35) ->
         out[f"acf{lag}"] = _corr(
             [(x, by_second[t + lag]) for t, x in by_second.items() if t + lag in by_second]
         )
-    signals, window, last_ts, last_signal = 0, [], None, float("-inf")
+    signals, window, last_ts, calm = 0, [], None, False
     for ts, _, _, x in rows:
         if last_ts is None or ts - last_ts > MAX_GAP:
-            window = []
+            window, calm = [], False  # a gap ends the watch, as a new turn would
         last_ts = ts
         window = [*window[-(WINDOW - 1) :], x]
-        if len(window) == WINDOW and ts - last_signal >= SIGNAL_REFRACTORY:
-            mean = sum(window) / WINDOW
-            if (mean >= enter and x >= last_min) or (mean <= -enter and x <= -last_min):
-                signals += 1
-                last_signal = ts
-    out["signals_hr"] = signals / (len(rows) / 3600)
+        if len(window) < WINDOW:
+            continue
+        mean = sum(window) / WINDOW
+        if abs(mean) < calm_below:
+            calm = True
+        if calm and ((mean >= enter and x >= last_min) or (mean <= -enter and x <= -last_min)):
+            signals += 1
+            calm = False
+    out["signals"] = signals
+    out["hours"] = len(rows) / 3600
+    out["signals_hr"] = signals / out["hours"]
     steps = [
         (mids[i + 1] - mids[i]) / mids[i] * 1e4
         for i in range(len(rows) - 1)
@@ -163,8 +180,14 @@ def compare(
 
 
 def _medians(members: list[dict], side: str) -> dict:
+    """Each statistic's median across symbol-days; the signal rate pooled instead
+    (all signals / all hours): most symbol-days have none, so its median is 0."""
     out = {}
+    hours = sum(m[side]["hours"] for m in members)
     for key, _, _ in STATS:
+        if key == "signals_hr":
+            out[key] = sum(m[side]["signals"] for m in members) / hours if hours else None
+            continue
         values = [m[side][key] for m in members if m[side][key] is not None]
         out[key] = statistics.median(values) if values else None
     return out
@@ -182,7 +205,8 @@ def format_report(result: dict) -> str:
         return "\n".join(lines)
     lines = [
         f"{len(result['pairs'])} symbol-day(s), "
-        f"{sum(p['reads'] for p in result['pairs']):,} book reads; medians across symbol-days"
+        f"{sum(p['reads'] for p in result['pairs']):,} book reads; medians across symbol-days "
+        "(signals: pooled)"
     ]
     for name, group in result["groups"].items():
         if not group["symbol_days"]:

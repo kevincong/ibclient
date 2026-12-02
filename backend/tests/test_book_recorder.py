@@ -314,6 +314,56 @@ def test_calibrate_compares_recorded_and_simulated_books(tmp_path):
     assert "persistence after 30 s" in text and "NOBARS" in text
 
 
+def test_calibrate_counts_signals_by_top_trade_rates_own_rule():
+    """The signal rate is the algo's: its thresholds, and only a fresh lean (the
+    5-read mean seen calm first in the same watch); a gap starts a new watch."""
+    import inspect
+    import re
+
+    import top_trade_rate_algo as ttr
+
+    source = inspect.getsource(ttr)  # the shipped defaults (conftest patches the module's)
+
+    def default(var):
+        return float(re.search(rf'"{var}", "([0-9.]+)"', source).group(1))
+
+    assert (
+        default("TTR_ENTER_IMBALANCE"),
+        default("TTR_ENTER_LAST_MIN"),
+        default("TTR_FRESH_LEAN_BELOW"),
+    ) == (calibrate.ENTER, calibrate.LAST_MIN, calibrate.CALM_BELOW)
+
+    def rows(values, start=0.0):
+        return [(start + i, 10.0, 10.01, x) for i, x in enumerate(values)]
+
+    standing = rows([0.8] * 60)  # leaning since before the watch: never a signal
+    assert calibrate.series_stats(standing)["signals"] == 0
+    fresh = rows([0.0] * 5 + [0.8] * 55)  # calm, then a lean: one signal, then spent
+    assert calibrate.series_stats(fresh)["signals"] == 1
+    mild = rows([0.0] * 5 + [0.55] * 55)  # past the old 0.5 / 0.35 rule, not the algo's 0.6
+    assert calibrate.series_stats(mild)["signals"] == 0
+    # calm in one watch, the lean in the next (a 10 s gap): not fresh in that watch
+    split = rows([0.0] * 10) + rows([0.8] * 50, start=20.0)
+    assert calibrate.series_stats(split)["signals"] == 0
+
+
+def test_calibrate_pools_the_signal_rate_across_symbol_days():
+    one = {"signals": 3, "hours": 1.0}
+    none = {"signals": 0, "hours": 0.5}
+    members = [
+        {
+            s: {
+                **v,
+                **{k: 0.0 for k, _, _ in calibrate.STATS if k != "signals_hr"},
+                "signals_hr": v["signals"] / v["hours"],
+            }
+            for s, v in (("real", d), ("sim", d))
+        }
+        for d in (one, none, none)
+    ]
+    assert calibrate._medians(members, "real")["signals_hr"] == pytest.approx(3 / 2.0)
+
+
 def test_calibrate_says_what_to_fetch_when_nothing_matches(tmp_path):
     writer = book.BookWriter(str(tmp_path / "book"))
     for i in range(300):
