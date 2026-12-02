@@ -647,7 +647,9 @@ time (about a second per trading day). `SimHTTP` replaces
   (common stock only) and HOT_BY_VOLUME 09:30-11:30 every 5 min, buy/sell
   closing imbalance 15:45-16:00 every minute (moves with an early close),
   HALTED every 5 min, TOP_TRADE_RATE every
-  minute (as the algo asks it: no filters, 20 rows), into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
+  minute (as the algo asks it, no filters, but 50 rows: the algo reads the top 20, and IB's
+  first 20 of 50 equal its 20-row answer, so the simulator's cut to the asked limit replays the
+  algo unchanged), into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
   slot, rank, symbol; rank -1 = scanned, nothing matched). Each slot is
   recorded once and never backfilled. `scans.read` / `scans.symbols_on` give
   the snapshots and every name seen. `fetch --scans DAY,...` pulls 1-minute

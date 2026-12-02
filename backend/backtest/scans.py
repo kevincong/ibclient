@@ -73,9 +73,11 @@ JOBS = [
     # Closing auction imbalance, the last 15 minutes before the close.
     Job("TOP_STOCK_BUY_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),
     Job("TOP_STOCK_SELL_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),
-    # Top trade rate's own universe, asked exactly as the algo asks it
-    # (``/watchlist/top-trade-rate``), every minute.
-    Job("TOP_TRADE_RATE", "09:30", "16:00", 1, {"location": "STK.US"}, limit=20),
+    # Top trade rate's own universe, asked as the algo asks it (``/watchlist/top-trade-rate``:
+    # no filters) every minute, but 50 rows: the algo reads the top 20, and the first 20 of a
+    # 50-row answer are the 20-row answer (checked live 2026-12-02), so replays of the algo are
+    # unchanged (the simulator cuts to the asked limit) while a wider universe can be tested.
+    Job("TOP_TRADE_RATE", "09:30", "16:00", 1, {"location": "STK.US"}, limit=50),
     # Halts, to count how often the algos' names are hit.
     Job("HALTED", "09:30", "16:00", 5, CORE, close_anchored=False),
 ]
