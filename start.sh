@@ -8,6 +8,20 @@ PIDFILE="$PROJECT_DIR/.pids"
 # script: a closed terminal took the backend's log with it, and a caller that
 # captures the output (a deploy from a script) waited until the servers died.
 LOG_DIR="$PROJECT_DIR/logs"
+# The algos `stop` stopped, one "<key> [SESSION,...]" line each, until
+# `resume` restarts them: 12-02 a `stop` left every algo down for 53 min
+# because `start` / `restart` / `deploy` don't start algos (by design: a stop
+# can be deliberate) and nothing said so.
+STOPPED_ALGOS="$LOG_DIR/stopped_algos.txt"
+BACKEND_URL="${BACKEND_URL:-http://localhost:8000}"
+
+python_bin() {
+    if [ -x "$PROJECT_DIR/.venv/bin/python" ]; then
+        echo "$PROJECT_DIR/.venv/bin/python"
+    else
+        echo python3
+    fi
+}
 
 open_log() {
     # The previous start's log is kept as <name>.prev.log.
@@ -55,13 +69,101 @@ start() {
 
     echo ""
     echo "All services started. PIDs saved to .pids"
+    stopped_notice
+}
+
+stopped_notice() {
+    # Algos aren't started with the servers: say which ones `stop` stopped.
+    [ -s "$STOPPED_ALGOS" ] || return 0
+    echo ""
+    echo "NOT RUNNING: $(grep -c -v '^#' "$STOPPED_ALGOS") algo(s) stopped by './start.sh stop'" \
+        "($(sed -n 's/^# stopped //p' "$STOPPED_ALGOS")): $(grep -v '^#' "$STOPPED_ALGOS" | cut -d' ' -f1 | tr '\n' ' ')"
+    echo "Start them again with: ./start.sh resume"
+}
+
+save_stopped() {
+    # Before stopping: the running algos, with the sessions of those whose
+    # sessions are configurable (from /algos/; just the keys if the backend
+    # doesn't answer), so `resume` starts them the way they ran.
+    local keys=("$@") rows
+    rows=$(curl -s --max-time 5 "$BACKEND_URL/algos/" | "$(python_bin)" -c '
+import json, sys
+try:
+    for a in json.load(sys.stdin)["data"]:
+        if a.get("running"):
+            s = a.get("active_sessions") if a.get("configurable_sessions") else None
+            print(" ".join([a["key"]] + ([",".join(s)] if s else [])))
+except Exception:
+    pass
+' 2>/dev/null)
+    mkdir -p "$LOG_DIR"
+    {
+        echo "# stopped $(date '+%Y-%m-%d %H:%M:%S')"
+        for key in "${keys[@]}"; do
+            line=$(printf '%s\n' "$rows" | awk -v k="$key" '$1 == k' | head -1)
+            echo "${line:-$key}"
+        done
+    } > "$STOPPED_ALGOS"
+}
+
+is_running() {
+    curl -s --max-time 10 "$BACKEND_URL/algos/" | "$(python_bin)" -c '
+import json, sys
+try:
+    rows = json.load(sys.stdin)["data"]
+except Exception:
+    sys.exit(1)
+sys.exit(0 if any(a.get("key") == sys.argv[1] and a.get("running") for a in rows) else 1)
+' "$1" 2>/dev/null
+}
+
+resume() {
+    # Start the algos the last `stop` stopped, through the backend (each with
+    # its registry run_env, as the dashboard's Start does).
+    if [ ! -s "$STOPPED_ALGOS" ]; then
+        echo "No algos to resume: nothing was stopped by './start.sh stop'."
+        return 0
+    fi
+    wait_healthy || { echo "Backend not ready; nothing started."; return 1; }
+    local failed=() key sessions body code
+    while read -r key sessions; do
+        [ -z "$key" ] || [ "${key:0:1}" = "#" ] && continue
+        body='{}'
+        [ -n "$sessions" ] && body="{\"sessions\": [\"${sessions//,/\", \"}\"]}"
+        code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
+            -H 'Content-Type: application/json' -d "$body" "$BACKEND_URL/algos/$key/start")
+        if [ "$code" = "200" ]; then
+            echo "Started $key${sessions:+ ($sessions)}"
+        elif is_running "$key"; then
+            echo "$key is already running"
+        else
+            echo "FAILED to start $key (HTTP $code)"
+            failed+=("$key${sessions:+ $sessions}")
+        fi
+    done < "$STOPPED_ALGOS"
+    if [ ${#failed[@]} -eq 0 ]; then
+        rm -f "$STOPPED_ALGOS"
+        echo "All stopped algos are running again."
+    else
+        { echo "# stopped $(sed -n 's/^# stopped //p' "$STOPPED_ALGOS")"; printf '%s\n' "${failed[@]}"; } \
+            > "$STOPPED_ALGOS.tmp" && mv "$STOPPED_ALGOS.tmp" "$STOPPED_ALGOS"
+        echo "Not started: ${failed[*]} (still listed for ./start.sh resume)"
+        return 1
+    fi
 }
 
 stop_algos() {
     # Stop every running algo the way the dashboard's Stop does: SIGINT, so
     # it exits cleanly and its positions keep their broker stops (nothing is
     # flattened). Pid markers are written by the algos themselves.
-    local stopped=0
+    local stopped=0 running=()
+    for marker in "$PROJECT_DIR"/backend/algo/logs/*.pid; do
+        [ -e "$marker" ] || continue
+        pid=$(cat "$marker" 2>/dev/null)
+        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && running+=("$(basename "$marker" .pid)")
+    done
+    [ ${#running[@]} -eq 0 ] && return
+    save_stopped "${running[@]}"
     for marker in "$PROJECT_DIR"/backend/algo/logs/*.pid; do
         [ -e "$marker" ] || continue
         pid=$(cat "$marker" 2>/dev/null)
@@ -70,6 +172,7 @@ stop_algos() {
             stopped=$((stopped + 1))
         fi
     done
+    echo "Saved the stopped algos to logs/stopped_algos.txt: './start.sh resume' starts them again."
     [ "$stopped" -eq 0 ] && return
     for _ in $(seq 1 20); do  # up to 10 s for clean exits
         alive=0
@@ -191,14 +294,14 @@ wait_healthy() {
     # Poll /health until the backend answers (up to 90 s), then print it.
     local body=""
     for _ in $(seq 1 45); do
-        body=$(curl -s --max-time 3 http://localhost:8000/health) && [ -n "$body" ] && break
+        body=$(curl -s --max-time 3 "$BACKEND_URL/health") && [ -n "$body" ] && break
         sleep 2
     done
     if [ -z "$body" ]; then
         echo "Backend did not answer /health within 90 s."
         return 1
     fi
-    echo "$body" | "$PROJECT_DIR/.venv/bin/python" -c '
+    echo "$body" | "$(python_bin)" -c '
 import json, sys
 d = json.load(sys.stdin)
 md = d.get("market_data") or {}
@@ -244,7 +347,7 @@ deploy_restart() {
 stale_algos() {
     # Running algos whose pinned run_env changed in this deploy keep the old
     # values until they restart (an algo reads its env once).
-    curl -s --max-time 10 "http://localhost:8000/algos/" | "$PROJECT_DIR/.venv/bin/python" -c '
+    curl -s --max-time 10 "$BACKEND_URL/algos/" | "$(python_bin)" -c '
 import json, sys
 try:
     algos = json.load(sys.stdin)["data"]
@@ -300,6 +403,10 @@ case "$1" in
     deploy-check)
         deploy_check
         ;;
+    resume)
+        # start the algos the last `stop` stopped (the servers must be up)
+        resume
+        ;;
     deploy-restart)
         # used by deploy after a pull that changed this script
         deploy_restart
@@ -314,7 +421,7 @@ case "$1" in
         start
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|deploy|deploy-check|logs|remote [session-name]}"
+        echo "Usage: $0 {start|stop|restart|resume|deploy|deploy-check|logs|remote [session-name]}"
         exit 1
         ;;
 esac

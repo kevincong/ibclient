@@ -93,7 +93,7 @@ docs/                  # setup.md (first-time guide), runbook.md (operating comm
 .github/                # issue forms, PR template, dependabot.yml
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
-start.sh               # start | stop | restart backend + frontend (output in logs/); deploy; remote (phone)
+start.sh               # start | stop | restart backend + frontend (output in logs/); resume (algos a stop stopped); deploy; remote (phone)
 scripts/               # operations tools (index: scripts/README.md): preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
@@ -111,7 +111,8 @@ fastapi dev backend/main.py
 
 # Start/stop backend + frontend (the MCP server is launched by Claude)
 ./start.sh start
-./start.sh stop
+./start.sh stop            # stops the algos too and saves which ran (logs/stopped_algos.txt)
+./start.sh resume          # start the algos the last stop stopped (start / restart / deploy never do; they say so)
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files

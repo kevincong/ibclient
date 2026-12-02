@@ -138,7 +138,8 @@ hours) `"market_data":{"live":true,...}`. If not, jump to
 [Troubleshooting](#troubleshooting). Open **http://localhost:5173**; the top bar
 shows mode, TWS and live-data status and the session clock. Interactive API
 docs are at `http://localhost:8000/docs`. `./start.sh stop` / `restart` /
-`logs` do what they say. (Without `start.sh`: `fastapi dev backend/main.py`, which reloads on any `.py` change in the project,
+`logs` do what they say; `stop` stops the algos too and `./start.sh resume` starts
+them again (`start` and `restart` never start algos, and say when a `stop` left some down). (Without `start.sh`: `fastapi dev backend/main.py`, which reloads on any `.py` change in the project,
 and `cd frontend && npm run dev`.)
 
 ## 7. First paper order
