@@ -10,7 +10,12 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 
 **Backend:**
 - FastAPI for REST API
-- ib_async for IBKR connectivity
+- ib_async 3.x for IBKR connectivity (IBKR's protobuf protocol: TWS / IB Gateway
+  10.51 or newer, which IBKR requires from December 2026). It reports IB's numbers as
+  `Decimal` (orders, fills, positions, bars) and unset values as `None`; services read
+  them through `app/core/ib_numbers.py` (`num` / `qty` / `has`, `bar_time` = a bar's
+  UTC stamp in New York time) so responses stay floats as before. `order_tags.tagged`
+  gives every order without a `tif` DAY (an empty one is refused, error 10052)
 - Python 3.14 (`ruff.toml` targets py314; ruff formats `except (A, B):` as the
   3.14-only `except A, B:`, so older interpreters can't import the code)
 
@@ -254,8 +259,8 @@ contents (PR #88 wiped the backtest data this way).
 - `services/`: `market_service` owns all market data (price/quote/depth/
   history/shortable/flow/RVOL/contract info); `order_service` only
   places/tracks orders (TWS's open-order list only through `all_open_orders`, one
-  request at a time: ib_async has one slot for the answer, so overlapping
-  requests lose orders); `position_service` closes positions (first cancels
+  request at a time, each sent fresh: a caller that has just cancelled needs a
+  list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (first cancels
   resting orders on the exit side — e.g. protective stops — and re-reads the
   size; refused with a 400 while another client's exit-side order works,
   since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
@@ -746,7 +751,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   best-ranked eligible names of each minute's scan get the depth lines: a watch lasts
   while its name stays at the top (its reads carry over) and ends at the first scan it
   doesn't (off the scanner, outranked, entered, in a cooldown); each watch's start and
-  end, with the reason, go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
+  end, with the reason, and each entry signal go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
   are logged per scan;
   scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance

@@ -6,6 +6,7 @@ from ib_async import LimitOrder, MarketOrder
 from app.core import arrivals, market_calendar
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
+from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.routing import OVERNIGHT_VENUE
@@ -39,12 +40,12 @@ def portfolio_items() -> list[dict]:
             "secType": c.secType,
             "conId": c.conId,
             "localSymbol": c.localSymbol or None,
-            "position": item.position,
-            "avgCost": item.averageCost,
-            "marketPrice": item.marketPrice,
-            "marketValue": item.marketValue,
-            "unrealizedPNL": item.unrealizedPNL,
-            "realizedPNL": item.realizedPNL,
+            "position": num(item.position),
+            "avgCost": num(item.averageCost),
+            "marketPrice": num(item.marketPrice),
+            "marketValue": num(item.marketValue),
+            "unrealizedPNL": num(item.unrealizedPNL),
+            "realizedPNL": num(item.realizedPNL),
         }
         if c.secType == "OPT":
             row |= {
@@ -68,7 +69,7 @@ class PositionService:
         be matched (closing them as ``Stock(symbol)`` would trade the wrong
         instrument and open a naked stock position)."""
         ib = ib_connection.get_ib()
-        return [p for p in ib.positions() if p.contract.secType == "STK" and p.position]
+        return [p for p in ib.positions() if p.contract.secType == "STK" and qty(p.position)]
 
     async def close_position(self, symbol: str):
         position = next((p for p in self._stock_positions() if p.contract.symbol == symbol), None)
@@ -89,7 +90,7 @@ class PositionService:
         so the close quantity is re-read afterwards.
         """
         ib = ib_connection.get_ib()
-        exit_action = "SELL" if position.position > 0 else "BUY"
+        exit_action = "SELL" if qty(position.position) > 0 else "BUY"
         resting = [
             t
             for t in ib.openTrades()
@@ -119,11 +120,11 @@ class PositionService:
         ib = ib_connection.get_ib()
         return next(
             (
-                p.position
+                qty(p.position)
                 for p in ib.positions()
                 if p.account == position.account and p.contract.conId == position.contract.conId
             ),
-            0,
+            0.0,
         )
 
     async def _close(self, position, session: str) -> dict:
@@ -134,14 +135,15 @@ class PositionService:
         # IB rejects fractional-share orders placed through the API (error
         # 10243), so only whole shares can be closed here. Check before
         # cancelling anything: a fraction-only position keeps its exits.
-        if abs(position.position) < 1:
+        held = qty(position.position)
+        if abs(held) < 1:
             raise BadRequestError(
-                f"{symbol}: {abs(position.position):g}-share position is fractional; IB "
+                f"{symbol}: {abs(held):g}-share position is fractional; IB "
                 "doesn't accept fractional orders via the API. Close it in TWS."
             )
         cancelled = await self.cancel_resting_exits(position)
-        signed_qty = self.live_quantity(position) if cancelled else position.position
-        if not signed_qty or (signed_qty > 0) != (position.position > 0):
+        signed_qty = self.live_quantity(position) if cancelled else held
+        if not signed_qty or (signed_qty > 0) != (held > 0):
             return {
                 "orderId": None,
                 "symbol": symbol,

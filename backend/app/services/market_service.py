@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
+from app.core.ib_numbers import bar_time, has, num
 from app.core.market_calendar import NY
 from app.core.market_data import market_data, market_depth
 from app.core.order_book import book_imbalance, microprice
@@ -458,12 +459,13 @@ class MarketService:
         )
         return [
             {
-                "date": str(b.date),
-                "open": b.open,
-                "high": b.high,
-                "low": b.low,
-                "close": b.close,
-                "volume": b.volume,
+                "date": str(bar_time(b.date)),
+                "open": num(b.open),
+                "high": num(b.high),
+                "low": num(b.low),
+                "close": num(b.close),
+                # BID_ASK / MIDPOINT / IV bars carry no volume: 0, as ib_async 2 reported it
+                "volume": num(b.volume) or 0.0,
             }
             for b in bars or []
         ]
@@ -496,17 +498,15 @@ class MarketService:
 
         Generic tick 236 reports shortable share counts; only an explicit
         "no shares available" answer counts as not shortable. (The field
-        starts as NaN, not None, so "unknown" must be tested as NaN.)
+        starts as NaN in ib_async 2 and None in 3, so "unknown" is either.)
         """
         try:
             async with market_data.ticker(contract) as ticker:
-                await poll_until(
-                    lambda: ticker.shortableShares == ticker.shortableShares, SHORTABLE_TIMEOUT
-                )
+                await poll_until(lambda: has(ticker.shortableShares), SHORTABLE_TIMEOUT)
                 shares = ticker.shortableShares
         except Exception:
             return True
-        known = shares is not None and shares == shares
+        known = has(shares)
         return not (known and shares <= 0)
 
 

@@ -1,5 +1,9 @@
-"""Overlapping "all open orders" requests, against ib_async's real wrapper: it
-keeps one slot for the answer, so two at once lose an order."""
+"""Overlapping "all open orders" requests, against ib_async's real wrapper.
+
+ib_async 2 kept one slot for the answer, so two at once lost an order; ib_async 3 joins an
+overlapping request to the one in flight. Either way each caller must get a list asked for
+after its own call (a caller that has just cancelled needs a list newer than the cancel), so
+the service sends one request at a time."""
 
 import asyncio
 
@@ -13,23 +17,28 @@ from app.services.order_service import OrderService
 
 
 class SplitAnswerIB(IB):
-    """TWS answering each request with orders 60 and 61, in two packets."""
+    """TWS answering each request with orders 60 and 61, in two packets. While ``silent`` it
+    answers nothing; once it speaks again it answers the requests it held, in order, as a
+    TWS that hung and recovered does."""
 
     def __init__(self, silent: bool = False):
         super().__init__()
         self.wrapper.clientId = 1
         self.client.updateReqId = lambda order_id: None
         self.client.reqAllOpenOrders = self._answer
-        self.silent, self.asked = silent, 0
+        self.silent, self.asked, self.held = silent, 0, 0
 
     def _answer(self):
         self.asked += 1
+        self.held += 1
         if not self.silent:
             loop = asyncio.get_running_loop()
-            base = 0.02
-            loop.call_later(base, self._feed, 60)
-            loop.call_later(base + 0.02, self._feed, 61)
-            loop.call_later(base + 0.02, self.wrapper.openOrderEnd)
+            for i in range(self.held):
+                base = 0.02 + 0.05 * i
+                loop.call_later(base, self._feed, 60)
+                loop.call_later(base + 0.02, self._feed, 61)
+                loop.call_later(base + 0.02, self.wrapper.openOrderEnd)
+            self.held = 0
 
     def _feed(self, order_id):
         order = Order(orderId=order_id, clientId=1, permId=order_id * 10, orderType="MKT")
@@ -45,16 +54,17 @@ def install(monkeypatch, ib):
     return OrderService()
 
 
-def test_overlapping_requests_lose_an_order_without_the_lock():
+def test_without_the_lock_an_overlapping_request_gets_an_older_answer():
     async def run():
         ib = SplitAnswerIB()
         first = ib.reqAllOpenOrdersAsync()
         await asyncio.sleep(0.03)  # 60 has arrived, 61 hasn't
         second = await ib.reqAllOpenOrdersAsync()
-        return first.done(), ids(second)
+        return ids(await first), ids(second), ib.asked
 
-    answered, second = asyncio.run(run())
-    assert not answered and second == [61]  # why requests must take turns
+    first, second, asked = asyncio.run(run())
+    # ib_async 3 joins the second call to the first: one request, sent before the second call
+    assert first == second == [60, 61] and asked == 1
 
 
 def test_overlapping_requests_each_get_the_whole_list(monkeypatch):

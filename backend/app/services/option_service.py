@@ -40,6 +40,7 @@ from app.core import option_strategies as strategies
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
+from app.core.ib_numbers import has
 from app.core.market_data import lines, option_data
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
@@ -197,8 +198,7 @@ class OptionService:
 
                 def ready(tickers=tickers):
                     return all(
-                        t.ask == t.ask and getattr(t, "modelGreeks", None) is not None
-                        for t in tickers
+                        has(t.ask) and getattr(t, "modelGreeks", None) is not None for t in tickers
                     )
 
                 await poll_until(ready, OPTION_SNAPSHOT_TIMEOUT)
@@ -676,7 +676,7 @@ class OptionService:
     def _shares_held(symbol: str) -> float:
         ib = ib_connection.get_ib()
         return sum(
-            p.position
+            _num(p.position) or 0.0
             for p in ib.positions()
             if p.contract.symbol == symbol and p.contract.secType == "STK"
         )
@@ -693,14 +693,15 @@ class OptionService:
         stock = 0.0
         for p in ib.positions():
             c = p.contract
-            if c.symbol != symbol or not p.position:
+            held = _num(p.position) or 0.0
+            if c.symbol != symbol or not held:
                 continue
             if c.secType == "STK":
-                stock += p.position
+                stock += held
             elif c.secType == "OPT" and c.right:
                 expiry = c.lastTradeDateOrContractMonth
                 entry = book.setdefault(c.conId, [c.right[0], 0.0, _years_to(expiry, now)])
-                entry[1] += p.position
+                entry[1] += held
 
         def calls(entries):
             return [(r, q, t) for r, q, t in entries if r == "C"] + [("S", stock / mult, 0.0)]
@@ -939,12 +940,12 @@ class OptionService:
                     "strike": c.strike,
                     "right": c.right,
                     "multiplier": c.multiplier,
-                    "position": item.position,
-                    "avgCost": item.averageCost,
-                    "marketPrice": item.marketPrice,
-                    "marketValue": item.marketValue,
-                    "unrealizedPNL": item.unrealizedPNL,
-                    "realizedPNL": item.realizedPNL,
+                    "position": _num(item.position),
+                    "avgCost": _num(item.averageCost),
+                    "marketPrice": _num(item.marketPrice),
+                    "marketValue": _num(item.marketValue),
+                    "unrealizedPNL": _num(item.unrealizedPNL),
+                    "realizedPNL": _num(item.realizedPNL),
                 }
             )
         rows.sort(key=lambda r: (r["symbol"], r["expiry"] or "", r["strike"], r["right"]))
@@ -962,7 +963,7 @@ class OptionService:
             (
                 p
                 for p in ib.positions()
-                if p.contract.conId == con_id and p.contract.secType == "OPT" and p.position
+                if p.contract.conId == con_id and p.contract.secType == "OPT" and _num(p.position)
             ),
             None,
         )
@@ -970,7 +971,11 @@ class OptionService:
             raise NotFoundError(f"No option position with conId {con_id}")
         await order_service.refresh_open_orders()
         cancelled = await position_service.cancel_resting_exits(position)
-        qty = position_service.live_quantity(position) if cancelled else position.position
+        qty = (
+            position_service.live_quantity(position)
+            if cancelled
+            else _num(position.position) or 0.0
+        )
         if not qty:
             return {"conId": con_id, "status": "AlreadyFlat", "cancelledOrders": cancelled}
         action = "SELL" if qty > 0 else "BUY"

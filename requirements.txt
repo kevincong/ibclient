@@ -1,4 +1,4 @@
-ib_async>=2.1.0
+ib_async>=3.0.0,<4
 fastapi[standard]>=0.165
 uvicorn[standard]>=0.30  # start.sh runs it directly (scoped reload)
 mcp>=2.3,<3

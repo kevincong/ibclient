@@ -522,7 +522,7 @@ def test_orders_snap_to_valid_ticks(monkeypatch):
 
     asyncio.run(run())
     (_, lmt), (_, stp) = ib.placed
-    assert lmt.lmtPrice == 0.5123 and stp.auxPrice == 150.12
+    assert float(lmt.lmtPrice) == 0.5123 and float(stp.auxPrice) == 150.12
 
 
 def test_line_budget_releases_idle_lines_then_refuses(mkt_ib, monkeypatch):

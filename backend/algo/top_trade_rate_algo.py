@@ -1336,8 +1336,8 @@ class TopTradeRateAlgo:
             f"[{symbol}] imbalance {mean:+.2f} (last {last:+.2f}) over "
             f"{len(watch.samples)} polls -> {'long' if side > 0 else 'short'}"
         )
-        if WARMUP_SECONDS > 0:
-            self._log_turn(symbol, self._turn_arm.get(symbol, "A"), "signal", mean)
+        # always, so signals per watch can be read from the turns file with the A/B off too
+        self._log_turn(symbol, self._turn_arm.get(symbol, "-"), "signal", mean)
         blocker = await self._entry_blocker()
         if blocker:
             log(f"[{symbol}] entry blocked: {blocker}")
