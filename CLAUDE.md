@@ -745,7 +745,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   best-ranked eligible names of each minute's scan get the depth lines: a watch lasts
   while its name stays at the top (its reads carry over) and ends at the first scan it
   doesn't (off the scanner, outranked, entered, in a cooldown); each watch's start and
-  end, with the reason, go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
+  end, with the reason, and each entry signal go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
   are logged per scan;
   scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance
