@@ -36,14 +36,16 @@ def market_data_status() -> dict:
     """The feed state as reported by /health and MCP get_status. ``live`` is
     false while another session (e.g. the IBKR mobile app on the same username)
     holds the live market data, and while this process has no link to IB
-    (TWS down, or TWS cut off from IB's servers); prices are then
-    delayed/frozen or absent."""
+    (TWS down, connected but not answering, or TWS cut off from IB's servers);
+    prices are then delayed/frozen or absent."""
     competing = not ib_connection.market_data_live
     lost_at = ib_connection.data_lost_since
     # Without a link nothing is live, whatever the competing-session flag says.
     link_down = (
         ["tws"]
         if not ib_connection.connected
+        else ["tws_unresponsive"]
+        if not ib_connection.responsive
         else ["ib_server"]
         if not ib_connection.server_connected
         else []
@@ -57,7 +59,8 @@ def market_data_status() -> dict:
         ),
         # Why it isn't live. A competing session blocks "quotes" (live prices
         # are delayed/frozen) and/or "historical" (bars and scanner refused);
-        # "tws" = no connection to TWS, "ib_server" = TWS has lost IB's servers.
+        # "tws" = no connection to TWS, "tws_unresponsive" = connected but TWS
+        # answers nothing (hung), "ib_server" = TWS has lost IB's servers.
         "blocked": link_down + (sorted(ib_connection.data_lost_reasons) if competing else []),
         # Streaming quote lines this process holds, of its IB_MAX_MKT_LINES budget.
         "lines": {"used": market_data_lines.used(), "limit": market_data_lines.limit},
@@ -65,7 +68,8 @@ def market_data_status() -> dict:
 
 
 def probe_due() -> bool:
-    every = PROBE_LIVE_SECONDS if ib_connection.market_data_live else PROBE_LOST_SECONDS
+    healthy = ib_connection.market_data_live and ib_connection.heartbeat_misses == 0
+    every = PROBE_LIVE_SECONDS if healthy else PROBE_LOST_SECONDS
     return ib_connection.connected and time.monotonic() - _last_probe > every
 
 
@@ -108,7 +112,10 @@ ib_connection.data_suspect_callbacks.append(confirm_suspect)
 async def probe(fresh: bool = False) -> None:
     """Fresh SPY quote + history: sets or clears the competing-session flag.
     ``fresh``: re-request SPY even while the feed counts as live (to confirm
-    a hint)."""
+    a hint). First a heartbeat: if TWS doesn't answer it, the quote and
+    history would only wait out their timeouts, so they're skipped."""
+    if await ib_connection.heartbeat() is False:
+        return
     if fresh or not ib_connection.market_data_live:
         # A fresh request each time: a subscription IB rejected with 10197
         # isn't reliably resumed when the other session lets go.

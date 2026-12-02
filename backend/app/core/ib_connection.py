@@ -32,6 +32,14 @@ CONNECT_HINTS = {
     ERR_CLIENT_ID_IN_USE: "every client id of the pool is in use (IB_CLIENT_ID_POOL)",
 }
 CONNECT_TIMEOUT = 10
+# A connected TWS can stop answering while its socket stays open (2026-12-02
+# 06:3x: TWS's log silent since 23:29 and new connections reset, yet an MCP
+# server's older session reported connected with live data while its SPY quote
+# came back empty), so `connected` alone said all was well. The feed probe asks TWS for its clock
+# (answered by TWS itself, no data farm involved): this many unanswered asks in
+# a row and the link counts as hung until one is answered.
+HEARTBEAT_TIMEOUT = 5.0
+UNRESPONSIVE_AFTER = 2
 # "No market data during competing live session": the same IBKR username is
 # logged in elsewhere (e.g. the IBKR mobile app) and holds the live market
 # data. A paper login borrows the live login's data, so this hits it too.
@@ -124,6 +132,8 @@ class IBConnection:
         self.live_data_at: float | None = None  # last quote with live data
         # Why the last connection attempt failed ({code, message, hint, at}); None once connected.
         self.connect_error: dict | None = None
+        self.heartbeat_misses = 0  # unanswered heartbeats in a row
+        self.unresponsive_since: float | None = None  # TWS hung since (epoch s)
 
     @property
     def connected(self) -> bool:
@@ -153,6 +163,8 @@ class IBConnection:
             )
             return None
         self.connect_error = None
+        self.heartbeat_misses = 0
+        self.unresponsive_since = None
         self.client_id = client_id
 
         # Use delayed-frozen data so price requests still return a value
@@ -242,6 +254,48 @@ class IBConnection:
             return
         log.warning("Lost IBKR connection; reconnecting in background")
         self._schedule_reconnect()
+
+    # --- is the connected TWS answering? ---
+
+    @property
+    def responsive(self) -> bool:
+        return self.unresponsive_since is None
+
+    def note_heartbeat(self, answered: bool) -> None:
+        if answered:
+            if self.unresponsive_since is not None:
+                log.info(
+                    "TWS answers again after %.0f s without answers",
+                    time.time() - self.unresponsive_since,
+                )
+            self.heartbeat_misses = 0
+            self.unresponsive_since = None
+            return
+        self.heartbeat_misses += 1
+        if self.heartbeat_misses >= UNRESPONSIVE_AFTER and self.unresponsive_since is None:
+            self.unresponsive_since = time.time()
+            log.warning(
+                "TWS is connected but not answering (%d heartbeats missed): its API looks hung;"
+                " restart TWS if it doesn't recover",
+                self.heartbeat_misses,
+            )
+
+    async def heartbeat(self) -> bool | None:
+        """Ask TWS for its clock: True answered, False timed out (counted),
+        None not asked (not connected) or failed otherwise (not counted)."""
+        ib = self.ib
+        if ib is None or not self.connected:
+            return None
+        try:
+            await ib_request(ib.reqCurrentTimeAsync(), "current time", HEARTBEAT_TIMEOUT)
+        except UpstreamTimeoutError:
+            self.note_heartbeat(False)
+            return False
+        except Exception as e:  # a dropped socket is the disconnect handler's business
+            log.debug("heartbeat failed: %s", e)
+            return None
+        self.note_heartbeat(True)
+        return True
 
     # --- live market data state (competing sessions) ---
 

@@ -653,3 +653,83 @@ def test_history_route_passes_index(monkeypatch):
     assert r.status_code == 200 and r.json()["success"]
     assert seen == {"symbol": "VIX3M", "index": "CBOE"}
     assert api_request("GET", "/market/history/vix?index=C;1").status_code == 422
+
+
+# --- a connected TWS that stops answering ---
+
+
+class _FakeIB:
+    """reqCurrentTimeAsync answers, or never does (a hung TWS keeps its socket open)."""
+
+    def __init__(self):
+        self.hung = True
+        self.asked = 0
+
+    def reqCurrentTimeAsync(self):
+        self.asked += 1
+        fut = asyncio.get_running_loop().create_future()
+        if not self.hung:
+            fut.set_result(0)
+        return fut
+
+    def managedAccounts(self):
+        return ["DU1"]
+
+
+def _hung_conn(monkeypatch):
+    from app.core import ib_connection as icm
+    from app.services import data_feed
+
+    monkeypatch.setattr(icm, "HEARTBEAT_TIMEOUT", 0.01)
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    conn = IBConnection()
+    conn.ib = _FakeIB()
+    conn.server_connected = True
+    monkeypatch.setattr(data_feed, "ib_connection", conn)
+    return conn
+
+
+def test_a_hung_tws_is_not_live_until_it_answers_again(monkeypatch):
+    from app.api import health
+    from app.services import data_feed
+
+    conn = _hung_conn(monkeypatch)
+    monkeypatch.setattr(health, "ib_connection", conn)
+    monkeypatch.setattr(data_feed, "probe_due", lambda: False)
+
+    assert asyncio.run(conn.heartbeat()) is False
+    assert conn.responsive  # one miss can be a slow moment
+    assert asyncio.run(conn.heartbeat()) is False
+    assert not conn.responsive
+    md = api_request("GET", "/health").json()["market_data"]
+    assert md["live"] is False and md["blocked"] == ["tws_unresponsive"]
+
+    conn.ib.hung = False
+    assert asyncio.run(conn.heartbeat()) is True
+    md = api_request("GET", "/health").json()["market_data"]
+    assert md["live"] is True and md["blocked"] == []
+
+
+def test_the_probe_skips_its_requests_and_comes_back_sooner_while_tws_does_not_answer(monkeypatch):
+    from app.services import data_feed
+
+    conn = _hung_conn(monkeypatch)
+    asked = []
+
+    async def get_quote(symbol):
+        asked.append(symbol)
+        return {}
+
+    monkeypatch.setattr(data_feed.market_service, "get_quote", get_quote)
+    asyncio.run(data_feed.probe())
+    assert asked == [] and conn.heartbeat_misses == 1
+    monkeypatch.setattr(data_feed, "_last_probe", 100.0)
+    monkeypatch.setattr(data_feed.time, "monotonic", lambda: 120.0)
+    assert data_feed.probe_due()  # 15 s after a miss, not the live feed's 60 s
+
+
+def test_a_new_session_starts_responsive():
+    conn = IBConnection()
+    conn.heartbeat_misses, conn.unresponsive_since = 5, 1.0
+    conn.note_heartbeat(True)
+    assert conn.responsive and conn.heartbeat_misses == 0
