@@ -243,6 +243,38 @@ def test_new_log_errors_and_a_quiet_recorder_alert(dn):
     assert run(n.check_alerts(health, algos(3, stale=True))) == []  # no repeat
 
 
+def test_an_algo_failing_every_poll_alerts_once_per_realert_window(dn):
+    """12-02 TWS outage: quote_recorder logged 6 503s every 5 s and each poll's count made a new
+    alert key, so the 30-min re-alert never applied (2,226 posts 23:30-04:06). One alert per algo
+    per window, quiet polls in between included; and none while TWS is down (its 503s)."""
+    _, n = dn
+    up = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+
+    def algos(errors):
+        return [{"key": "quote_recorder", "trades": False, "running": True,
+                 "last_run": {"file": "q_1.log", "counts": {"error": errors}, "last_line": "503"}}]  # fmt: skip
+
+    assert run(n.check_alerts(up, algos(0))) == []  # baseline
+    first = run(n.check_alerts(up, algos(6)))
+    assert sum("quote_recorder" in x for x in first) == 1
+    later = []
+    for e in (12, 12, 18, 24):  # a quiet poll in between must not reset the throttle
+        later += run(n.check_alerts(up, algos(e)))
+    assert not any("quote_recorder" in x for x in later)
+    n.alerts = {k: v - 31 * 60 for k, v in n.alerts.items()}  # the window passes
+    again = run(n.check_alerts(up, algos(30)))
+    assert sum("quote_recorder" in x for x in again) == 1
+
+    down = {"ib_connected": False, "ib_server_connected": False, "market_data": {"live": False}}
+    n.alerts, n.pending_alerts = {}, {}
+    out = []
+    for e in (36, 42, 48):
+        out += run(n.check_alerts(down, algos(e)))
+    assert not any("new error line" in x for x in out)
+    assert not any(k.startswith("errors:") for k in n.pending_alerts)  # not merely unsent
+    assert any(k == "tws" for k in n.since)  # the outage itself is tracked (posted after its grace)
+
+
 def test_note_posts_to_claude_updates(monkeypatch):
     from utils import discord_notifier as mod
 

@@ -22,7 +22,8 @@ Discord server through incoming webhooks, one per channel, from the repo-root
   data not live during a
   session, an owned position whose stops cover it not exactly once for DN_PROT_GRACE_SECONDS
   (20; where a stop is expected: an algo's own exit leaves seconds without one), an algo that
-  stopped running.
+  stopped running, new error lines in an algo's log (once per algo per DN_REALERT_MINUTES, not
+  while TWS is down).
 
 - ``DISCORD_WEBHOOK_CLAUDE``: never posted by the loop. ``note`` posts one
   status note there (the research loop's updates):
@@ -342,9 +343,14 @@ class DiscordNotifier:
         found = health_alerts(health, now_ny())
         for a in algos or []:
             found |= protection_alerts(a)
-        found |= self._change_alerts(algos)
+        # new log errors while the backend or TWS is down are its 503s: the health alert covers them
+        ib_up = bool(health and health.get("ib_connected"))
+        changes = self._change_alerts(algos)
+        found |= {k: t for k, t in changes.items() if ib_up or not k.startswith("errors:")}
         for key in list(self.alerts):
-            if key not in found:
+            # an algo's errors stay throttled through quiet polls: an algo failing every few seconds
+            # (12-02 TWS outage: quote_recorder's 503s) alerted on every poll: 2,226 posts 23:30-04:06
+            if key not in found and not key.startswith("errors:"):
                 del self.alerts[key]  # cleared: a new occurrence alerts at once
         now = clock.monotonic()
         for key in list(self.since):
@@ -356,7 +362,10 @@ class DiscordNotifier:
                 continue  # probably a restart: wait and see
             if key.startswith("prot:") and now - first < PROT_GRACE_SECONDS:
                 continue  # probably the algo's own exit in progress
-            self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
+            if key.startswith("errors:"):
+                self.pending_alerts[key] = text  # the latest count and line
+            else:
+                self.pending_alerts.setdefault(key, text)  # until posted (a one-shot one too)
         due = {k: t for k, t in self.pending_alerts.items() if self._due(k)}
         if due and await self.send("alerts", list(due.values())):
             for key in due:
@@ -386,7 +395,7 @@ class DiscordNotifier:
             ):
                 last = run.get("last_line") or ""
                 last = last.get("text", "") if isinstance(last, dict) else str(last)
-                found[f"errors:{a['key']}:{errors}"] = (
+                found[f"errors:{a['key']}"] = (
                     f"🟠 {a['key']}: {errors - seen[1]} new error line(s) in its log (last line: {last[:200]})"
                 )
             self.errors_seen[a["key"]] = (run.get("file"), errors)
