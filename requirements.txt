@@ -1,4 +1,4 @@
-ib_async>=2.1.0
+ib_async>=2.1.0,<3  # 3.0 (2026-12-02) is Decimal-native: positions, prices, sizes; a migration, not an upgrade
 fastapi[standard]>=0.165
 uvicorn[standard]>=0.30  # start.sh runs it directly (scoped reload)
 mcp>=2.3,<3
