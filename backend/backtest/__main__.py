@@ -543,6 +543,18 @@ def cmd_spreads(args) -> None:
             json.dump(result, f, indent=1, default=str)
 
 
+def cmd_outages(args) -> None:
+    from pathlib import Path
+
+    from . import ib_events
+
+    root = Path(args.dir) if args.dir else ib_events.DIR
+    day_list = args.days or [d for d in [ib_events.latest_day(root)] if d]
+    if not day_list:
+        sys.exit(f"no connection history in {root}")
+    print(ib_events.report(day_list, root, now=wall.time()))
+
+
 def cmd_tickcheck(args) -> None:
     from . import tickcheck
 
@@ -871,6 +883,11 @@ def main() -> None:
         "(default backtest/data/scans_bars,backtest/data/ttr_dyn)",
     )
     p.set_defaults(func=cmd_execq)
+
+    p = sub.add_parser("outages", help="when the backend had no IB connection, per day")
+    p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
+    p.add_argument("--dir", help="events folder (default backtest/data/ib_events)")
+    p.set_defaults(func=cmd_outages)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)

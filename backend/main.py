@@ -20,6 +20,7 @@ from app.api import (
     positions,
     watchlist,
 )
+from app.core import conn_events
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 from app.core.order_tags import ORDER_REF, clean
@@ -31,6 +32,7 @@ log = logging.getLogger("ibclient")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("Starting up - connecting to IBKR...")
+    conn_events.enable()  # the backend's connection history (the MCP servers don't write it)
     await ib_connection.start()
     yield
     log.info("Shutting down - disconnecting from IBKR...")

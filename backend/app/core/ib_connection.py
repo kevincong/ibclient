@@ -6,6 +6,7 @@ from collections.abc import Awaitable
 
 from ib_async import IB
 
+from app.core import conn_events
 from app.core.config import get_connection_settings
 from app.core.errors import NotConnectedError, UpstreamTimeoutError
 
@@ -164,6 +165,7 @@ class IBConnection:
         self.server_connected = True
         self.epoch += 1
         log.info("Connected to IBKR (%s, clientId %s)", self.mode, client_id)
+        conn_events.record("connected", client_id=client_id)
         return ib
 
     def _record_connect_error(self, errors: list[tuple[int | None, str]]) -> None:
@@ -179,6 +181,7 @@ class IBConnection:
             "hint": CONNECT_HINTS.get(code) if code is not None else None,
             "at": time.time(),
         }
+        conn_events.record("connect_failed", code=code, message=message)
 
     @staticmethod
     async def _try_connect(
@@ -232,6 +235,7 @@ class IBConnection:
     async def start(self):
         """Connect at startup; if that fails, keep retrying in the background."""
         self._closing = False
+        conn_events.record("start")
         if not await self.connect():
             log.warning("Trading features unavailable until connected; retrying in background")
             self._schedule_reconnect()
@@ -241,6 +245,7 @@ class IBConnection:
         if self._closing:
             return
         log.warning("Lost IBKR connection; reconnecting in background")
+        conn_events.record("lost")
         self._schedule_reconnect()
 
     # --- live market data state (competing sessions) ---
@@ -258,6 +263,7 @@ class IBConnection:
         self.live_data_at = time.time()
         if not was_live:
             log.info("Live market data restored")
+            conn_events.record("data_restored")
             for callback in self.data_restored_callbacks:
                 try:
                     callback()
@@ -289,6 +295,7 @@ class IBConnection:
                 "Live market data lost: competing session (IBKR mobile/web logged in?): %s", why
             )
             self.data_lost_since = now  # first signal of this outage
+            conn_events.record("data_lost", kind=kind, why=str(why)[:200])
             self.data_lost_reasons = {kind}
         self.data_competing_at = now  # latest signal
 
@@ -326,11 +333,13 @@ class IBConnection:
         if errorCode == ERR_SERVER_LOST:
             self.server_connected = False
             log.warning("TWS lost connectivity to IB servers: %s", errorString)
+            conn_events.record("server_lost", code=errorCode)
         elif errorCode in (ERR_SERVER_RESTORED, ERR_SERVER_RESTORED_DATA_LOST):
             self.server_connected = True
             if errorCode == ERR_SERVER_RESTORED_DATA_LOST:
                 self.epoch += 1
             log.info("TWS connectivity to IB servers restored (%s)", errorCode)
+            conn_events.record("server_restored", code=errorCode)
 
     def _schedule_reconnect(self):
         if self._reconnect_task and not self._reconnect_task.done():
@@ -347,6 +356,7 @@ class IBConnection:
 
     async def disconnect(self):
         self._closing = True
+        conn_events.record("stop")
         if self._reconnect_task:
             self._reconnect_task.cancel()
         if self.connected:
