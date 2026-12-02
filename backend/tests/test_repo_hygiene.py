@@ -46,3 +46,49 @@ def test_local_state_folders_are_ignored_even_as_links():
             ["git", "-C", ROOT, "check-ignore", "-q", "--no-index", path]
         ).returncode
         assert ok == 0, f"{path} is not ignored as a file/link"
+
+
+def test_backend_reload_ignores_research_output_and_algos(tmp_path):
+    """The live backend reloads on its own code only: a .py written to the research
+    output, the data, the algos, the tests or research/ must not restart it (and its
+    IB session); app and backtest code must. Reads start.sh's own uvicorn options."""
+    import re
+    from pathlib import Path
+
+    from uvicorn.config import Config
+    from uvicorn.supervisors.watchfilesreload import FileFilter
+
+    with open(os.path.join(ROOT, "start.sh")) as f:
+        script = f.read()
+    assert re.search(
+        r'mkdir -p "\$PROJECT_DIR/backend/\$dir"', script
+    )  # uvicorn fails on a missing one
+    watch = re.search(r'--reload-dir "\$PROJECT_DIR/(\S+?)"', script).group(1)
+    skipped = re.search(r"for dir in (.*?); do", script).group(1).split()
+    assert "nohup uvicorn" in script and '"${reload_args[@]}"' in script
+    reload_dirs = [str(tmp_path / watch)]
+    excludes = [str(tmp_path / watch / d) for d in skipped]
+    for d in excludes:
+        os.makedirs(d)
+    config = Config("main:app", reload=True, reload_dirs=reload_dirs, reload_excludes=excludes)
+    watched = FileFilter(config)
+
+    def reloads(rel: str) -> bool:
+        path = Path(tmp_path, rel)
+        return any(Path(d) in path.parents for d in config.reload_dirs) and watched(path)
+
+    for rel in (
+        "backend/main.py",
+        "backend/app/services/market_service.py",
+        "backend/backtest/runner.py",
+    ):
+        assert reloads(rel), rel
+    for rel in (
+        "backend/backtest/results/l2_calib/score.py",
+        "backend/backtest/data/x.py",
+        "backend/algo/top_trade_rate_algo.py",
+        "backend/tests/test_x.py",
+        "research/notes/script.py",
+        "backend/algo/logs/top_trade_rate_journal.csv",
+    ):
+        assert not reloads(rel), rel

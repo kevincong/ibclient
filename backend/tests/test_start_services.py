@@ -1,6 +1,6 @@
 """``./start.sh start`` writes the servers' output to ``logs/``, not to its caller.
 
-Runs the real script in a throwaway project whose ``fastapi`` and ``npm`` are
+Runs the real script in a throwaway project whose ``uvicorn`` and ``npm`` are
 stubs. Never calls ``stop``: it also kills whatever listens on 8000 / 5173,
 which on a dev machine is the real backend.
 """
@@ -19,7 +19,7 @@ STUB = '#!/bin/bash\necho "stub {name} $*"\necho "stub {name} error" >&2\nexec s
 def _project(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("fastapi", "npm"):
+    for name in ("uvicorn", "npm"):
         (bin_dir / name).write_text(STUB.format(name=name))
         (bin_dir / name).chmod(0o755)
     (tmp_path / ".venv" / "bin").mkdir(parents=True)
@@ -61,16 +61,16 @@ def test_server_output_goes_to_log_files_and_the_previous_one_is_kept(tmp_path):
         stdout = _start(project)
         assert "log: logs/backend.log" in stdout and "stub" not in stdout
         backend, frontend = project / "logs" / "backend.log", project / "logs" / "frontend.log"
-        assert _wait_for(backend, "stub fastapi dev backend/main.py")
-        assert _wait_for(backend, "stub fastapi error")  # stderr too
+        assert _wait_for(backend, "stub uvicorn main:app --app-dir backend")
+        assert _wait_for(backend, "stub uvicorn error")  # stderr too
         assert _wait_for(frontend, "stub npm run dev")
         assert backend.read_text().startswith("--- started ")
     finally:
         _kill(project)
     try:
         _start(project)
-        assert "stub fastapi dev" in (project / "logs" / "backend.prev.log").read_text()
-        assert _wait_for(project / "logs" / "backend.log", "stub fastapi dev")
+        assert "stub uvicorn main:app" in (project / "logs" / "backend.prev.log").read_text()
+        assert _wait_for(project / "logs" / "backend.log", "stub uvicorn main:app")
     finally:
         _kill(project)
 

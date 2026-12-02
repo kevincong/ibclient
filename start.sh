@@ -26,7 +26,19 @@ start() {
     cd "$PROJECT_DIR"
     source .venv/bin/activate
     log=$(open_log backend)
-    nohup fastapi dev backend/main.py >> "$log" 2>&1 < /dev/null &
+    # Reload only on the backend's own code: backend/ minus the algos (separate
+    # processes), the tests, and the research output and data under backtest/.
+    # `fastapi dev` watched the whole project, so a research script written to
+    # backtest/results or research/ restarted the live backend and its IB session.
+    # uvicorn needs each excluded folder to exist (absolute path): a missing one
+    # is read as a glob pattern and stops it at startup.
+    local reload_args=(--reload --reload-dir "$PROJECT_DIR/backend")
+    for dir in algo tests backtest/results backtest/data; do
+        mkdir -p "$PROJECT_DIR/backend/$dir"
+        reload_args+=(--reload-exclude "$PROJECT_DIR/backend/$dir")
+    done
+    nohup uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000 "${reload_args[@]}" \
+        >> "$log" 2>&1 < /dev/null &
     echo $! >> "$PIDFILE"
     echo "Backend started (PID: $!), log: logs/backend.log"
 

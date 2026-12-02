@@ -183,8 +183,10 @@ The full command list with every option is in [CLAUDE.md](../CLAUDE.md)
 Research output and scripts live in `backend/backtest/results/`, which is
 git-ignored: it exists only on the machine that ran the research, so a fresh
 clone starts without it (it is created by your own runs). Scripts there are
-saved as `*.py.txt`: copy one outside `backend/` as `.py` to run it. A `.py` file created or changed under `backend/` reloads the live
-backend (`fastapi dev` watches it).
+saved as `*.py.txt`: copy one outside `backend/` as `.py` to run it. The live
+backend reloads on a `.py` change under `backend/` except `algo/`, `tests/`,
+`backtest/results/` and `backtest/data/` (`start.sh`'s `--reload-exclude`); a
+backend started by hand with `fastapi dev` watches the whole project.
 
 ## Work from a second machine (laptop)
 
