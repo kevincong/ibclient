@@ -17,11 +17,13 @@ def _clock(tt, monkeypatch, t):
     monkeypatch.setattr(tt.clock, "monotonic", lambda: t["now"])
 
 
-def test_off_by_default_no_arms_no_log(algo):
+def test_off_by_default_no_arms_but_the_turn_is_logged(algo):
     _tt, a, rows = algo
     a._start_turn_arm("AAA")
     assert a._turn_arm == {} and not a._in_warmup("AAA")
-    assert rows == []
+    assert [(n, r["symbol"], r["arm"], r["event"]) for n, r in rows] == [
+        ("top_trade_rate_turns", "AAA", "-", "turn")
+    ]
 
 
 def test_arms_split_both_ways_and_are_logged(algo, monkeypatch):

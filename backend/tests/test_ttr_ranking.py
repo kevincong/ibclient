@@ -122,6 +122,35 @@ def test_depth_goes_to_the_top_ranked_and_turns_last(ranked_algo, monkeypatch):
     assert not set(after) & {"S0", "S1", "S2"}  # the bottom never gets depth
 
 
+def test_a_turn_survives_its_name_dropping_off_the_scanner(ranked_algo, monkeypatch):
+    """The scanner's tail churns every minute; a watched name that leaves the
+    list keeps its line until its turn is over, then gives it up, and each
+    turn's end is logged with why."""
+    tt, algo, names = ranked_algo
+    clock_now = {"t": 1000.0}
+    monkeypatch.setattr(tt.clock, "monotonic", lambda: clock_now["t"])
+    rows = []
+    monkeypatch.setattr(tt.run_logger, "append_csv", lambda name, row: rows.append(row))
+
+    async def run():
+        await algo.refresh_watch(names)
+        first = list(algo.watching)
+        clock_now["t"] += 60  # next scan: the watched names are off the list
+        await algo.refresh_watch([s for s in names if s not in first])
+        kept = list(algo.watching)
+        clock_now["t"] += tt.TURN_SECONDS  # their turns are over
+        await algo.refresh_watch([s for s in names if s not in first])
+        after = list(algo.watching)
+        await algo.backend.aclose()
+        return first, kept, after
+
+    first, kept, after = asyncio.run(run())
+    assert len(first) == 2 and kept == first
+    assert not set(after) & set(first)
+    ends = {r["symbol"]: r["event"] for r in rows if str(r.get("event", "")).startswith("end")}
+    assert {s: ends.get(s) for s in first} == {s: "end: turn over" for s in first}
+
+
 def test_untradeable_names_never_take_a_top_place(ranked_algo, broker):
     """The universe guard runs before the ranking: an OTC listing or a name
     under the price floor, however well it scores, leaves no slot empty."""
@@ -162,7 +191,8 @@ def test_ranking_logs_every_ranked_name(ranked_algo, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
-    assert {name for name, _ in rows} == {"top_trade_rate_rank"}
+    assert {name for name, _ in rows} == {"top_trade_rate_rank", "top_trade_rate_turns"}
+    rows = [(name, r) for name, r in rows if name == "top_trade_rate_rank"]
     assert sorted(r["symbol"] for _, r in rows) == sorted(names)
     assert sum(r["watched"] for _, r in rows) == 3
     assert all(r["mid"] for _, r in rows)
