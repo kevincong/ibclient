@@ -71,6 +71,12 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R32 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R33 | 2026-11-29 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R34 | 2026-11-29 | - | - | - | yes | FAIL | pre-registered before its data; judged once 2026-11-29 | none |
+| R35 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R36 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R37 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R38 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R39 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R40 | 2026-12-02 | - | - | - | yes | OPEN | pre-registered before its data | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
