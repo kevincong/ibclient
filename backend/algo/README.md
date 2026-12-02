@@ -125,7 +125,7 @@ At every scan (once a minute) the depth lines go to that minute's best-ranked
 eligible names. A watch lasts while its name stays at the top, keeping its
 reads, and ends at the first scan where it doesn't: off the scanner list,
 outranked, entered, or in a cooldown. Each watch's start and end, with the
-reason, go to `logs/top_trade_rate_turns.csv`. The top 6 (`TTR_RANK_TOP`) are
+reason, and each entry signal (with its imbalance mean) go to `logs/top_trade_rate_turns.csv`. The top 6 (`TTR_RANK_TOP`) are
 logged every scan (`rank: ...`), and every ranked name's
 parts, score and mid go to `logs/top_trade_rate_rank.csv` so the ranking can
 be checked against what the stocks did next.

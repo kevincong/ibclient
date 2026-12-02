@@ -69,3 +69,23 @@ def test_banner_label_says_whether_the_ab_is_on(algo, monkeypatch):
     assert tt.warmup_label() == "60s A/B"
     monkeypatch.setattr(tt, "WARMUP_AB", False)
     assert tt.warmup_label() == "60s every turn"
+
+
+def test_signals_are_logged_with_the_warmup_off(algo, monkeypatch):
+    """Signals per watch are read from the turns file: a signal row must be there whether or
+    not the warm-up A/B runs (it was written only with TTR_WARMUP_SECONDS > 0)."""
+    import asyncio
+
+    tt, a, rows = algo
+    assert tt.WARMUP_SECONDS == 0
+
+    async def blocked():
+        return "test: stop after the signal"
+
+    monkeypatch.setattr(a, "_entry_blocker", blocked)
+    watch = tt.Watch("AAA", price=10.0, shares=10, stop_pct=0.01, vol30=0.01)
+    watch.samples.extend([0.7] * tt.IMBALANCE_WINDOW)
+    asyncio.run(a._enter_on_signal(watch, 1))
+    assert [(r["symbol"], r["arm"], r["event"], r["imbalance_mean"]) for _, r in rows] == [
+        ("AAA", "-", "signal", 0.7)
+    ]
