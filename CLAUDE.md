@@ -725,9 +725,11 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (sampled every 10 s) and 1-minute bars — spread, range vs spread, a fast
   move either way (5-bar and 60-s mid move vs its volatility), a volume surge
   against its own normal, recent dollar volume and scanner rank — and only the
-  top 6 (`TTR_RANK_TOP`) get depth, in 3-minute turns (`TTR_TURN_SECONDS`; a turn runs
-  its full length even if the name leaves the scanner's churning tail, and its start and
-  end, with the reason, go to `logs/top_trade_rate_turns.csv`);
+  best-ranked eligible names of each minute's scan get the depth lines: a watch lasts
+  while its name stays at the top (its reads carry over) and ends at the first scan it
+  doesn't (off the scanner, outranked, entered, in a cooldown); each watch's start and
+  end, with the reason, go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
+  are logged per scan;
   scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance
   (`utils.indicators.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same

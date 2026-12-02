@@ -120,12 +120,12 @@ per scan and reused for the stop width):
 
 A part that can't be computed yet (no bars, no quote history) counts 0.5.
 
-Only the top 6 (`TTR_RANK_TOP`) get depth, in turns of 3 minutes
-(`TTR_TURN_SECONDS`); a running turn lasts its full length even if the name
-drops off the scanner list or out of the top (the list's tail changes every
-minute), and ends early only when the name is entered, goes into a cooldown or
-can no longer be traded. Each turn's start and end, with the reason, go to
-`logs/top_trade_rate_turns.csv`. The top 6 are logged every scan (`rank: ...`), and every ranked name's
+At every scan (once a minute) the depth lines go to that minute's best-ranked
+eligible names. A watch lasts while its name stays at the top, keeping its
+reads, and ends at the first scan where it doesn't: off the scanner list,
+outranked, entered, or in a cooldown. Each watch's start and end, with the
+reason, go to `logs/top_trade_rate_turns.csv`. The top 6 (`TTR_RANK_TOP`) are
+logged every scan (`rank: ...`), and every ranked name's
 parts, score and mid go to `logs/top_trade_rate_rank.csv` so the ranking can
 be checked against what the stocks did next.
 
@@ -705,7 +705,6 @@ If you start/stop them manually:
 | `TTR_MIN_PRICE`       | `2`                         | top trade rate|
 | `TTR_RANK`            | `1` (`0`: plain rotation)   | top trade rate|
 | `TTR_RANK_TOP`        | `6` (names that get depth)  | top trade rate|
-| `TTR_TURN_SECONDS`    | `180` (depth turn)          | top trade rate|
 | `TTR_FRESH_LEAN_BELOW`| `0.25` (`0`: off)           | top trade rate|
 | `OPT_SYMBOLS`         | `SPY,QQQ,IWM,GLD,TLT`       | option regime |
 | `OPT_RISK_PER_TRADE`  | `300` (max loss per trade)  | option regime |

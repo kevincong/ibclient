@@ -106,13 +106,14 @@ from utils import session as market_session
 
 # Cadence
 POLL_INTERVAL_SECONDS = 60  # scanner refresh (and the depth turn when ranking is off)
-# Depth goes to the best-ranked scanner names (see the ranking section below) instead of a
-# rotation through all of them: the top RANK_TOP share the scan's depth lines
-# in turns of TURN_SECONDS. Quotes of the scanner names are sampled every
-# RANK_QUOTE_SECONDS for the ranking's spread and mid momentum.
+# Depth goes to the best-ranked scanner names (see the ranking section below): at
+# every scan the lines go to that minute's best-ranked eligible names, so a watch
+# lasts while its name stays at the top and ends when it doesn't (the scanner's
+# tail changes every minute). RANK_TOP names are logged per scan. Quotes of the
+# scanner names are sampled every RANK_QUOTE_SECONDS for the ranking's spread and
+# mid momentum.
 RANK_DEPTH = os.environ.get("TTR_RANK", "1") != "0"
 RANK_TOP = int(os.environ.get("TTR_RANK_TOP", "6"))
-TURN_SECONDS = int(os.environ.get("TTR_TURN_SECONDS", "180"))
 RANK_QUOTE_SECONDS = 10
 RANK_QUOTE_MAX = 25  # scanner names whose quotes are sampled
 RANK_HISTORY_CONCURRENCY = 4  # bar requests in flight while ranking
@@ -969,18 +970,9 @@ class TopTradeRateAlgo:
             self._pause_entries(blocker)
             return
         held = await self._held_symbols()
-        # A running turn lasts its full TURN_SECONDS even when the name drops
-        # off this minute's scanner list: the list's tail churns every minute
-        # (most names stay one minute), which cut turns to ~62 s (2026-12-01).
-        now = clock.monotonic()
-        running = [
-            s
-            for s in self.watching
-            if s not in symbols and now - self._turn_started.get(s, now) < TURN_SECONDS
-        ]
         eligible = [
             s
-            for s in [*symbols, *running]
+            for s in symbols
             if s not in self.active_positions and s not in held and not self._in_cooldown(s)
         ]
         # The universe guard before the ranking, so a name that can't be
@@ -993,6 +985,7 @@ class TopTradeRateAlgo:
         else:
             order = sorted(eligible, key=lambda s: self._last_watched.get(s, 0.0))  # keeps rank
         watching: dict[str, Watch] = {}
+        refused: set[str] = set()
         for symbol in order:
             if len(watching) >= lines:
                 break
@@ -1006,7 +999,9 @@ class TopTradeRateAlgo:
                     watch.samples = self.watching[symbol].samples
                     watch.calm = self.watching[symbol].calm
                 watching[symbol] = watch
-        self._end_turns(set(watching), held)
+            else:
+                refused.add(symbol)
+        self._end_turns(set(watching), held, set(symbols), refused)
         self.watching = watching
         self._bars.clear()  # only this scan's bars may stand in for a fresh read
         log(
@@ -1026,19 +1021,22 @@ class TopTradeRateAlgo:
         self._turn_arm[symbol] = arm
         self._log_turn(symbol, arm, "turn")
 
-    def _end_turns(self, still: set[str], held: set[str]) -> None:
-        """Log an "end" row, with why, for every turn that is over, so the
-        turns' real length can be checked (turn_age_s = its length)."""
-        now = clock.monotonic()
+    def _end_turns(
+        self, still: set[str], held: set[str], scanned: set[str], refused: set[str]
+    ) -> None:
+        """Log an "end" row, with why, for every watch that is over, so the
+        watches' real length can be checked (turn_age_s = its length)."""
         for symbol in sorted(self._open_turns - still):
             if symbol in self.active_positions or symbol in held:
                 why = "entered"
             elif self._in_cooldown(symbol):
                 why = "cooldown"
-            elif now - self._turn_started.get(symbol, now) >= TURN_SECONDS:
-                why = "turn over"
+            elif symbol not in scanned:
+                why = "off scanner"
+            elif symbol in refused or not any(c.symbol == symbol for c in self.ranked):
+                why = "dropped"  # refused by _prepare_watch or the universe guard
             else:
-                why = "dropped"  # refused by _prepare_watch, or a line given to the flip exit
+                why = "outranked"
             self._log_turn(symbol, self._turn_arm.get(symbol, "-"), f"end: {why}")
             self._open_turns.discard(symbol)
 
@@ -1065,25 +1063,14 @@ class TopTradeRateAlgo:
         return clock.monotonic() - self._turn_started.get(symbol, 0.0) < WARMUP_SECONDS
 
     async def _ranked_order(self, eligible: list[str], symbols: list[str]) -> list[str]:
-        """Eligible symbols in the order they should get depth: the ones
-        whose turn is still running, then the top RANK_TOP by score, least
-        recently watched first."""
+        """Eligible symbols in the order they should get depth: best score
+        first. Each scan the lines go to the best-ranked names of that
+        minute's scanner list, so a watch lasts as long as its name stays at
+        the top (its reads carry over) and ends as soon as it doesn't."""
         ranked = await self._rank(eligible, symbols)
-        names = [c.symbol for c in ranked]
-        focus = names[:RANK_TOP]
-        now = clock.monotonic()
-        # A running turn keeps its line to the end, wherever the name now ranks.
-        running = [
-            s
-            for s in self.watching
-            if s in eligible and now - self._turn_started.get(s, now) < TURN_SECONDS
-        ]
-        waiting = sorted(
-            (s for s in focus if s not in running), key=lambda s: self._last_watched.get(s, 0.0)
-        )
         if ranked:
             log("rank: " + " | ".join(describe_rank(c) for c in ranked[:RANK_TOP]))
-        return running + waiting
+        return [c.symbol for c in ranked]
 
     async def _rank(self, eligible: list[str], symbols: list[str]) -> list[RankCandidate]:
         """Score the eligible scanner names (see the ranking section below) from their bars
@@ -2387,7 +2374,7 @@ class TopTradeRateAlgo:
             f"algo running via {BACKEND_URL} | sessions={','.join(s for s in ALL_SESSIONS if s in SESSIONS)} "
             f"native_exits={NATIVE_EXITS} "
             f"depth_lines={DEPTH_LINES} flip_exit={FLIP_EXIT} "
-            f"rank={'top ' + str(RANK_TOP) + f' / {TURN_SECONDS}s turns' if RANK_DEPTH else 'off'} "
+            f"rank={'best-ranked per scan' if RANK_DEPTH else 'off'} "
             f"imbalance>={ENTER_IMBALANCE} "
             f"over {IMBALANCE_WINDOW} polls (last>={ENTER_LAST_MIN}) | "
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
