@@ -1,4 +1,5 @@
 from app.core.ib_connection import ib_connection
+from app.core.ib_numbers import has
 from app.core.polling import poll_until
 from app.services.position_service import portfolio_items
 
@@ -53,7 +54,7 @@ class AccountService:
             if not ib.pnl(account):
                 ib.reqPnL(account)
         await poll_until(
-            lambda: all(p.dailyPnL == p.dailyPnL for a in accounts for p in ib.pnl(a)),
+            lambda: all(has(p.dailyPnL) for a in accounts for p in ib.pnl(a)),
             PNL_FIRST_UPDATE_TIMEOUT,
         )
         return [

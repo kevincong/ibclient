@@ -13,6 +13,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from app.core.ib_numbers import bar_time, num
+
 # A quote older than this doesn't describe the market a trade hit.
 MAX_QUOTE_AGE = timedelta(seconds=2)
 
@@ -99,15 +101,16 @@ def relative_volume(bars: Sequence) -> dict | None:
     cumulative volume up to that same time on the earlier sessions."""
     by_day: dict[date, list] = {}
     for b in bars:
-        if isinstance(b.date, datetime) and b.volume and b.volume > 0:
-            by_day.setdefault(b.date.date(), []).append(b)
+        vol, when = num(b.volume), bar_time(b.date)
+        if isinstance(when, datetime) and vol and vol > 0:
+            by_day.setdefault(when.date(), []).append((when, vol))
     if len(by_day) < 2:
         return None
     days = sorted(by_day)
     today = days[-1]
-    cutoff = max(b.date for b in by_day[today]).timetz()
-    today_vol = sum(b.volume for b in by_day[today])
-    prior = [sum(b.volume for b in by_day[d] if b.date.timetz() <= cutoff) for d in days[:-1]]
+    cutoff = max(t for t, _ in by_day[today]).timetz()
+    today_vol = sum(v for _, v in by_day[today])
+    prior = [sum(v for t, v in by_day[d] if t.timetz() <= cutoff) for d in days[:-1]]
     prior = [v for v in prior if v > 0]
     if not prior:
         return None

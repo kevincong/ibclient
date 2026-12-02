@@ -237,7 +237,7 @@ def test_enters_the_regime_strategy_sized_by_risk(desk):
     assert trade.strategy == "bull_put_spread" and trade.status == "open"
     placed = desk.all_trades[0]
     assert placed.contract.secType == "BAG" and placed.order.orderRef == "algo:option_regime"
-    assert placed.order.lmtPrice < 0 and trade.entry_net == placed.order.lmtPrice  # a credit
+    assert placed.order.lmtPrice < 0 and trade.entry_net == float(placed.order.lmtPrice)  # a credit
     short = next(leg for leg in trade.legs if leg["action"] == "SELL")
     long_ = next(leg for leg in trade.legs if leg["action"] == "BUY")
     assert long_["strike"] < short["strike"] < 100
@@ -275,7 +275,7 @@ def test_profit_target_closes_with_reversed_legs(desk):
 
     assert algo.book.trades == [] and not any(desk.held.values())
     fees = 2 * ora.FEE_PER_CONTRACT * 2 * entry.quantity
-    expected = -(entry.entry_net + close.order.lmtPrice) * 100 * entry.quantity - fees
+    expected = -(entry.entry_net + float(close.order.lmtPrice)) * 100 * entry.quantity - fees
     assert algo.book.realized == pytest.approx(expected) and expected > 0
 
 

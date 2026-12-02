@@ -34,8 +34,15 @@ def clean(ref: str | None) -> str | None:
 
 
 def tagged(order):
-    """Stamp the current request's tag on an IB order (in place) and return it."""
+    """Stamp the current request's tag on an IB order (in place) and return it.
+
+    Every order the backend places passes here, so it also gives an order without a time in
+    force DAY: ib_async 3 sends an unset ``tif`` as an empty string, which TWS refuses
+    (error 10052, "Invalid time in force:Empty"); over ib_async 2's protocol TWS read it as
+    DAY."""
     ref = ORDER_REF.get()
     if ref and not order.orderRef:
         order.orderRef = ref
+    if not order.tif:
+        order.tif = "DAY"
     return order
