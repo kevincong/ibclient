@@ -65,6 +65,7 @@ backend/
   │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
   │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
   │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
+  │   │   ├── memory_recorder.py # non-trading, no IB: which processes hold the Mac's memory, by minute (dashboard card)
   │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick; finished days become Parquet via backtest/ticks.py when pyarrow is installed)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
@@ -145,6 +146,7 @@ python -m backtest scorecard                         # save today's fills (IB ke
 python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap split into timing = the sim entered at another moment and fill = real fill vs the sim's quote at the same second) and checks the totals against the algo's pre-registered expectation
 python -m backtest tickcheck 2026-11-30            # data quality of recorded tick days (default: the latest): order, crossed / locked quotes, regular-session coverage and gaps, non-positive values and prints outside the quote in the regular session (outside it: context stats); exit 1 on a FAIL. Run before a tick judge reads a day; `after_close.sh` runs it on each tick day (preflight warns on a FAIL)
 python -m backtest outages 2026-12-02             # when the backend had no IB connection (down / off / unknown / data lost spans, regular-session minutes), from backtest/data/ib_events (app/core/conn_events.py); a day the algos sat out reads here before a judge reads it
+python -m backtest memory 2026-12-02 --at 00:15   # what held the machine's memory (Memory Recorder, backtest/data/sysmem): the tightest sample (or the one nearest --at), its processes by footprint with their lineage (pycharm>zsh>python = who started it) and command line
 python -m backtest tickfeatures 2026-11-30 --out /tmp/tf   # one row per second of a tick day: quote, top-of-book imbalance, microprice, Lee-Ready flow, odd-lot volume, past returns + fwd_1/5/30/60 labels (bp); prints each feature's correlation with fwd_5 / fwd_30
 python -m backtest fees 2026-11-30 --plan tiered   # a saved day's charged commissions vs app/core/costs.py per order: by liquidity, price (< $2.50), session (RTH / EXT / OVERNIGHT), owner; on tiered the venue fee / rebate IB applied; e2e / probe fills apart
 python -m backtest execq 2026-12-01              # each stock order's fills vs the arrival mid it was sent into (bp, half-spreads, $), by owner / liquidity / session, with the coverage (orders without an arrival quote), and short sales by SEC Rule 201 state (restricted / not / unknown, from the saved bars, `--bars`)
@@ -963,6 +965,7 @@ python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
+python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
 python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)
 python backend/algo/utils/discord_notifier.py note "text"   # one status note to #claude-updates

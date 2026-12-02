@@ -555,6 +555,18 @@ def cmd_outages(args) -> None:
     print(ib_events.report(day_list, root, now=wall.time()))
 
 
+def cmd_memory(args) -> None:
+    from pathlib import Path
+
+    from . import sysmem
+
+    root = Path(args.dir) if args.dir else sysmem.DIR
+    day_list = args.days or sysmem.days(root)[-1:]
+    if not day_list:
+        sys.exit(f"no memory samples in {root} (start the Memory Recorder)")
+    print("\n\n".join(sysmem.report(d, root, at=args.at, top=args.top) for d in day_list))
+
+
 def cmd_tickcheck(args) -> None:
     from . import tickcheck
 
@@ -888,6 +900,13 @@ def main() -> None:
     p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
     p.add_argument("--dir", help="events folder (default backtest/data/ib_events)")
     p.set_defaults(func=cmd_outages)
+
+    p = sub.add_parser("memory", help="what held the machine's memory (Memory Recorder)")
+    p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
+    p.add_argument("--at", help="HH:MM[:SS]: the sample nearest this time (default: the tightest)")
+    p.add_argument("--top", type=int, default=12, help="processes to list (default 12)")
+    p.add_argument("--dir", help="samples folder (default backtest/data/sysmem)")
+    p.set_defaults(func=cmd_memory)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)
