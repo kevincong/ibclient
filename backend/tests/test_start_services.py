@@ -79,3 +79,53 @@ def test_logs_folder_is_git_ignored():
     for path in ("logs", "logs/backend.log"):  # the folder itself too: a link there is ignored
         out = subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT)
         assert out.returncode == 0, path
+
+
+def test_deploy_restarts_with_the_pulled_start_sh_when_it_changed(tmp_path):
+    """12-02: a deploy pulled #269's start.sh but restarted the servers with the functions
+    the old shell had already read, so the new reload settings waited for a second restart.
+    When the pull changes start.sh, deploy hands the restart to the new script. A stub
+    ``lsof`` keeps the old script's ``stop`` harmless (it kills whatever listens on 8000)
+    and records it if it ever runs; uvicorn / npm / curl are stubbed too."""
+
+    def git(cwd, *args):
+        subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+
+    origin, project, other = tmp_path / "origin.git", tmp_path / "project", tmp_path / "other"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(project))
+    git(project, "checkout", "-q", "-b", "main")
+    shutil.copy(os.path.join(ROOT, "start.sh"), project / "start.sh")
+    for c in (("config", "user.email", "t@t"), ("config", "user.name", "t")):
+        git(project, *c)
+    git(project, "add", "start.sh")
+    git(project, "commit", "-q", "-m", "v1")
+    git(project, "push", "-q", "origin", "main")
+
+    git(tmp_path, "clone", "-q", "-b", "main", str(origin), str(other))
+    for c in (("config", "user.email", "t@t"), ("config", "user.name", "t")):
+        git(other, *c)
+    (other / "start.sh").write_text('#!/bin/bash\necho "NEW start.sh $1"\n')
+    git(other, "commit", "-q", "-am", "v2")
+    git(other, "push", "-q", "origin", "main")
+
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    marker = tmp_path / "lsof_called"
+    (stubs / "lsof").write_text(f'#!/bin/bash\ntouch "{marker}"\n')
+    for name in (
+        "uvicorn",
+        "npm",
+        "curl",
+    ):  # on a regression the old script starts servers: stub them
+        (stubs / name).write_text("#!/bin/bash\nexit 0\n")
+    for f in stubs.iterdir():
+        f.chmod(0o755)
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
+    out = subprocess.run(
+        ["bash", str(project / "start.sh"), "deploy"],
+        capture_output=True, text=True, timeout=30, env=env,
+    )  # fmt: skip
+    assert "start.sh changed: restarting with the new one." in out.stdout, out.stdout + out.stderr
+    assert "NEW start.sh deploy-restart" in out.stdout
+    assert "Stopping all services" not in out.stdout and not marker.exists()

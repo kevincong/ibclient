@@ -57,7 +57,7 @@ open positions, and after any restart with positions check its `protection`.
 
 ```bash
 ./start.sh deploy-check   # what a pull would change; refuses ignored paths, symlinks, local edits to incoming files
-./start.sh deploy         # fast-forward main, restart backend + frontend, /health; prints RESTART TO APPLY lines
+./start.sh deploy         # fast-forward main, restart backend + frontend (with the pulled start.sh if it changed), /health; prints RESTART TO APPLY lines
 git log --oneline origin/main..origin/<branch>   # before deploying: commits of the merged branch left behind (should be empty)
 ```
 
