@@ -40,7 +40,7 @@ from app.core import option_strategies as strategies
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
-from app.core.ib_numbers import has
+from app.core.ib_numbers import has, num
 from app.core.market_data import lines, option_data
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
@@ -74,13 +74,6 @@ WIDE_SPREAD_PCT = 0.25
 SHORT_DTE = 7
 
 
-def _num(value) -> float | None:
-    """IB's 'not set' values (None, NaN, UNSET_DOUBLE) -> None."""
-    if value is None or value != value or abs(value) >= 1e300:
-        return None
-    return float(value)
-
-
 def _years_to(expiry: str, now: datetime) -> float:
     """Years until 16:00 New York on the expiry date (equity option close)."""
     close = datetime(
@@ -103,7 +96,7 @@ def _sign(action: str) -> int:
 def _touch(ticker) -> tuple[float | None, float | None]:
     """Bid / ask of an option ticker. IB sends -1 for "no bid/ask"; a $0
     bid is a real (worthless) bid, a $0 ask is not."""
-    bid, ask = _num(ticker.bid), _num(ticker.ask)
+    bid, ask = num(ticker.bid), num(ticker.ask)
     return (
         bid if bid is not None and bid >= 0 else None,
         ask if ask is not None and ask > 0 else None,
@@ -212,9 +205,9 @@ class OptionService:
     def _row(spec, contract, ticker, spot, fallback_iv, now) -> dict:
         expiry, strike, right = spec
         bid, ask = _touch(ticker)
-        last = _num(ticker.last)
+        last = num(ticker.last)
         greeks = getattr(ticker, "modelGreeks", None)
-        und = _num(getattr(greeks, "undPrice", None)) or spot
+        und = num(getattr(greeks, "undPrice", None)) or spot
         t = _years_to(expiry, now)
         row = {
             "conId": contract.conId,
@@ -225,7 +218,7 @@ class OptionService:
             "bid": bid,
             "ask": ask,
             "last": last if last and last > 0 else None,
-            "volume": _num(getattr(ticker, "volume", None)),
+            "volume": num(getattr(ticker, "volume", None)),
             "data_type": DATA_TYPES.get(getattr(ticker, "marketDataType", 1), "unknown")
             if (bid is not None or ask is not None)
             else "none",
@@ -235,15 +228,15 @@ class OptionService:
         row["spread_pct"] = (
             round((ask - bid) / row["mid"], 4) if row["mid"] and bid is not None and ask else None
         )
-        iv = _num(getattr(greeks, "impliedVol", None))
-        delta = _num(getattr(greeks, "delta", None))
+        iv = num(getattr(greeks, "impliedVol", None))
+        delta = num(getattr(greeks, "delta", None))
         if greeks is not None and delta is not None:
             row |= {
                 "iv": iv,
                 "delta": delta,
-                "gamma": _num(greeks.gamma),
-                "theta": _num(greeks.theta),
-                "vega": _num(greeks.vega),
+                "gamma": num(greeks.gamma),
+                "theta": num(greeks.theta),
+                "vega": num(greeks.vega),
                 "greeks_source": "ib",
             }
         else:
@@ -676,7 +669,7 @@ class OptionService:
     def _shares_held(symbol: str) -> float:
         ib = ib_connection.get_ib()
         return sum(
-            _num(p.position) or 0.0
+            num(p.position) or 0.0
             for p in ib.positions()
             if p.contract.symbol == symbol and p.contract.secType == "STK"
         )
@@ -693,7 +686,7 @@ class OptionService:
         stock = 0.0
         for p in ib.positions():
             c = p.contract
-            held = _num(p.position) or 0.0
+            held = num(p.position) or 0.0
             if c.symbol != symbol or not held:
                 continue
             if c.secType == "STK":
@@ -940,12 +933,12 @@ class OptionService:
                     "strike": c.strike,
                     "right": c.right,
                     "multiplier": c.multiplier,
-                    "position": _num(item.position),
-                    "avgCost": _num(item.averageCost),
-                    "marketPrice": _num(item.marketPrice),
-                    "marketValue": _num(item.marketValue),
-                    "unrealizedPNL": _num(item.unrealizedPNL),
-                    "realizedPNL": _num(item.realizedPNL),
+                    "position": num(item.position),
+                    "avgCost": num(item.averageCost),
+                    "marketPrice": num(item.marketPrice),
+                    "marketValue": num(item.marketValue),
+                    "unrealizedPNL": num(item.unrealizedPNL),
+                    "realizedPNL": num(item.realizedPNL),
                 }
             )
         rows.sort(key=lambda r: (r["symbol"], r["expiry"] or "", r["strike"], r["right"]))
@@ -963,7 +956,7 @@ class OptionService:
             (
                 p
                 for p in ib.positions()
-                if p.contract.conId == con_id and p.contract.secType == "OPT" and _num(p.position)
+                if p.contract.conId == con_id and p.contract.secType == "OPT" and num(p.position)
             ),
             None,
         )
@@ -972,9 +965,7 @@ class OptionService:
         await order_service.refresh_open_orders()
         cancelled = await position_service.cancel_resting_exits(position)
         qty = (
-            position_service.live_quantity(position)
-            if cancelled
-            else _num(position.position) or 0.0
+            position_service.live_quantity(position) if cancelled else num(position.position) or 0.0
         )
         if not qty:
             return {"conId": con_id, "status": "AlreadyFlat", "cancelledOrders": cancelled}
