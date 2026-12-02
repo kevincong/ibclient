@@ -208,8 +208,9 @@ contents (PR #88 wiped the backtest data this way).
   probe with no competing signal; pooled subscriptions are then dropped and
   re-requested (a 10197-rejected `reqMktData` isn't reliably resumed).
   `/health` reports `market_data.live/competing_since/blocked` (`live` is
-  also false while TWS is down, `blocked: ["tws"]`, or cut off from IB's
-  servers, `["ib_server"]`; the dashboard then shows a disconnected banner,
+  also false while TWS is down, `blocked: ["tws"]`, connected but not answering
+  (two missed `reqCurrentTime` heartbeats of the probe, 5 s each: a hung TWS keeps its socket
+  open), `["tws_unresponsive"]`, or cut off from IB's servers, `["ib_server"]`; the dashboard then shows a disconnected banner,
   not the competing-login one); quotes carry
   `data_type` and `live`. Algos call `BackendClient.market_data_live()` before
   every entry and before acting on software stops, and pause while it's
