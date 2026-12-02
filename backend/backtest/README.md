@@ -630,7 +630,8 @@ TWS's link to IB's servers lost / restored, and the live feed lost to a competin
 TWS cut off from IB), `off` (the backend stopped), `unknown` (nothing recorded) and `data lost`,
 and the regular-session minutes each covers. A day starts in the state the previous recorded day
 ended in. Read it before a judge or a scorecard reads a day the algos may have sat out: the
-algos pause entries in all four states. Recorded from 2026-12-02; earlier days are `unknown`.
+algos can't enter while it is `down` or `off` and pause entries while `data lost`; `unknown` says
+nothing either way. Recorded from 2026-12-02; earlier days are `unknown`.
 
 ## Checking recorded tick days (`tickcheck.py`)
 
