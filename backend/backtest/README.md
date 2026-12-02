@@ -474,7 +474,13 @@ day's.
 `python -m backtest calibrate` (`calibrate.py`) reads the simulator's book at
 the very seconds each recorded one was read and puts the two side by side:
 imbalance spread, standing lean, persistence after 1 / 5 / 30 s, entry
-signals per hour, how often the quote moves. Symbols are split into
+signals per hour, how often the quote moves. The signals are counted by top
+trade rate's own rule (5-read mean >= 0.6 with the last >= 0.45, only after
+the mean was seen inside +-0.25 in the same watch; a gap over 3 s starts a new
+watch) and pooled over the group (all signals / all hours: most symbol-days
+have none, so a median would read 0); the other statistics are medians.
+On 2026-11-25..12-01 the real books fire 2-3x more of them than the
+simulator's (Book Recorder, other names: 11.2 vs 5.5 an hour). Symbols are split into
 tick-constrained (a tick of 4 bps of the price or more) and the rest. It
 needs 1-minute bars for the recorded days (`fetch --symbols ... --days 5`,
 `--data` for another folder); `--set sim.NAME=value` tries a parameter. The
