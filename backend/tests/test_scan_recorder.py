@@ -119,28 +119,84 @@ def test_status_line_is_an_error_on_the_card_only_when_scans_failed():
     assert classify(sr.status_line(12, 2)) == "error"
 
 
-def test_a_failure_is_reported_in_one_summary_only(monkeypatch):
-    """The summary counts failures since the previous one: an old failure must not turn
-    every later summary into a new error line (one Discord alert each)."""
+def _clocked(tmp_path, monkeypatch, start: str):
+    """A recorder whose clock is ``t[0]`` (New York) and whose log is ``lines``."""
+    t = [at(start)]
     lines: list[str] = []
+    monkeypatch.setattr(sr, "now_ny", lambda: t[0])
     monkeypatch.setattr(sr, "log", lines.append)
+    monkeypatch.setattr(sr.scans, "JOBS", [job("TOP_TRADE_RATE")])  # every minute, 09:30-16:00
     rec = sr.ScanRecorder()
-    t = [0.0]
-    monkeypatch.setattr(sr.clock, "monotonic", lambda: t[0])
+    rec.dir = str(tmp_path)
+    rec.backend = FakeBackend()
+    rec.backend.answer = {"success": True, "data": {"symbols": ["MU"]}}
+    return rec, t, lines
+
+
+def test_a_failed_request_retried_within_its_slot_is_no_error(tmp_path, monkeypatch):
+    """12-02 15:26: one request failed during a backend restart and the slot was recorded
+    15 s later. Nothing was lost, so no summary may call it an error."""
+    rec, t, _ = _clocked(tmp_path, monkeypatch, "15:25")
+    asyncio.run(rec.check())
+    t[0] = at("15:26")
+    rec.backend.answer = None  # the backend restarting
+    asyncio.run(rec.check())
+    rec.backend.answer = {"success": True, "data": {"symbols": ["MU"]}}
+    t[0] = at("15:26").replace(second=17)
+    asyncio.run(rec.check())
+    for hhmm in ("15:27", "15:28"):
+        t[0] = at(hhmm)
+        asyncio.run(rec.check())
+    assert rec.failed == 1 and rec.missed == 0
+    assert "failed" not in sr.status_line(rec.snapshots, rec.missed)
+
+
+def test_a_slot_that_ends_unrecorded_is_reported_once(tmp_path, monkeypatch):
+    from app.services.algo_service import classify
+
+    rec, t, lines = _clocked(tmp_path, monkeypatch, "15:25")
+    asyncio.run(rec.check())  # 15:25 recorded
+    rec.backend.answer = None
+    for hhmm in ("15:26", "15:27"):  # the 15:26 slot fails throughout
+        t[0] = at(hhmm)
+        asyncio.run(rec.check())
+    rec.backend.answer = {"success": True, "data": {"symbols": ["MU"]}}
+    for hhmm in ("15:27", "15:28", "15:29"):
+        t[0] = at(hhmm)
+        asyncio.run(rec.check())
+    assert rec.missed == 1  # 15:26 only, counted once, though checked again after
+    assert [x for x in lines if "not recorded" in x] == [
+        "TOP_TRADE_RATE 15:26 not recorded within its slot"
+    ]
+    assert classify(lines[-1]) == "info"  # the slot line itself doesn't alert; the summary does
+
+    summaries = []
+    monkeypatch.setattr(sr, "log", summaries.append)
+    mono = [0.0]
+    monkeypatch.setattr(sr.clock, "monotonic", lambda: mono[0])
 
     async def check():
         pass
 
-    async def stop(_):
-        t[0] += sr.STATUS_SECONDS
-        if len(lines) >= 4:
+    async def tick(_):
+        mono[0] += sr.STATUS_SECONDS
+        if len(summaries) >= 3:
             raise asyncio.CancelledError
 
     monkeypatch.setattr(rec, "check", check)
-    monkeypatch.setattr(sr.asyncio, "sleep", stop)
-    rec.failed = 1  # a scan failed before the first summary
+    monkeypatch.setattr(sr.asyncio, "sleep", tick)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(rec.run())
-    summaries = lines[1:]
-    assert "1 scans failed" in summaries[0]
-    assert all("failed" not in s for s in summaries[1:]), summaries
+    status = summaries[1:]  # after the start banner
+    assert classify(status[0]) == "error" and "1 slots failed to record" in status[0]
+    assert all(classify(x) == "info" for x in status[1:]), status
+
+
+def test_slots_before_the_recorder_started_are_not_counted(tmp_path, monkeypatch):
+    """Started mid-day: the morning it wasn't running for isn't reported as missed."""
+    rec, t, _ = _clocked(tmp_path, monkeypatch, "12:00")
+    asyncio.run(rec.check())
+    t[0] = at("12:03")
+    asyncio.run(rec.check())
+    assert rec.missed == 2  # 12:01 and 12:02 ran while it did and weren't recorded (12:00 was)
+    assert scans.read(str(tmp_path), DAY, "TOP_TRADE_RATE").keys() == {"12:00", "12:03"}
