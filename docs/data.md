@@ -24,7 +24,7 @@ flowchart LR
 | Book Recorder | the 1-second Level 2 book of the scanner names | `backtest/data/book/<date>/` |
 | Quote Recorder | bid / ask every 5 seconds in every session | `backtest/data/quotes/<date>/` |
 | Scan Recorder | IB scanner snapshots (IB keeps no scanner history) | `backtest/data/scans/<date>/` |
-| Memory Recorder | free memory and every process over 300 MB, by minute (no IB) | `backtest/data/sysmem/<date>/` |
+| Memory Recorder | free memory and every process over 300 MB, by minute (no IB); reported to Discord daily, kept 3 days, not backed up | `backtest/data/sysmem/<date>/` |
 | Nightly fills | today's executions (IB keeps only one day) | `backtest/data/executions/` |
 
 The Tick Recorder is limited by IB: 5 tick-by-tick requests per account and a symbol takes 2, so

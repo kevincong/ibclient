@@ -363,15 +363,18 @@ ALGOS = [
         "style": "Monitoring",
         "summary": "Places no orders, needs no IB. Saves free memory, swap and every process "
         "over 300 MB (with who started it) every minute, every 10 s while memory is tight, "
-        "so a frozen Mac can be traced to a program (python -m backtest memory DAY).",
+        "so a frozen Mac can be traced to a program (python -m backtest memory DAY). Posts "
+        "each day's summary to Discord after midnight and keeps 3 days.",
         "sessions": ["RTH", "EXT", "OVERNIGHT", "CLOSED"],
         "horizon": "Monitoring",
         "trades": False,
-        # A sample a minute, around the clock and on weekends.
+        # A sample a minute, around the clock and on weekends. Not backed up: each day is
+        # reported to Discord after midnight and deleted 3 days later.
         "records": {
             "dir": "sysmem",
             "sessions": ["RTH", "EXT", "OVERNIGHT", "CLOSED"],
             "stale_seconds": 300,
+            "backup": False,
         },
     },
     {

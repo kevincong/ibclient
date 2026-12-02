@@ -17,11 +17,19 @@ It answers "what held the memory when the Mac froze": ``python -m backtest memor
 prints the day's tightest sample and the processes that held the most then (``--at
 HH:MM`` for another moment). macOS keeps no such history itself: its Jetsam reports
 name processes but not their command lines, and only once memory has already run out.
+
+The samples are not kept: after midnight the recorder posts ``daily_summary`` of each
+finished day to Discord, marks the day reported (``reported.txt`` in its folder) and
+``prune`` deletes reported days older than the last ``keep_days`` (3), so a freeze noticed
+the next morning can still be looked at minute by minute. Never backed up (``state`` tier).
 """
 
 import csv
 import os
 import re
+import shutil
+import statistics
+from datetime import date
 from pathlib import Path
 
 DIR = Path(__file__).resolve().parent / "data" / "sysmem"
@@ -186,3 +194,118 @@ def _mb(row: dict) -> float:
 def _secs(hms: str) -> int:
     h, m, s = (int(x) for x in hms.split(":"))
     return h * 3600 + m * 60 + s
+
+
+REPORTED = "reported.txt"
+SPELL_GAP_S = 180  # samples further apart than this end a tight spell (the recorder was off)
+
+
+def _gb(mb: float) -> str:
+    return f"{mb / 1024:.1f} GB" if mb >= 1024 else f"{mb:.0f} MB"
+
+
+def _holders(procs: list[dict], n: int) -> str:
+    """The top ``n`` programs in one sample, a program's processes summed: ``Python x13 55.0 GB
+    (PyCharm>zsh>python)``; the lineage says who started them."""
+    groups: dict[tuple[str, str], list[float]] = {}
+    for r in procs:
+        chain = r["lineage"].split(">")
+        groups.setdefault((chain[-1], ">".join(chain[:-1])), []).append(_mb(r))
+    ranked = sorted(groups.items(), key=lambda kv: -sum(kv[1]))[:n]
+    out = []
+    for (name, parents), mbs in ranked:
+        count = f" x{len(mbs)}" if len(mbs) > 1 else ""
+        out.append(f"{name}{count} {_gb(sum(mbs))}" + (f" ({parents})" if parents else ""))
+    return ", ".join(out)
+
+
+def daily_summary(day: str, root: Path = DIR, tight_pct: float = 25.0) -> tuple[list[str], bool]:
+    """Discord lines for one finished day and whether memory got tight.
+
+    A quiet day is one line: the lowest free %, and the programs with the highest peak.
+    A tight day adds a line per spell (consecutive samples under ``tight_pct``% free):
+    when, how long, the lowest free %, and what held the memory at that moment."""
+    system = read(day, "system.csv", root)
+    if not system:
+        return [f"[Memory] {day}: no samples (the Memory Recorder wasn't running)"], False
+    rows = [r for r in system if r["free_pct"] not in ("", None)]
+    procs = read(day, "processes.csv", root)
+    by_ts: dict[str, list[dict]] = {}
+    for r in procs:
+        by_ts.setdefault(r["ts"], []).append(r)
+    # each program's highest summed footprint in any one sample
+    peaks: dict[str, tuple[float, str]] = {}
+    for ts, group in by_ts.items():
+        sums: dict[str, float] = {}
+        for r in group:
+            name = r["lineage"].split(">")[-1]
+            sums[name] = sums.get(name, 0.0) + _mb(r)
+        for name, mb in sums.items():
+            if mb > peaks.get(name, (0.0, ""))[0]:
+                peaks[name] = (mb, ts)
+    ny = {r["ts"]: r["ny"][11:16] for r in system}
+    top = sorted(peaks.items(), key=lambda kv: -kv[1][0])[:5]
+    biggest = ", ".join(f"{name} {_gb(mb)} ({ny.get(ts, '?')})" for name, (mb, ts) in top)
+    span = f"{system[0]['ny'][11:16]}-{system[-1]['ny'][11:16]}"
+    if not rows:
+        return [
+            f"[Memory] {day}: {len(system)} samples {span}, no free-memory reading; peaks: {biggest}"
+        ], False
+    low = min(rows, key=lambda r: float(r["free_pct"]))
+    med = statistics.median(float(r["free_pct"]) for r in rows)
+    swap = max((float(r["swap_used_mb"]) for r in rows if r["swap_used_mb"]), default=0.0)
+    head = (
+        f"[Memory] {day}: free {float(low['free_pct']):.0f}% at {low['ny'][11:16]} at worst "
+        f"(median {med:.0f}%, swap up to {_gb(swap)}; {len(system)} samples {span})"
+    )
+    spells: list[list[dict]] = []
+    for r in rows:
+        if float(r["free_pct"]) >= tight_pct:
+            continue
+        if spells and float(r["ts"]) - float(spells[-1][-1]["ts"]) <= SPELL_GAP_S:
+            spells[-1].append(r)
+        else:
+            spells.append([r])
+    if not spells:
+        return [f"{head}; no tight spell. Peaks: {biggest}"], False
+    lines = [
+        f"{head}; {len(spells)} tight spell{'s' if len(spells) > 1 else ''} (< {tight_pct:g}% free):"
+    ]
+    for spell in spells:
+        worst = min(spell, key=lambda r: float(r["free_pct"]))
+        minutes = max(1, round((float(spell[-1]["ts"]) - float(spell[0]["ts"])) / 60))
+        lines.append(
+            f"- {spell[0]['ny'][11:16]}-{spell[-1]['ny'][11:16]} ({minutes} min, down to "
+            f"{float(worst['free_pct']):.0f}%): {_holders(by_ts.get(worst['ts'], []), 3)}"
+        )
+    lines.append(f"Peaks: {biggest}")
+    return lines, True
+
+
+def prune(root: Path, today: date, keep_days: int) -> list[str]:
+    """Delete the reported day folders older than the last ``keep_days`` days (0: every
+    reported day before today), and any folder older than ``keep_days`` + 7 days whether
+    reported or not, so a Discord outage can't make the folder grow forever."""
+    removed = []
+    for day in days(root):
+        try:
+            d = date.fromisoformat(day)
+        except ValueError:
+            continue
+        age = (today - d).days
+        reported = (Path(root) / day / REPORTED).exists()
+        if (reported and age > keep_days and d < today) or age > keep_days + 7:
+            shutil.rmtree(Path(root) / day, ignore_errors=True)
+            removed.append(day)
+    return removed
+
+
+def unreported(root: Path, today: date) -> list[str]:
+    """Finished days (before ``today``) not yet reported."""
+    return [
+        d for d in days(root) if d < today.isoformat() and not (Path(root) / d / REPORTED).exists()
+    ]
+
+
+def mark_reported(root: Path, day: str, lines: list[str]) -> None:
+    (Path(root) / day / REPORTED).write_text("\n".join(lines) + "\n")

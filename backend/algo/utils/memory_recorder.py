@@ -9,6 +9,13 @@ free memory is under MEMREC_TIGHT_PCT (default 25%) it samples every
 MEMREC_TIGHT_SECONDS (default 10), since that's when it matters, and logs the top
 holders once per tight spell.
 
+The samples are not kept for research: after midnight it posts each finished day's
+summary to Discord (``#alerts`` when memory got tight that day, else one line to
+``#highlights``; webhooks from the repo's ``.env`` as for the Discord notifier, the run
+log only when there is none), then deletes reported days older than the last
+MEMREC_KEEP_DAYS (default 3), so a freeze noticed the next morning can still be looked
+at minute by minute. A post Discord refuses is retried every 15 minutes.
+
 Why: on 2026-12-02 macOS ran out of memory (a Jetsam report at 08:02: thirteen
 Python processes of 3-5 GB each on a 24 GB Mac) and apps froze, but nothing said
 which program had started them. ``python -m backtest memory DAY`` now answers that.
@@ -26,6 +33,8 @@ import os
 import platform
 import subprocess
 import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -40,7 +49,9 @@ TIGHT_SECONDS = float(os.environ.get("MEMREC_TIGHT_SECONDS", "10"))
 TIGHT_PCT = float(os.environ.get("MEMREC_TIGHT_PCT", "25"))
 MIN_MB = float(os.environ.get("MEMREC_MIN_MB", "300"))
 RECORD_DIR = os.environ.get("MEMREC_DIR", str(sysmem.DIR))
+KEEP_DAYS = int(os.environ.get("MEMREC_KEEP_DAYS", "3"))
 STATUS_SECONDS = 3600
+RETRY_SECONDS = 900  # after Discord refused a daily report
 MACOS = platform.system() == "Darwin"
 
 log = make_logger("memory_recorder")
@@ -128,12 +139,33 @@ def sample(
     return row, listed
 
 
+async def discord_post(channel: str, lines: list[str]) -> bool | None:
+    """Post through the Discord notifier's webhooks; None when the channel has none."""
+    from utils.discord_notifier import DiscordNotifier, webhooks
+
+    if channel not in webhooks():
+        return None
+    n = DiscordNotifier(say=log)  # its posted-to line goes to this recorder's log
+    try:
+        return await n.send(channel, lines)
+    finally:
+        await n.close()
+
+
 class MemoryRecorder:
-    def __init__(self, folder: str = RECORD_DIR) -> None:
+    def __init__(
+        self,
+        folder: str = RECORD_DIR,
+        post: Callable[[str, list[str]], Awaitable[bool | None]] | None = None,
+        keep_days: int = KEEP_DAYS,
+    ) -> None:
         self.dir = folder
+        self.post = post or discord_post
+        self.keep_days = keep_days
         self.samples = 0
         self._status_at = -float(STATUS_SECONDS)
         self._tight = False
+        self._retry_at = -float(RETRY_SECONDS)
 
     async def close(self) -> None:
         """Nothing to close: no backend connection."""
@@ -183,6 +215,25 @@ class MemoryRecorder:
         )
         self.record(*sample(ps_text, top_text, system))
 
+    async def report_and_prune(self) -> None:
+        """Post every finished, unreported day's summary, then delete what is past keeping."""
+        root = Path(self.dir)
+        today = now_ny().date()
+        if clock.monotonic() >= self._retry_at:
+            for day in sysmem.unreported(root, today):
+                lines, tight = sysmem.daily_summary(day, root, TIGHT_PCT)
+                ok = await self.post("alerts" if tight else "highlights", lines)
+                if ok is False:
+                    log(f"daily memory report for {day} not posted: retrying in 15 min")
+                    self._retry_at = clock.monotonic() + RETRY_SECONDS
+                    break
+                if ok is None:  # no webhook: the run log is the report
+                    for line in lines:
+                        log(line)
+                sysmem.mark_reported(root, day, lines)
+        for day in sysmem.prune(root, today, self.keep_days):
+            log(f"deleted the memory samples of {day}")
+
     async def run(self) -> None:
         log(
             f"recording processes over {MIN_MB:g} MB every {POLL_SECONDS:g} s "
@@ -194,6 +245,10 @@ class MemoryRecorder:
                 await self.poll()
             except Exception as e:  # keep recording through a bad sample
                 log(f"sample failed: {type(e).__name__}: {e}")
+            try:
+                await self.report_and_prune()
+            except Exception as e:
+                log(f"daily report failed: {type(e).__name__}: {e}")
             if started - self._status_at >= STATUS_SECONDS:
                 self._status_at = started
                 log(f"{self.samples} samples written")

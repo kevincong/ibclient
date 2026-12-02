@@ -65,7 +65,7 @@ backend/
   │   │   ├── run_logger.py  # per-run logs, pid markers, trade journal CSV
   │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
   │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
-  │   │   ├── memory_recorder.py # non-trading, no IB: which processes hold the Mac's memory, by minute (dashboard card)
+  │   │   ├── memory_recorder.py # non-trading, no IB: which processes hold the Mac's memory, by minute; daily Discord report, kept 3 days, never backed up (dashboard card)
   │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick; finished days become Parquet via backtest/ticks.py when pyarrow is installed)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
@@ -965,7 +965,7 @@ python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
-python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight)
+python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight); after midnight posts the day's summary to Discord (#alerts if memory got tight, else one #highlights line), keeps 3 days (MEMREC_KEEP_DAYS)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
 python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)
 python backend/algo/utils/discord_notifier.py note "text"   # one status note to #claude-updates

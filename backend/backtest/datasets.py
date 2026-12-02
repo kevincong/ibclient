@@ -77,11 +77,6 @@ CATALOG: list[Dataset] = [
     _rec("executions", "today's fills, saved nightly: IB keeps one day", sensitive=True),
     _rec("arrivals", "the quote each stock order was sent into (app/core/arrivals.py)"),
     _rec("ib_events", "the backend's IB connection changes (app/core/conn_events.py)"),
-    _rec(
-        "sysmem",
-        "free memory and the processes holding it, by minute (memory_recorder)",
-        sensitive=True,  # command lines (redacted, but they name local folders and programs)
-    ),
     _rec("news", "headline archive (IB keeps about 6 months)"),
     _rec("news8", "headline archive, 8 symbols (IB keeps about 6 months)"),
     _rec(
@@ -161,6 +156,11 @@ CATALOG: list[Dataset] = [
         regen="re-run the script saved as results/hpass/*.py.txt or in the research log",
     ),
     # --- process state ---------------------------------------------------------------------
+    Dataset(
+        "backtest/data/sysmem",
+        "state",
+        "memory samples (memory_recorder): reported to Discord daily, deleted after 3 days",
+    ),
     Dataset(
         "algo/logs/*",
         "state",

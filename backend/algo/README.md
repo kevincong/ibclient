@@ -606,9 +606,18 @@ after token / key / password flags masked). While less than 25% is free it
 samples every 10 s and logs the top holders once. `python -m backtest memory
 DAY [--at HH:MM]` prints the tightest sample and what held the memory then.
 Started after macOS ran out of memory on 2026-12-02 08:02 with nothing to say
-which program had started the 3-5 GB Python processes. Settings:
-`MEMREC_SECONDS` (60), `MEMREC_TIGHT_SECONDS` (10), `MEMREC_TIGHT_PCT` (25),
-`MEMREC_MIN_MB` (300), `MEMREC_DIR`.
+which program had started the 3-5 GB Python processes.
+
+The samples are not kept: after midnight it posts each finished day's summary
+to Discord (the notifier's webhooks in `.env`): one `#highlights` line on a
+quiet day (lowest free memory, the programs with the highest peaks), or, if
+memory got tight, a line per tight spell to `#alerts` with what held the
+memory then (`Python x13 57.1 GB (PyCharm>zsh>python)`). Without a webhook the
+run log carries it; a refused post is retried every 15 min. Reported days older
+than the last 3 are deleted (unreported ones after 10), and the folder is never
+backed up (`state` in the data catalogue). Settings: `MEMREC_SECONDS` (60),
+`MEMREC_TIGHT_SECONDS` (10), `MEMREC_TIGHT_PCT` (25), `MEMREC_MIN_MB` (300),
+`MEMREC_KEEP_DAYS` (3), `MEMREC_DIR`.
 
 ### `utils/tick_recorder.py` — tick recorder (no trading)
 

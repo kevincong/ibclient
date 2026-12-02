@@ -125,3 +125,162 @@ def test_registered_as_a_recorder_around_the_clock():
     entry = next(a for a in ALGOS if a["key"] == "memory_recorder")
     assert entry["trades"] is False and entry["script"] == "utils/memory_recorder.py"
     assert set(entry["records"]["sessions"]) == {"RTH", "EXT", "OVERNIGHT", "CLOSED"}
+
+
+def _day(root, day, samples):
+    """samples: [(HH:MM, free_pct, [(pid, lineage, mem_mb), ...]), ...] written as the recorder would."""
+    from datetime import datetime
+
+    from app.core.market_calendar import NY
+
+    folder = root / day
+    folder.mkdir(parents=True, exist_ok=True)
+    with (
+        open(folder / "system.csv", "w", newline="") as fs,
+        open(folder / "processes.csv", "w", newline="") as fp,
+    ):
+        ws, wp = csv.DictWriter(fs, sysmem.SYSTEM_FIELDS), csv.DictWriter(fp, sysmem.PROC_FIELDS)
+        ws.writeheader()
+        wp.writeheader()
+        for hhmm, free, procs in samples:
+            h, m = map(int, hhmm.split(":"))
+            t = datetime.fromisoformat(day).replace(hour=h, minute=m, tzinfo=NY)
+            stamp = {"ts": round(t.timestamp(), 1), "ny": t.isoformat(timespec="seconds")}
+            ws.writerow(
+                {
+                    **stamp,
+                    "free_pct": free,
+                    "swap_used_mb": 1500,
+                    "swap_total_mb": 2048,
+                    "total_rss_mb": 0,
+                    "listed_mem_mb": 0,
+                    "listed": len(procs),
+                }
+            )
+            for pid, lineage, mem in procs:
+                wp.writerow(
+                    {
+                        **stamp,
+                        "pid": pid,
+                        "ppid": 1,
+                        "mem_mb": mem,
+                        "rss_mb": mem,
+                        "cpu_pct": 0,
+                        "elapsed": "01:00",
+                        "lineage": lineage,
+                        "command": "x",
+                    }
+                )
+
+
+PYCHARM = [(500, "PyCharm", 2500)]
+POOL = PYCHARM + [(700 + i, "PyCharm>zsh>python>Python", 4500) for i in range(13)]
+
+
+def test_quiet_day_is_one_line(tmp_path):
+    _day(
+        tmp_path,
+        "2026-12-03",
+        [("10:00", 70, PYCHARM), ("10:01", 65, [*PYCHARM, (9, "Trader Workstation", 1600)])],
+    )
+    lines, tight = sysmem.daily_summary("2026-12-03", tmp_path)
+    assert not tight and len(lines) == 1
+    assert lines[0].startswith("[Memory] 2026-12-03: free 65% at 10:01 at worst")
+    assert (
+        "no tight spell. Peaks: PyCharm 2.4 GB (10:00), Trader Workstation 1.6 GB (10:01)"
+        in lines[0]
+    )
+
+
+def test_tight_spells_name_who_held_the_memory(tmp_path):
+    _day(
+        tmp_path,
+        "2026-12-02",
+        [
+            ("07:56", 70, PYCHARM),
+            ("07:58", 20, POOL),
+            ("07:59", 3, POOL),
+            ("08:01", 15, POOL),
+            ("08:10", 60, PYCHARM),
+            ("23:00", 10, PYCHARM),  # a second spell, after a gap
+        ],
+    )
+    lines, tight = sysmem.daily_summary("2026-12-02", tmp_path)
+    assert tight and "2 tight spells (< 25% free)" in lines[0]
+    assert (
+        lines[1]
+        == "- 07:58-08:01 (3 min, down to 3%): Python x13 57.1 GB (PyCharm>zsh>python), PyCharm 2.4 GB"
+    )
+    assert lines[2].startswith("- 23:00-23:00 (1 min, down to 10%): PyCharm 2.4 GB")
+    assert lines[3].startswith("Peaks: Python 57.1 GB (07:58)")
+    assert sysmem.daily_summary("2026-12-01", tmp_path) == (
+        ["[Memory] 2026-12-01: no samples (the Memory Recorder wasn't running)"],
+        False,
+    )
+
+
+def test_prune_keeps_the_last_days_and_only_reported_ones(tmp_path):
+    from datetime import date
+
+    for d in ("2026-11-20", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"):
+        _day(tmp_path, d, [("10:00", 70, PYCHARM)])
+        if d not in ("2026-11-20", "2026-11-29"):
+            sysmem.mark_reported(tmp_path, d, ["x"])
+    removed = sysmem.prune(tmp_path, date(2026, 12, 2), keep_days=3)
+    # 11-28 reported and 4 days old; 11-29 unreported (kept until 3 + 7 days); 11-20 too old either way
+    assert removed == ["2026-11-20", "2026-11-28"]
+    assert sysmem.days(tmp_path) == ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"]
+    assert sysmem.prune(tmp_path, date(2026, 12, 2), keep_days=0) == [
+        "2026-11-30",
+        "2026-12-01",
+    ]  # never today
+
+
+def test_report_posts_marks_and_retries(tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime
+
+    from app.core.market_calendar import NY
+    from utils import memory_recorder as rec
+
+    logs, posts = [], []
+    monkeypatch.setattr(rec, "log", logs.append)
+    monkeypatch.setattr(rec, "now_ny", lambda: datetime(2026, 12, 3, 0, 1, tzinfo=NY))
+    _day(tmp_path, "2026-12-02", [("07:59", 3, POOL)])
+    _day(tmp_path, "2026-12-03", [("00:00", 70, PYCHARM)])  # today: not reported yet
+    answers = iter([False, True])
+
+    async def post(channel, lines):
+        posts.append((channel, lines))
+        return next(answers)
+
+    r = rec.MemoryRecorder(str(tmp_path), post=post, keep_days=3)
+    asyncio.run(r.report_and_prune())
+    assert posts[0][0] == "alerts" and sysmem.unreported(
+        tmp_path, datetime(2026, 12, 3).date()
+    ) == ["2026-12-02"]
+    assert any("retrying in 15 min" in x for x in logs)
+    asyncio.run(r.report_and_prune())  # inside the retry wait: nothing posted
+    assert len(posts) == 1
+    r._retry_at = 0.0
+    asyncio.run(r.report_and_prune())
+    assert len(posts) == 2 and sysmem.unreported(tmp_path, datetime(2026, 12, 3).date()) == []
+    assert (tmp_path / "2026-12-02" / sysmem.REPORTED).read_text().startswith("[Memory] 2026-12-02")
+
+    # no webhook: the run log carries the report, and the day counts as reported
+    async def none(channel, lines):
+        return None
+
+    _day(tmp_path, "2026-12-01", [("10:00", 70, PYCHARM)])
+    asyncio.run(rec.MemoryRecorder(str(tmp_path), post=none).report_and_prune())
+    assert any(x.startswith("[Memory] 2026-12-01") for x in logs)
+
+
+def test_never_backed_up(tmp_path):
+    from backtest.datasets import backup_plan, classify
+
+    assert classify("backtest/data/sysmem").tier == "state"
+    (tmp_path / "backtest" / "data" / "sysmem" / "2026-12-02").mkdir(parents=True)
+    (tmp_path / "backtest" / "data" / "ticks").mkdir()  # a recording, for contrast
+    plan = [local for local, _ in backup_plan(str(tmp_path))]
+    assert any("ticks" in x for x in plan) and not any("sysmem" in x for x in plan)
