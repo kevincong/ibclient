@@ -371,12 +371,19 @@ EXPECTATIONS = {
     # paper; from their saved backtests, on other symbols than they trade now.
     # VWAP's trades per day and RSI's loss alarm were added at 10:30, before
     # their first trade.
-    "top_trade_rate": Expectation(-2.5, 8.0, (5, 15), 25.0, 40, source=ALL_PAPER),
+    # Trades per day re-set 2026-12-01 (user OK; the per-trade and loss lines unchanged): the 5-15 band
+    # predates ttr's first paper day and its current design (6 ranked names, 3-min depth turns, ~280 turns a
+    # day). The shipped config simulated on the recorded screener days 11-24..12-01: 10 / 16 / 22 / 38 / 18;
+    # real 19-34 a day 11-16..12-01. The user expects ttr to trade a lot, more if anything: 10-60 still flags
+    # a stuck algo (< 10) or a runaway (> 60, about 2x today's busiest day).
+    "top_trade_rate": Expectation(-2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER),
     "vwap_reversion": Expectation(-2.2, 2.0, (0, 6), 10.0, 40, source=ALL_PAPER),
     "gap_continuation": Expectation(-2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER),
     "order_flow_imbalance": Expectation(-2.2, 2.0, (0, 40), 15.0, 40, source=ALL_PAPER),
     "news_sentiment": Expectation(-2.0, 15.0, (0, 3), 45.0, 20, source=ALL_PAPER),
-    "soxl_soxs": Expectation(-1.0, 30.0, (1, 4), 60.0, 40, source=ALL_PAPER),
+    # Trades per day re-set 2026-12-01 (user OK): its own 40-day backtest (results/soxl_unknown_ab) trades
+    # 3.3 / 10.9 a day by half; 1-4 took the first half only. Paper: 6 a day lately.
+    "soxl_soxs": Expectation(-1.0, 30.0, (3, 11), 60.0, 40, source=ALL_PAPER),
     "pairs_stat_arb": Expectation(-1.5, 30.0, (0, 1), 75.0, 10, source=ALL_PAPER),
     "rsi_pullback": Expectation(0.0, 25.0, (0, 2), 150.0, 10, source=ALL_PAPER),
 }
