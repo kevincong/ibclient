@@ -71,6 +71,7 @@ python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # records Level 2 books; never trades
 python backend/algo/utils/quote_recorder.py     # records bid/ask in every session; never trades
+python backend/algo/utils/memory_recorder.py    # records which processes hold the machine's memory; never trades, no IB
 python backend/algo/utils/scan_recorder.py      # records IB scanner results; never trades
 python backend/algo/utils/discord_notifier.py   # fills, hourly highlights, alerts to Discord; never trades
 ```
@@ -592,6 +593,22 @@ backend couldn't fill is still written (`data_type` = `error`), so a gap
 reads as a gap. It holds one quote line per symbol. Settings: `QREC_SYMBOLS`
 (SOXL,SOXS,SPY,QQQ,TSLA,NVDA), `QREC_SECONDS` (5), `QREC_DIR`. Its
 recordings can't be re-fetched from IB: back them up.
+
+### `utils/memory_recorder.py` — memory recorder (no trading, no IB)
+
+Not a strategy: it places no orders and doesn't talk to the backend. Every
+minute it saves the machine's free memory and swap, and every process holding
+at least 300 MB, to `backend/backtest/data/sysmem/<date>/` (`system.csv`,
+`processes.csv`): footprint (macOS `top`: compressed memory included) and
+resident size, CPU, run time, its lineage (`pycharm>zsh>python`: who started
+it) and its command line (cut to 200 characters, home folder as `~`, values
+after token / key / password flags masked). While less than 25% is free it
+samples every 10 s and logs the top holders once. `python -m backtest memory
+DAY [--at HH:MM]` prints the tightest sample and what held the memory then.
+Started after macOS ran out of memory on 2026-12-02 08:02 with nothing to say
+which program had started the 3-5 GB Python processes. Settings:
+`MEMREC_SECONDS` (60), `MEMREC_TIGHT_SECONDS` (10), `MEMREC_TIGHT_PCT` (25),
+`MEMREC_MIN_MB` (300), `MEMREC_DIR`.
 
 ### `utils/tick_recorder.py` — tick recorder (no trading)
 

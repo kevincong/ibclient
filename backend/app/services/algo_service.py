@@ -355,6 +355,26 @@ ALGOS = [
         "records": {"dir": "scans", "sessions": ["RTH"], "stale_seconds": 600},
     },
     {
+        "key": "memory_recorder",
+        "stage": "tool",
+        "verdict": "Tool: records which processes hold the machine's memory, places no orders.",
+        "title": "Memory Recorder",
+        "script": "utils/memory_recorder.py",
+        "style": "Monitoring",
+        "summary": "Places no orders, needs no IB. Saves free memory, swap and every process "
+        "over 300 MB (with who started it) every minute, every 10 s while memory is tight, "
+        "so a frozen Mac can be traced to a program (python -m backtest memory DAY).",
+        "sessions": ["RTH", "EXT", "OVERNIGHT", "CLOSED"],
+        "horizon": "Monitoring",
+        "trades": False,
+        # A sample a minute, around the clock and on weekends.
+        "records": {
+            "dir": "sysmem",
+            "sessions": ["RTH", "EXT", "OVERNIGHT", "CLOSED"],
+            "stale_seconds": 300,
+        },
+    },
+    {
         "key": "discord_notifier",
         "stage": "tool",
         "verdict": "Tool: posts fills, hourly highlights and alerts to Discord, places no orders.",
