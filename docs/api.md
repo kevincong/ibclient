@@ -4,7 +4,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 
 | Method | Path | What it does |
 |--------|------|--------------|
-| GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked) |
+| GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked), `ib_runtime` (ib_async's counts since the connect: requests by outcome, throttling, streams held, IB error codes) |
 | GET  | `/account/profile`, `/account/portfolio`, `/account/pnl` | Account summary, portfolio, daily/unrealized/realized P&L |
 | GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live` |
 | GET  | `/market/history/{symbol}` | Historical bars |

@@ -196,7 +196,12 @@ contents (PR #88 wiped the backtest data this way).
   hint, e.g. 10141 = accept the paper-trading disclaimer in TWS; 502 = TWS not
   running / API off; 326 = every client id in use; `scripts/preflight.py` prints it,
   the dashboard's not-connected banner shows it, and MCP `get_status` reports the MCP
-  server's own as `connection.connect_error`)
+  server's own as `connection.connect_error`), and `ib_runtime`: ib_async's own counts
+  on the current IB session (`IB.runtimeState()`, from its connect, `since`): requests
+  by how they ended (answered / refused / failed / timed_out / abandoned /
+  disconnected, `waiting` now), `throttling` (ib_async holding requests to IB's pacing),
+  the `streams` IB holds for us (`market_data` should equal `market_data.lines.used`),
+  and IB's error / warning codes with counts
 - Many API clients on one TWS login are fine (backend, MCP servers). What
   hurts is a second *login* on the same IBKR username (typically the IBKR
   mobile app or the web portal): IBKR streams market data to one session at a
