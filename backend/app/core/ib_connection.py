@@ -14,6 +14,18 @@ from app.core.market_calendar import NY
 
 log = logging.getLogger(__name__)
 
+
+def _not_an_execution_echo(record: logging.LogRecord) -> bool:
+    """ib_async logs every execution IB sends at INFO, also each one IB re-sends to
+    answer reqExecutions: every GET /orders/executions (the dashboard polls it every
+    15 s) wrote all of the day's fills again, ~88% of backend.log on 12-02. Live fills
+    keep their own "execDetails: <fill>" line, and corrections their warning."""
+    return record.msg != "execDetails %s"
+
+
+# Module level: the backend and the MCP servers both import this module.
+logging.getLogger("ib_async.wrapper").addFilter(_not_an_execution_echo)
+
 RECONNECT_DELAY_MIN = 2.0
 RECONNECT_DELAY_MAX = 60.0
 
