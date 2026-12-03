@@ -122,8 +122,8 @@ def compare(execs: list[dict]) -> list[dict]:
     return rows
 
 
-def add_exclusions(path: str, execs: list[dict], day: str) -> int:
-    """Append the probe's execIds (deduplicated) -> how many were new."""
+def add_exclusions(path: str, execs: list[dict], day: str, what: str = "fee probe") -> int:
+    """Append the probe's execIds (deduplicated) -> how many were new. Also used by smoke.py."""
     try:
         with open(path) as fh:
             rows = json.load(fh)
@@ -133,7 +133,7 @@ def add_exclusions(path: str, execs: list[dict], day: str) -> int:
     new = [
         {
             "execId": e["execId"],
-            "reason": f"{day} fee probe ({e['symbol']} {e['side']} {e.get('liquidity') or '?'})",
+            "reason": f"{day} {what} ({e['symbol']} {e['side']} {e.get('liquidity') or '?'})",
         }
         for e in execs
         if e["execId"] not in seen

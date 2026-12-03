@@ -1,0 +1,139 @@
+# Full platform check
+
+A check that every feature still works end to end: backend, dashboard, MCP server, against the
+real IB session. Run it after a change that touches everything at once and that unit tests can't
+fully vouch for:
+
+- a major dependency upgrade (ib_async, FastAPI, mcp SDK, React / Vite, Python)
+- a TWS / IB Gateway upgrade, or a new IBKR API version
+- before a long unattended stretch (a holiday week), or when something feels off
+
+It takes about an hour, most of it the browser part. Each run ends with a findings line at the
+bottom of this file, and each finding becomes a PR or a backlog item. When a step caught
+something, or missed something it should have caught, improve the step (or `scripts/smoke.py`)
+in the same PR: the check gets better every time it runs.
+
+**Paper only.** Before any step that places an order, `/health` must say `paper_trading` and the
+account must start with `DU`. Test orders show up in TWS: say so before you send them.
+
+## 1. Static (no IB): the change is sound
+
+```bash
+pytest                                   # from the repo root
+ruff check backend scripts research/judges research/check_registry.py && ruff format --check backend scripts
+mypy
+cd frontend && npm ci && npm run lint && npm run build
+```
+
+Pass: all green. A test that fails only on CI is timing-dependent: reproduce it by stretching the
+timing (e.g. stagger the concurrent calls) before calling it a flake.
+
+## 2. Every endpoint, read-only, and the backend log
+
+```bash
+.venv/bin/python scripts/smoke.py --log logs/backend.log --since HH:MM   # HH:MM = the restart
+```
+
+It calls every read route and the option previews against the live backend and checks the status,
+the `{success, data}` envelope, non-empty data where data is expected, and broken numbers (NaN,
+inf, a `Decimal(` string). It then compares what it called with `/openapi.json`: a new route that
+is neither called nor listed in `NOT_CALLED` with its reason fails the run. A GET that fails and
+passes on a second try is `FLKY`: reported, not failed. Several FLAKY lines on one data source
+are worth a look.
+
+Pass: exit 0. Session matters: outside RTH the scanners and top-trade-rate list are empty (allowed),
+and no depth book streams after hours (then `peek` must answer 404).
+
+The log summary groups the warnings and errors since `--since` and leaves out IB's routine codes
+(farm status, missing market-data subscriptions, pacing notes). Read every group that's left:
+
+- a Python traceback, a `Deprecat…` warning from a dependency
+- an IB error that started with the change (e.g. 10148 "cannot cancel": a duplicate cancel)
+- `reqHistoricalData: Timeout`: IB's history farm was slow; matters only if it persists
+
+## 3. Paper orders round trip (RTH)
+
+```bash
+.venv/bin/python scripts/smoke.py --orders T        # any $5-100 stock nobody trades
+```
+
+Refuses unless paper + DU, IB connected, live data, RTH, and the symbol isn't held or owned by /
+pinned to an algo. Then: resting limit and GTC stop-limit (listed, tagged `e2e:smoke`,
+cancelled), a 1-share marketable buy, a protective stop, and `POST /positions/close` (must cancel
+the stop and sell). It always ends flat with no working order on the symbol, and adds its fills to
+`excluded.json`. Cost: about $2 of commissions and the spread.
+
+## 4. Old version vs new, side by side (dependency upgrades only)
+
+When a dependency changed behaviour (e.g. fewer option quotes after an upgrade), run the old
+version next to the new one before blaming either:
+
+```bash
+git worktree add --detach /tmp/wt-old <commit before the upgrade>
+python3 -m venv /tmp/venv-old && /tmp/venv-old/bin/pip install -r /tmp/wt-old/requirements.txt "<pkg>==<old>"
+cd /tmp/wt-old && IB_CLIENT_ID=9 IB_CLIENT_ID_POOL=9 /tmp/venv-old/bin/uvicorn main:app --app-dir backend --port 8001
+```
+
+Pin the old version explicitly: a requirements line like `>=2.1` installs the new one. Ask both
+ports the same thing in shuffled order, several rounds (IB's answers vary minute to minute), and
+compare counts, not single answers. Stop the :8001 backend afterwards.
+
+## 5. Dashboard in the browser (http://localhost:5173)
+
+Reload once with the console open (console capture starts at the first read, so errors from the
+page load need a reload). Then work down the list. "Look" = read it and compare with the API;
+"act" = it sends something.
+
+| Area | Do | Pass |
+|---|---|---|
+| Page load | reload, read console errors and the network log | no console errors; no 4xx / 5xx in the resource list |
+| Top bar | look | mode, TWS / IB server / live data match `/health`; session clock right |
+| KPI strip | look | net liq, P&L, leverage, cushion plausible vs `/account/*` |
+| Scan picker | step through every scan with the keyboard (it is a native select: scripted value changes don't reach React, and screenshots don't show the open list) | each one requests `/watchlist/scan/...` with the Scan Recorder's filters and gets a 200 (network log) |
+| Symbol lookup | type a symbol, Enter | chart, ticket and options panel switch to it |
+| Chart | 1m / 1h / 1D, TradingView toggle | bars render for each |
+| Order ticket | **act (paper):** a 1-share limit far from the market | working-orders row: symbol, `manual:dashboard`, type, price, TIF, status; then cancel it from the row |
+| Order ticket | **act (paper):** a 1-share marketable limit | fill appears in Fills with commission; position row appears |
+| Protect card | **act (paper):** "Protect" on the new unprotected position, read the confirmation | stop placed; the row shows it as protected |
+| Position close | **act (paper):** Close on that row, read the confirmation | it cancels the stop and sells; flat; no working order left (check `/orders/open`) |
+| Quick Buy / Sell | don't click unless testing it: on paper it sends a market order **without a dialog** | (by design; live accounts get a confirmation) |
+| Options panel | Build & price the suggestion | legs, max profit / loss, breakevens, greeks, warnings, payoff diagram |
+| Options chain | pick 2 legs, Price legs | a preview of exactly those legs (don't place) |
+| Options positions | open the tab | lists option positions (or empty) |
+| Order book card | open it while a book streams | ladder, spread, imbalance; no new depth line taken (`/market/depth/active`) |
+| Algo cards | open a log (filters "Trades & risk" and "All"), look at owned / protection lines | log tails; protection status matches `/algos/` |
+| Data recorders | look | last write recent; amber only when actually stale |
+| Scorecard card | switch days | totals change with the day and match `python -m backtest scorecard` |
+| Backtests panel | open a run; open the New backtest form, then Escape (don't run) | charts render; the form lists the algos and the bar coverage |
+
+Afterwards: `/orders/open` and `/positions/` hold nothing left from the test.
+
+## 6. MCP tools (Claude app / Claude Code)
+
+Restart the MCP server first (`/mcp`, or quit and reopen the Claude app): it runs the code it
+started with. Then call, read-only: `get_status`, `get_quote`, `get_stock_price`, `get_positions`,
+`get_portfolio`, `get_account_profile`, `get_open_orders`, `get_executions`, `get_pnl`,
+`get_order_status` (an id from the fills), `get_top_trade_rate`, `list_watchlists`,
+`analyze_option_regime`, `list_option_strategies`, `get_option_chain`, `get_option_quotes`,
+`preview_option_strategy`, `preview_option_order`, `get_option_positions`.
+
+Pass: each answers, numbers are plain floats, `get_status` shows its own client id (101-110) and
+live data. Order tools only on paper and only if the change touched them.
+
+## 7. Hygiene pass
+
+What an upgrade leaves behind: local copies of a helper the codebase now has once (e.g. number
+conversion), compatibility shims for the old version, version-conditional code, stale comments
+and docs naming the old behaviour. `git grep` for the old API names; each removal is a small PR
+with its test.
+
+## 8. Record
+
+Add a line below: date, why the check ran, what it found, and the PR or backlog item for each
+finding. If a step should have caught something and didn't, change the step in the same PR.
+
+## Findings log
+
+| Date | Why | Found | Follow-up |
+|---|---|---|---|
+| 2026-12-02 | ib_async 2 → 3 | close re-cancelled a stop an algo had just cancelled (IB error 10148); local number helpers duplicating `ib_numbers`; Quick Buy sends a market order without a dialog on paper (by design); `/market/history` answers `success` with no bars when IB's history request times out | #287 (cancel + helpers); this file and `scripts/smoke.py`; history timeout: backlog |

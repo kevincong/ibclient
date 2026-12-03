@@ -240,6 +240,10 @@ between machines: recreate them on the machine where you run Claude.
 
 ## Develop and test a change
 
+After a change that touches everything at once (a major dependency or TWS upgrade), run the
+[full platform check](full-check.md): `scripts/smoke.py` over every endpoint, a paper order round
+trip, the dashboard and MCP checklists.
+
 ```bash
 git fetch && git worktree add ../wt-<topic> -b <branch> origin/main   # never switch branches in the main checkout:
                                                                       # the live backend reloads from it
