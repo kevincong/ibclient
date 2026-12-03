@@ -4,18 +4,20 @@ fill-waiting, run against a minimal fake IB (no TWS needed)."""
 import asyncio
 import contextlib
 import math
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 from ib_async import Option, Stock
 from ib_async.order import OrderStatus
 
+from app.core import routing
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
+from app.core.market_calendar import NY
 from app.services import order_service as order_mod
 from app.services import position_service as position_mod
-from app.services import session_orders
 from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
@@ -69,11 +71,16 @@ def _pos(contract, qty, account="DU1"):
 
 @pytest.fixture
 def fake_ib(monkeypatch):
-    def install(positions, session="RTH"):
+    def install(positions, session="RTH", now="2026-12-03 23:00"):
         ib = FakeIB(positions)
         monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
         monkeypatch.setattr(position_mod, "_current_session", lambda: session)
         monkeypatch.setattr(order_mod, "_current_session", lambda: session)
+        # Routing reads the clock (IBKR drops its OVERNIGHT venue on 2026-12-06): pin it.
+        monkeypatch.setattr(
+            routing, "now_ny", lambda: datetime.fromisoformat(now).replace(tzinfo=NY)
+        )
+        monkeypatch.setattr(routing, "PINNED_VENUE", None)
         return ib
 
     return install
@@ -170,10 +177,53 @@ def test_close_overnight_follows_the_venue_setting(fake_ib, monkeypatch):
         return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
 
     monkeypatch.setattr(market_service, "get_contract_quote", quote)
-    monkeypatch.setattr(session_orders, "OVERNIGHT_VENUE", "SMART")
+    monkeypatch.setattr(routing, "PINNED_VENUE", "SMART")
     result = asyncio.run(position_service.close_position("TSLA"))
     contract, order = ib.placed[0]
     assert contract.exchange == "SMART" and result["exchange"] == "SMART" and order.outsideRth
+
+
+@pytest.mark.parametrize(
+    "now, exchange, early",
+    [
+        ("2026-12-03 20:30", "OVERNIGHT", False),  # before IBKR drops OVERNIGHT
+        ("2026-12-07 23:00", "SMART", False),  # after: SMART, the exchanges trade it
+        ("2026-12-07 20:30", "SMART", True),  # the exchanges' pause: IBKR's EARLY session
+    ],
+)
+def test_overnight_close_after_the_cutover_goes_smart_with_early(
+    fake_ib, monkeypatch, now, exchange, early
+):
+    """IBKR rejects orders sent to OVERNIGHT from 2026-12-06; SMART carries the overnight
+    session, and 20:00-21:00 trades only with includeEarly (TWS 10.53 release notes)."""
+    stock = Stock("TSLA", "", "USD", conId=7)
+    ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT", now=now)
+
+    async def quote(contract):
+        return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
+
+    monkeypatch.setattr(market_service, "get_contract_quote", quote)
+    monkeypatch.setattr(routing, "EARLY_ENABLED", True)
+    result = asyncio.run(position_service.close_position("TSLA"))
+    contract, order = ib.placed[0]
+    assert contract.exchange == exchange == result["exchange"]
+    assert order.outsideRth and order.includeEarly is early
+
+
+def test_limit_order_in_the_pause_hour_carries_include_early(fake_ib, stub_contracts, monkeypatch):
+    """An algo's overnight limit (order_flags: SMART + outside_rth after the cutover)."""
+    ib = fake_ib([], session="OVERNIGHT", now="2026-12-07 20:15")
+    monkeypatch.setattr(routing, "EARLY_ENABLED", True)
+
+    async def run():
+        await order_service.place_limit_order(
+            "AAPL", "BUY", 1, 150.0, outside_rth=True, exchange="SMART"
+        )
+        await order_service.place_limit_order("AAPL", "BUY", 1, 150.0)  # RTH-style: never
+
+    asyncio.run(run())
+    (_, night), (_, day) = ib.placed
+    assert night.includeEarly is True and day.includeEarly is False
 
 
 def test_wait_fill_returns_immediately_on_rejection(fake_ib, monkeypatch):

@@ -3,7 +3,7 @@ import logging
 
 from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 
-from app.core import arrivals, market_calendar
+from app.core import arrivals, market_calendar, routing
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
@@ -163,6 +163,8 @@ class OrderService:
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = outside_rth
         order.tif = tif
+        # 20:00-21:00 from 2026-12-06: only IBKR's EARLY session trades (app/core/routing.py)
+        order.includeEarly = routing.include_early(exchange, outside_rth)
         if oca_group:
             order.ocaGroup = oca_group
             order.ocaType = oca_type or 1

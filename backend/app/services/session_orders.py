@@ -1,14 +1,14 @@
 """The order that trades now, whatever the session: a market order in RTH, otherwise a
 marketable limit off the touch with ``outsideRth`` (IB rejects market orders outside RTH,
 and a market order sent then rests until the open), routed to the overnight venue in the
-overnight session. Used by position closes and quick orders."""
+overnight session (``app/core/routing.py``). Used by position closes and quick orders."""
 
 from copy import copy
 
 from ib_async import LimitOrder, MarketOrder
 
+from app.core import routing
 from app.core.errors import MarketDataError
-from app.core.routing import OVERNIGHT_VENUE
 from app.core.ticks import round_to_tick
 from app.services.market_service import market_service
 
@@ -20,7 +20,7 @@ def routed(contract, session: str):
     """A copy of ``contract`` routed for ``session`` (positions' contracts arrive
     without a routable exchange; the ib_async-owned object isn't mutated)."""
     out = copy(contract)
-    out.exchange = OVERNIGHT_VENUE if session == "OVERNIGHT" else "SMART"
+    out.exchange = routing.overnight_venue() if session == "OVERNIGHT" else "SMART"
     return out
 
 
@@ -51,4 +51,5 @@ async def session_order(contract, action: str, quantity: float, session: str):
     limit_price = round_to_tick(ref * factor, "down" if action == "SELL" else "up")
     order = LimitOrder(action, quantity, limit_price)
     order.outsideRth = True
+    order.includeEarly = routing.include_early(contract.exchange, True)
     return order, "LIMIT", limit_price
