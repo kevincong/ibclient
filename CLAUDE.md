@@ -633,7 +633,8 @@ time (about a second per trading day). `SimHTTP` replaces
   CSVs keep IB's prices); run summaries show gross vs fees in bp and warn when
   the median trade is under 5 shares.
 - Broker (`broker.py`): limits take the book then rest; stops / trails /
-  IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating;
+  IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating; `/health` served flat like the
+  real one, `mode` = `sim.mode` (default `paper_trading`: live-only rules such as ttr's loss limit off);
   DAY expiry; IBKR Pro commissions; lagging `/positions/` prices; with
   `sim.ssr=1` SEC Rule 201 (a short under the restriction rests a tick above the bid).
 - `runner.py`: one window per trading day in parallel worker processes

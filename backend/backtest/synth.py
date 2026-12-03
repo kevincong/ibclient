@@ -94,6 +94,9 @@ class SimParams:
     # on live paper, 22 of 46 short entries 11-24..27 were under it (results/ssr).
     ssr: bool = False
     fee_plan: str = ""  # IBKR Pro plan: "fixed" / "tiered"; "" = the account's (IB_PRICING)
+    # The account /health reports: "paper_trading" (the forward tests run on paper) or
+    # "live_trading". Rules for live accounts only (top trade rate's daily loss limit) follow it.
+    mode: str = "paper_trading"
     fee_per_share: float = 0.005  # fixed pricing (sweepable; tiered uses app.core.costs)
     fee_min: float = 1.0  # per order
     fee_max_pct: float = 0.01  # of the trade's value

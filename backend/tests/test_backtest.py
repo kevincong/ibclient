@@ -939,3 +939,20 @@ def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):
         )
         cli.main()
         assert seen[-1] == want, argv
+
+
+def test_the_simulated_account_is_paper_unless_asked(generated, tmp_path):
+    """The simulated /health named no mode, and top trade rate treats an unknown mode as live:
+    every backtest applied its live-only daily loss limit, which the paper algo never does."""
+    paper = runner.run_window(day_task(generated, out_dir=str(tmp_path / "paper")))
+    live = runner.run_window(
+        day_task(generated, overrides={"sim.mode": "live_trading"}, out_dir=str(tmp_path / "live"))
+    )
+    assert paper["error"] is None and live["error"] is None
+    assert (
+        "account mode paper_trading: daily loss limit off"
+        in (tmp_path / "paper/algo.log").read_text()
+    )
+    assert (
+        "account mode live_trading: daily loss limit on" in (tmp_path / "live/algo.log").read_text()
+    )
