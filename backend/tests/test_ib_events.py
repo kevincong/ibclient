@@ -129,3 +129,43 @@ def test_today_ends_at_now(tmp_path):
     )
     ss = ib_events.spans("2026-12-02", root, now=_at("2026-12-02", "10:30:00"))
     assert ss[-1].state == "down" and ss[-1].end == _at("2026-12-02", "10:30:00")
+
+
+def test_a_hung_tws_is_recorded_from_its_first_unanswered_heartbeat(tmp_path, monkeypatch):
+    """2026-12-01 23:29: TWS froze with its socket open, so nothing said "lost" and the
+    outage report would have read the night as connected."""
+    from app.core import ib_connection as ib_mod
+
+    now = [100.0]
+    monkeypatch.setattr(ib_mod.time, "time", lambda: now[0])  # conn_events reads it too
+    conn_events.enable()
+    conn = IBConnection()
+    for t, answered in ((100.0, False), (160.0, False), (220.0, True)):
+        now[0] = t
+        conn.note_heartbeat(answered)  # 100 first miss, 160 second -> unresponsive, 220 answers
+    rows = _events(tmp_path)
+    assert [r["event"] for r in rows] == ["unresponsive", "responsive"]
+    assert rows[0]["since"] == 100.0 and rows[0]["misses"] == 2
+
+
+def test_a_hang_counts_as_down_until_tws_answers_or_the_session_is_replaced(tmp_path):
+    root = tmp_path / "ev"
+    day = "2026-12-02"
+    _write(
+        root,
+        day,
+        [
+            ("09:00:00", "start", {}),
+            ("09:00:01", "connected", {"client_id": 1}),
+            ("10:02:00", "unresponsive", {"since": _at(day, "10:00:00"), "misses": 2}),
+            ("10:20:00", "responsive", {}),
+            ("11:02:00", "unresponsive", {"since": _at(day, "11:00:00"), "misses": 2}),
+            ("11:30:00", "lost", {}),
+            ("11:31:00", "connected", {"client_id": 1}),
+        ],
+    )
+    ss = ib_events.spans(day, root)
+    a, b = ib_events.rth_window(day)
+    assert ib_events.overlap_minutes(ss, a, b, ("down",)) == 20 + 31
+    hung = [s for s in ss if s.detail == "TWS connected but not answering"]
+    assert hung[0].start == _at(day, "10:00:00") and hung[0].end == _at(day, "10:20:00")

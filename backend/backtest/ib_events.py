@@ -4,7 +4,8 @@
 was not trading-ready and how many regular-session minutes they cover, so a
 judge or a scorecard reading that day can say which minutes it lost:
 
-- ``down``: no API session to TWS, or TWS cut off from IB's servers;
+- ``down``: no API session to TWS, TWS cut off from IB's servers, or TWS connected but not
+  answering (hung; from its first unanswered heartbeat);
 - ``off``: the backend wasn't running (a clean stop until the next start);
 - ``unknown``: no record (before the first file, or a start whose outcome
   wasn't written);
@@ -52,13 +53,13 @@ def _step(state: dict, ev: dict) -> None:
     """Apply one event to {link, server, data, detail}."""
     kind = ev.get("event")
     if kind == "start":
-        state.update(link="unknown", server=True, data=True, detail="")
+        state.update(link="unknown", server=True, data=True, hung=False, detail="")
     elif kind == "stop":
         state.update(link="off", detail="backend stopped")
     elif kind == "connected":
-        state.update(link="up", server=True, detail="")
+        state.update(link="up", server=True, hung=False, detail="")
     elif kind == "lost":
-        state.update(link="down", detail="connection lost")
+        state.update(link="down", hung=False, detail="connection lost")
     elif kind == "connect_failed":
         state.update(link="down", detail=str(ev.get("message") or "connect failed"))
     elif kind == "server_lost":
@@ -69,17 +70,23 @@ def _step(state: dict, ev: dict) -> None:
         state.update(data=False)
     elif kind == "data_restored":
         state.update(data=True)
+    elif kind == "unresponsive":
+        state.update(hung=True)
+    elif kind == "responsive":
+        state.update(hung=False)
 
 
 def _status(state: dict) -> tuple[str, str]:
     """(link status, detail) for the down / off / unknown spans; ("up", "") when ready."""
     if state["link"] == "up":
+        if state.get("hung"):
+            return "down", "TWS connected but not answering"
         return ("up", "") if state["server"] else ("down", "TWS cut off from IB's servers")
     return state["link"], state["detail"]
 
 
 def _initial(day: str, root: Path) -> dict:
-    state = {"link": "unknown", "server": True, "data": True, "detail": "no record"}
+    state = {"link": "unknown", "server": True, "data": True, "hung": False, "detail": "no record"}
     d = date.fromisoformat(day)
     for back in range(1, LOOKBACK_DAYS + 1):
         rows = read((d - timedelta(days=back)).isoformat(), root)
@@ -111,7 +118,10 @@ def spans(day: str, root: Path = DIR, now: float | None = None) -> list[Span]:
 
     at = t0
     for ev in read(day, root):
-        ts = min(max(float(ev.get("ts", t0)), t0), t1)
+        ts = float(ev.get("ts", t0))
+        if ev.get("event") == "unresponsive" and ev.get("since"):
+            ts = min(ts, float(ev["since"]))  # the hang began at the first unanswered heartbeat
+        ts = min(max(ts, at), t1)
         add(at, ts, state)
         _step(state, ev)
         at = ts

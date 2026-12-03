@@ -135,6 +135,7 @@ class IBConnection:
         self.connect_error: dict | None = None
         self.heartbeat_misses = 0  # unanswered heartbeats in a row
         self.unresponsive_since: float | None = None  # TWS hung since (epoch s)
+        self._first_miss_at: float | None = None  # first unanswered heartbeat in a row
 
     @property
     def connected(self) -> bool:
@@ -166,6 +167,7 @@ class IBConnection:
         self.connect_error = None
         self.heartbeat_misses = 0
         self.unresponsive_since = None
+        self._first_miss_at = None
         self.client_id = client_id
 
         # Use delayed-frozen data so price requests still return a value
@@ -273,12 +275,20 @@ class IBConnection:
                     "TWS answers again after %.0f s without answers",
                     time.time() - self.unresponsive_since,
                 )
+                conn_events.record("responsive")
             self.heartbeat_misses = 0
             self.unresponsive_since = None
+            self._first_miss_at = None
             return
         self.heartbeat_misses += 1
+        if self._first_miss_at is None:
+            self._first_miss_at = time.time()
         if self.heartbeat_misses >= UNRESPONSIVE_AFTER and self.unresponsive_since is None:
             self.unresponsive_since = time.time()
+            # The outage report dates the hang from the first unanswered heartbeat, not from here.
+            conn_events.record(
+                "unresponsive", since=round(self._first_miss_at, 3), misses=self.heartbeat_misses
+            )
             log.warning(
                 "TWS is connected but not answering (%d heartbeats missed): its API looks hung;"
                 " restart TWS if it doesn't recover",

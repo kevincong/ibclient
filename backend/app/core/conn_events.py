@@ -15,6 +15,8 @@ outage at 01:35 was in neither). Each change is appended to
   during an outage writes one line per new error, not one per retry);
 - ``server_lost`` / ``server_restored``: TWS's own link to IB's servers;
 - ``data_lost`` / ``data_restored``: the live feed held by a competing login.
+- ``unresponsive`` (``since`` = the first unanswered heartbeat) / ``responsive``: connected,
+  but TWS stopped answering its API (a hung TWS keeps its socket open: 2026-12-01 23:29).
 
 Only the backend writes (``enable`` in its lifespan); the MCP servers share the
 code but not the file. A failed write is logged and never breaks the
