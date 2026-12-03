@@ -2,6 +2,7 @@
 classification matches app.core.order_flow."""
 
 import csv
+import os
 from datetime import datetime
 
 from backtest import tickfeatures as TF
@@ -88,3 +89,82 @@ def test_the_command_writes_a_file_per_symbol(tmp_path):
     with open(out) as f:
         head = next(csv.reader(f))
     assert head == TF.FIELDS and all(not h.startswith("fwd_") for h in TF.FEATURES)
+
+
+def _whole_day_reference(day, sym, root):
+    """Per-second buy / sell volume the in-memory way: the whole day read, ``classify``."""
+    from backtest import ticks as T
+
+    quotes, trades = T.read(day, sym, "quotes", root), T.read(day, sym, "trades", root)
+    sides = TF.classify(trades, quotes)
+    out = {}
+    for tr, side in zip(trades, sides, strict=True):
+        k = int(tr["ts"] - OPEN - 1e-9) + 1 if tr["ts"] > OPEN else 1
+        b, s = out.get(k, (0.0, 0.0))
+        if not tr["unreported"]:
+            b, s = (b + tr["size"], s) if side > 0 else (b, s + tr["size"]) if side < 0 else (b, s)
+        out[k] = (b, s)
+    return out
+
+
+def test_streaming_matches_the_whole_day_classification(tmp_path):
+    """Pre-open prints, a print stamped with its quote, a stale quote (> 2 s: tick test), a crossed
+    quote, ties: the single streaming pass classifies every print as ``classify`` does."""
+    quotes = [
+        [OPEN - 30, 99.0, 99.02, 100, 100],
+        [OPEN + 0.4, 100.00, 100.02, 100, 100],
+        [OPEN + 0.6, 100.01, 100.03, 100, 100],  # the print at 0.6 sees this one (ts <=)
+        [OPEN + 3.2, 100.05, 100.04, 100, 100],  # crossed
+        [OPEN + 20.0, 100.10, 100.12, 100, 100],
+    ]
+    trades = [
+        [OPEN - 10, 99.02, 7, "ARCA", "", 0, 0],  # pre-open: only sets the tick-test state
+        [OPEN + 0.6, 100.03, 10, "ARCA", "", 0, 0],  # at the ask of the quote at the same ms
+        [OPEN + 0.6, 100.01, 4, "ARCA", "", 0, 0],
+        [OPEN + 3.5, 100.06, 5, "ARCA", "", 0, 0],  # crossed quote: tick test (up)
+        [OPEN + 9.0, 100.06, 6, "ARCA", "", 0, 0],  # quote 8 s old: tick test (same: last side)
+        [OPEN + 9.5, 100.00, 2, "FINRA", "", 1, 0],  # unreported
+        [OPEN + 20.0, 100.10, 8, "ARCA", "", 0, 0],
+    ]
+    _write(tmp_path, quotes, trades)
+    rows = TF.features(DAY, "SPY", str(tmp_path))
+    ref = _whole_day_reference(DAY, "SPY", str(tmp_path))
+    for k, (b, s) in ref.items():
+        assert (rows[k - 1]["buy_vol"], rows[k - 1]["sell_vol"]) == (b, s), k
+    assert sum(r["buy_vol"] + r["sell_vol"] for r in rows) == 10 + 4 + 5 + 6 + 8
+    assert rows[1 - 1]["quote_updates"] == 2 and rows[4 - 1]["quote_updates"] == 1
+
+
+def test_features_never_hold_the_whole_day(tmp_path, monkeypatch):
+    """A QQQ day is ~9M quotes, ~5 GB as a list: features must stream (ticks.iter_rows)."""
+    from backtest import ticks as T
+
+    _write(
+        tmp_path, [[OPEN + 0.2, 100.0, 100.02, 100, 100]], [[OPEN + 0.5, 100.02, 1, "A", "", 0, 0]]
+    )
+
+    def whole_day(*a, **k):
+        raise AssertionError("features read the whole day into memory")
+
+    monkeypatch.setattr(T, "read", whole_day)
+    rows = TF.features(DAY, "SPY", str(tmp_path))
+    assert rows[0]["buy_vol"] == 1
+
+
+def test_parquet_streams_in_batches(tmp_path, monkeypatch):
+    import pytest
+
+    pytest.importorskip("pyarrow")
+    from backtest import ticks as T
+
+    quotes = [
+        [f"{OPEN + i / 10:.3f}", f"{100 + i / 100:.2f}", f"{100.02 + i / 100:.2f}", 100, 200]
+        for i in range(25)
+    ]
+    _write(tmp_path, quotes, [])
+    src = str(tmp_path / DAY / "SPY_quotes.csv")
+    csv_rows = T.read(DAY, "SPY", "quotes", str(tmp_path))
+    assert T.to_parquet(src)
+    monkeypatch.setattr(T, "BATCH_ROWS", 4)
+    os.remove(src)  # as compress does once the Parquet is verified: read the Parquet
+    assert list(T.iter_rows(DAY, "SPY", "quotes", str(tmp_path))) == csv_rows

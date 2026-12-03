@@ -94,41 +94,74 @@ def _bp(a: float | None, b: float | None) -> float | None:
 
 
 def features(day, symbol: str, root: str = T.TICK_DIR) -> list[dict]:
-    """One row per second of the regular session (the end of each second, open + 1 s .. close)."""
+    """One row per second of the regular session (the end of each second, open + 1 s .. close).
+
+    Streams the day (``ticks.iter_rows``): quotes and prints are both in time order, so each print
+    is classified against the latest quote stamped at or before it as the two streams are merged,
+    exactly as ``classify`` does with the whole day in memory, but in a few MB instead of ~5 GB."""
     d = date.fromisoformat(str(day))
     if not is_trading_day(d):
         return []
     o = datetime.combine(d, RTH_OPEN, NY).timestamp()
     c = datetime.combine(d, rth_close(d), NY).timestamp()
-    quotes = T.read(day, symbol, "quotes", root)
-    trades = T.read(day, symbol, "trades", root)
-    sides = classify(trades, quotes)
+    quotes = T.iter_rows(day, symbol, "quotes", root)
+    trades = T.iter_rows(day, symbol, "trades", root)
+    q_next = next(quotes, None)
+    t_next = next(trades, None)
+    prevailing = None  # latest quote at or before the current time, good or not (classify's rule)
+    last = None  # latest good quote
+    last_price, last_side = None, 0
     seconds = int(c - o)
     rows: list[dict] = []
-    qi, ti, last, updates = 0, 0, None, 0
     flow = []  # per second: (buy, sell)
+
+    def take_quote(end: float) -> bool:
+        """Consume the next quote; True if it falls inside the second ending at ``end``."""
+        nonlocal q_next, prevailing, last
+        q = q_next
+        assert q is not None
+        prevailing = q
+        if _good(q):
+            last = q
+        q_next = next(quotes, None)
+        return q["ts"] > end - 1
+
     for k in range(1, seconds + 1):
         end = o + k
         updates = 0
-        while qi < len(quotes) and quotes[qi]["ts"] <= end:
-            if quotes[qi]["ts"] > end - 1:
-                updates += 1
-            if _good(quotes[qi]):
-                last = quotes[qi]
-            qi += 1
         buy = sell = unrep = 0.0
         n = 0
-        while ti < len(trades) and trades[ti]["ts"] <= end:
-            tr = trades[ti]
+        while t_next is not None and t_next["ts"] <= end:
+            tr = t_next
+            # the quote prevailing at the print: every quote stamped at or before it
+            while q_next is not None and q_next["ts"] <= tr["ts"]:
+                updates += take_quote(end)
+            side = 0
+            q = prevailing
+            if q is not None and tr["ts"] - q["ts"] <= QUOTE_AGE_S and 0 < q["bid"] <= q["ask"]:
+                mid = (q["bid"] + q["ask"]) / 2
+                if tr["price"] >= q["ask"] or tr["price"] > mid:
+                    side = 1
+                elif tr["price"] <= q["bid"] or tr["price"] < mid:
+                    side = -1
+            if side == 0 and last_price is not None:
+                side = (
+                    1 if tr["price"] > last_price else -1 if tr["price"] < last_price else last_side
+                )
+            if tr["price"] != last_price:
+                last_price = tr["price"]
+            last_side = side or last_side
             if tr["ts"] > end - 1:
                 n += 1
                 if tr["unreported"]:
                     unrep += tr["size"]
-                elif sides[ti] > 0:
+                elif side > 0:
                     buy += tr["size"]
-                elif sides[ti] < 0:
+                elif side < 0:
                     sell += tr["size"]
-            ti += 1
+            t_next = next(trades, None)
+        while q_next is not None and q_next["ts"] <= end:
+            updates += take_quote(end)
         flow.append((buy, sell))
         row: dict = {"ts": end, "ny": datetime.fromtimestamp(end, NY).strftime("%H:%M:%S")}
         if last is not None:

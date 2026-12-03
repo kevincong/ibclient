@@ -33,7 +33,7 @@ import gzip
 import os
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, datetime
 from typing import Any
 
@@ -55,34 +55,38 @@ TEXT = ("exchange", "conditions")
 PRICES = {"quotes": ("bid", "ask"), "trades": ("price",)}
 
 
-def _read_parquet(p: str, kind: str) -> list[dict]:
+# Parquet rows decoded per batch: memory stays a few MB however long the day (a QQQ day is ~9M
+# quotes, ~5 GB as a list of dicts).
+BATCH_ROWS = 65_536
+
+
+def _iter_parquet(p: str, kind: str) -> Iterator[dict]:
     import pyarrow.parquet as pq
 
-    t = pq.read_table(p).to_pydict()
-    rows = []
-    for i in range(len(t["ts_ms"])):
-        row = {"ts": t["ts_ms"][i] / 1000}
-        for name in QUOTE_FIELDS[1:] if kind == "quotes" else TRADE_FIELDS[1:]:
-            if name in PRICES[kind]:
-                row[name] = t[name + "_c"][i] / PRICE_SCALE
-            elif name in TEXT:
-                row[name] = t[name][i]
-            else:
-                row[name] = float(t[name][i])
-        rows.append(row)
-    return rows
+    names = QUOTE_FIELDS[1:] if kind == "quotes" else TRADE_FIELDS[1:]
+    for batch in pq.ParquetFile(p).iter_batches(batch_size=BATCH_ROWS):
+        t = batch.to_pydict()
+        for i in range(len(t["ts_ms"])):
+            row = {"ts": t["ts_ms"][i] / 1000}
+            for name in names:
+                if name in PRICES[kind]:
+                    row[name] = t[name + "_c"][i] / PRICE_SCALE
+                elif name in TEXT:
+                    row[name] = t[name][i]
+                else:
+                    row[name] = float(t[name][i])
+            yield row
 
 
-def read(day, symbol: str, kind: str, root: str = TICK_DIR) -> list[dict]:
-    """Rows as floats (``exchange`` / ``conditions`` stay text), oldest first;
-    a torn last line is skipped."""
+def iter_rows(day, symbol: str, kind: str, root: str = TICK_DIR) -> Iterator[dict]:
+    """``read``'s rows one at a time, in bounded memory: for a whole day, stream it."""
     fields = QUOTE_FIELDS if kind == "quotes" else TRADE_FIELDS
     text = set(TEXT)
-    out = []
     p = path(root, day, symbol, kind)
     pq_path = p[: -len(".csv")] + ".parquet"
     if not os.path.exists(p) and os.path.exists(pq_path):
-        return _read_parquet(pq_path, kind)
+        yield from _iter_parquet(pq_path, kind)
+        return
     opener: Callable[..., Any] = open
     if not os.path.exists(p) and os.path.exists(p + ".gz"):
         p, opener = p + ".gz", gzip.open
@@ -90,12 +94,17 @@ def read(day, symbol: str, kind: str, root: str = TICK_DIR) -> list[dict]:
         with opener(p, "rt", newline="") as f:
             for row in csv.DictReader(f):
                 try:
-                    out.append({k: (row[k] if k in text else float(row[k])) for k in fields})
+                    yield {k: (row[k] if k in text else float(row[k])) for k in fields}
                 except TypeError, ValueError, KeyError:
                     continue
     except FileNotFoundError, EOFError, gzip.BadGzipFile:
-        return out
-    return out
+        return
+
+
+def read(day, symbol: str, kind: str, root: str = TICK_DIR) -> list[dict]:
+    """Rows as floats (``exchange`` / ``conditions`` stay text), oldest first;
+    a torn last line is skipped. The whole day in memory: ``iter_rows`` streams it."""
+    return list(iter_rows(day, symbol, kind, root))
 
 
 def _have_pyarrow() -> bool:

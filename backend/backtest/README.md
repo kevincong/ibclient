@@ -676,8 +676,11 @@ buy / sell volume (reported prints, Lee-Ready as `app/core/order_flow.py`), unre
 and prints, 5 / 30 s flow imbalance and mid returns, and the labels `fwd_1` / `fwd_5` / `fwd_30` / `fwd_60`
 (the mid's move h seconds ahead, bp). Every feature uses rows stamped at or before the end of its second; only
 the `fwd_*` columns look ahead. It also prints each feature's correlation with `fwd_5` and `fwd_30`, as a
-description: a study judges its features on days it didn't look at. A full SPY + QQQ day (2026-11-30: 6.9M
-and 13M quote rows) takes about 35 s and 5.4 GB of memory (`ticks.read` loads a whole day).
+description: a study judges its features on days it didn't look at. It streams the day
+(`ticks.iter_rows`, Parquet in 65,536-row batches) and classifies each print as quotes and prints are merged in
+time order, so memory stays flat: a SPY + QQQ day (2026-12-02, 9.3M QQQ quotes) takes about 10 s and 0.28 GB
+(it was 16 s and 5.5 GB reading whole days; the output is byte-identical on every recorded day). `ticks.read`
+still returns a whole day as a list: `tickcheck` uses it (about 5 GB on a QQQ day).
 
 ## Charged commissions vs the fee model (`fees.py`)
 
