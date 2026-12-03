@@ -1,0 +1,198 @@
+// The dashboard against the live backend: every card renders and asks the backend
+// successfully. Read-only unless E2E_ORDERS=1 (paper only, guarded). docs/full-check.md.
+import { expect, test } from '@playwright/test'
+
+const BACKEND = process.env.BACKEND_URL || 'http://localhost:8000'
+// Console messages that are not the dashboard's fault (third-party widgets, React dev hints).
+const IGNORED_CONSOLE = [/Download the React DevTools/i, /tradingview/i]
+// POSTs that change nothing (previews price an order without placing it).
+const READ_ONLY_POSTS = ['/options/strategy/preview', '/options/order/preview']
+
+/** Console errors and backend responses >= 400 seen while the page is open. */
+function watch(page) {
+  const seen = { console: [], failed: [], posts: [] }
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !IGNORED_CONSOLE.some((rx) => rx.test(m.text()))) seen.console.push(m.text())
+  })
+  page.on('pageerror', (e) => seen.console.push(String(e)))
+  page.on('response', (r) => {
+    if (r.url().startsWith(BACKEND) && r.status() >= 400) seen.failed.push(`${r.status()} ${r.request().method()} ${r.url()}`)
+  })
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.url().startsWith(BACKEND) && r.method() !== 'GET' && !READ_ONLY_POSTS.includes(path)) seen.posts.push(`${r.method()} ${path}`)
+  })
+  return seen
+}
+
+/** Wait for the next backend answer whose path matches ``rx``; returns it. */
+function answer(page, rx) {
+  return page.waitForResponse((r) => r.url().startsWith(BACKEND) && rx.test(new URL(r.url()).pathname + new URL(r.url()).search))
+}
+
+async function open(page) {
+  await page.goto('/')
+  await expect(page.getByText('Net liquidation')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Watchlist' })).toBeVisible()
+}
+
+let seen
+test.beforeEach(async ({ page }) => {
+  seen = watch(page)
+  await open(page)
+})
+
+test.afterEach(async () => {
+  // Read-only tests send nothing but GETs; every one of them answered.
+  expect(seen.console, 'console errors').toEqual([])
+  expect(seen.failed, 'backend calls that failed').toEqual([])
+  if (!process.env.E2E_ORDERS) expect(seen.posts, 'requests that change something').toEqual([])
+})
+
+test('loads with every card and the mode /health reports', async ({ page, request }) => {
+  const health = await (await request.get(`${BACKEND}/health`)).json()
+  const banner = page.getByRole('banner')
+  await expect(banner).toContainText(health.mode === 'paper_trading' ? 'PAPER' : 'LIVE')
+  for (const name of ['Order ticket', 'Positions', 'Orders', 'Exposure', 'Algos', 'Paper scorecard', 'Backtests']) {
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('heading', { name: /^Options · / })).toBeVisible()
+  await page.waitForTimeout(5_000) // a polling round of every card
+})
+
+test('every scan in the picker answers', async ({ page }) => {
+  const picker = page.getByRole('combobox', { name: 'Scan' })
+  const labels = await picker.locator('option').allTextContents()
+  expect(labels.length).toBeGreaterThan(3)
+  for (const label of [...labels.slice(1), labels[0]]) {
+    const got = answer(page, /^\/watchlist\//)
+    await picker.selectOption({ label })
+    expect((await got).status(), label).toBe(200)
+  }
+})
+
+test('symbol lookup moves the chart, ticket and options to the symbol', async ({ page }) => {
+  const box = page.getByRole('textbox', { name: 'Look up symbol' })
+  await box.fill('SPY')
+  await box.press('Enter')
+  await expect(page.getByRole('heading', { name: 'SPY', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Options · SPY' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Buy SPY / })).toBeVisible()
+})
+
+test('every chart interval loads bars', async ({ page }) => {
+  const group = page.getByRole('group', { name: 'Interval' })
+  const buttons = await group.getByRole('button').all()
+  for (const b of [...buttons.slice(1), buttons[0]]) {
+    const label = await b.textContent()
+    const got = answer(page, /^\/market\/history\//)
+    await b.click()
+    await expect(b).toHaveAttribute('aria-pressed', 'true')
+    // the first interval may still be cached from the page load
+    if (b !== buttons[0]) expect((await got).status(), label).toBe(200)
+  }
+})
+
+test('option strategy preview shows its legs and risk', async ({ page }) => {
+  const got = answer(page, /^\/options\/strategy\/preview/)
+  await page.getByRole('button', { name: 'Build & price' }).click()
+  const res = await got
+  expect(res.status()).toBe(200)
+  const preview = (await res.json()).data
+  await expect(page.getByRole('heading', { name: / × \d+$/ })).toBeVisible() // the legs
+  if (preview.risk) {
+    for (const label of ['Max profit', 'Max loss', 'Breakeven']) await expect(page.getByText(label, { exact: true }).first()).toBeVisible()
+  } else {
+    // no two-sided quotes (e.g. outside regular hours): the panel says so instead
+    await expect(page.getByText('No risk profile without two-sided quotes on every leg.')).toBeVisible()
+  }
+})
+
+test('option chain and positions tabs load', async ({ page }) => {
+  const chain = answer(page, /^\/options\/(chain|quotes)\//)
+  await page.getByRole('tab', { name: 'Chain' }).click()
+  expect((await chain).status()).toBe(200)
+  await page.getByRole('tab', { name: 'Positions', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Positions', exact: true })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('an algo log opens, filters and closes', async ({ page }) => {
+  const got = answer(page, /^\/algos\/top_trade_rate\/log/)
+  await page.getByRole('button', { name: 'Top Trade Rate log' }).click()
+  expect((await got).status()).toBe(200)
+  await page.getByRole('tab', { name: 'All', exact: true }).click()
+  await page.getByRole('button', { name: 'Close log' }).click()
+  await expect(page.getByRole('button', { name: 'Close log' })).toHaveCount(0)
+})
+
+test('the scorecard switches days', async ({ page }) => {
+  const day = page.getByRole('combobox', { name: 'Day' })
+  const days = await day.locator('option').allTextContents()
+  test.skip(days.length < 2, 'one saved day')
+  const got = answer(page, /^\/backtests\/scorecard/)
+  await day.selectOption({ label: days[1] })
+  expect((await got).status()).toBe(200)
+  await expect(day).toHaveValue(days[1])
+})
+
+test('the new-backtest form opens and closes without running', async ({ page }) => {
+  await page.getByRole('button', { name: 'New backtest' }).click()
+  const form = page.getByRole('dialog')
+  await expect(form.getByRole('button', { name: /^Run (backtest|sweep)$/ })).toBeVisible()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('another backtest run opens', async ({ page }) => {
+  // The newest run is open on load: open the second one, which asks the backend.
+  const runs = page.getByRole('list', { name: 'Backtests, newest first' }).getByRole('button')
+  test.skip((await runs.count()) < 2, 'fewer than two backtest results')
+  const got = answer(page, /^\/backtests\/(?!scorecard)[^/]+$/)
+  await runs.nth(1).click()
+  expect((await got).status()).toBe(200)
+})
+
+// ---- paper orders (E2E_ORDERS=1): a far limit from the ticket, cancelled from its row ----
+
+const SYMBOL = process.env.E2E_SYMBOL || 'T'
+
+test('a far paper limit from the ticket shows up and cancels', async ({ page, request }) => {
+  test.skip(!process.env.E2E_ORDERS, 'set E2E_ORDERS=1 to place paper orders')
+  const health = await (await request.get(`${BACKEND}/health`)).json()
+  const algos = (await (await request.get(`${BACKEND}/algos/`)).json()).data
+  const held = (await (await request.get(`${BACKEND}/positions/`)).json()).data.map((p) => p.symbol)
+  const owned = algos.flatMap((a) => Object.keys(a.owned || {}))
+  // Refuse anything but a paper (DU) account in regular hours on a symbol nobody holds.
+  expect(health.mode, 'paper only').toBe('paper_trading')
+  expect(health.accounts.every((a) => a.startsWith('DU')), 'paper (DU) account only').toBe(true)
+  expect(health.session, 'regular hours only (outside them the ticket routes elsewhere)').toBe('RTH')
+  expect(held.concat(owned), `${SYMBOL} must be nobody's`).not.toContain(SYMBOL)
+
+  const box = page.getByRole('textbox', { name: 'Look up symbol' })
+  await box.fill(SYMBOL)
+  await box.press('Enter')
+  await expect(page.getByRole('heading', { name: SYMBOL, exact: true })).toBeVisible()
+  const quote = (await (await request.get(`${BACKEND}/market/quote/${SYMBOL}`)).json()).data
+  const far = (Math.floor(quote.bid * 0.9 * 100) / 100).toFixed(2)
+  await page.getByRole('tab', { name: 'Buy', exact: true }).click()
+  await page.getByRole('tab', { name: 'Limit', exact: true }).click()
+  await page.getByRole('spinbutton', { name: 'Quantity' }).fill('1')
+  await page.getByRole('spinbutton', { name: 'Limit' }).fill(far)
+  const placed = answer(page, /^\/orders\/limit/)
+  await page.getByRole('button', { name: `Buy ${SYMBOL} limit` }).click()
+  const res = await placed
+  expect(res.status()).toBe(200)
+  const orderId = (await res.json()).data.orderId
+  try {
+    await page.getByRole('tab', { name: /^Working/ }).click()
+    const cancel = page.getByRole('button', { name: `Cancel order ${orderId}` })
+    await expect(cancel).toBeVisible()
+    await cancel.click()
+    await expect(cancel).toHaveCount(0, { timeout: 20_000 })
+  } finally {
+    // Whatever failed above: no working order of ours stays behind.
+    await request.post(`${BACKEND}/orders/cancel/${orderId}`, { headers: { 'X-Order-Ref': 'manual:dashboard' } })
+  }
+  const open = (await (await request.get(`${BACKEND}/orders/open`)).json()).data
+  expect(open.filter((o) => o.orderId === orderId)).toEqual([])
+})

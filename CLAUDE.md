@@ -132,6 +132,7 @@ ruff format backend scripts             # CI checks the format of these (researc
 
 # Frontend
 cd frontend && npm run lint && npm run build
+cd frontend && npm run e2e   # Playwright against the RUNNING dashboard + backend (read-only; E2E_ORDERS=1 adds a paper order); not in CI
 
 # Backtest (from backend/; see backend/backtest/README.md)
 python -m backtest fetch --scanner --days 20      # bars from the running backend

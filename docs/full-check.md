@@ -80,9 +80,26 @@ compare counts, not single answers. Stop the :8001 backend afterwards.
 
 ## 5. Dashboard in the browser (http://localhost:5173)
 
-Reload once with the console open (console capture starts at the first read, so errors from the
-page load need a reload). Then work down the list. "Look" = read it and compare with the API;
-"act" = it sends something.
+The automated part first (Playwright, in your installed Chrome; about 20 s):
+
+```bash
+cd frontend && npm run e2e                       # read-only
+E2E_ORDERS=1 npm run e2e                         # + a far paper limit from the ticket, cancelled from its row (RTH, paper + DU)
+npx playwright show-report e2e-report            # screenshots and traces of a failure
+```
+
+`frontend/e2e/dashboard.spec.js` fails on any console error, any backend answer >= 400 and, read-only,
+any request that changes something (the option previews are allowed). It checks: the cards render
+and the banner shows `/health`'s mode; every scan in the picker answers; symbol lookup moves the
+chart, ticket and options panel; every chart interval loads bars; the option preview shows its legs
+and risk (or says there are no two-sided quotes); the chain and positions tabs; an algo log opens,
+filters and closes; the scorecard switches days; the backtest form opens and closes without running;
+another backtest run opens. `DASHBOARD_URL` / `BACKEND_URL` point it elsewhere (e.g. :3000 / :8001).
+
+What it doesn't do, by hand: look at the charts and the payoff diagram; the marketable buy, Protect
+and Close rows below (`smoke.py --orders` covers the same orders through the API); the order book
+card while a book streams; TradingView. Then work down the list. "Look" = read it and compare with
+the API; "act" = it sends something. A row that keeps passing by hand is a candidate for the spec.
 
 | Area | Do | Pass |
 |---|---|---|
