@@ -153,3 +153,58 @@ def test_the_longest_extended_hours_silence_is_reported_across_quotes_and_prints
     assert res["stats"]["ext_max_silence_s"] == 300.0
     assert res["stats"]["ext_max_silence_at"] == "17:01:40"
     assert all(lvl == "OK" for lvl, _, _ in res["checks"]), res["checks"]
+
+
+def _messy(step=2.0):
+    """A day with everything the checks count: extended-hours rows on both sides (one
+    one-sided), a crossed and a locked quote, a silence, prints far from the quote, at the
+    same stamp as a quote, unreported, sub-penny, and a bad print."""
+    q, t = _clean(step=step)
+    pre = [[OPEN - 3600 + i * 7.0, 599.0, 599.02, 100, 100] for i in range(40)]
+    pre[0][1] = 0.0  # 04:00-style one-sided row
+    post = [[CLOSE + 60 + i * 11.0, 601.0, 601.03, 100, 100] for i in range(30)]
+    q[50][2] = q[50][1]  # locked
+    q[51][1], q[51][2] = q[51][2], q[51][1]  # crossed
+    q = pre + [r for r in q if not OPEN + 5000 < r[0] < OPEN + 5100] + post
+    t += [
+        [OPEN - 1800, 598.0, 10, "FINRA", "T", 0, 0],  # pre-market Form T away from the quote
+        [q[300][0], 610.0, 5, "ARCA", "", 0, 0],  # far, stamped with a quote
+        [OPEN + 7000.0, 600.0055, 3, "FINRA", "", 1, 0],  # unreported, sub-penny
+        [OPEN + 8000.0, -1.0, 1, "ARCA", "", 0, 0],  # bad
+        [CLOSE + 100, 601.01, 4, "ARCA", "", 0, 0],
+    ]
+    t.sort(key=lambda r: r[0])
+    return q, t
+
+
+def test_streaming_check_equals_the_whole_day_check(tmp_path):
+    q, t = _messy()
+    _write(tmp_path, q, t)
+    new = tickcheck.check(DAY, "SPY", str(tmp_path))
+    assert new == tickcheck._check_in_memory(DAY, "SPY", str(tmp_path))
+    assert new["stats"]["ext_bad_quotes"] == 1 and "ext_max_silence_s" in new["stats"]
+    assert {c[1] for c in new["checks"]} >= {"order", "crossed", "gaps", "prints", "values"}
+    # out of order (FAIL): the prints check falls back to the whole-day way, same answer
+    q[200][0], q[201][0] = q[201][0], q[200][0]
+    _write(tmp_path, q, t)
+    assert tickcheck.check(DAY, "SPY", str(tmp_path)) == tickcheck._check_in_memory(
+        DAY, "SPY", str(tmp_path)
+    )
+    # no prints at all
+    _write(tmp_path, q, [])
+    assert tickcheck.check(DAY, "SPY", str(tmp_path)) == tickcheck._check_in_memory(
+        DAY, "SPY", str(tmp_path)
+    )
+
+
+def test_the_check_streams_an_ordered_day(tmp_path, monkeypatch):
+    """A QQQ day is ~9M quotes, ~6 GB as rows: an ordered day is never read whole."""
+    from backtest import ticks as T
+
+    _write(tmp_path, *_messy())
+
+    def whole_day(*a, **k):
+        raise AssertionError("tickcheck read the whole day into memory")
+
+    monkeypatch.setattr(T, "read", whole_day)
+    assert tickcheck.check(DAY, "SPY", str(tmp_path))["stats"]["quotes"] > 0

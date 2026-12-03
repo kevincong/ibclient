@@ -1,7 +1,7 @@
 """Data quality of recorded tick days, before any judge reads them.
 
-``python -m backtest tickcheck [DAY ...]`` reads each symbol's quotes and trades of a day
-(``ticks.read``: CSV, gzip or Parquet) and reports what would silently bend a tick judge:
+``python -m backtest tickcheck [DAY ...]`` streams each symbol's quotes and trades of a day
+(``ticks.iter_rows``: CSV, gzip or Parquet; ~0.5 GB, not the ~6 GB of a QQQ day as rows) and reports what would silently bend a tick judge:
 
 - order: the judges look quotes up with a binary search on time, so a quote stamped before the
   one written ahead of it gives wrong lookups; also repeated rows (a recorder re-read);
@@ -29,7 +29,9 @@ SPY / QQQ class names, which quote many times a second in the regular session.
 """
 
 import os
+from array import array
 from bisect import bisect_left, bisect_right
+from collections import deque
 from datetime import date, datetime
 from itertools import pairwise
 
@@ -67,8 +69,9 @@ def _ext_silence(q: list, t: list, o: float, c: float, stats: dict) -> None:
     stats["ext_max_silence_at"] = datetime.fromtimestamp(at, NY).strftime("%H:%M:%S")
 
 
-def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
-    """-> {"stats": {...}, "checks": [(level, name, text)]} for one symbol-day."""
+def _check_in_memory(day, symbol: str, root: str = T.TICK_DIR) -> dict:
+    """``check`` with the whole day in memory (~5 GB on a QQQ day): the reference ``check`` is
+    tested against, and the prints check of a day whose rows are out of time order."""
     q = T.read(day, symbol, "quotes", root)
     t = T.read(day, symbol, "trades", root)
     checks: list[tuple[str, str, str]] = []
@@ -219,6 +222,199 @@ def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
             checks.append(("FAIL", "values", f"{tbad} prints with a price <= 0 or a size < 0"))
     else:
         checks.append(("WARN", "prints", "no prints recorded"))
+    return {"stats": stats, "checks": checks}
+
+
+def _far_prints_in_memory(day, symbol: str, root: str) -> dict:
+    """The prints check's numbers for a day whose rows are out of time order (its binary
+    search then reads them as the old code did; the order check has FAILed the day)."""
+    res = _check_in_memory(day, symbol, root)
+    return {k: res["stats"].get(k) for k in ("ext_far_prints",)} | {
+        "prints_check": next((c for c in res["checks"] if c[1] == "prints"), None)
+    }
+
+
+def check(day, symbol: str, root: str = T.TICK_DIR) -> dict:
+    """-> {"stats": {...}, "checks": [(level, name, text)]} for one symbol-day.
+
+    Streams the day (``ticks.iter_rows``): a few hundred MB, where holding a QQQ day as rows took
+    ~5 GB. Quotes are read twice (the counts, then merged with the prints for the prints check);
+    only the extended sessions' timestamps are kept, as an array. Same results as
+    ``_check_in_memory``."""
+    checks: list[tuple[str, str, str]] = []
+    stats: dict = {"quotes": 0, "trades": 0}
+    d = date.fromisoformat(str(day))
+    trading = is_trading_day(d)
+    o = datetime.combine(d, RTH_OPEN, NY).timestamp()
+    c = datetime.combine(d, rth_close(d), NY).timestamp() if trading else o
+
+    def regular(ts: float) -> bool:
+        return not trading or o <= ts <= c
+
+    ext = array("d")  # extended-session stamps of quotes and prints (_ext_silence)
+    # pass 1: quotes
+    nq = back = rep = crossed = locked = bad = bad_all = off = 0
+    prev = None
+    rth_n, first_ts, last_ts, big, over = 0, None, None, 0.0, 0
+    spreads: dict[int, int] = {}
+    for r in T.iter_rows(day, symbol, "quotes", root):
+        nq += 1
+        ts = r["ts"]
+        if prev is not None:
+            back += ts < prev["ts"]
+            rep += r == prev
+        prev = r
+        crossed += r["bid"] > r["ask"]
+        locked += r["bid"] == r["ask"]
+        if r["bid"] <= 0 or r["ask"] <= 0 or r["bid_size"] < 0 or r["ask_size"] < 0:
+            bad_all += 1
+            bad += regular(ts)
+        off += _off_grid(r["bid"]) or _off_grid(r["ask"])
+        if trading:
+            if o <= ts <= c:
+                if last_ts is not None:
+                    g = ts - last_ts
+                    big = max(big, g)
+                    over += g > GAP_WARN
+                if first_ts is None:
+                    first_ts = ts
+                last_ts = ts
+                rth_n += 1
+                if r["ask"] > r["bid"]:
+                    k = round((r["ask"] - r["bid"]) / TICK)
+                    spreads[k] = spreads.get(k, 0) + 1
+            else:
+                ext.append(ts)
+    # pass 2: prints (counts)
+    nt = tback = unrep = subpenny = tbad = 0
+    tprev = None
+    for r in T.iter_rows(day, symbol, "trades", root):
+        nt += 1
+        if tprev is not None and r["ts"] < tprev:
+            tback += 1
+        tprev = r["ts"]
+        unrep += bool(r["unreported"])
+        subpenny += _off_grid(r["price"])
+        tbad += r["price"] <= 0 or r["size"] < 0
+        if trading and not o <= r["ts"] <= c:
+            ext.append(r["ts"])
+    stats["quotes"], stats["trades"] = nq, nt
+    if not nq:
+        checks.append(("FAIL", "files", "no quotes recorded"))
+        return {"stats": stats, "checks": checks}
+
+    checks.append(
+        (
+            "FAIL" if back or tback else "OK",
+            "order",
+            f"{back} quotes and {tback} prints stamped before the row ahead of them",
+        )
+    )
+    checks.append((_level(_rate(rep, nq), 0.001, 0.05), "repeats", f"{rep} quote rows repeated"))
+    stats["ext_bad_quotes"] = bad_all - bad
+    checks.append(
+        (
+            _level(_rate(crossed + locked, nq), 0.001, 0.02),
+            "crossed",
+            f"{crossed} crossed and {locked} locked quotes of {nq} ({_rate(crossed + locked, nq):.2%})",
+        )
+    )
+    checks.append(
+        (
+            "FAIL" if bad else "OK",
+            "values",
+            f"{bad} regular-session quotes with a price or size <= 0 (a one-sided row: a bid of 0 "
+            f"passes the judges' ask > bid filter), {stats['ext_bad_quotes']} outside it",
+        )
+    )
+    checks.append((_level(_rate(off, nq), 0.0, 0.001), "grid", f"{off} quotes off the $0.01 grid"))
+
+    if trading:
+        stats["rth_quotes"] = rth_n
+        if not rth_n:
+            checks.append(("FAIL", "coverage", "no quote in the regular session"))
+        else:
+            assert first_ts is not None and last_ts is not None
+            first, last = first_ts - o, c - last_ts
+            stats["max_gap_s"] = round(big, 1)
+            lvl = "FAIL" if first > EDGE or last > EDGE else "OK"
+            checks.append(
+                (
+                    lvl,
+                    "coverage",
+                    f"first quote {first:.0f} s after the open, last {last:.0f} s before the close",
+                )
+            )
+            checks.append(
+                (
+                    _level(big, GAP_WARN, GAP_FAIL),
+                    "gaps",
+                    f"longest silence {big:.0f} s, {over} over {GAP_WARN:.0f} s",
+                )
+            )
+            n = sum(spreads.values())
+            if n:
+                acc, med = 0, 0
+                for k in sorted(spreads):
+                    acc += spreads[k]
+                    if acc * 2 >= n:
+                        med = k
+                        break
+                stats["spread_median_ticks"] = med
+                stats["spread_one_tick"] = round(_rate(spreads.get(1, 0), n), 3)
+        stamps = sorted(ext)
+        gaps = [(b - a, a) for a, b in pairwise(stamps) if not (a < o and b > c)]
+        if gaps:
+            g, at = max(gaps)
+            stats["ext_max_silence_s"] = round(g, 1)
+            stats["ext_max_silence_at"] = datetime.fromtimestamp(at, NY).strftime("%H:%M:%S")
+        del stamps, gaps
+
+    if not nt:
+        checks.append(("WARN", "prints", "no prints recorded"))
+        return {"stats": stats, "checks": checks}
+    if back or tback:
+        old = _far_prints_in_memory(day, symbol, root)
+        prints_check, ext_far_rate = old["prints_check"], old["ext_far_prints"]
+    else:
+        far = n = ext_far = ext_n = 0
+        quotes = T.iter_rows(day, symbol, "quotes", root)
+        q_next = next(quotes, None)
+        win: deque = deque()  # the last quote before t - 1, then every quote to t + 1
+        for r in T.iter_rows(day, symbol, "trades", root):
+            if r["unreported"]:
+                continue
+            t = r["ts"]
+            while q_next is not None and q_next["ts"] <= t + 1:
+                win.append(q_next)
+                q_next = next(quotes, None)
+            while len(win) >= 2 and win[1]["ts"] < t - 1:
+                win.popleft()
+            if not win:
+                continue
+            good = [w for w in win if w["bid"] > 0 and w["ask"] > 0]
+            if not good:
+                continue
+            lo = min(w["bid"] for w in good) - FAR_TICKS * TICK
+            hi = max(w["ask"] for w in good) + FAR_TICKS * TICK
+            away = not lo <= r["price"] <= hi
+            if regular(t):
+                n, far = n + 1, far + away
+            else:
+                ext_n, ext_far = ext_n + 1, ext_far + away
+        prints_check = (
+            _level(_rate(far, n), 0.005, 0.05),
+            "prints",
+            f"{far} of {n} reported regular-session prints more than {FAR_TICKS} ticks "
+            "outside the quote",
+        )
+        ext_far_rate = round(_rate(ext_far, ext_n), 3)
+    checks.append(prints_check)
+    stats["ext_far_prints"] = ext_far_rate
+    stats["unreported"] = round(_rate(unrep, nt), 3)
+    stats["subpenny_prints"] = round(_rate(subpenny, nt), 3)
+    if tbad:
+        checks.append(("FAIL", "values", f"{tbad} prints with a price <= 0 or a size < 0"))
     return {"stats": stats, "checks": checks}
 
 
