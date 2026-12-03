@@ -261,7 +261,8 @@ contents (PR #88 wiped the backtest data this way).
   places/tracks orders (TWS's open-order list only through `all_open_orders`, one
   request at a time, each sent fresh: a caller that has just cancelled needs a
   list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (first cancels
-  resting orders on the exit side — e.g. protective stops — and re-reads the
+  resting orders on the exit side — e.g. protective stops; one already being
+  cancelled is only waited for, IB refuses a second cancel, 10148 — and re-reads the
   size; refused with a 400 while another client's exit-side order works,
   since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only);

@@ -8,6 +8,7 @@ from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
+from app.core.ib_numbers import num
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
@@ -20,16 +21,9 @@ WAIT_FILL_POLL = 0.15
 OPEN_ORDERS_TIMEOUT = 5.0
 
 
-def _num(value) -> float | None:
-    """IB uses NaN / UNSET_DOUBLE (1.7976931348623157e308) for 'not set'."""
-    if value is None or value != value or abs(value) >= 1e300:
-        return None
-    return float(value)
-
-
 def _price(value) -> float | None:
-    """Like _num, but 0 also means 'not set' (e.g. auxPrice on a LMT order)."""
-    return _num(value) or None
+    """Like num, but 0 also means 'not set' (e.g. auxPrice on a LMT order)."""
+    return num(value) or None
 
 
 def option_terms(contract) -> dict:
@@ -65,7 +59,7 @@ def trade_info(trade) -> dict:
         or None,
         "action": o.action,
         "orderType": o.orderType,
-        "quantity": _num(o.totalQuantity) or 0.0,
+        "quantity": num(o.totalQuantity) or 0.0,
         "limitPrice": _price(o.lmtPrice),
         "auxPrice": _price(o.auxPrice),
         "trailingPercent": _price(o.trailingPercent),
@@ -127,7 +121,7 @@ class OrderService:
             "orderId": trade.order.orderId,
             "symbol": trade.contract.symbol,
             "action": trade.order.action,
-            "quantity": int(_num(trade.order.totalQuantity) or 0),
+            "quantity": int(num(trade.order.totalQuantity) or 0),
             "status": trade.orderStatus.status,
             **extra,
         }
@@ -398,12 +392,12 @@ class OrderService:
             if order.clientId == own or id(trade) in still_open:
                 continue
             filled = sum(
-                _num(f.execution.shares) or 0.0
+                num(f.execution.shares) or 0.0
                 for f in ib.fills()
                 if f.execution.permId == order.permId
             )
             status = trade.orderStatus
-            total = _num(order.totalQuantity) or 0.0
+            total = num(order.totalQuantity) or 0.0
             if order.permId and filled >= total > 0:
                 status.status, status.filled, status.remaining = "Filled", filled, 0.0
             else:
@@ -490,8 +484,8 @@ class OrderService:
                     "orderRef": e.orderRef or None,
                     "permId": e.permId,
                     "exchange": e.exchange,
-                    "commission": _num(c.commissionAndFees) if c and c.execId else None,
-                    "realizedPNL": _num(c.realizedPNL) if c and c.execId else None,
+                    "commission": num(c.commissionAndFees) if c and c.execId else None,
+                    "realizedPNL": num(c.realizedPNL) if c and c.execId else None,
                     "liquidity": LIQUIDITY.get(e.lastLiquidity),
                     **arrivals.fields(e.clientId, e.orderId),
                 }
@@ -507,7 +501,7 @@ class OrderService:
         ib = ib_connection.get_ib()
         for pos in ib.positions():
             if pos.contract.symbol == symbol and pos.contract.secType == "STK":
-                return int(_num(pos.position) or 0)
+                return int(num(pos.position) or 0)
         return 0
 
     async def place_quick_order(self, symbol: str, action: str):
