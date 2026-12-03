@@ -1,7 +1,7 @@
 import math
 from copy import copy
 
-from ib_async import LimitOrder, MarketOrder
+from ib_async import LimitOrder, MarketOrder, OrderStatus
 
 from app.core import arrivals, market_calendar
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
@@ -109,7 +109,10 @@ class PositionService:
                 + ", then close again"
             )
         for t in resting:
-            ib.cancelOrder(t.order)
+            # A cancel already on its way (e.g. an algo cancelled its stop just before asking
+            # for the close) is only waited for: IB refuses a second one (error 10148).
+            if t.orderStatus.status != OrderStatus.PendingCancel:
+                ib.cancelOrder(t.order)
         if resting:
             await poll_until(lambda: all(t.isDone() for t in resting), CANCEL_CONFIRM_TIMEOUT)
         return [t.order.orderId for t in resting]

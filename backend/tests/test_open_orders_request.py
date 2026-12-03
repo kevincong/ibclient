@@ -84,11 +84,23 @@ def test_a_silent_tws_times_out_everyone_and_frees_the_slot(monkeypatch):
     async def run():
         ib = SplitAnswerIB(silent=True)
         service = install(monkeypatch, ib)
+
+        async def caller(delay):
+            await asyncio.sleep(delay)
+            return await service.all_open_orders()
+
+        # Started 10 ms apart, each caller's deadline comes after the previous one's, so
+        # each gets the freed lock and sends a request TWS holds (the worst case; on a slow
+        # runner callers started together spread out the same way).
         results = await asyncio.gather(
-            *(service.all_open_orders() for _ in range(3)), return_exceptions=True
+            *(caller(0.01 * i) for i in range(3)), return_exceptions=True
         )
         assert all(isinstance(r, UpstreamTimeoutError) for r in results)
+        assert ib.asked == 3
         ib.silent = False
+        # The recovered TWS answers the 3 held requests first, ~0.05 s apart: the next
+        # caller's own answer comes 4th, so it needs more than the 0.1 s used above.
+        monkeypatch.setattr(order_mod, "OPEN_ORDERS_TIMEOUT", 1.0)
         return ids(await service.all_open_orders())
 
     assert asyncio.run(run()) == [60, 61]

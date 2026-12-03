@@ -691,6 +691,31 @@ def test_close_refuses_while_another_clients_exit_order_works(fake_ib):
     assert result["cancelledOrders"] == [5]
 
 
+def test_close_does_not_cancel_again_a_stop_already_being_cancelled(fake_ib, monkeypatch):
+    """Paper 2026-12-02: gap continuation cancelled its stop, then asked for the close; the
+    close cancelled the same stop again and IB answered error 10148 (state PendingCancel).
+    A stop whose cancel is already on its way is waited for, not cancelled twice."""
+    aapl = Stock("AAPL", "", "USD", conId=8)
+    ib = _client_ib(fake_ib, [_pos(aapl, 10)])
+    stop = FakeTrade(aapl, _order(5, 1), status="PendingCancel")
+    ib.resting = [stop]
+    monkeypatch.setattr(position_mod, "CANCEL_CONFIRM_TIMEOUT", 0.3)
+
+    async def run():
+        async def confirm():  # IB confirms the algo's own cancel
+            await asyncio.sleep(0.05)
+            stop.orderStatus.status = "Cancelled"
+
+        task = asyncio.create_task(confirm())
+        result = await position_service.close_position("AAPL")
+        await task
+        return result
+
+    result = asyncio.run(run())
+    assert ib.cancelled == []
+    assert result["cancelledOrders"] == [5] and ib.placed[0][1].totalQuantity == 10
+
+
 def test_close_all_reports_the_refused_symbol_and_closes_the_rest(fake_ib):
     aapl, msft = Stock("AAPL", "", "USD", conId=8), Stock("MSFT", "", "USD", conId=9)
     ib = _client_ib(fake_ib, [_pos(aapl, 10), _pos(msft, 3)])

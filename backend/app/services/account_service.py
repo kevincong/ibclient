@@ -1,5 +1,5 @@
 from app.core.ib_connection import ib_connection
-from app.core.ib_numbers import has
+from app.core.ib_numbers import has, num
 from app.core.polling import poll_until
 from app.services.position_service import portfolio_items
 
@@ -17,10 +17,6 @@ SUMMARY_TAGS = (
     "ExchangeRate",
 )
 PNL_FIRST_UPDATE_TIMEOUT = 2.0
-
-
-def _num(value):
-    return None if value is None or value != value else float(value)
 
 
 class AccountService:
@@ -60,9 +56,9 @@ class AccountService:
         return [
             {
                 "account": p.account,
-                "dailyPnL": _num(p.dailyPnL),
-                "unrealizedPnL": _num(p.unrealizedPnL),
-                "realizedPnL": _num(p.realizedPnL),
+                "dailyPnL": num(p.dailyPnL),
+                "unrealizedPnL": num(p.unrealizedPnL),
+                "realizedPnL": num(p.realizedPnL),
             }
             for a in accounts
             for p in ib.pnl(a)
