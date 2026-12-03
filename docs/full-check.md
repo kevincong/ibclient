@@ -63,6 +63,17 @@ cancelled), a 1-share marketable buy, a protective stop, and `POST /positions/cl
 the stop and sell). It always ends flat with no working order on the symbol, and adds its fills to
 `excluded.json`. Cost: about $2 of commissions and the spread.
 
+Outside RTH, the venue check (also after IBKR changes its session routing, e.g. the 2026-12-06
+cutover from its `OVERNIGHT` venue to SMART):
+
+```bash
+.venv/bin/python scripts/smoke.py --session-orders T   # in extended hours or overnight
+```
+
+One 1-share limit 10% under the bid, routed as the algos route the session, must be accepted
+and is cancelled; it never fills (no cost). IB's messages on the order are printed. No stock
+quotes 03:50-04:00 ET (between IBKR's overnight venue and pre-market): the guard refuses then.
+
 ## 4. Old version vs new, side by side (dependency upgrades only)
 
 When a dependency changed behaviour (e.g. fewer option quotes after an upgrade), run the old
