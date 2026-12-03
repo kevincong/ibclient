@@ -204,7 +204,7 @@ contents (PR #88 wiped the backtest data this way).
   by how they ended (answered / refused / failed / timed_out / abandoned /
   disconnected, `waiting` now), `throttling` (ib_async holding requests to IB's pacing),
   the `streams` IB holds for us (`market_data` should equal `market_data.lines.used`),
-  and IB's error / warning codes with counts
+  and IB's error / warning codes with counts (less IB's routine end-of-scan error 162, "API scanner subscription cancelled", ~200 an hour, counted apart as `routine` and not logged)
 - Many API clients on one TWS login are fine (backend, MCP servers). What
   hurts is a second *login* on the same IBKR username (typically the IBKR
   mobile app or the web portal): IBKR streams market data to one session at a

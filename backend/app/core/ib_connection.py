@@ -23,8 +23,16 @@ def _not_an_execution_echo(record: logging.LogRecord) -> bool:
     return record.msg != "execDetails %s"
 
 
+def _not_a_scanner_cancel(record: logging.LogRecord) -> bool:
+    """ib_async logs IB's routine end-of-scan notice ("Error 162 ... API scanner
+    subscription cancelled") at ERROR: ~200 lines an hour (12-03), none of them a problem."""
+    msg = str(record.msg)
+    return not (msg.startswith("Error 162,") and SCANNER_CANCELLED_TEXT in msg.lower())
+
+
 # Module level: the backend and the MCP servers both import this module.
 logging.getLogger("ib_async.wrapper").addFilter(_not_an_execution_echo)
+logging.getLogger("ib_async.wrapper").addFilter(_not_a_scanner_cancel)
 
 RECONNECT_DELAY_MIN = 2.0
 RECONNECT_DELAY_MAX = 60.0
@@ -68,6 +76,17 @@ ERR_COMPETING_SESSION = 10197
 ERR_HISTORICAL_DATA = 162
 ERR_HISTORICAL_QUERY_WARNING = 165  # same text, sent as a warning
 COMPETING_SESSION_TEXT = "connected from a different ip address"
+# IB also answers the end of every scanner snapshot with error 162 and this text (the
+# backend's scans end that way: ~200 an hour from the Scan Recorder and top trade rate on
+# 12-03). Routine: not logged as an error, and kept out of ib_runtime's error counts, where
+# 162 would read as the competing-login code.
+SCANNER_CANCELLED_TEXT = "api scanner subscription cancelled"
+
+
+def is_scanner_cancel(code, text) -> bool:
+    return code == ERR_HISTORICAL_DATA and SCANNER_CANCELLED_TEXT in str(text).lower()
+
+
 # Reference symbol for the live-feed check: a delayed quote for it means the
 # live feed isn't ours (a competing session doesn't always raise 10197).
 # Only this symbol can flag that, so an unsubscribed name can't.
@@ -80,6 +99,14 @@ async def ib_request[T](awaitable: Awaitable[T], what: str, timeout: float = REQ
         return await asyncio.wait_for(awaitable, timeout)
     except TimeoutError as e:
         raise UpstreamTimeoutError(f"IBKR did not answer {what} within {timeout:g}s") from e
+
+
+def _less_routine(errors: dict, code: str, n: int) -> dict:
+    left = errors.get(code, 0) - n
+    out = {k: v for k, v in errors.items() if k != code}
+    if left > 0:
+        out[code] = left
+    return out
 
 
 class IBConnection:
@@ -97,6 +124,7 @@ class IBConnection:
     def __init__(self):
         self.ib: IB | None = None
         self.connected_at: float | None = None  # epoch s of the current IB session
+        self.scanner_cancels = 0
         self.mode: str | None = None
         self.client_id: int | None = None
         self.server_connected = False
@@ -164,6 +192,7 @@ class IBConnection:
         ib.streamErrorEvent += self._on_stream_error
         self.ib = ib
         self.connected_at = time.time()
+        self.scanner_cancels = 0  # this session's routine 162s (ib_async counts them as errors)
         self.server_connected = True
         self.epoch += 1
         log.info("Connected to IBKR (%s, clientId %s)", self.mode, client_id)
@@ -380,6 +409,9 @@ class IBConnection:
                 log.warning("data-suspect hook failed: %s", e)
 
     def _on_error(self, _req_id, errorCode, errorString, contract):
+        if is_scanner_cancel(errorCode, errorString):
+            self.scanner_cancels += 1
+            return
         if errorCode == ERR_COMPETING_SESSION:
             if contract is not None and getattr(contract, "symbol", None) == DATA_REFERENCE_SYMBOL:
                 # On the reference symbol's own live request: confirmed.
@@ -505,7 +537,11 @@ class IBConnection:
                 "pnl": s.pnl + s.pnlSingle,
             },
             "streams_refused": c.subscriptionsRefused,
-            "errors": {str(e.code): e.count for e in c.errors},
+            # IB's error codes, less the routine end-of-scan 162s (``routine``).
+            "errors": _less_routine(
+                {str(e.code): e.count for e in c.errors}, "162", self.scanner_cancels
+            ),
+            "routine": {"162_scanner_cancelled": self.scanner_cancels},
             "warnings": {str(w.code): w.count for w in c.warnings},
         }
 
