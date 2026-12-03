@@ -81,15 +81,25 @@ test('symbol lookup moves the chart, ticket and options to the symbol', async ({
 })
 
 test('every chart interval loads bars', async ({ page }) => {
+  // The same intervals the chart offers (src/lib/chart.js), so each answer is matched to
+  // its own bar size, not to the 1m chart's polling of the interval before it.
+  const { INTERVALS } = await import('../src/lib/chart.js')
   const group = page.getByRole('group', { name: 'Interval' })
-  const buttons = await group.getByRole('button').all()
-  for (const b of [...buttons.slice(1), buttons[0]]) {
-    const label = await b.textContent()
-    const got = answer(page, /^\/market\/history\//)
-    await b.click()
-    await expect(b).toHaveAttribute('aria-pressed', 'true')
-    // the first interval may still be cached from the page load
-    if (b !== buttons[0]) expect((await got).status(), label).toBe(200)
+  for (const i of [...INTERVALS.slice(1), INTERVALS[0]]) {
+    // the first interval is still cached from the page load: nothing to wait for
+    const got =
+      i === INTERVALS[0]
+        ? null
+        : page.waitForResponse(
+            (r) => r.url().startsWith(BACKEND) && r.url().includes('/market/history/') && new URL(r.url()).searchParams.get('bar_size') === i.barSize,
+          )
+    const button = group.getByRole('button', { name: i.label, exact: true })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    if (got) {
+      const r = await got
+      expect(r.status(), `${i.label}: ${r.status()} ${r.url()}`).toBe(200)
+    }
   }
 })
 
