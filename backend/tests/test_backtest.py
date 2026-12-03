@@ -939,3 +939,28 @@ def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):
         )
         cli.main()
         assert seen[-1] == want, argv
+
+
+def test_env_ib_pricing_reaches_the_algos_cost_logic_and_is_restored(generated, monkeypatch):
+    """costs.PLAN is read when app.core.costs is first imported, before a run's env is set:
+    the runner sets it for the run (12-03: env.IB_PRICING=tiered left the algo on Fixed)."""
+    from app.core import costs
+
+    seen = []
+    real = costs.commission
+
+    def spy(shares, price=None, *, plan=None, liquidity="remove"):
+        if plan is None:
+            seen.append(costs.PLAN)
+        return real(shares, price, plan=plan, liquidity=liquidity)
+
+    monkeypatch.setattr(costs, "commission", spy)
+    shipped_plan = costs.PLAN
+    runner.run_window(
+        day_task(generated, overrides={"env.IB_PRICING": "tiered", "sim.fee_plan": "fixed"})
+    )
+    assert seen and set(seen) == {"tiered"}  # the algo's own fee logic ran at Tiered
+    assert shipped_plan == costs._plan() and costs.PLAN is shipped_plan
+    seen.clear()
+    runner.run_window(day_task(generated))
+    assert seen and set(seen) == {shipped_plan}

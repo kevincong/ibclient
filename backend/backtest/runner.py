@@ -10,7 +10,9 @@ Overrides (``--set`` / ``--grid``) come in three kinds:
     NAME=value        an algo module constant, e.g. STOP_VOL_MULT=2.0
     sim.NAME=value    a simulation parameter (synth.SimParams), e.g. sim.edge=0.2
     env.NAME=value    an environment variable read when the algo module is
-                      imported, e.g. env.TTR_SESSIONS=RTH,EXT
+                      imported, e.g. env.TTR_SESSIONS=RTH,EXT; env.IB_PRICING=tiered
+                      is the plan the algo's own cost logic assumes (fee gates,
+                      break-even stops) and, without sim.fee_plan, the simulated bill
 """
 
 import asyncio
@@ -26,6 +28,7 @@ import tempfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import date, datetime, time
 
+from app.core import costs
 from app.core.market_calendar import NY, is_trading_day
 
 from . import vclock, workers
@@ -100,6 +103,7 @@ def run_window(task: dict) -> dict:
         log_file = open(os.path.join(out_dir, "algo.log"), "w")  # noqa: SIM115
 
     saved_env = {k: os.environ.get(k) for k in env}
+    saved_plan = costs.PLAN
     saved: dict = {}
     # The algos write ledgers, journals and logs under run_logger.LOG_DIR:
     # never the real backend/algo/logs, which a live algo would adopt from.
@@ -125,6 +129,11 @@ def run_window(task: dict) -> dict:
 
     try:
         os.environ.update(env)
+        if "IB_PRICING" in env:
+            # costs.PLAN is read once, when app.core.costs is first imported (by the simulator,
+            # before this run's env is set): set it here, or env.IB_PRICING never reaches the
+            # algo's fee gate and break-even stops (nor the simulated bill without sim.fee_plan).
+            costs.PLAN = costs._plan()
         reload = bool(env) and module_name in sys.modules
         module = importlib.import_module(module_name)
         if reload:
@@ -144,6 +153,7 @@ def run_window(task: dict) -> dict:
             vclock.run(main(module), task["start"])
         journal = _read_journals(log_dir)
     finally:
+        costs.PLAN = saved_plan
         for name, value in saved.items():
             setattr(module, name, value)
         run_logger.LOG_DIR, run_logger.write_line = saved_logger
