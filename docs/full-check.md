@@ -113,7 +113,7 @@ the API; "act" = it sends something. A row that keeps passing by hand is a candi
 | Order ticket | **act (paper):** a 1-share marketable limit | fill appears in Fills with commission; position row appears |
 | Protect card | **act (paper):** "Protect" on the new unprotected position, read the confirmation | stop placed; the row shows it as protected |
 | Position close | **act (paper):** Close on that row, read the confirmation | it cancels the stop and sells; flat; no working order left (check `/orders/open`) |
-| Quick Buy / Sell | don't click unless testing it: on paper it sends a market order **without a dialog** | (by design; live accounts get a confirmation) |
+| Quick Buy / Sell | don't click unless testing it: on paper it sends an order **without a dialog** (a market order in RTH, a marketable limit outside it) | (by design; live accounts get a confirmation); outside RTH the order is a LMT, `outsideRth`, at the touch + 0.5% |
 | Options panel | Build & price the suggestion | legs, max profit / loss, breakevens, greeks, warnings, payoff diagram |
 | Options chain | pick 2 legs, Price legs | a preview of exactly those legs (don't place) |
 | Options positions | open the tab | lists option positions (or empty) |

@@ -402,7 +402,7 @@ async def place_bracket_order(
 
 @mcp.tool()
 async def place_quick_order(symbol: str, action: str) -> str:
-    """Place a quick order using the configured dollar amount. Automatically calculates quantity and handles position reversal for shortable stocks.
+    """Place a quick order using the configured dollar amount. Automatically calculates quantity and handles position reversal for shortable stocks. A market order in regular hours; outside them a marketable limit off the bid / ask (routed to the overnight venue at night), so it trades now instead of waiting for the open.
 
     Args:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
