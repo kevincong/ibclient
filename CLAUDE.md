@@ -329,7 +329,8 @@ contents (PR #88 wiped the backtest data this way).
   `backtest/data/arrivals/<day>.jsonl` (a recording), so a backend reload or restart doesn't
   lose them; also on `GET /orders/{id}`;
   saved with the day's fills, and a later save without it keeps it)
-  (`GET /orders/executions`), cancel by id
+  (`GET /orders/executions`; backend.log keeps live fills and IB's correction warnings, not ib_async's
+  line per execution IB re-sends to answer each request), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
   are per client and IB refuses, error 10147, a cancel of another client's
   order while it keeps working, so a TWS / MCP-server order is a 400 naming
