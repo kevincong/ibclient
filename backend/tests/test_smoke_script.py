@@ -205,3 +205,57 @@ def test_round_trip_cleans_up_when_a_step_fails(tmp_path, monkeypatch):
     # cleanup cancelled the working stop; the close failed, so the share is still reported
     assert not [o for o in b.orders.values() if o["status"] == "Submitted"]
     assert any("cleanup" in r[1] and r[3] for r in b.results)
+
+
+class FakeVenue(FakeBroker):
+    """FakeBroker plus a session and a venue that may refuse the order (IB: Inactive)."""
+
+    def __init__(self, tmp_path, session="OVERNIGHT", refuse=False):
+        super().__init__(tmp_path)
+        self.session, self.refuse, self.placed = session, refuse, []
+
+    def req(self, method, path, body=None, timeout=120):
+        if path == "/health":
+            return 200, {**HEALTH, "session": self.session}, b"", 0.0
+        if method == "POST" and path == "/orders/limit":
+            self.placed.append(body)
+            out = super().req(method, path, body, timeout)
+            o = self.orders[self.next]
+            if self.refuse:
+                o.update(status="Inactive", messages=["Error 10311: venue discontinued"])
+            return out
+        return super().req(method, path, body, timeout)
+
+
+def test_session_guard_wants_extended_or_overnight():
+    assert smoke(health={**HEALTH, "session": "OVERNIGHT"}).guard("T", ("EXT", "OVERNIGHT")) == []
+    assert smoke(health={**HEALTH, "session": "EXT"}).guard("T", ("EXT", "OVERNIGHT")) == []
+    assert smoke().guard("T", ("EXT", "OVERNIGHT"))  # RTH: refused
+    assert smoke(health={**HEALTH, "session": "CLOSED"}).guard("T", ("EXT", "OVERNIGHT"))
+    assert smoke(health={**HEALTH, "session": "OVERNIGHT", "accounts": ["U1"]}).guard(
+        "T", ("EXT", "OVERNIGHT")
+    )
+
+
+def test_session_probe_routes_like_the_algos_and_cancels(tmp_path, monkeypatch):
+    monkeypatch.setattr(sm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sm, "overnight_venue", lambda: "SMART")
+    b = FakeVenue(tmp_path)
+    b.session_probe("T")
+    body = b.placed[0]
+    assert body["exchange"] == "SMART" and body["outside_rth"] and body["limit_price"] == 20.7
+    assert [r for r in b.results if r[3]] == []
+    assert all(o["status"] == "Cancelled" for o in b.orders.values()) and b.pos == 0
+    ext = FakeVenue(tmp_path, session="EXT")
+    monkeypatch.setattr(sm, "overnight_venue", lambda: "OVERNIGHT")
+    ext.session_probe("T")
+    assert ext.placed[0]["exchange"] == "SMART"  # extended hours: SMART whatever the night venue
+
+
+def test_session_probe_fails_when_the_venue_refuses(tmp_path, monkeypatch):
+    monkeypatch.setattr(sm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sm, "overnight_venue", lambda: "OVERNIGHT")
+    b = FakeVenue(tmp_path, refuse=True)
+    b.session_probe("T")
+    assert b.placed[0]["exchange"] == "OVERNIGHT"
+    assert any("accepted (Inactive)" in r[1] and r[3] for r in b.results)

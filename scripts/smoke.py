@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Smoke test of the running backend: every API route, against the real IB session.
 
-Usage: scripts/smoke.py [--backend URL] [--orders SYMBOL] [--log logs/backend.log --since HH:MM]
+Usage: scripts/smoke.py [--backend URL] [--orders SYMBOL] [--session-orders SYMBOL]
+                        [--log logs/backend.log --since HH:MM]
 
 Phase 1 (always, read-only): calls every read route and the option previews, and checks each
 answer: the expected status, JSON with ``success``, non-empty data where data is expected, and no
@@ -17,6 +18,14 @@ limit and a GTC stop-limit far from the market, each listed and cancelled; a 1-s
 buy, a protective stop, and ``/positions/close`` (which must cancel that stop and sell); it ends
 flat with no working order on the symbol, whatever failed, and its fills go to ``excluded.json``
 so the scorecard leaves them out. Announce it first: the orders show in TWS.
+
+``--session-orders SYMBOL`` (PAPER ONLY, outside RTH: extended hours or overnight): the venue
+check. One 1-share limit 10% under the bid, ``outside_rth``, routed as the algos route that
+session (SMART in extended hours; overnight ``app/core/routing.overnight_venue()``: IBKR's
+``OVERNIGHT`` venue until 2026-12-06, SMART from then, with ``includeEarly`` set by the backend
+20:00-21:00), must be accepted (Submitted / PreSubmitted, not Inactive or Cancelled), and is
+then cancelled. It never fills. Prints IB's messages on the order. Same guard as ``--orders``
+but for the session. Run after the 12-06 cutover and after TWS upgrades; announce it first.
 
 ``--log``: the backend log's warnings and errors since ``--since`` (today), grouped, the IB codes
 that are routine left out. Reported, never a FAIL.
@@ -43,6 +52,10 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from backtest.redact import mask  # noqa: E402
 from fee_probe import EXCLUDED, add_exclusions, algo_symbols, check_health  # noqa: E402
+
+from app.core.routing import include_early, overnight_venue  # noqa: E402
+
+ACCEPTED = ("Submitted", "PreSubmitted")
 
 REF = "e2e:smoke"
 
@@ -284,9 +297,11 @@ class Smoke:
         c("GET", "/backtests/bars/SPY?start=2026-11-27T09:30&end=2026-11-27T10:30", nonempty=False)
 
     # ---- phase 2
-    def guard(self, sym: str) -> list[str]:
+    def guard(self, sym: str, sessions=("RTH",)) -> list[str]:
         _, health, _, _ = self.req("GET", "/health")
-        bad = check_health(health or {})
+        bad = [b for b in check_health(health or {}) if not b.startswith("session is ")]
+        if (health or {}).get("session") not in sessions:
+            bad.append(f"session is {(health or {}).get('session')}, not {'/'.join(sessions)}")
         _, pos, _, _ = self.req("GET", "/positions/")
         _, algos, _, _ = self.req("GET", "/algos/")
         _, q, _, _ = self.req("GET", f"/market/quote/{sym}")
@@ -411,6 +426,48 @@ class Smoke:
         finally:
             self.cleanup(sym)
 
+    def session_probe(self, sym: str) -> None:
+        """A far outside-RTH limit through the session's venue: accepted, then cancelled."""
+        session = (self.req("GET", "/health")[1] or {}).get("session")
+        venue = "SMART" if session == "EXT" else overnight_venue()
+        q = self.req("GET", f"/market/quote/{sym}")[1]["data"]
+        body = {
+            "symbol": sym,
+            "action": "BUY",
+            "quantity": 1,
+            "limit_price": round(q["bid"] * 0.9, 2),
+            "outside_rth": True,
+            "tif": "DAY",
+            "exchange": venue,
+        }
+        early = venue == "SMART" and include_early("SMART", True)
+        print(f"--- {session} venue check on {sym}: {venue}" + (" + includeEarly" if early else ""))
+        try:
+            d = self.check("POST", "/orders/limit", body)
+            oid = ((d or {}).get("data") or {}).get("orderId")
+            if not oid:
+                self.expect(False, f"{session} limit via {venue} placed")
+                return
+            status = self.wait_status(
+                oid, done=(*ACCEPTED, "Cancelled", "ApiCancelled", "Inactive"), secs=8
+            )
+            if status in ACCEPTED:  # a venue refusal can follow the first Submitted
+                time.sleep(3)
+            o = (self.req("GET", f"/orders/{oid}")[1] or {}).get("data") or {}
+            status = o.get("status", status)
+            for m in o.get("messages") or []:
+                print(mask(f"      IB: {m}"))
+            self.expect(
+                status in ACCEPTED, f"{session} limit {oid} via {venue} accepted ({status})"
+            )
+            if status in ACCEPTED:
+                self.check("POST", f"/orders/cancel/{oid}")
+                self.expect(
+                    self.wait_status(oid) in ("Cancelled", "ApiCancelled"), f"limit {oid} cancelled"
+                )
+        finally:
+            self.cleanup(sym)
+
     def cleanup(self, sym: str) -> None:
         """Cancel our working orders on sym and close what we hold of it."""
         for o in (self.req("GET", "/orders/open")[1] or {}).get("data") or []:
@@ -434,6 +491,11 @@ def main() -> int:
     ap.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     ap.add_argument(
         "--orders", metavar="SYMBOL", help="also run the paper order round trip on SYMBOL"
+    )
+    ap.add_argument(
+        "--session-orders",
+        metavar="SYMBOL",
+        help="outside RTH: a far limit through the session's venue, accepted then cancelled",
     )
     ap.add_argument("--log", help="backend log to summarize (e.g. logs/backend.log)")
     ap.add_argument(
@@ -460,6 +522,15 @@ def main() -> int:
             print(f"--- paper order round trip on {sym} (tag {REF})")
             s.order_round_trip(sym)
             ran_orders = True
+
+    if args.session_orders:
+        sym = args.session_orders.upper()
+        bad = s.guard(sym, sessions=("EXT", "OVERNIGHT"))
+        if bad:
+            print("FAIL  venue check refused: " + "; ".join(bad))
+            s.results.append(("ORDER", "guard", 0.0, bad))
+        else:
+            s.session_probe(sym)
 
     missing = uncovered(s.routes, s.called, ran_orders)
     for r in missing:
