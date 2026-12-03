@@ -203,7 +203,8 @@ test('a far paper limit from the ticket shows up and cancels', async ({ page, re
   await page.getByRole('spinbutton', { name: 'Quantity' }).fill('1')
   await page.getByRole('spinbutton', { name: 'Limit' }).fill(far)
   const placed = answer(page, /^\/orders\/limit/)
-  await page.getByRole('button', { name: `Buy ${SYMBOL} limit` }).click()
+  // The ticket's button reads side, quantity, symbol and type: "Buy 1 T limit".
+  await page.getByRole('button', { name: `Buy 1 ${SYMBOL} limit`, exact: true }).click()
   const res = await placed
   expect(res.status()).toBe(200)
   const orderId = (await res.json()).data.orderId

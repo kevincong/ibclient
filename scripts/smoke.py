@@ -331,6 +331,17 @@ class Smoke:
         d = self.req("GET", "/positions/")[1] or {}
         return sum(float(p["position"]) for p in d.get("data") or [] if p["symbol"] == sym)
 
+    def wait_held(self, sym: str, want: float, tries: int = 30) -> float:
+        """The position once it reads ``want``, polled every 0.5 s up to ``tries`` times
+        (positions lag the order status); the last read otherwise."""
+        held = self.held(sym)
+        for _ in range(tries - 1):
+            if held == want:
+                break
+            time.sleep(0.5)
+            held = self.held(sym)
+        return held
+
     def expect(self, ok: bool, what: str) -> None:
         self.results.append(("ORDER", what, 0.0, [] if ok else ["failed"]))
         print(("OK  " if ok else "FAIL") + "  order: " + what)
@@ -393,7 +404,9 @@ class Smoke:
             self.expect(
                 bool(oid) and self.wait_status(oid) == "Filled", f"marketable buy {oid} filled"
             )
-            self.expect(self.held(sym) == 1, f"position {sym} = 1")
+            # IB reports the position a moment after the order's Filled status (12-03: one read
+            # right after the fill saw none, the close a second later sold the share).
+            self.expect(self.wait_held(sym, 1) == 1, f"position {sym} = 1")
             stop = {"symbol": sym, "action": "SELL", "quantity": 1, "stop_price": far, "tif": "GTC"}
             sid = ((self.check("POST", "/orders/stop", stop) or {}).get("data") or {}).get(
                 "orderId"
@@ -403,11 +416,7 @@ class Smoke:
             self.expect(
                 sid in (closed.get("cancelledOrders") or []), f"close cancelled the stop {sid}"
             )
-            for _ in range(30):
-                if self.held(sym) == 0:
-                    break
-                time.sleep(0.5)
-            self.expect(self.held(sym) == 0, f"{sym} flat after the close")
+            self.expect(self.wait_held(sym, 0) == 0, f"{sym} flat after the close")
             fills = [
                 e
                 for e in self.req("GET", "/orders/executions")[1]["data"]
