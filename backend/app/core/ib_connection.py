@@ -3,12 +3,14 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable
+from datetime import datetime
 
 from ib_async import IB
 
 from app.core import conn_events
 from app.core.config import get_connection_settings
 from app.core.errors import NotConnectedError, UpstreamTimeoutError
+from app.core.market_calendar import NY
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +115,7 @@ class IBConnection:
 
     def __init__(self):
         self.ib: IB | None = None
+        self.connected_at: float | None = None  # epoch s of the current IB session
         self.mode: str | None = None
         self.client_id: int | None = None
         self.server_connected = False
@@ -179,6 +182,7 @@ class IBConnection:
         ib.errorEvent += self._on_error
         ib.streamErrorEvent += self._on_stream_error
         self.ib = ib
+        self.connected_at = time.time()
         self.server_connected = True
         self.epoch += 1
         log.info("Connected to IBKR (%s, clientId %s)", self.mode, client_id)
@@ -454,6 +458,52 @@ class IBConnection:
                 "TWS has no connection to IBKR's servers: new orders are refused until it is back"
             )
         return ib
+
+    def runtime_status(self) -> dict | None:
+        """What ib_async counted on the current IB session (``IB.runtimeState()``):
+        how requests ended, throttling, the streams IB holds for us, and IB's error
+        and warning codes. Counts start at ``since`` (each connection is a new
+        session). None before the first connection."""
+        ib = self.ib
+        state = getattr(ib, "runtimeState", None)
+        if state is None:
+            return None
+        st = state()
+        c, s, r = st.counters, st.subscriptions, st.requests
+        return {
+            "since": (
+                datetime.fromtimestamp(self.connected_at, NY).isoformat(timespec="seconds")
+                if self.connected_at
+                else None
+            ),
+            # Requests by how they ended. Timed out = no answer in time: an empty
+            # answer then means nothing (see /market/history).
+            "requests": {
+                "opened": c.requestsOpened,
+                "answered": c.requestsAnswered,
+                "refused": c.requestsRefused,
+                "failed": c.requestsFailed,
+                "timed_out": c.requestsTimedOut,
+                "abandoned": c.requestsAbandoned,
+                "disconnected": c.requestsDisconnected,
+                "waiting": r.waitingCallers,
+            },
+            # ib_async holds requests back to IB's pacing (maxRequests per interval).
+            "throttling": st.transport.throttling,
+            "throttle_starts": c.throttleStarts,
+            "queued_most": c.mostQueued,
+            # Streams IB holds for this session now (market data = quote lines).
+            "streams": {
+                "market_data": s.marketData,
+                "depth": s.marketDepth,
+                "tick_by_tick": s.tickByTick,
+                "snapshots": s.snapshots,
+                "pnl": s.pnl + s.pnlSingle,
+            },
+            "streams_refused": c.subscriptionsRefused,
+            "errors": {str(e.code): e.count for e in c.errors},
+            "warnings": {str(w.code): w.count for w in c.warnings},
+        }
 
 
 ib_connection = IBConnection()

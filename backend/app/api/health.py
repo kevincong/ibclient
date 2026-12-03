@@ -31,4 +31,7 @@ async def health():
         "market_data": data_feed.market_data_status(),
         # Why TWS refused the last connection attempt, with what to do about it (None = connected).
         "connect_error": None if connected else ib_connection.connect_error,
+        # ib_async's own counts on the current IB session (since its connect): how
+        # requests ended, throttling, the streams IB holds, IB error / warning codes.
+        "ib_runtime": ib_connection.runtime_status(),
     }
