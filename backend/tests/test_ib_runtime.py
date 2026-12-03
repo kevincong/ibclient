@@ -49,3 +49,28 @@ def test_no_session_yet_reports_none(monkeypatch):
     monkeypatch.setattr(ib_connection, "ib", None)
     monkeypatch.setattr(data_feed, "schedule_probe", lambda: None)
     assert api_request("GET", "/health").json()["ib_runtime"] is None
+
+
+def test_ibs_end_of_scan_162s_are_routine_not_errors(ib, monkeypatch, caplog):
+    """IB ends every scanner snapshot with error 162 "API scanner subscription cancelled"
+    (~200 an hour on 12-03): kept out of the error counts (162 also means a competing login)
+    and out of the log; a real 162 still counts."""
+    import logging
+
+    monkeypatch.setattr(ib_connection, "scanner_cancels", 0)
+    ib.errorEvent += ib_connection._on_error
+    caplog.set_level(logging.INFO, logger="ib_async.wrapper")
+    for req in (701, 702, 703):
+        ib.wrapper.error(
+            req, 162, "Historical Market Data Service error message:API scanner "
+            f"subscription cancelled: {req}", "",
+        )  # fmt: skip
+    ib.wrapper.error(
+        704, 162, "Historical Market Data Service error message:HMDS query returned no data", ""
+    )
+    rt = api_request("GET", "/health").json()["ib_runtime"]
+    assert rt["errors"] == {"162": 1}
+    assert rt["routine"] == {"162_scanner_cancelled": 3}
+    logged = [r.getMessage() for r in caplog.records if r.name == "ib_async.wrapper"]
+    assert not [m for m in logged if "scanner subscription cancelled" in m]
+    assert [m for m in logged if "HMDS query returned no data" in m]
