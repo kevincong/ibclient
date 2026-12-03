@@ -18,8 +18,8 @@ const CHECK_NAME = [
 const checkName = (text) => CHECK_NAME.find(([start]) => text.startsWith(start))?.[1] ?? 'check'
 
 /** Net per trade so far vs the expectation written down before the paper run. Both at Fixed
- * fees: the expectations were written under Fixed and the account moved to Tiered (11-30), so
- * the trades are re-priced (backtest/reconcile.round_trips); what IB charged is in the tooltip. */
+ * fees: the expectations were written under Fixed, so a plan change (Tiered) can't pass for an
+ * edge change; the trades are re-priced (backtest/reconcile.round_trips); what IB charged is in the tooltip. */
 function PerTrade({ row }) {
   const exp = row.expectation
   if (!row.all_trades) return <span className="text-ink-3">—</span>

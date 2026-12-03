@@ -541,8 +541,8 @@ contents (PR #88 wiped the backtest data this way).
   request; `day` = a saved day, default the latest, 404 otherwise): per algo
   the day's and all closed trades with net / fees, open lots, the
   expectation and its checks (OK / OUTSIDE / WAIT); the net-per-trade check judges each trade
-  re-priced at IBKR Fixed (`pnl_fixed`: the expectations were written under Fixed, the account is
-  on Tiered from 2026-11-30), the line also shows what IB charged
+  re-priced at IBKR Fixed (`pnl_fixed`: the expectations were written under Fixed; the paper
+  account still bills Fixed, every saved day 11-24..12-02, so the two agree), the line also shows what IB charged
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
