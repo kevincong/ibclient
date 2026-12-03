@@ -128,7 +128,10 @@ async def get_status() -> str:
     """Platform status: IBKR connection (and this server's client id; when it is down,
     ``connect_error`` says why TWS refused it and what to do), whether
     market data is live, the US market session, and which algos are running
-    and which symbols each one owns. Check before placing or closing orders."""
+    and which symbols each one owns. ``ib_runtime`` is ib_async's own count of this
+    server's IB requests (answered / refused / timed out ...), throttling, streams and
+    IB's error / warning codes since it connected: read it when a tool times out.
+    Check before placing or closing orders."""
 
     async def run():
         await data_feed.probe_if_due()  # this process's own feed check
@@ -148,6 +151,8 @@ async def get_status() -> str:
                 # the paper-trading disclaimer in TWS); None while connected
                 "connect_error": None if ib_connection.connected else ib_connection.connect_error,
             },
+            # this server's own IB session, as /health reports the backend's
+            "ib_runtime": ib_connection.runtime_status(),
             "market_data": data_feed.market_data_status(),
             "session": session(now),
             "ny_time": now.isoformat(timespec="seconds"),

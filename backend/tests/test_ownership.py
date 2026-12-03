@@ -303,6 +303,18 @@ def test_mcp_get_status_says_why_tws_refused_the_connection(monkeypatch):
     assert "disclaimer" in status["connection"]["connect_error"]["hint"]
 
 
+def test_mcp_get_status_reports_its_own_ib_runtime(monkeypatch):
+    import json
+
+    import mcp_server
+
+    conn = mcp_server.ib_connection
+    seen = {"requests": {"timed_out": 2}, "errors": {"162": 1}}
+    monkeypatch.setattr(conn, "runtime_status", lambda: seen)
+    status = json.loads(asyncio.run(mcp_server.get_status()))
+    assert status["ib_runtime"] == seen
+
+
 def test_mcp_orders_are_tagged_manual(monkeypatch):
     import mcp_server
     from app.core.order_tags import ORDER_REF
