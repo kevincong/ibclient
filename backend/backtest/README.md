@@ -304,10 +304,12 @@ quarterly strategy vs SPLV: 0.993, 1.7%/y, +0.5%/y.
 
 **Fees in the checks.** Every real trade carries `pnl` / `fees` as IB charged them and
 `pnl_fixed` / `fees_fixed` with each order re-priced at IBKR Pro Fixed ($0.005 a share, $1 min,
-1% cap, plus the SEC fee on a sale). The expectations were written under Fixed and the account
-moved to Tiered on 2026-11-30, which lowers fees by $0.5-1.2 a trade with no change in edge, so
-the net-per-trade check judges `pnl_fixed` (on a Fixed day the two agree to the cent: the
-saved 11-24..27 fills re-price exactly). The sim - real gaps compare the real trade under the
+1% cap, plus the SEC fee on a sale). The expectations were written under Fixed, so the
+net-per-trade check judges `pnl_fixed`: a move to Tiered (planned; it would lower fees by
+$0.5-1.2 a trade with no change in edge) must not pass for an edge change. The paper account
+still bills Fixed: every saved day 2026-11-24..12-02 re-prices to the cent at Fixed
+(`python -m backtest fees DAY --plan fixed`) and ~50% under what IB charged at Tiered, so today
+the two columns agree. The sim - real gaps compare the real trade under the
 fees the simulator charged (`sim_plan` in the tally: Fixed -> `pnl_fixed`, Tiered -> as charged;
 the simulator prices Tiered as all-taker, so real resting fills look better than the sim).
 Tally rows written before these columns are Fixed days and sum as their `real_pnl`.

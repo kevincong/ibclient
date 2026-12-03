@@ -38,9 +38,9 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
 
     Each trade has ``pnl`` / ``fees`` as IB charged them, and ``pnl_fixed`` / ``fees_fixed``
     with every order re-priced at IBKR Pro Fixed (plus the SEC fee on a sale): the
-    expectations were written under Fixed, and the account moved to Tiered on 2026-11-30, so
-    the pre-registered checks judge ``pnl_fixed`` (a fee change is not an edge change). On a
-    Fixed day the two agree to the cent."""
+    expectations were written under Fixed, so the pre-registered checks judge ``pnl_fixed``
+    (a fee change, e.g. a move to Tiered, is not an edge change). The paper account bills Fixed
+    (every saved day 2026-11-24..12-02), so the two agree to the cent."""
     orders: dict = {}
     for e in executions:
         if e.get("orderRef") != order_ref or e.get("secType", "STK") != "STK":
