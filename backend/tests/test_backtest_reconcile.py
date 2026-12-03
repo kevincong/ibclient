@@ -330,3 +330,21 @@ def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_d
     assert per_day("top_trade_rate", 350) == "OUTSIDE"  # 70 a day: runaway
     assert per_day("soxl_soxs", 43) == "OK"  # 8.6 a day
     assert per_day("soxl_soxs", 80) == "OUTSIDE"  # 16 a day
+
+
+def test_a_fixed_billed_round_trip_is_also_priced_at_tiered_from_its_liquidity():
+    """The paper account may bill Fixed while the live one is on Tiered: each order is
+    re-priced at Tiered from its fills' liquidity flags (an add earns the rebate)."""
+    from app.core import costs
+
+    sec = round(20.6e-6 * 200 * 30.10, 4)
+    buy = [
+        {**_fx_fill(1, "BOT", 120, 30.00, 0.6, 1), "execId": "a", "liquidity": "add"},
+        {**_fx_fill(1, "BOT", 80, 30.00, 0.4, 1), "execId": "b", "liquidity": "remove"},
+    ]
+    sell = [{**_fx_fill(2, "SLD", 200, 30.10, 1.0 + sec, 2), "liquidity": "remove"}]
+    [t], _ = reconcile.round_trips(buy + sell, "algo:x")
+    tiered = costs.order_cost(buy, plan="tiered") + costs.order_cost(sell, plan="tiered")
+    assert t["fees_tiered"] == pytest.approx(tiered, abs=0.005)
+    assert t["pnl_tiered"] == pytest.approx(20.0 - tiered, abs=0.005)
+    assert t["pnl_fixed"] == pytest.approx(t["pnl"], abs=0.01)  # billed Fixed

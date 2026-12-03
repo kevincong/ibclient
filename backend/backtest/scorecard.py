@@ -351,6 +351,9 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
                 "all_net": round(net, 2),
                 "all_fees": round(sum(t["fees"] for t in closed), 2),
                 "all_net_fixed": round(sum(t.get("pnl_fixed", t["pnl"]) for t in closed), 2),
+                # at IBKR Pro Tiered from each fill's liquidity: the live plan, whatever paper billed
+                "net_tiered": round(sum(t.get("pnl_tiered", t["pnl"]) for t in today), 2),
+                "all_net_tiered": round(sum(t.get("pnl_tiered", t["pnl"]) for t in closed), 2),
                 "by_hand": len(by_hand),
                 "by_hand_net": round(sum(t["pnl"] for t in by_hand), 2),
                 "open": still_open,

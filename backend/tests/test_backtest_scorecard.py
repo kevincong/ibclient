@@ -248,3 +248,22 @@ def test_a_file_time_is_recorded_once_so_a_copy_keeps_the_gap(tmp_path):
     copy = tmp_path / "b"
     shutil.copytree(folder, copy)  # file times are now
     assert scorecard.incomplete_days(str(copy), ["2026-11-25"]) == ["2026-11-25"]
+
+
+def test_rows_carry_the_net_at_tiered(tmp_path):
+    folder = str(tmp_path)
+    buy = {
+        **fill(1, "orb", "AAA", "BOT", 200, 30.0, "2026-11-24T15:00:00+00:00"),
+        "liquidity": "remove",
+    }
+    sell = {
+        **fill(2, "orb", "AAA", "SLD", 200, 30.1, "2026-11-24T15:05:00+00:00"),
+        "liquidity": "remove",
+    }
+    scorecard.save(folder, [buy, sell])
+    r = row(scorecard.build(folder, "2026-11-24"), "orb")
+    [t], _ = reconcile.round_trips([buy, sell], "algo:orb")
+    assert r["net_tiered"] == r["all_net_tiered"] == t["pnl_tiered"]
+    # gross $20; billed $1 + $1 at Fixed; at Tiered both orders take liquidity (venue fee
+    # passed through), which on 200 shares costs more than Fixed's $1 minimum
+    assert r["all_net"] == 18.0 and r["all_net_tiered"] == round(20.0 - t["fees_tiered"], 2)

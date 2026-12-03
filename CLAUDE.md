@@ -543,6 +543,8 @@ contents (PR #88 wiped the backtest data this way).
   expectation and its checks (OK / OUTSIDE / WAIT); the net-per-trade check judges each trade
   re-priced at IBKR Fixed (`pnl_fixed`: the expectations were written under Fixed; the paper
   account still bills Fixed, every saved day 11-24..12-02, so the two agree), the line also shows what IB charged
+  and the net at Tiered (`all_net_tiered`, each order re-priced from its fills' liquidity: what the
+  trades net on the live account's Tiered plan, whatever paper bills)
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a

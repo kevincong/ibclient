@@ -37,10 +37,12 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
     shorts, partial fills merged per order). Returns (closed, still open).
 
     Each trade has ``pnl`` / ``fees`` as IB charged them, and ``pnl_fixed`` / ``fees_fixed``
-    with every order re-priced at IBKR Pro Fixed (plus the SEC fee on a sale): the
+    with every order re-priced at IBKR Pro Fixed (plus the SEC fee on a sale), and
+    ``pnl_tiered`` / ``fees_tiered`` at Tiered from each fill's liquidity flag
+    (``costs.order_cost``: what the trade nets on a Tiered account, whatever paper billed): the
     expectations were written under Fixed, so the pre-registered checks judge ``pnl_fixed``
     (a fee change, e.g. a move to Tiered, is not an edge change). The paper account bills Fixed
-    (every saved day 2026-11-24..12-02), so the two agree to the cent."""
+    (every saved day 2026-11-24..12-02), so ``pnl_fixed`` and ``pnl`` agree to the cent."""
     orders: dict = {}
     for e in executions:
         if e.get("orderRef") != order_ref or e.get("secType", "STK") != "STK":
@@ -50,8 +52,9 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
         o = orders.setdefault(
             key,
             {"symbol": e["symbol"], "sign": sign, "shares": 0.0, "value": 0.0, "fees": 0.0,
-             "by_hand": bool(e.get("by_hand"))},
+             "by_hand": bool(e.get("by_hand")), "fills": []},
         )  # fmt: skip
+        o["fills"].append(e)
         shares = float(e["shares"])
         o["shares"] += shares
         o["value"] += shares * float(e["price"])
@@ -61,11 +64,16 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
         o["fixed"] = costs.commission(o["shares"], o["value"] / o["shares"], plan="fixed") + (
             costs.SEC_FEE_RATE * o["value"] if o["sign"] < 0 else 0.0
         )
+        # What the order costs on IBKR Pro Tiered, from each fill's liquidity (add / remove /
+        # routed), whatever plan the account was billed on: the paper account may bill Fixed
+        # while the live one is on Tiered.
+        o["tiered"] = costs.order_cost(o["fills"], plan="tiered")
     lots: dict[str, list[dict]] = defaultdict(list)  # open lots per symbol, FIFO
     closed: list[dict] = []
     for o in sorted(orders.values(), key=lambda o: _when(o["time"])):
         price, fee_per_share = o["value"] / o["shares"], o["fees"] / o["shares"]
         fixed_per_share = o["fixed"] / o["shares"]
+        tiered_per_share = o["tiered"] / o["shares"]
         left = o["shares"]
         book = lots[o["symbol"]]
         while left > 1e-9 and book and book[0]["sign"] != o["sign"]:
@@ -75,6 +83,7 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
             gross = (price - lot["price"]) * qty * lot["sign"]
             fees = (lot["fee_per_share"] + fee_per_share) * qty
             fixed = (lot["fixed_per_share"] + fixed_per_share) * qty
+            tiered = (lot["tiered_per_share"] + tiered_per_share) * qty
             closed.append(
                 {
                     "symbol": o["symbol"],
@@ -88,6 +97,8 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
                     "fees": round(fees, 2),
                     "pnl_fixed": round(gross - fixed, 2),
                     "fees_fixed": round(fixed, 2),
+                    "pnl_tiered": round(gross - tiered, 2),
+                    "fees_tiered": round(tiered, 2),
                     "by_hand": o["by_hand"],  # set by scorecard.attribute_hand_closes
                 }
             )
@@ -103,6 +114,7 @@ def round_trips(executions: list[dict], order_ref: str) -> tuple[list[dict], lis
                     "price": price,
                     "fee_per_share": fee_per_share,
                     "fixed_per_share": fixed_per_share,
+                    "tiered_per_share": tiered_per_share,
                     "time": o["time"],
                 }
             )
