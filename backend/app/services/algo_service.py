@@ -26,6 +26,7 @@ import time
 from collections import deque
 from datetime import datetime, timedelta
 
+from app.core import code_age
 from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
@@ -812,6 +813,18 @@ class AlgoService:
             if old.get(name) != new.get(name)
         }
 
+    @staticmethod
+    def code_stale(algo: dict, started: float | None) -> list[str] | None:
+        """For a running algo: the project files its script imports (directly or through
+        other project files) that changed after its process started, relative to the repo
+        ([] = up to date). A process keeps the code it imported, so a deploy reaches it only
+        after a restart. None when not running or its start time is unknown."""
+        if started is None:
+            return None
+        script = os.path.join(ALGO_DIR, algo["script"])
+        files = code_age.import_closure(script, [ALGO_DIR, os.path.dirname(ALGO_DIR)])
+        return code_age.changed_since(files, started, REPO_ROOT)
+
     def stop(self, key: str, flatten: bool = False) -> dict:
         """Signal a running algo to stop. With ``flatten`` it first closes its
         own positions (that can take a while, so this returns at once with
@@ -897,10 +910,12 @@ class AlgoService:
             held = self.held_stock()
         if orders is None:
             orders = self.working_orders()
+        pids = {a["key"]: self._running_pid(a["key"]) for a in ALGOS}
+        starts = code_age.started_at([p for p in pids.values() if p is not None])
         result = []
         for algo in ALGOS:
             path = self._latest_log(algo["key"])
-            pid = self._running_pid(algo["key"])
+            pid = pids[algo["key"]]
             run = self._summarize(path) if path else None
             ledger = self._ledger(algo["key"])
             owned = {s: sh for s, (sh, _) in ledger.items()}
@@ -935,6 +950,8 @@ class AlgoService:
                     else protection(owned, orders, algo["key"], algo["key"] not in NO_BROKER_STOPS),
                     # Pinned run_env changed since this process started (restart to apply).
                     "run_env_stale": self.run_env_stale(algo["key"], pid),
+                    # Project files it imports changed since this process started (restart to apply).
+                    "code_stale": self.code_stale(algo, starts.get(pid) if pid else None),
                     "last_run": run,
                 }
             )

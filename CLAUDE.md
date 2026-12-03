@@ -502,6 +502,11 @@ contents (PR #88 wiped the backtest data this way).
   An algo reads its env once, so e.g. a new `PAPER_SYMBOLS` split reaches
   top trade rate's `TTR_EXCLUDE` only after a restart; the card shows
   "restart to apply" and `./start.sh deploy` prints those algos.
+  `code_stale` for a running algo (any starter): the project files its script imports,
+  directly or through other project files (`app/core/code_age.py` reads the `import`
+  statements, runs nothing), modified after its process started (`ps` start time), repo-relative
+  (`[]` = up to date, null = not running). A process keeps the code it imported, so a deploy reaches
+  it only after a restart; the same badge and deploy line show it.
   `protection` per owned symbol: the shares the algo's own (`algo:<key>`)
   working exit-side stops / trails cover, from the IB session's open trades
   (no request), with `status` ok / over (more than held: two live stops
