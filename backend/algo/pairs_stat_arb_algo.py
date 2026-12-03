@@ -316,8 +316,26 @@ class PairsStatArbAlgo:
             return 0
         sign = 1 if action == "BUY" else -1
         limit_price = round(ref * (1 + sign * buffer), 2)
+        held = (await self.backend.owned_positions()).get(symbol, {})
         result = await self.backend.fill_limit(symbol, action, shares, limit_price)
-        return int(result.get("filled") or 0) if result else 0
+        filled = int(result.get("filled") or 0) if result else 0
+        self._log_realized(symbol, held, sign, filled, (result or {}).get("avgFillPrice"))
+        return filled
+
+    @staticmethod
+    def _log_realized(symbol: str, held: dict, sign: int, filled: int, price) -> None:
+        """A fill that shrinks the algo's own position logs its P&L before fees against the
+        position's average cost (``realized=``), so the run-log summary and pnl_check can
+        check the scorecard: pair closes, trims, residual closes and hedge cuts alike."""
+        position = float(held.get("position") or 0)
+        cost = held.get("avgCost")
+        closed = min(filled, abs(position)) if position * sign < 0 else 0
+        if not closed or not price or not cost:
+            return
+        pnl = (float(price) - float(cost)) * closed * (1 if position > 0 else -1)
+        log(
+            f"[{symbol}] closed {closed} of {abs(position):g} @ {float(price):.2f} realized={pnl:+.2f}"
+        )
 
     async def _balance_legs(
         self, leg_a: tuple[str, str, int, float], leg_b: tuple[str, str, int, float]

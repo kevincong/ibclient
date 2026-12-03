@@ -3480,3 +3480,36 @@ def test_rsi_pullback_logs_ibs_at_each_entry(broker, monkeypatch):
     asyncio.run(run())
     bought = [x for x in lines if "BOUGHT" in x]
     assert len(bought) == 1 and "IBS 0.25" in bought[0], lines
+
+
+def test_pairs_exits_log_their_realized_pnl(broker, monkeypatch):
+    """pnl_check compares the scorecard with each algo's ``realized=`` / ``pnl=`` exit lines;
+    pairs logged none, so every pairs day read as a mismatch (12-02: scorecard +108.18 vs 0).
+    A fill that shrinks the algo's own position logs its P&L against the average cost; an
+    opening fill logs nothing."""
+    import pairs_stat_arb_algo as ps
+
+    lines = []
+    monkeypatch.setattr(ps, "log", lines.append)
+    broker.quotes["XLF"] = {
+        "symbol": "XLF",
+        "bid": 50.0,
+        "ask": 50.02,
+        "last": 50.01,
+        "spread_pct": 0.0004,
+    }
+
+    async def run():
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        await algo._marketable_leg("XLF", "SELL", 10, gate_spread=False)  # opens a short
+        assert not [x for x in lines if "realized=" in x]
+        broker.positions["XLF"]["avgCost"] = 51.0
+        await algo._marketable_leg("XLF", "BUY", 4, gate_spread=False)  # cuts it to 6
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    realized = [x for x in lines if "realized=" in x]
+    buy = round(50.02 * (1 + ps.QUOTE_BUFFER_PCT), 2)
+    assert len(realized) == 1 and realized[0].endswith(f"realized={(51.0 - buy) * 4:+.2f}")
+    assert realized[0].startswith("[XLF] closed 4 of 10")
