@@ -132,6 +132,61 @@ def test_orb_loss_limit_reads_the_fills_and_survives_a_restart(broker, monkeypat
     asyncio.run(run())
 
 
+def test_exit_fill_is_the_closing_fills_average():
+    """The fills that closed the position: its own and untagged (by hand) ones on the exit side
+    after it opened, weighted by shares; never another algo's; None until every share is there."""
+    from utils import fills
+
+    since = FAKE_NOW.replace(hour=10)
+    at = lambda m: _utc(FAKE_NOW.replace(hour=10, minute=m))  # noqa: E731
+    execs = [
+        {"symbol": "AMD", "side": "SLD", "shares": 1.0, "price": 400.0, "orderRef": "algo:orb", "time": _utc(FAKE_NOW.replace(hour=9, minute=50))},  # before it opened
+        {"symbol": "AMD", "side": "SLD", "shares": 2.0, "price": 99.0, "orderRef": "algo:top_trade_rate", "time": at(5)},
+        {"symbol": "AMD", "side": "BOT", "shares": 3.0, "price": 100.0, "orderRef": "algo:orb", "time": at(1)},
+        {"symbol": "AMD", "side": "SLD", "shares": 2.0, "price": 101.0, "orderRef": "algo:orb", "time": at(10)},
+        {"symbol": "AMD", "side": "SLD", "shares": 1.0, "price": 104.0, "orderRef": "", "time": at(11)},
+    ]  # fmt: skip
+    assert fills.exit_fill(execs, "AMD", "algo:orb", "SLD", 3, since) == pytest.approx(102.0)
+    assert fills.exit_fill(execs[:4], "AMD", "algo:orb", "SLD", 3, since) is None  # 1 share short
+
+
+def test_orb_logs_its_exit_at_the_fills(broker, monkeypatch):
+    """12-03: a break-even stop filled at 482.61 while the last position price seen was 484.36;
+    the exit line (read by pnl_check) carries the fill, the estimate only without fills."""
+    import opening_range_breakout_algo as orb
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=13, minute=40))
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    lines = []
+    monkeypatch.setattr(orb, "log", lines.append)
+    entry = FAKE_NOW.replace(hour=10, minute=0)
+
+    def pos():
+        return orb.ActivePosition(
+            symbol="AMD",
+            shares=1,
+            entry_price=480.44,
+            stop_price=470.0,
+            entry_time=entry,
+            last_market_price=484.36,
+        )
+
+    broker.executions = [
+        {"symbol": "AMD", "side": "SLD", "shares": 1.0, "price": 482.61, "orderRef": "algo:orb", "time": _utc(FAKE_NOW.replace(hour=13, minute=37))}
+    ]  # fmt: skip
+
+    async def run():
+        await algo._handle_exit("AMD", pos())
+        assert "exited @ 482.61 (fills) realized=+2.17" in lines[-1]
+        broker.executions = []
+        await algo._handle_exit("AMD", pos())
+        assert "exited ~@ 484.36 est. realized=+3.92" in lines[-1]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
     """Deep stretch below VWAP with washed-out RSI enters; snap-back to the
     target exits at a bid-crossing limit and starts the cooldown."""

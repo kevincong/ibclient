@@ -863,7 +863,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   costs at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
   before the close. A restart adopts its longs with the stop or trail already
-  working (never a second one). Research option `ORB_UNIVERSE_SCAN` (off by default): the
+  working (never a second one). Its exit line logs `realized=` at the closing fills' average
+  (`fills.exit_fill`; the last position price seen, `~@ ... est.`, only before they arrive), which
+  `scripts/pnl_check.py` reads. Research option `ORB_UNIVERSE_SCAN` (off by default): the
   day's universe is the top `ORB_UNIVERSE_TOP` (20) of an IB scan (e.g.
   `SCAN_stVolumeVsAvg5min_DESC`, stocks in play) at 09:46, filtered like the
   Scan Recorder, so it backtests on the recordings unchanged.

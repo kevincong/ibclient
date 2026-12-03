@@ -29,3 +29,29 @@ def realized_today(execs: list[dict], order_ref: str, now: datetime) -> float:
         ):
             total += e.get("realizedPNL") or 0.0
     return total
+
+
+def exit_fill(
+    execs: list[dict], symbol: str, order_ref: str, exit_side: str, shares: float, since: datetime
+) -> float | None:
+    """The average price of the fills that closed a ``shares``-share position in ``symbol``
+    held since ``since``: fills on ``exit_side`` ("SLD" closes a long, "BOT" a short) at or
+    after ``since``, the algo's own (``order_ref``) or untagged ones (a close by hand), never
+    another algo's. None until fills for every share are there."""
+    got, value = 0.0, 0.0
+    rows = [
+        e
+        for e in execs
+        if e.get("symbol") == symbol
+        and e.get("side") == exit_side
+        and e.get("time")
+        and datetime.fromisoformat(e["time"]) >= since
+        and ((e.get("orderRef") or "") == order_ref or algo_key(e.get("orderRef") or "") is None)
+    ]
+    for e in sorted(rows, key=lambda e: datetime.fromisoformat(e["time"])):
+        take = min(float(e["shares"]), shares - got)
+        if take <= 0:
+            break
+        got += take
+        value += take * float(e["price"])
+    return value / got if got >= shares else None
