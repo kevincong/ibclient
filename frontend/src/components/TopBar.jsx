@@ -41,13 +41,46 @@ function ThemeToggle() {
   )
 }
 
-function Dot({ ok, label }) {
+function Dot({ ok, label, warn = false, title }) {
   return (
-    <span className="flex items-center gap-1.5 text-xs text-ink-2">
-      <span className={clsx('size-2 rounded-full', ok ? 'bg-gain' : 'bg-loss animate-pulse')} />
+    <span className="flex items-center gap-1.5 text-xs text-ink-2" title={title}>
+      <span
+        className={clsx(
+          'size-2 rounded-full',
+          !ok ? 'bg-loss animate-pulse' : warn ? 'bg-warn' : 'bg-gain',
+        )}
+      />
       {label}
     </span>
   )
+}
+
+// ib_async's own counts on the backend's IB session (/health ib_runtime): amber
+// while it holds requests back to IB's pacing, or once a request timed out, was
+// refused or failed since the connection began; the tooltip has the counts.
+function ibRequestsStatus(rt) {
+  if (!rt) return null
+  const r = rt.requests ?? {}
+  const problems = [
+    rt.throttling && 'throttling now',
+    r.timed_out > 0 && `${r.timed_out} timed out`,
+    r.refused > 0 && `${r.refused} refused`,
+    r.failed > 0 && `${r.failed} failed`,
+    rt.streams_refused > 0 && `${rt.streams_refused} streams refused`,
+  ].filter(Boolean)
+  const codes = (o) =>
+    Object.entries(o ?? {})
+      .map(([c, n]) => `${c}×${n}`)
+      .join(' ')
+  const title = [
+    `IB requests since ${rt.since ? new Date(rt.since).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false }) : '?'} ET`,
+    `opened ${r.opened ?? 0}, answered ${r.answered ?? 0}, waiting ${r.waiting ?? 0}`,
+    ...(problems.length ? [problems.join(', ')] : []),
+    `quote lines ${rt.streams?.market_data ?? 0}, depth ${rt.streams?.depth ?? 0}, tick-by-tick ${rt.streams?.tick_by_tick ?? 0}`,
+    ...(Object.keys(rt.errors ?? {}).length ? [`errors ${codes(rt.errors)}`] : []),
+    ...(Object.keys(rt.warnings ?? {}).length ? [`warnings ${codes(rt.warnings)}`] : []),
+  ].join('\n')
+  return { warn: problems.length > 0, title }
 }
 
 export default function TopBar() {
@@ -61,6 +94,7 @@ export default function TopBar() {
   const live = health?.mode === 'live_trading'
   const session = SESSIONS[health?.session] ?? null
   // No link to IB is a different problem from a competing login: different banner.
+  const ibRequests = ibRequestsStatus(health?.ib_runtime)
   const linkDown = ['tws', 'ib_server'].some((r) => health?.market_data?.blocked?.includes(r))
 
   const run = (mutation, okText) =>
@@ -93,6 +127,9 @@ export default function TopBar() {
               <Dot ok={!!health?.ib_connected} label="TWS" />
               <Dot ok={!!health?.ib_server_connected} label="IB servers" />
               {health?.market_data && <Dot ok={health.market_data.live} label="Live data" />}
+              {ibRequests && (
+                <Dot ok={!!health?.ib_connected} warn={ibRequests.warn} label="IB requests" title={ibRequests.title} />
+              )}
             </>
           )}
         </div>
