@@ -60,6 +60,16 @@ test('loads with every card and the mode /health reports', async ({ page, reques
   await page.waitForTimeout(5_000) // a polling round of every card
 })
 
+test('the IB requests indicator carries the backend session counts', async ({ page, request }) => {
+  await open(page)
+  const health = await (await request.get(`${BACKEND}/health`)).json()
+  test.skip(!health.ib_runtime, 'backend has no ib_runtime (not connected yet)')
+  const dot = page.getByText('IB requests', { exact: true })
+  await expect(dot).toBeVisible()
+  const title = await dot.getAttribute('title')
+  expect(title).toMatch(/^IB requests since \d\d:\d\d:\d\d ET\nopened \d+, answered \d+/)
+})
+
 test('every scan in the picker answers', async ({ page }) => {
   const picker = page.getByRole('combobox', { name: 'Scan' })
   const labels = await picker.locator('option').allTextContents()

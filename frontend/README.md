@@ -7,7 +7,9 @@ standalone algos.
 
 ## Features
 
-- **Top bar**: paper/LIVE mode, TWS / IB-server / live-data status (a red
+- **Top bar**: paper/LIVE mode, TWS / IB-server / live-data status, an "IB requests" dot
+  (`/health` `ib_runtime`: amber while ib_async throttles or once a request timed out, was
+  refused or failed this session; the counts and IB's error / warning codes in its tooltip) (a red
   banner when another login on the same IBKR username, such as the mobile
   app, blocks live quotes and/or historical data; the order ticket then tags
   quotes DELAYED / FROZEN), current US
