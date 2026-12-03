@@ -878,6 +878,48 @@ def test_fetch_gives_up_after_a_run_of_empty_weeks(tmp_path, monkeypatch):
     assert any(s.startswith("NEW: no more bars") for s in said)
 
 
+def test_fetch_stops_on_a_backend_error_instead_of_leaving_a_hole(tmp_path, monkeypatch):
+    """A 504 (IB's history farm didn't answer) is not "no bars up to here": stepping a week
+    back over it left a hole in the saved bars. Asked again, then the symbol stops there;
+    a re-run goes on from it. A transient error asked again just goes on."""
+    import httpx
+
+    monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
+    asked = []
+    flaky = iter([True])  # the first ask for 2026-10-25 fails once
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/market/contract/"):
+            return httpx.Response(200, json={"success": True, "data": {}})
+        end = dict(request.url.params).get("end")
+        asked.append(end)
+        timeout = {"success": False, "detail": "IBKR did not answer historical data for X"}
+        if end == "2026-10-18" or (end == "2026-10-25" and next(flaky, False)):
+            return httpx.Response(504, json=timeout)
+        day = {None: "2026-11-09", "2026-11-08": "2026-10-26", "2026-10-25": "2026-10-19"}[end]
+        bars = [
+            {
+                "date": f"{day} 09:30:00-05:00",
+                "open": 5,
+                "high": 6,
+                "low": 4,
+                "close": 5,
+                "volume": 1,
+            }
+        ]
+        return httpx.Response(200, json={"success": True, "data": bars})
+
+    store, said = DataStore(str(tmp_path / "f")), []
+    fetch.fetch(
+        store, "http://b", ["SOXL"], days=25, say=said.append,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert [str(d) for d in store.days(["SOXL"])] == ["2026-10-19", "2026-10-26", "2026-11-09"]
+    assert asked.count("2026-10-18") == fetch.EMPTY_RETRIES + 1
+    assert "2026-10-11" not in asked, "stepped back over the error: a hole"
+    assert any("stopped at 2026-10-18" in s for s in said)
+
+
 def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):
     """`--days 0 --daily ...` must not walk back through 20 days of 1-minute bars: 0 was
     read as "not given" (`args.days or 20`), costing ~25 s of IB pacing per delisted name."""

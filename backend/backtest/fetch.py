@@ -116,6 +116,13 @@ def fetch(
                         break
                     if attempt < EMPTY_RETRIES:
                         time.sleep(RETRY_PAUSE)
+                if not rows and error:
+                    # The backend failed (e.g. a 504: IB's history farm didn't answer), which
+                    # is not "no bars up to here": stepping back would leave a hole.
+                    say(
+                        f"{symbol}: {error}; stopped at {params.get('end', 'now')} (re-run to go on)"
+                    )
+                    break
                 if not rows:
                     misses += 1
                     if misses > EMPTY_STEPS:
