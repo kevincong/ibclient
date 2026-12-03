@@ -179,7 +179,36 @@ def report(days: list[str], root: Path = DIR, now: float | None = None) -> str:
             mins = (s.end - s.start) / 60
             detail = f": {s.detail}" if s.detail else ""
             lines.append(f"  {_hm(s.start)}-{_hm(s.end)} {s.state} {mins:.1f} min{detail}")
+        lines += runtime_lines(day, root)
     return "\n".join(lines)
+
+
+def runtime_sessions(day: str, root: Path = DIR) -> list[dict]:
+    """The day's IB sessions with their last ``runtime`` counts (a session's counts only
+    grow, so its last row is its total so far), in order of their start."""
+    last: dict = {}
+    for ev in read(day, root):
+        if ev.get("event") == "runtime" and ev.get("since"):
+            last[(ev.get("pid"), ev["since"])] = ev
+    return sorted(last.values(), key=lambda e: e["since"])
+
+
+def runtime_lines(day: str, root: Path = DIR) -> list[str]:
+    out = []
+    for ev in runtime_sessions(day, root):
+        r = ev.get("requests") or {}
+        problems = ", ".join(
+            f"{r[k]} {k.replace('_', ' ')}" for k in ("timed_out", "refused", "failed") if r.get(k)
+        )
+        codes = sorted((ev.get("errors") or {}).items(), key=lambda kv: -kv[1])[:5]
+        out.append(
+            f"  IB session since {str(ev['since'])[11:19]} (to {ev['ny'][11:19]}, {ev.get('reason')}):"
+            f" {r.get('opened', 0)} requests, {r.get('answered', 0)} answered"
+            + (f", {problems}" if problems else "")
+            + (f", throttled {ev['throttle_starts']}x" if ev.get("throttle_starts") else "")
+            + (f"; errors {' '.join(f'{c}x{n}' for c, n in codes)}" if codes else "")
+        )
+    return out
 
 
 def latest_day(root: Path = DIR) -> str | None:

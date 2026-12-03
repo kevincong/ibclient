@@ -17,6 +17,10 @@ outage at 01:35 was in neither). Each change is appended to
 - ``data_lost`` / ``data_restored``: the live feed held by a competing login.
 - ``unresponsive`` (``since`` = the first unanswered heartbeat) / ``responsive``: connected,
   but TWS stopped answering its API (a hung TWS keeps its socket open: 2026-12-01 23:29).
+- ``runtime`` (``reason`` hourly / lost / stop): the IB session's ib_async counts, as
+  ``/health`` ``ib_runtime`` (requests by how they ended, throttling, streams, IB error and
+  warning codes) since ``since``; they grow through the session (each connection is a new
+  ``IB``), so a session's last row is its total. Not a state change: outage spans ignore it.
 
 Only the backend writes (``enable`` in its lifespan); the MCP servers share the
 code but not the file. A failed write is logged and never breaks the
