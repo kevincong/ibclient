@@ -127,6 +127,8 @@ class IBConnection:
         # Called with the contract of a quote request IB refused for want of a
         # market-data line (error 101): market_data takes fewer from then on.
         self.lines_full_callbacks: list = []
+        # Called with the stream when ib_async ends one on an error (market_data's pools).
+        self.stream_ended_callbacks: list = []
         # Called on an unconfirmed competing-session hint (a 10197 that isn't
         # on the reference symbol's live request): data_feed probes to check.
         self.data_suspect_callbacks: list = []
@@ -175,6 +177,7 @@ class IBConnection:
         ib.reqMarketDataType(4)
         ib.disconnectedEvent += self._on_disconnected
         ib.errorEvent += self._on_error
+        ib.streamErrorEvent += self._on_stream_error
         self.ib = ib
         self.server_connected = True
         self.epoch += 1
@@ -404,6 +407,11 @@ class IBConnection:
                 self.epoch += 1
             log.info("TWS connectivity to IB servers restored (%s)", errorCode)
             conn_events.record("server_restored", code=errorCode)
+
+    def _on_stream_error(self, stream, _errorCode, _errorString, ended):
+        if ended:
+            for callback in self.stream_ended_callbacks:
+                callback(stream)
 
     def _schedule_reconnect(self):
         if self._reconnect_task and not self._reconnect_task.done():
