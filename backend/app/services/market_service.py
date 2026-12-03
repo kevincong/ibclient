@@ -1,9 +1,15 @@
 import asyncio
+import logging
 import time
 from datetime import UTC, datetime
 
 from app.core.contracts import contracts
-from app.core.errors import BadRequestError, MarketDataError, NotFoundError
+from app.core.errors import (
+    BadRequestError,
+    MarketDataError,
+    NotFoundError,
+    UpstreamTimeoutError,
+)
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.ib_numbers import bar_time, has, num
 from app.core.market_calendar import NY
@@ -13,6 +19,8 @@ from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
 from app.core.order_tags import ORDER_REF
 from app.core.polling import poll_until
 from app.core.tick_stream import tick_streams
+
+log = logging.getLogger(__name__)
 
 # Snapshot fields arrive asynchronously after a subscription starts; poll and
 # return as soon as the data lands (instant on a warm subscription, typically
@@ -138,10 +146,10 @@ class MarketService:
                 whatToShow="TRADES",
                 useRTH=use_rth,
                 formatDate=1,
-                timeout=HISTORY_TIMEOUT,
+                timeout=0,  # ib_request's ceiling: a timeout is a 504, not []
             ),
             f"relative volume history for {symbol}",
-            timeout=HISTORY_TIMEOUT + 5,
+            timeout=HISTORY_TIMEOUT,
         )
         result = relative_volume(bars or [])
         if result is None:
@@ -441,8 +449,10 @@ class MarketService:
         or OPTION_IMPLIED_VOLATILITY (the underlying's 30-day implied vol as
         an annualized decimal, one bar per period)."""
         ib = ib_connection.get_ib()
-        # reqHistoricalDataAsync has its own timeout (returns [] and cancels the
-        # request); the outer ceiling only guards against it never resolving.
+        # reqHistoricalDataAsync's own timeout returns [] (and cancels the request), which
+        # reads as "no bars": e.g. backtest fetch then skipped a week. It is off; ib_request's
+        # ceiling raises UpstreamTimeoutError (504) and its cancel makes ib_async cancel the
+        # request at IB. IB's own "no data" answer (error 162) is still [].
         bars = await ib_request(
             ib.reqHistoricalDataAsync(
                 contract,
@@ -452,10 +462,10 @@ class MarketService:
                 whatToShow=what,
                 useRTH=use_rth,
                 formatDate=1,
-                timeout=HISTORY_TIMEOUT,
+                timeout=0,  # ib_request's ceiling: a timeout is a 504, not []
             ),
             f"historical data for {contract.symbol}",
-            timeout=HISTORY_TIMEOUT + 5,
+            timeout=HISTORY_TIMEOUT,
         )
         return [
             {
@@ -490,7 +500,11 @@ class MarketService:
             raise
 
     async def _read_last_bar_close(self, contract):
-        bars = await self.get_contract_history(contract, "1 min", "1 D", use_rth=False)
+        try:
+            bars = await self.get_contract_history(contract, "1 min", "1 D", use_rth=False)
+        except UpstreamTimeoutError as e:  # a fallback: the quote / price go on without it
+            log.info("No bar close for %s: %s", contract.symbol, e)
+            return None
         return next((float(b["close"]) for b in reversed(bars) if valid_price(b["close"])), None)
 
     async def is_shortable(self, contract) -> bool:

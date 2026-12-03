@@ -347,7 +347,8 @@ contents (PR #88 wiped the backtest data this way).
   when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
   history pacing), historical bars
-  (`GET /market/history/{symbol}`; optional `end` = ISO date / datetime, New
+  (`GET /market/history/{symbol}`; IB not answering within 30 s is a 504, not an empty
+  list, which means IB has no bars; optional `end` = ISO date / datetime, New
   York time, to page back; `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted
   for dividends and splits so close-to-close is total return — TRADES bars leave
   dividends out, e.g. BIL looks flat — ending now, so not with `end`; `index=CBOE`
