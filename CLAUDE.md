@@ -425,7 +425,8 @@ contents (PR #88 wiped the backtest data this way).
   - Orders (`POST /options/strategy`, `POST /options/order`): one leg → plain
     option limit for ratio × quantity contracts; 2-4 legs → one IB BAG combo
     `BUY` whose limit is the signed net premium. Prices snap to the
-    contract's IB market rule (fallback $0.05/$0.10), rounded toward
+    contract's IB market rule (fallback $0.05/$0.10, for that order only when IB
+    doesn't send the rule within ib_async's fixed 1 s: never cached), rounded toward
     marketable. Explicit legs also close or roll existing positions. The
     unlimited-risk gate (`_uncovered_after`, `option_math.uncovered_calls`)
     is structural and runs on the account's position *after* the order

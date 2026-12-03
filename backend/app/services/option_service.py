@@ -718,12 +718,16 @@ class OptionService:
             ib = ib_connection.get_ib()
             try:
                 incs = await ib_request(ib.reqMarketRuleAsync(rule), f"market rule {rule}")
-                self._rule_cache[rule] = [(i.lowEdge, i.increment) for i in incs or []] or list(
-                    OPTION_FALLBACK_INCREMENTS
-                )
             except Exception as e:
-                log.warning("Market rule %s unavailable: %s", rule, e)
+                incs, why = None, str(e)
+            else:
+                # ib_async gives this request a fixed 1 s and answers None when IB is
+                # slower: a fallback for now, never cached, so the next order asks again.
+                why = "no answer within ib_async's 1 s limit" if incs is None else "no increments"
+            if not incs:
+                log.warning("Market rule %s unavailable (%s): fallback increments", rule, why)
                 return list(OPTION_FALLBACK_INCREMENTS)
+            self._rule_cache[rule] = [(i.lowEdge, i.increment) for i in incs]
         return self._rule_cache[rule]
 
     async def _coarsest(self, contracts_: list) -> list[tuple[float, float]]:
