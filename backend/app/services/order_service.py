@@ -3,7 +3,7 @@ import logging
 
 from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 
-from app.core import arrivals
+from app.core import arrivals, market_calendar
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
@@ -12,6 +12,7 @@ from app.core.ib_numbers import num
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
+from app.services import session_orders
 from app.services.market_service import market_service
 
 log = logging.getLogger(__name__)
@@ -112,6 +113,10 @@ def foreign_order_text(order, what: str) -> str:
 # IBKR Tiered) or removed it (took the quote, charged the venue fee); "routed" = sent on to another
 # venue. Unknown / 0 -> None.
 LIQUIDITY = {1: "add", 2: "remove", 3: "routed"}
+
+
+def _current_session() -> str:
+    return market_calendar.session(market_calendar.now_ny())
 
 
 class OrderService:
@@ -506,7 +511,8 @@ class OrderService:
 
     async def place_quick_order(self, symbol: str, action: str):
         """
-        Place a quick market order for the configured dollar amount.
+        Place a quick order for the configured dollar amount: a market order in
+        RTH, a marketable limit outside it (``session_orders``).
 
         If the order opposes an existing position: reverse it (exit + re-enter
         the other way) when the stock is shortable, otherwise just exit.
@@ -538,7 +544,15 @@ class OrderService:
             order_qty = quantity
             order_kind = "new_short" if (action == "SELL" and current_position <= 0) else "new"
 
-        trade = arrivals.place(ib, contract, tagged(MarketOrder(action, order_qty)))
+        # A market order in RTH; outside it a marketable limit off the touch (routed to
+        # the overnight venue at night), as a close is: a market order would rest until
+        # the open.
+        session = _current_session()
+        contract = session_orders.routed(contract, session)
+        order, order_type, limit_price = await session_orders.session_order(
+            contract, action, order_qty, session
+        )
+        trade = arrivals.place(ib, contract, tagged(order))
         return {
             "symbol": symbol,
             "price": price,
@@ -550,6 +564,9 @@ class OrderService:
                     "action": action,
                     "quantity": order_qty,
                     "type": order_kind,
+                    "orderType": order_type,
+                    "limitPrice": limit_price,
+                    "exchange": contract.exchange,
                 }
             ],
         }

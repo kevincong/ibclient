@@ -1,22 +1,18 @@
 import math
-from copy import copy
 
-from ib_async import LimitOrder, MarketOrder, OrderStatus
+from ib_async import OrderStatus
 
 from app.core import arrivals, market_calendar
-from app.core.errors import BadRequestError, MarketDataError, NotFoundError
+from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
-from app.core.routing import OVERNIGHT_VENUE
-from app.core.ticks import round_to_tick
-from app.services.market_service import market_service
+from app.services import session_orders
 from app.services.order_service import foreign_order_text, is_foreign, order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.
-EXT_HOURS_SLIPPAGE_PCT = 0.005
 
 # How long to wait for resting exit orders to confirm cancellation before
 # re-reading the position and flattening what's left.
@@ -158,12 +154,8 @@ class PositionService:
         remainder = round(abs(signed_qty) - quantity, 6) or None
         action = "SELL" if signed_qty > 0 else "BUY"
 
-        # Position contracts arrive without a routable exchange; copy so the
-        # ib_async-owned object isn't mutated.
-        contract = copy(position.contract)
-        contract.exchange = OVERNIGHT_VENUE if session == "OVERNIGHT" else "SMART"
-
-        order, order_type, limit_price = await self._build_close_order(
+        contract = session_orders.routed(position.contract, session)
+        order, order_type, limit_price = await session_orders.session_order(
             contract, action, quantity, session
         )
         order.account = position.account
@@ -182,38 +174,6 @@ class PositionService:
             # Shares left open because IB won't take fractional API orders.
             "fractionalRemainder": remainder,
         }
-
-    async def _build_close_order(self, contract, action: str, quantity: float, session: str):
-        """Build the order used to flatten a position.
-
-        RTH: a plain market order. Otherwise (extended, overnight, or closed —
-        where it queues for the next session) a marketable limit priced off
-        the touch with ``outsideRth`` set, since market orders are rejected
-        outside RTH.
-        """
-        if session == "RTH":
-            return MarketOrder(action, quantity), "MARKET", None
-
-        # Price off the SMART (consolidated) quote even when routing to the
-        # OVERNIGHT venue: market data on the OVERNIGHT exchange needs its own
-        # subscription (error 10168 without it), which left every overnight
-        # close without a price.
-        quote_contract = copy(contract)
-        quote_contract.exchange = "SMART"
-        quote = await market_service.get_contract_quote(quote_contract)
-        if action == "SELL":
-            ref = quote["bid"] or quote["last"]
-            factor = 1 - EXT_HOURS_SLIPPAGE_PCT
-        else:
-            ref = quote["ask"] or quote["last"]
-            factor = 1 + EXT_HOURS_SLIPPAGE_PCT
-        if not ref:
-            raise MarketDataError(f"No quote to price the closing order for {contract.symbol}")
-        # Round toward the aggressive side so the limit stays marketable.
-        limit_price = round_to_tick(ref * factor, "down" if action == "SELL" else "up")
-        order = LimitOrder(action, quantity, limit_price)
-        order.outsideRth = True
-        return order, "LIMIT", limit_price
 
     async def close_all_positions(self):
         """Close every stock position. Each symbol is attempted independently:

@@ -15,6 +15,7 @@ from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.services import order_service as order_mod
 from app.services import position_service as position_mod
+from app.services import session_orders
 from app.services.market_service import market_service
 from app.services.order_service import order_service
 from app.services.position_service import position_service
@@ -72,6 +73,7 @@ def fake_ib(monkeypatch):
         ib = FakeIB(positions)
         monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
         monkeypatch.setattr(position_mod, "_current_session", lambda: session)
+        monkeypatch.setattr(order_mod, "_current_session", lambda: session)
         return ib
 
     return install
@@ -168,7 +170,7 @@ def test_close_overnight_follows_the_venue_setting(fake_ib, monkeypatch):
         return {"symbol": "TSLA", "bid": 200.0, "ask": 201.0, "last": 200.5, "spread_pct": 0.005}
 
     monkeypatch.setattr(market_service, "get_contract_quote", quote)
-    monkeypatch.setattr(position_mod, "OVERNIGHT_VENUE", "SMART")
+    monkeypatch.setattr(session_orders, "OVERNIGHT_VENUE", "SMART")
     result = asyncio.run(position_service.close_position("TSLA"))
     contract, order = ib.placed[0]
     assert contract.exchange == "SMART" and result["exchange"] == "SMART" and order.outsideRth
@@ -262,6 +264,48 @@ def test_quick_order_sizing_and_direction(
     _, order = ib.placed[0]
     assert order.orderType == "MKT" and order.action == action
     assert order.totalQuantity == qty
+
+
+@pytest.mark.parametrize(
+    "session, action, exchange, limit",
+    [
+        ("EXT", "BUY", "SMART", 100.5),  # off the ask, 0.5% through
+        ("EXT", "SELL", "SMART", 98.5),  # off the bid
+        ("OVERNIGHT", "BUY", "OVERNIGHT", 100.5),
+        ("CLOSED", "BUY", "SMART", 100.5),  # queues for the next session as a limit
+    ],
+)
+def test_quick_order_outside_rth_is_a_marketable_limit(
+    fake_ib, stub_contracts, monkeypatch, session, action, exchange, limit
+):
+    """A market order sent outside RTH rests until the open (seen 2026-12-02 17:34 from
+    the dashboard): outside RTH the quick order is a marketable limit off the touch,
+    routed and priced as a close is."""
+    ib = fake_ib([], session=session)
+    monkeypatch.setattr(order_mod, "get_quick_order_amount", lambda: 500)
+    quoted = []
+
+    async def price(contract):
+        return 100.0
+
+    async def shortable(contract):
+        return True
+
+    async def quote(contract):
+        quoted.append(contract.exchange)
+        return {"symbol": "AAPL", "bid": 99.0, "ask": 100.0, "last": 99.5, "spread_pct": 0.01}
+
+    monkeypatch.setattr(market_service, "get_contract_price", price)
+    monkeypatch.setattr(market_service, "is_shortable", shortable)
+    monkeypatch.setattr(market_service, "get_contract_quote", quote)
+
+    result = asyncio.run(order_service.place_quick_order("AAPL", action))
+
+    contract, order = ib.placed[0]
+    assert order.orderType == "LMT" and order.outsideRth and order.lmtPrice == limit
+    assert contract.exchange == exchange and quoted == ["SMART"]
+    row = result["orders"][0]
+    assert (row["orderType"], row["limitPrice"], row["exchange"]) == ("LIMIT", limit, exchange)
 
 
 def test_quick_short_rejected_when_not_shortable(fake_ib, stub_contracts, monkeypatch):
