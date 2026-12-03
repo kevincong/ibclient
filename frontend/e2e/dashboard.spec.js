@@ -137,6 +137,7 @@ test('an algo log opens, filters and closes', async ({ page }) => {
 
 test('the scorecard switches days', async ({ page }) => {
   const day = page.getByRole('combobox', { name: 'Day' })
+  await expect(day.locator('option').first()).toBeAttached() // allTextContents() doesn't wait either
   const days = await day.locator('option').allTextContents()
   test.skip(days.length < 2, 'one saved day')
   const got = answer(page, /^\/backtests\/scorecard/)
@@ -153,10 +154,13 @@ test('the new-backtest form opens and closes without running', async ({ page }) 
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('another backtest run opens', async ({ page }) => {
+test('another backtest run opens', async ({ page, request }) => {
   // The newest run is open on load: open the second one, which asks the backend.
+  // count() doesn't wait: ask the backend how many there are, then wait for the list to show them
+  const listed = (await (await request.get(`${BACKEND}/backtests/`)).json()).data.runs
+  test.skip(listed.length < 2, 'fewer than two backtest results')
   const runs = page.getByRole('list', { name: 'Backtests, newest first' }).getByRole('button')
-  test.skip((await runs.count()) < 2, 'fewer than two backtest results')
+  await expect(runs.nth(1)).toBeVisible()
   const got = answer(page, /^\/backtests\/(?!scorecard)[^/]+$/)
   await runs.nth(1).click()
   expect((await got).status()).toBe(200)
