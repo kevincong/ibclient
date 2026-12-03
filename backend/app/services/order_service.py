@@ -42,6 +42,10 @@ def trade_info(trade) -> dict:
     """Full status of one order: identity, prices, fill progress, and any
     IB messages (rejection reasons arrive as error log entries)."""
     o, s = trade.order, trade.orderStatus
+    # TWS's own copy of the order (from its first echo): it renames a bracket's OCA
+    # group, and later orders can only join the group under TWS's name. ib_async keeps
+    # trade.order as sent, apart from the prices and stop state TWS manages.
+    tws = trade.serverOrder or o
     return {
         "orderId": o.orderId,
         "permId": o.permId,
@@ -74,8 +78,8 @@ def trade_info(trade) -> dict:
         "outsideRth": o.outsideRth,
         "parentId": o.parentId or None,
         "orderRef": o.orderRef or None,  # who placed it: algo:<key> / manual:<where>
-        "ocaGroup": o.ocaGroup or None,
-        "ocaType": o.ocaType or None,
+        "ocaGroup": tws.ocaGroup or None,
+        "ocaType": tws.ocaType or None,
         "status": s.status,
         "filled": float(s.filled or 0),
         "remaining": float(s.remaining or 0),
@@ -455,19 +459,15 @@ class OrderService:
 
     async def get_executions(self):
         """Today's fills (IB reports executions since midnight), with
-        commissions and realized P&L once the commission report arrives.
-
-        ib_async answers reqExecutions with fresh Fill objects whose
-        commission report is empty, and applies commission reports only to
-        the Fill it stored when it first saw the execution (live, or on the
-        first request) — so the commission is read from that stored fill."""
+        commissions and realized P&L once the commission report arrives
+        (ib_async answers with the Fill it stored for each execution, which
+        carries the commission report)."""
         ib = ib_connection.get_ib()
         fills = await ib_request(ib.reqExecutionsAsync(), "executions")
-        known = ib.wrapper.fills
         rows = []
         for f in fills:
             e = f.execution
-            c = (known.get(e.execId) or f).commissionReport
+            c = f.commissionReport
             rows.append(
                 {
                     "execId": e.execId,

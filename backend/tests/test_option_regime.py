@@ -35,6 +35,7 @@ class Ticker:
 class Trade:
     def __init__(self, contract, order):
         self.contract, self.order, self.log = contract, order, []
+        self.serverOrder = None  # TWS's copy, once it echoes the order
         self.orderStatus = SimpleNamespace(
             status="Submitted", filled=0, remaining=order.totalQuantity, avgFillPrice=0.0
         )

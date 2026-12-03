@@ -28,6 +28,7 @@ class FakeTicker:
         self.bid = self.ask = self.last = self.close = math.nan
         self.bidSize = self.askSize = self.lastSize = math.nan
         self.shortableShares = math.nan
+        self.marketDataType = 1  # live, as IB reports it for the stream
 
     def marketPrice(self):
         if self.bid == self.bid and self.ask == self.ask:
@@ -470,23 +471,28 @@ def test_limit_order_can_join_an_oca_group(bracket_ib):
     assert (order.ocaGroup, order.ocaType, order.totalQuantity) == ("25660689", 2, 5)
 
 
-def test_tws_order_fields_sync_into_our_trades():
-    """TWS renames a bracket's OCA group (and owns trail/adjustment state);
-    ib_async doesn't copy those back, so the connection's hook must."""
+def test_order_rows_show_the_oca_group_tws_renamed():
+    """TWS renames a bracket's OCA group; a later order can join the group only under
+    TWS's name. ib_async keeps TWS's copy of the order on trade.serverOrder (and syncs
+    the stop state TWS manages into trade.order): GET /orders/{id} reports TWS's names."""
     from ib_async import IB, LimitOrder, OrderState, Trade
     from ib_async.order import OrderStatus as Status
 
-    from app.core.ib_connection import sync_tws_order_fields
+    from app.services.order_service import trade_info
 
     ib = IB()
-    sync_tws_order_fields(ib)
     ours = LimitOrder("SELL", 2, 195, orderId=7, clientId=1, ocaGroup="bracket-6", ocaType=2)
-    ib.wrapper.trades[ib.wrapper.orderKey(1, 7, 0)] = Trade(Stock("AAPL"), ours, Status(7), [], [])
+    trade = Trade(Stock("AAPL"), ours, Status(7), [], [])
+    ib.wrapper.trades[ib.wrapper.orderKey(1, 7, 0)] = trade
+    assert trade_info(trade)["ocaGroup"] == "bracket-6"  # before TWS echoes it: ours
+
     echo = LimitOrder("SELL", 2, 195, orderId=7, clientId=1, ocaGroup="25660689", ocaType=2)
     echo.adjustedOrderType, echo.triggerPrice = "TRAIL", 202
     ib.wrapper.openOrder(7, Stock("AAPL"), echo, OrderState(status="PreSubmitted"))
-    assert ours.ocaGroup == "25660689" and ours.ocaType == 2
-    assert (ours.adjustedOrderType, ours.triggerPrice) == ("TRAIL", 202)
+    row = trade_info(trade)
+    assert (row["ocaGroup"], row["ocaType"]) == ("25660689", 2)
+    assert (row["adjustedOrderType"], row["triggerPrice"]) == ("TRAIL", 202)
+    assert ours.ocaGroup == "bracket-6"  # what we sent stays as sent
 
 
 @pytest.mark.parametrize(

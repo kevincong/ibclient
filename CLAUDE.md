@@ -232,8 +232,8 @@ contents (PR #88 wiped the backtest data this way).
   pool, `ib_request` timeout wrapper — every IB request goes through it,
   timeout → 504; tracks TWS↔IB server connectivity codes 1100/1101/1102 and
   the live-data state; `order_ib()` refuses new orders, 503, while the servers
-  are unreachable, before a close cancels any stop — cancels still go out; `sync_tws_order_fields` copies TWS-owned order fields
-  such as the OCA group back into ib_async's trades), `market_data` (shared,
+  are unreachable, before a close cancels any stop — cancels still go out; order rows read
+  TWS-owned fields such as the OCA group TWS renamed from ib_async's `trade.serverOrder`), `market_data` (shared,
   ref-counted market-data/depth subscriptions per conId with a short linger,
   `drop_idle`/`drop_all`; a stream ib_async 3 ends on an IB error (`streamErrorEvent`, e.g. 354
   not subscribed, 10089, 309, 101) is forgotten at once without a cancel, its line freed and
