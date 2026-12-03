@@ -28,6 +28,9 @@ logging.getLogger("ib_async.wrapper").addFilter(_not_an_execution_echo)
 
 RECONNECT_DELAY_MIN = 2.0
 RECONNECT_DELAY_MAX = 60.0
+# The IB session's ib_async counts go to the connection history this often (and on a lost
+# connection or a stop): a crash loses at most this much of them.
+RUNTIME_SNAPSHOT_SECONDS = 3600.0
 
 # ib_async's *Async requests have no timeout of their own: if TWS never
 # answers (pacing, a wedged farm, a missing permission it doesn't error on)
@@ -230,10 +233,29 @@ class IBConnection:
             return None, False
         return ib, False
 
+    def record_runtime(self, reason: str) -> None:
+        """Save this IB session's ib_async counts (``runtime_status``) in the connection
+        history: they die with the session, and a day's timeouts / refusals / throttling are
+        otherwise lost (``backtest outages`` prints them)."""
+        try:
+            status = self.runtime_status()
+        except Exception as e:  # never break connection handling for a report
+            log.warning("ib_runtime not readable for the history: %s", e)
+            return
+        if status and status.get("since"):
+            conn_events.record("runtime", reason=reason, **status)
+
+    async def _runtime_snapshots(self):
+        while not self._closing:
+            await asyncio.sleep(RUNTIME_SNAPSHOT_SECONDS)
+            if self.connected:
+                self.record_runtime("hourly")
+
     async def start(self):
         """Connect at startup; if that fails, keep retrying in the background."""
         self._closing = False
         conn_events.record("start")
+        self._snapshot_task = asyncio.get_running_loop().create_task(self._runtime_snapshots())
         if not await self.connect():
             log.warning("Trading features unavailable until connected; retrying in background")
             self._schedule_reconnect()
@@ -243,6 +265,7 @@ class IBConnection:
         if self._closing:
             return
         log.warning("Lost IBKR connection; reconnecting in background")
+        self.record_runtime("lost")  # the session's counts, before a reconnect starts new ones
         conn_events.record("lost")
         self._schedule_reconnect()
 
@@ -409,9 +432,13 @@ class IBConnection:
 
     async def disconnect(self):
         self._closing = True
+        if self.connected:
+            self.record_runtime("stop")
         conn_events.record("stop")
         if self._reconnect_task:
             self._reconnect_task.cancel()
+        if getattr(self, "_snapshot_task", None):
+            self._snapshot_task.cancel()
         if self.connected:
             self.ib.disconnect()
         self.ib = None

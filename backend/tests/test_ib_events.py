@@ -169,3 +169,78 @@ def test_a_hang_counts_as_down_until_tws_answers_or_the_session_is_replaced(tmp_
     assert ib_events.overlap_minutes(ss, a, b, ("down",)) == 20 + 31
     hung = [s for s in ss if s.detail == "TWS connected but not answering"]
     assert hung[0].start == _at(day, "10:00:00") and hung[0].end == _at(day, "10:20:00")
+
+
+def _runtime(opened, timed_out=0, errors=None):
+    return {
+        "since": "2026-12-02T09:00:00-05:00",
+        "requests": {"opened": opened, "answered": opened - timed_out, "refused": 0,
+                     "failed": 0, "timed_out": timed_out, "abandoned": 0,
+                     "disconnected": 0, "waiting": 0},
+        "throttling": False, "throttle_starts": 2, "queued_most": 3, "streams": {},
+        "streams_refused": 0, "errors": errors or {}, "warnings": {},
+    }  # fmt: skip
+
+
+def test_a_lost_session_saves_its_counts_before_the_lost_event(tmp_path, monkeypatch):
+    """ib_async's counts die with the IB session: a lost connection writes them first."""
+    conn_events.enable()
+    conn = IBConnection()
+    monkeypatch.setattr(conn, "_schedule_reconnect", lambda: None)
+    monkeypatch.setattr(conn, "runtime_status", lambda: _runtime(40, 3, {"162": 2}))
+    conn._on_disconnected()
+    rows = _events(tmp_path)
+    assert [r["event"] for r in rows] == ["runtime", "lost"]
+    assert rows[0]["reason"] == "lost" and rows[0]["requests"]["timed_out"] == 3
+
+
+def test_a_clean_stop_saves_the_connected_session_counts(tmp_path, monkeypatch):
+    import asyncio
+
+    conn_events.enable()
+    conn = IBConnection()
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    monkeypatch.setattr(conn, "runtime_status", lambda: _runtime(10))
+    conn.ib = type("FakeIB", (), {"disconnect": lambda self: None})()
+    asyncio.run(conn.disconnect())
+    assert [(r["event"], r.get("reason")) for r in _events(tmp_path)] == [
+        ("runtime", "stop"),
+        ("stop", None),
+    ]
+
+
+def test_the_session_counts_are_saved_hourly_while_connected(tmp_path, monkeypatch):
+    import asyncio
+
+    from app.core import ib_connection as ib_mod
+
+    conn_events.enable()
+    conn = IBConnection()
+    monkeypatch.setattr(ib_mod, "RUNTIME_SNAPSHOT_SECONDS", 0.01)
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    monkeypatch.setattr(conn, "runtime_status", lambda: _runtime(5))
+
+    async def run():
+        task = asyncio.create_task(conn._runtime_snapshots())
+        await asyncio.sleep(0.05)
+        conn._closing = True
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(run())
+    rows = _events(tmp_path)
+    assert rows and {(r["event"], r["reason"]) for r in rows} == {("runtime", "hourly")}
+
+
+def test_the_outage_report_shows_each_sessions_last_counts_and_ignores_them_for_spans(tmp_path):
+    root = tmp_path / "ev"
+    day = "2026-12-02"
+    early = {**_runtime(100), "ny": f"{day} 10:00:00", "pid": 1, "reason": "hourly"}
+    total = {**_runtime(250, 4, {"162": 3, "322": 1}), "ny": f"{day} 11:00:00", "pid": 1,
+             "reason": "lost"}  # fmt: skip
+    _write(root, "2026-12-01", [("23:00:00", "start", {}), ("23:00:01", "connected", {})])
+    _write(root, day, [("10:00:00", "runtime", early), ("11:00:00", "runtime", total)])
+    assert ib_events.spans(day, root) == []  # runtime rows are not state changes
+    [line] = ib_events.runtime_lines(day, root)
+    assert "250 requests, 246 answered, 4 timed out" in line
+    assert "throttled 2x" in line and "errors 162x3 322x1" in line and "(to 11:00:00, lost)" in line
+    assert line in ib_events.report([day], root)
