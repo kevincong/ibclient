@@ -121,7 +121,7 @@ name:
 |---|---|---|
 | `NAME=value` | a constant of the algo module | `STOP_VOL_MULT=2.0`, `TRAIL_TIERS=[(1.0,0.5),(2.0,1.0)]` |
 | `sim.NAME=value` | a simulation parameter (`synth.SimParams`) | `sim.edge=0.2`, `sim.latency=1.0` |
-| `env.NAME=value` | an environment variable read when the algo module is imported | `env.TTR_SESSIONS=RTH,EXT` |
+| `env.NAME=value` | an environment variable read when the algo module is imported; `env.IB_PRICING` sets the plan the algo's own cost logic assumes (fee gates, break-even stops) and, without `sim.fee_plan`, the simulated bill | `env.TTR_SESSIONS=RTH,EXT`, `env.IB_PRICING=tiered` |
 
 An unknown constant is an error (with a "did you mean"). Constants computed
 from other constants at import time don't follow an override; set them too.

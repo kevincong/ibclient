@@ -642,7 +642,8 @@ time (about a second per trading day). `SimHTTP` replaces
   workers while free memory minus a 4 GB reserve (`BACKTEST_MEM_RESERVE_GB`) fits another
   (x1.3), none new below 25% free (12-02 08:02: 13 workers of 3-5 GB froze the Mac); overrides are algo constants
   (`NAME=`), simulation parameters (`sim.NAME=`) or import-time env vars
-  (`env.NAME=`). The algo's ledger / journal files go to a temp folder per
+  (`env.NAME=`; `env.IB_PRICING` = the plan the algo's cost logic assumes, `sim.fee_plan` = the
+  simulated bill). The algo's ledger / journal files go to a temp folder per
   run, never `backend/algo/logs/`.
 - `/market/history` durations in seconds count trading time, as IB's do
   ("3600 S" just after the open reaches into the previous session).
