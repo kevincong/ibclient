@@ -679,7 +679,7 @@ the `fwd_*` columns look ahead. It also prints each feature's correlation with `
 description: a study judges its features on days it didn't look at. It streams the day
 (`ticks.iter_rows`, Parquet in 65,536-row batches) and classifies each print as quotes and prints are merged in
 time order, so memory stays flat: a SPY + QQQ day (2026-12-02, 9.3M QQQ quotes) takes about 10 s and 0.28 GB
-(it was 16 s and 5.5 GB reading whole days; the output is byte-identical on every recorded day). `ticks.read`
+(it was 16 s and 5.5 GB reading whole days; the output is byte-identical on the 3 recorded regular sessions 2026-11-30..12-02). `ticks.read`
 still returns a whole day as a list: `tickcheck` uses it (about 5 GB on a QQQ day).
 
 ## Charged commissions vs the fee model (`fees.py`)
