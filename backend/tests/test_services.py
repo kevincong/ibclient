@@ -24,6 +24,7 @@ class FakeTrade:
     def __init__(self, contract, order, status="Submitted"):
         self.contract = contract
         self.order = order
+        self.serverOrder = None  # TWS's copy, once it echoes the order
         self.orderStatus = SimpleNamespace(status=status, filled=0, avgFillPrice=0.0)
 
     def isDone(self):
@@ -313,28 +314,41 @@ def test_whole_share_close_reports_no_remainder(fake_ib):
 
 
 def test_executions_report_commission_from_stored_fill(monkeypatch):
-    """ib_async answers reqExecutions with fresh Fill objects whose commission
-    report is empty; the commission lands on the Fill it stored first. The
-    executions endpoint must read that one, not the empty copy."""
+    """IB answers reqExecutions with a fresh copy of each execution, without its
+    commission report; ib_async 3 answers with the Fill it stored (live), which carries
+    it. Driven through ib_async's real wrapper; only the socket is stubbed."""
     from ib_async import CommissionReport, Execution, Fill
 
     def fill(commission=None):
-        ex = Execution(execId="E1", side="BOT", shares=1.0, price=12.5, orderId=7)
+        ex = Execution(execId="E1", side="BOT", shares=1.0, price=12.5, orderId=7, clientId=1)
         cr = CommissionReport()
         if commission is not None:
             cr = CommissionReport(execId="E1", commissionAndFees=commission, realizedPNL=0.0)
         return Fill(Stock("F", "SMART", "USD"), ex, cr, None)
 
-    stored = fill(commission=1.0)
+    from ib_async import IB
 
-    async def req_executions():
-        return [fill()]  # the fresh, commission-less copy
-
-    ib = SimpleNamespace(
-        reqExecutionsAsync=req_executions, wrapper=SimpleNamespace(fills={"E1": stored})
-    )
+    ib = IB()
+    ib.isConnected = ib.client.isConnected = lambda: True
+    ib.wrapper.clientId = 1
+    ids = iter(range(500, 600))
+    ib.client.getReqId = lambda: next(ids)
+    sent = []
+    ib.client.reqExecutions = lambda req_id, _filter: sent.append(req_id)
+    contract = Stock("F", "SMART", "USD", conId=9599491)
+    ib.wrapper.execDetails(-1, contract, fill().execution)  # the live fill
+    ib.wrapper.commissionReport(fill(commission=1.0).commissionReport)
     monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
-    [row] = asyncio.run(order_service.get_executions())
+
+    async def run():
+        asking = asyncio.ensure_future(order_service.get_executions())
+        await asyncio.sleep(0)
+        # IB answers with a fresh copy of the execution, without its commission report
+        ib.wrapper.execDetails(sent[-1], contract, fill().execution)
+        ib.wrapper.execDetailsEnd(sent[-1])
+        return await asking
+
+    [row] = asyncio.run(run())
     assert row["commission"] == 1.0 and row["realizedPNL"] == 0.0
     assert row["liquidity"] is None  # IB sent no flag (lastLiquidity 0)
 

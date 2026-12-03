@@ -242,15 +242,11 @@ class MarketService:
             ask = _first_valid(ticker.ask)
             last = _ticker_price(ticker)
             close = _first_valid(ticker.close)
-            # ib_async defaults marketDataType to 1 before TWS reports otherwise,
-            # and IB may label an empty quote "delayed" between sessions: with no
-            # prices the label says nothing, so report "none".
+            # marketDataType is None until IB reports the stream's type ("unknown",
+            # not live), and IB may label an empty quote "delayed" between sessions:
+            # with no prices the label says nothing, so report "none".
             has_prices = bid is not None or ask is not None or last is not None
-            data_type = (
-                DATA_TYPES.get(getattr(ticker, "marketDataType", 1), "unknown")
-                if has_prices
-                else "none"
-            )
+            data_type = DATA_TYPES.get(ticker.marketDataType, "unknown") if has_prices else "none"
         # Live only with a real two-sided book from a type-1 stream.
         has_book = bid is not None and ask is not None
         live = data_type == "live" and has_book
