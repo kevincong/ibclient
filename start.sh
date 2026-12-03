@@ -345,8 +345,8 @@ deploy_restart() {
 }
 
 stale_algos() {
-    # Running algos whose pinned run_env changed in this deploy keep the old
-    # values until they restart (an algo reads its env once).
+    # Running algos whose pinned run_env or imported code changed in this deploy
+    # keep the old values / code until they restart (an algo reads both once).
     curl -s --max-time 10 "$BACKEND_URL/algos/" | "$(python_bin)" -c '
 import json, sys
 try:
@@ -362,6 +362,10 @@ for a in algos:
         else:
             change = "%s -> %s" % (old or "(unset)", new or "(unset)")
         print("RESTART TO APPLY: %s %s %s" % (a.get("key"), name, change))
+    code = a.get("code_stale") or []
+    if code:
+        names = [c.rsplit("/", 1)[-1] for c in code]
+        print("RESTART TO APPLY: %s runs old code of %d file(s): %s" % (a.get("key"), len(code), " ".join(names)))
 ' 2>/dev/null
 }
 

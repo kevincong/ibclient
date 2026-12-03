@@ -353,14 +353,19 @@ function StageBadge({ algo }) {
   )
 }
 
-// The registry's pinned run_env changed since this process started: the algo
-// reads its env once, so the change applies only after a restart.
+// The registry's pinned run_env, or project code the algo imports, changed since
+// this process started: the algo reads both once, so the change applies only
+// after a restart.
 function StaleEnvBadge({ algo }) {
-  const stale = algo.run_env_stale
-  if (!stale || Object.keys(stale).length === 0) return null
-  const title = Object.entries(stale)
-    .map(([name, v]) => `${name}: running ${v.running ?? '(unset)'} → ${v.current ?? '(unset)'}`)
-    .join('\n')
+  const stale = algo.run_env_stale ?? {}
+  const code = algo.code_stale ?? []
+  if (Object.keys(stale).length === 0 && code.length === 0) return null
+  const title = [
+    ...Object.entries(stale).map(
+      ([name, v]) => `${name}: running ${v.running ?? '(unset)'} → ${v.current ?? '(unset)'}`,
+    ),
+    ...(code.length ? [`code changed since start:`, ...code.map((c) => `  ${c}`)] : []),
+  ].join('\n')
   return (
     <Badge tone="warn" title={title}>
       restart to apply
