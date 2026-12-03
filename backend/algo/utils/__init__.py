@@ -38,12 +38,12 @@ from utils.indicators import book_imbalance, ema, rsi
 from utils.ledger import OwnershipLedger
 from utils.market_hours import (
     NY,
-    OVERNIGHT_VENUE,
     clock,
     close_shifted,
     is_rth,
     now_ny,
     order_flags,
+    overnight_venue,
     session,
     session_end,
 )
@@ -54,7 +54,6 @@ __all__ = [
     "DEAD_ORDER_STATES",
     "FLATTEN_SIGNAL",
     "NY",
-    "OVERNIGHT_VENUE",
     "BackendClient",
     "OwnershipLedger",
     "algo_key",
@@ -69,6 +68,7 @@ __all__ = [
     "make_logger",
     "now_ny",
     "order_flags",
+    "overnight_venue",
     "rsi",
     "run_algo",
     "session",
