@@ -144,6 +144,7 @@ Simulation parameters:
 | `passive_fill` | `through` | resting limits fill when the touch crosses them; `touch`: when the last price reaches them (optimistic) |
 | `ssr` | `0` | SEC Rule 201: once a stock trades 10% under the prior close in the regular session (and all the next day), a sell that opens or adds to a short is re-priced a tick above the bid and rests. Off until the 12-03 / 12-04 judges have run (they use this simulator as frozen); live, 22 of 46 short entries 11-24..27 were under it, filling at the ask side |
 | `fee_per_share`, `fee_min`, `fee_max_pct` | 0.005, 1.0, 0.01 | IBKR Pro fixed commissions, per order |
+| `mode` | `paper_trading` | the account the simulated `/health` reports (`live_trading` turns on rules for live accounts only, e.g. top trade rate's daily loss limit). Before 2026-12-03 `/health` was served inside the `{success, data}` envelope the real one doesn't have, so the algos read no mode and top trade rate applied its loss limit in every backtest |
 | `portfolio_refresh` | 60 | seconds between `/positions/` price updates (IB's portfolio prices lag; top trade rate manages exits off them) |
 
 ## Order simulation

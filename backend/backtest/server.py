@@ -60,6 +60,11 @@ class SimHTTP:
     async def request(self, method, path, params=None, json=None, headers=None) -> SimResponse:
         try:
             data = await self.backend.handle(method.upper(), path, params or {}, json, headers)
+            if path == "/health":
+                # The real /health is the one answer without the envelope (app/api/health.py):
+                # wrapped, the algos read no "mode" (top trade rate then applied its live-only
+                # daily loss limit in every backtest) and found market_data only by a fallback.
+                return SimResponse(200, data)
             return SimResponse(200, {"success": True, "data": data})
         except ApiError as e:
             return SimResponse(e.status, {"success": False, "detail": e.detail})
@@ -125,7 +130,11 @@ class SimBackend:
 
         if method == "GET":
             if path == "/health":
-                return {"status": "healthy", "market_data": {"live": True}}
+                return {
+                    "status": "healthy",
+                    "mode": self.market.params.mode,
+                    "market_data": {"live": True},
+                }
             if head == "market" and len(tail) == 2:
                 return self._market(tail[0], tail[1].upper(), params, now)
             if head == "watchlist" and tail in (["top-trade-rate"], ["most-active"]):
