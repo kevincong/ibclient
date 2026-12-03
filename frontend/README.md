@@ -148,7 +148,14 @@ npm install
 npm run dev     # http://localhost:5173 (backend must be up on :8000)
 npm run lint
 npm run build
+npm run e2e     # Playwright against the running dashboard + backend, in your installed Chrome
 ```
+
+`npm run e2e` (`e2e/dashboard.spec.js`) is read-only: it fails on console errors, failed backend
+calls or any request that changes something, and walks every card (scans, chart intervals, option
+preview, algo log, scorecard, backtests). `E2E_ORDERS=1` adds one far paper limit placed from the
+ticket and cancelled from its row (refused unless paper + DU, RTH, and the symbol is nobody's).
+Not in CI: it needs TWS. Part of the [full platform check](../docs/full-check.md).
 
 Set `VITE_API_BASE_URL` to point at a different backend (default
 `http://localhost:8000`).

@@ -1,7 +1,7 @@
 # scripts/
 
 Operating tools that live outside `backend/` (a `.py` file under `backend/` reloads the live
-backend, so research and operations scripts stay here). None of them places an order. Run them
+backend, so research and operations scripts stay here). Only `fee_probe.py` and `smoke.py --orders` place (paper) orders. Run them
 from the repo root; the Python ones use the project venv (`.venv/bin/python scripts/<name>.py`).
 
 | Script | What it does | When | Changes anything? |
@@ -16,13 +16,14 @@ from the repo root; the Python ones use the project venv (`.venv/bin/python scri
 | [`rotate_logs.sh`](rotate_logs.sh) | Gzips and empties `logs/*.log` over `MAX_MB`, keeps the newest `KEEP` archives | weekly, or from a scheduler | trims `logs/` only |
 | [`simulate_tick_day.py`](simulate_tick_day.py) | Regression test of the tick pipeline: a simulated day through the real recorder, the closed-day rule, Parquet, exact read-back; `--scale` sets the size, `--s3 --admin-profile P` adds the real sync, verify, download and cleanup (deletes its own test objects) | after changing the recorder, `ticks.py`, `offsite.py` or the AWS setup | only with `--s3` (test objects, deleted at the end) |
 | [`fee_probe.py`](fee_probe.py) | **Places paper orders.** Tagged `probe:tiered` round trips: a resting BUY at the bid (`--maker`, $20-100; adds liquidity) and a marketable round trip (`--taker`, under $2.50); refuses unless paper + DU, RTH, live data and the symbols are nobody else's; ends flat; prints charged vs `costs.order_cost` (Tiered / Fixed) and adds the execIds to `excluded.json`; `--dry-run` checks the guards only | after a pricing or trading-hours change (first 2026-11-30; again after 12-06) | paper orders, `excluded.json` |
+| [`smoke.py`](smoke.py) | Every API route against the live backend: status, envelope, non-empty data, broken numbers (NaN, `Decimal(`); fails on a route it neither calls nor lists with a reason; a GET passing on retry is FLAKY; `--log` groups the backend log's warnings / errors; **`--orders SYM` places paper orders**: limit / stop-limit placed and cancelled, a 1-share buy, stop, close; refuses unless paper + DU, RTH and a symbol nobody trades; ends flat; fills to `excluded.json`. Part of [docs/full-check.md](../docs/full-check.md) | after a dependency or TWS upgrade; any time | read-only without `--orders` |
 | [`pnl_check.py`](pnl_check.py) | Scorecard vs each algo's own logged exit P&L (step 7 of `after_close.sh`) | by `after_close.sh` | no |
 | [`algo_activity.py`](algo_activity.py) | Each trading algo's day from its run logs: orders, fills, skips and errors with their most frequent reasons; IDLE = no fill in 3 / 10 / 20 / 65 trading days by horizon (intraday / multi-day / multi-week / multi-month), with what it waited for; a day without a fill also lists its top skips (step 7a of `after_close.sh`, `activity.txt`) | by `after_close.sh` | no |
 | [`sync_wiki.py`](sync_wiki.py) | Mirrors the repo's markdown to the GitHub wiki | by CI on every push to `main` | the wiki |
 
 ## Safe by design
 
-- **Read-only on the account.** None of them talks to the order endpoints; `preflight.py` only
+- **Read-only on the account.** Apart from `fee_probe.py` and `smoke.py --orders` (paper only), none of them talks to the order endpoints; `preflight.py` only
   reads `/health` and `/algos/`. `after_close.sh` and `tick_close.sh` read fills and bars.
 - **Nothing sensitive in the output.** `preflight.py`, `verify_backup.py` and the sync report pass
   through `backend/backtest/redact.py`: IBKR and AWS account numbers, access key ids, e-mail
