@@ -234,7 +234,9 @@ contents (PR #88 wiped the backtest data this way).
   are unreachable, before a close cancels any stop — cancels still go out; `sync_tws_order_fields` copies TWS-owned order fields
   such as the OCA group back into ib_async's trades), `market_data` (shared,
   ref-counted market-data/depth subscriptions per conId with a short linger,
-  `drop_idle`/`drop_all`; stock and option quotes share one line budget,
+  `drop_idle`/`drop_all`; a stream ib_async 3 ends on an IB error (`streamErrorEvent`, e.g. 354
+  not subscribed, 10089, 309, 101) is forgotten at once without a cancel, its line freed and
+  its Ticker never handed out again; stock and option quotes share one line budget,
   `IB_MAX_MKT_LINES`: at it the longest-idle lingering line is cancelled to
   make room, and if every line is in use the request waits up to 5 s, then
   fails with a 503 rather than asking IB for line 101 (`/health`

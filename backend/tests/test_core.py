@@ -123,6 +123,7 @@ class FakeConnIB:
         self.up = False
         self.disconnectedEvent = Event()
         self.errorEvent = Event()
+        self.streamErrorEvent = Event()
         FakeConnIB.instances.append(self)
 
     async def connectAsync(self, **kwargs):

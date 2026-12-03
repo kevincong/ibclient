@@ -28,6 +28,8 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from ib_async import MarketDataStream, MarketDepthStream
+
 from app.core.errors import MarketDataError
 from app.core.ib_connection import ib_connection
 
@@ -81,6 +83,9 @@ class _Sub:
     expiry: asyncio.TimerHandle | None = None
     idle_since: float = 0.0
     dead: bool = False  # IB refused it: its ticker will never fill
+    # ib_async ended it on an error (STREAM_ENDING_CODES: 101, 354, 10089, ...): IB holds no
+    # line for it, so there is nothing to cancel (a cancel only logs "No subscription")
+    ended: bool = False
 
 
 LINES_FULL = (
@@ -130,7 +135,7 @@ class _LineBudget:
         for pool in self.pools:
             sub = pool._subs.get(getattr(contract, "conId", None))
             if sub is not None:
-                sub.dead = True
+                sub.dead = sub.ended = True  # ib_async closed it before reporting the 101
                 if sub.refs == 0:
                     pool._drop(contract.conId, sub)
 
@@ -162,6 +167,7 @@ class _LineBudget:
 
 class _Pool:
     linger: float = 0.0
+    stream_type: type = object  # the ib_async stream kind this pool holds
 
     def __init__(self, budget: _LineBudget | None = None):
         self._subs: dict[int, _Sub] = {}
@@ -178,6 +184,9 @@ class _Pool:
 
     def _cancel(self, ib, contract, params):
         raise NotImplementedError
+
+    def _forget(self, contract) -> None:
+        """Bookkeeping for a subscription that is gone (cancelled or ended by IB)."""
 
     # --- lifecycle ---
 
@@ -238,11 +247,29 @@ class _Pool:
         if sub.expiry:
             sub.expiry.cancel()
         ib = self._ib
-        if ib is not None and ib.isConnected():
+        if sub.ended:
+            self._forget(sub.contract)
+        elif ib is not None and ib.isConnected():
             try:
                 self._cancel(ib, sub.contract, sub.params)
             except Exception as e:  # never let cleanup break a request
                 log.warning("Cancelling subscription for %s failed: %s", sub.contract.symbol, e)
+
+    def stream_ended(self, stream) -> None:
+        """ib_async ended one of our streams on an error (``streamErrorEvent`` with
+        ``ended``): IB freed the line. Forget it now, without a cancel; a reader still
+        holding it sees it dead, and the next request asks IB again. A stock's quote and
+        its book share one Ticker, so the stream's kind picks the pool."""
+        if not isinstance(stream, self.stream_type):
+            return
+        key = getattr(stream.contract, "conId", None)
+        sub = self._subs.get(key)
+        if sub is None or sub.ticker is not stream.ticker:
+            return  # not ours, or an older subscription's stream
+        sub.dead = sub.ended = True
+        log.info("IB ended the %s stream of %s", type(stream).__name__, sub.contract.symbol)
+        if sub.refs == 0:
+            self._drop(key, sub)
 
     def active(self) -> int:
         return len(self._subs)
@@ -272,6 +299,7 @@ class _Pool:
 
 class _MktDataPool(_Pool):
     linger = MKT_LINGER
+    stream_type = MarketDataStream
     generic_ticks = GENERIC_TICKS
 
     def _subscribe(self, ib, contract, params):
@@ -302,6 +330,7 @@ class _OptionDataPool(_MktDataPool):
 
 class _DepthPool(_Pool):
     linger = DEPTH_LINGER
+    stream_type = MarketDepthStream
 
     def __init__(self, budget: _LineBudget | None = None) -> None:
         super().__init__(budget)
@@ -346,9 +375,12 @@ class _DepthPool(_Pool):
         # reqMktDepth clears the ticker's DOM itself.
         return ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart)
 
-    def _cancel(self, ib, contract, params):
+    def _forget(self, contract) -> None:
         self._started.pop(contract.conId, None)
         self._readers.pop(contract.conId, None)
+
+    def _cancel(self, ib, contract, params):
+        self._forget(contract)
         ib.cancelMktDepth(contract, isSmartDepth=params[2])
 
     def ticker(self, contract, num_rows: int, smart: bool):
@@ -364,3 +396,8 @@ option_data = _OptionDataPool(lines)
 ib_connection.data_restored_callbacks.append(option_data.drop_all)
 depth_lines = _LineBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
 market_depth = _DepthPool(depth_lines)
+ib_connection.stream_ended_callbacks += [
+    market_data.stream_ended,
+    option_data.stream_ended,
+    market_depth.stream_ended,
+]
