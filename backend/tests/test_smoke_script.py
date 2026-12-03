@@ -207,6 +207,32 @@ def test_round_trip_cleans_up_when_a_step_fails(tmp_path, monkeypatch):
     assert any("cleanup" in r[1] and r[3] for r in b.results)
 
 
+class LaggingBroker(FakeBroker):
+    """IB reports a fill's position a few reads after the order's Filled status."""
+
+    def __init__(self, tmp_path, lag=2):
+        super().__init__(tmp_path)
+        self.lag, self.shown, self.pending = lag, 0, 0
+
+    def req(self, method, path, body=None, timeout=120):
+        if path.split("?")[0] == "/positions/":
+            if self.shown != self.pos:
+                self.pending += 1
+                if self.pending > self.lag:
+                    self.shown, self.pending = self.pos, 0
+            data = [{"symbol": "T", "position": float(self.shown)}] if self.shown else []
+            return 200, {"success": True, "data": data}, b"", 0.0
+        return super().req(method, path, body, timeout)
+
+
+def test_round_trip_waits_for_the_position_after_the_fill(tmp_path, monkeypatch):
+    monkeypatch.setattr(sm.time, "sleep", lambda s: None)
+    b = LaggingBroker(tmp_path)
+    b.order_round_trip("T")
+    assert [r for r in b.results if r[3]] == []  # "position T = 1" waits for IB's report
+    assert b.pos == 0
+
+
 class FakeVenue(FakeBroker):
     """FakeBroker plus a session and a venue that may refuse the order (IB: Inactive)."""
 
