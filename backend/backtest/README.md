@@ -309,7 +309,12 @@ net-per-trade check judges `pnl_fixed`: a move to Tiered (planned; it would lowe
 $0.5-1.2 a trade with no change in edge) must not pass for an edge change. The paper account
 still bills Fixed: every saved day 2026-11-24..12-02 re-prices to the cent at Fixed
 (`python -m backtest fees DAY --plan fixed`) and ~50% under what IB charged at Tiered, so today
-the two columns agree. The sim - real gaps compare the real trade under the
+the two columns agree. Each trade also carries `pnl_tiered` / `fees_tiered`: every order re-priced
+at Tiered from its fills' liquidity flags (`costs.order_cost`), what it nets on a Tiered account
+whatever paper bills; the scorecard rows carry `net_tiered` / `all_net_tiered`. On the saved
+2026-11-24..12-02 fills: 419 trades, $857 charged, $443 ($1.06 a trade) more net at Tiered. The
+Tiered model is the published schedule, not yet checked against a Tiered bill (paper never
+charged one). The sim - real gaps compare the real trade under the
 fees the simulator charged (`sim_plan` in the tally: Fixed -> `pnl_fixed`, Tiered -> as charged;
 the simulator prices Tiered as all-taker, so real resting fills look better than the sim).
 Tally rows written before these columns are Fixed days and sum as their `real_pnl`.

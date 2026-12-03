@@ -18,15 +18,20 @@ const CHECK_NAME = [
 const checkName = (text) => CHECK_NAME.find(([start]) => text.startsWith(start))?.[1] ?? 'check'
 
 /** Net per trade so far vs the expectation written down before the paper run. Both at Fixed
- * fees: the expectations were written under Fixed, so a plan change (Tiered) can't pass for an
- * edge change; the trades are re-priced (backtest/reconcile.round_trips); what IB charged is in the tooltip. */
+ * fees: the expectations were written under Fixed, so a plan change can't pass for an edge
+ * change (backtest/reconcile.round_trips). The tooltip has what IB charged and the net at
+ * Tiered from each fill's liquidity: the live account's plan, whatever paper bills. */
 function PerTrade({ row }) {
   const exp = row.expectation
   if (!row.all_trades) return <span className="text-ink-3">—</span>
   const mean = (row.all_net_fixed ?? row.all_net) / row.all_trades
   const charged = row.all_net / row.all_trades
+  const tiered = row.all_net_tiered != null ? row.all_net_tiered / row.all_trades : null
+  const title = `at Fixed fees; as charged ${money(charged, { sign: true })}${
+    tiered != null ? `; at Tiered ${money(tiered, { sign: true })}` : ''
+  }`
   return (
-    <span className="num" title={`at Fixed fees; as charged ${money(charged, { sign: true })}`}>
+    <span className="num" title={title}>
       <span className={tone(mean)}>{money(mean, { sign: true })}</span>
       {exp && <span className="text-ink-3"> vs {money(exp.net_per_trade, { sign: true })}</span>}
     </span>
