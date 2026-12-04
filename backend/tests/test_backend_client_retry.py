@@ -102,3 +102,24 @@ def test_a_path_that_keeps_failing_is_logged_once_then_every_15_min_then_on_reco
     state["up"] = False
     asyncio.run(client.get("/positions/"))  # a new outage: logged at once again
     assert len(logged) == 5 and logged[4].startswith("GET /positions/ failed: HTTPStatusError")
+
+
+def test_an_http_error_is_one_line_with_the_backends_detail():
+    """news_sentiment 2026-12-03: httpx's text for a 504 is two lines, the second a link to MDN;
+    that link became the run log's last line, which every error alert then quoted."""
+
+    def handler(request):
+        if request.url.path == "/news/headlines/JPM":
+            return httpx.Response(
+                504, json={"success": False, "detail": "IB did not answer\n in 30 s"}
+            )
+        return httpx.Response(503, text="<html>down</html>")
+
+    client, logged = _client(handler)
+    assert asyncio.run(client.get("/news/headlines/JPM")) is None
+    assert asyncio.run(client.post("/orders/limit", {"symbol": "AAA"})) is None
+    assert logged == [
+        "GET /news/headlines/JPM failed: HTTPStatusError: 504 Gateway Timeout: IB did not answer in 30 s",
+        "POST /orders/limit failed: HTTPStatusError: 503 Service Unavailable",
+    ]
+    assert not any("\n" in line or "mozilla" in line for line in logged)

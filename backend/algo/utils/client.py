@@ -14,6 +14,28 @@ from app.core import clock
 from app.core.order_tags import algo_ref
 from utils.ledger import OwnershipLedger
 
+DETAIL_CHARS = 200  # of the backend's error detail, in a log line
+
+
+def describe(error: Exception) -> str:
+    """One log line for a failed request. httpx's own text for an HTTP error is two lines, the
+    second a link to MDN, which then became the run log's last line and so what an error alert
+    quoted (news_sentiment 2026-12-03: every 504 on /news/headlines). An HTTP error reads
+    ``HTTPStatusError: 504 Gateway Timeout: <the backend's detail>`` instead."""
+    if isinstance(error, httpx.HTTPStatusError):
+        r = error.response
+        line = f"HTTPStatusError: {r.status_code} {r.reason_phrase}".rstrip()
+        try:
+            detail = r.json().get("detail")
+        except Exception:
+            detail = None
+        if detail:
+            line += ": " + " ".join(str(detail).split())[:DETAIL_CHARS]
+        return line
+    text = f"{type(error).__name__}: {error}"
+    return " ".join(text.split()) if "\n" in text else text
+
+
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
@@ -110,7 +132,7 @@ class BackendClient:
     def _failed(self, path: str, error: Exception) -> None:
         now = clock.monotonic()
         state = self._failing.get(path)
-        text = f"{type(error).__name__}: {error}"
+        text = describe(error)
         if state is None:
             self._failing[path] = [now, 1, now]
             self.log(f"GET {path} failed: {text}")
@@ -137,7 +159,7 @@ class BackendClient:
             r.raise_for_status()
             return r.json()
         except Exception as e:
-            self.log(f"POST {path} failed: {type(e).__name__}: {e}")
+            self.log(f"POST {path} failed: {describe(e)}")
             return None
 
     # --- market data ---
