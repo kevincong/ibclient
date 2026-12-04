@@ -1046,6 +1046,15 @@ class TopTradeRateAlgo:
             self._log_turn(symbol, self._turn_arm.get(symbol, "-"), f"end: {why}")
             self._open_turns.discard(symbol)
 
+    def _end_session_turns(self) -> None:
+        """Outside the enabled sessions nothing is watched: log an "end" row for the watches the
+        session's end cut off (12-02..12-03: they had none, so a span read from the turns file
+        ran on to the name's next turn, often the next day)."""
+        for symbol in sorted(self._open_turns):
+            self._log_turn(symbol, self._turn_arm.get(symbol, "-"), "end: session end")
+        self._open_turns.clear()
+        self.watching = {}
+
     def _log_turn(self, symbol: str, arm: str, event: str, mean: float | None = None) -> None:
         try:
             run_logger.append_csv(
@@ -2344,7 +2353,7 @@ class TopTradeRateAlgo:
                     self.scan_symbols = await self.fetch_top_trade_rate()
                     await self.refresh_watch(self.scan_symbols)
                 else:
-                    self.watching = {}
+                    self._end_session_turns()
             except Exception as e:
                 log(f"scan loop error: {e}")
             await asyncio.sleep(POLL_INTERVAL_SECONDS)

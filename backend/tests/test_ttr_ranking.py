@@ -177,3 +177,23 @@ def test_ranking_logs_every_ranked_name(ranked_algo, monkeypatch):
     assert all(r["ny"].endswith(("-05:00", "-04:00")) for _, r in rows)
     assert all(r["mid"] for _, r in rows)
     assert {"p_trend", "p_surge", "trend_bps", "surge"} <= set(rows[0][1])
+
+
+def test_watches_open_at_the_session_end_get_an_end_row(ranked_algo, monkeypatch):
+    """12-02..12-03: the turns file had no end row for a watch the session's end cut off, so a
+    span read from it ran on to the name's next turn. Each such watch now ends at the session end."""
+    tt, algo, names = ranked_algo
+    rows = []
+    monkeypatch.setattr(tt.run_logger, "append_csv", lambda name, row: rows.append(row))
+
+    async def run():
+        await algo.refresh_watch(names)
+        held = set(algo.watching)
+        algo._end_session_turns()
+        await algo.backend.aclose()
+        return held
+
+    held = asyncio.run(run())
+    ends = {r["symbol"] for r in rows if r.get("event") == "end: session end"}
+    assert ends == held and len(held) == 2
+    assert algo.watching == {} and algo._open_turns == set()
