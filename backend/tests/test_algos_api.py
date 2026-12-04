@@ -479,4 +479,7 @@ def test_a_running_algos_settled_ledger_is_cut_to_the_account(tmp_path):
     # #149's stop check sees the cut ledger: no "unprotected" alarm for the
     # flat AVGO / TSLA (shown on paper 11-27 14:20 before this change).
     assert set(orb["protection"]) == {"QCOM", "META"}
+    # META: a fresh fill the account doesn't show, no stop: pending, not "none" (12-03 ARM)
+    assert orb["protection"]["META"]["status"] == "pending"
+    assert orb["protection"]["QCOM"]["status"] == "none"  # settled and held: a real gap
     assert "AVGO" in (tmp_path / "orb.owned.json").read_text()

@@ -378,7 +378,8 @@ function StaleEnvBadge({ algo }) {
 // leaves the position exposed to an outage.
 function ProtectionWarning({ algo }) {
   const bad = Object.entries(algo.protection ?? {}).filter(
-    ([, p]) => p.status === 'over' || (p.expected && p.status !== 'ok'),
+    // 'pending': a fresh fill the account doesn't hold yet (or any more), no stop to expect
+    ([, p]) => p.status === 'over' || (p.expected && p.status !== 'ok' && p.status !== 'pending'),
   )
   if (bad.length === 0) return null
   const text = { over: 'stops cover more than held', under: 'stops cover part', none: 'no stop' }

@@ -381,3 +381,16 @@ def test_the_notifier_never_alerts_on_its_own_log(dn):
         and "(last line: [WMB] session-end flatten failed)" in x
         for x in lines
     )
+
+
+def test_a_pending_fresh_fill_is_not_a_stop_alert(dn):
+    """Paper 2026-12-03: top trade rate's ARM short was bought back 33 s after its entry; its
+    ledger kept the fresh fill while the account was flat, and /algos/ read "none" until the
+    fresh-fill window ended, so #alerts said "ARM -2 sh has NO stop" for a closed trade.
+    /algos/ now reports such a symbol as pending."""
+    from utils import discord_notifier as mod
+
+    algo = {"key": "top_trade_rate", "trades": True,
+            "protection": {"ARM": {"shares": -2, "status": "pending", "expected": True},
+                           "NBIS": {"shares": -5, "status": "none", "expected": True}}}  # fmt: skip
+    assert list(mod.protection_alerts(algo)) == ["prot:top_trade_rate:NBIS"]
