@@ -53,6 +53,14 @@ Restart an algo (stop, wait ~10 s, start) after a PR that changes it or its
 `run_env`, ideally while it holds nothing (`owned` = `{}`); a restart adopts
 open positions, and after any restart with positions check its `protection`.
 
+`scripts/restart_algos.py --stale` does that for every running algo whose code or
+`run_env` is stale (`/algos/` `code_stale` / `run_env_stale`), one at a time: stop, wait,
+start with its sessions, then check it runs current code, still owns its symbols and has
+its broker stops `ok` again; it stops at the first algo that fails a check. It prints the
+plan only until `--yes`, refuses unless paper (DU) and connected, and during the regular
+session unless `--during-rth`. `--first soxl_soxs,news_sentiment` restarts those first
+(the algos that trade overnight, e.g. before a routing change such as 2026-12-06's).
+
 `./start.sh stop` stops every algo too (SIGINT, as above) and saves which were
 running, with their sessions, to `logs/stopped_algos.txt`. `start`, `restart`
 and `deploy` never start algos; they print `NOT RUNNING: ... algo(s) stopped by
