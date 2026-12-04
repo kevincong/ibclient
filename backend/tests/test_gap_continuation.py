@@ -94,9 +94,34 @@ def test_enters_the_biggest_gaps_in_their_direction_and_flattens(broker, monkeyp
 
         # 15:55: the stop is cancelled, then the position closed.
         monkeypatch.setattr(gap, "now_ny", lambda: NOW.replace(hour=15, minute=56))
+        broker.requests.clear()
         await algo._cycle()
         assert not algo.active and "UP" not in broker.positions
         assert up.stop_id is None and broker.cancelled
+        # The close goes out right after a quote read, so the backend has a streaming line
+        # to stamp its arrival quote from (execq measures the exit's crossing cost).
+        paths = [r.url.path for r in broker.requests]
+        assert "/market/quote/UP" in paths[: paths.index("/positions/close/UP")]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_close_goes_out_when_the_quote_read_fails(broker, monkeypatch):
+    """The quote before the end-of-day close only measures: a failed read never holds it up."""
+    broker.history["UP"] = daily(100.0, 104.0)
+    broker.quotes["UP"] = quote("UP", 104.0)
+    algo = make_algo(broker, monkeypatch, ["UP"])
+
+    async def run():
+        await algo._cycle()
+        assert set(algo.active) == {"UP"}
+        broker.quotes.pop("UP")  # the quote now answers 500
+        monkeypatch.setattr(gap, "now_ny", lambda: NOW.replace(hour=15, minute=56))
+        broker.requests.clear()
+        await algo._cycle()
+        assert not algo.active and "UP" not in broker.positions
+        assert "/market/quote/UP" in [r.url.path for r in broker.requests]
         await algo.backend.aclose()
 
     asyncio.run(run())
