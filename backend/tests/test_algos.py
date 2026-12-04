@@ -3568,3 +3568,42 @@ def test_pairs_exits_log_their_realized_pnl(broker, monkeypatch):
     buy = round(50.02 * (1 + ps.QUOTE_BUFFER_PCT), 2)
     assert len(realized) == 1 and realized[0].endswith(f"realized={(51.0 - buy) * 4:+.2f}")
     assert realized[0].startswith("[XLF] closed 4 of 10")
+
+
+def _ttr_close_refused(broker, monkeypatch, status, held):
+    """top trade rate's flip / time close refused with ``status`` while the account holds
+    ``held`` shares of the short (0 = none); returns the algo and the stops placed after."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, native=True, hard_stop_id=7, adjust_trigger=49.5)
+    algo.active_positions["ABC"] = pos
+    broker.close_status["ABC"] = status
+    if held:
+        broker.positions["ABC"] = {"symbol": "ABC", "position": -held, "marketPrice": 50.1}
+
+    async def run():
+        await algo._close_now(pos, "time")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert 7 in broker.cancelled  # the broker stop goes first, as before
+    return algo, broker.orders_of("stop")
+
+
+def test_top_trade_rate_close_found_flat_places_no_stop(broker, monkeypatch):
+    """A close answered 404 (a broker exit flattened it a moment earlier, ABNB 11-27 / SPCX
+    12-01) with the account flat: no stop, which would open a long if it filled; the
+    position is left for the next positions read to book the exit."""
+    algo, stops = _ttr_close_refused(broker, monkeypatch, 404, held=0)
+    assert stops == []
+    assert "ABC" in algo.active_positions
+
+
+def test_top_trade_rate_close_found_flat_sizes_the_stop_to_what_is_held(broker, monkeypatch):
+    _, stops = _ttr_close_refused(broker, monkeypatch, 404, held=4)
+    assert [(s["quantity"], s["action"]) for s in stops] == [(4, "BUY")]
+
+
+def test_top_trade_rate_failed_close_re_places_the_full_stop(broker, monkeypatch):
+    """Any other failure: the full protective stop goes back, as before."""
+    _, stops = _ttr_close_refused(broker, monkeypatch, 500, held=10)
+    assert [(s["quantity"], s["action"]) for s in stops] == [(10, "BUY")]

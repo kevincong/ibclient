@@ -280,6 +280,11 @@ distance, capped at $1,500 notional:
   positive on each day, stable at 5-20 min; on longs it loses. Judged once on
   the first 5 RTH days from 2026-11-30. 600 is the default ahead of that judge
   (user 11-27); if ST10 fails it, the default goes back to 0 (off).
+- **A time / flip close that fails** puts the protective stop back. If the close
+  found no position (the backend answered 404: a broker exit filled first), the
+  algo re-reads positions and sizes that stop to the shares still held, or places
+  none when the account is flat; the next positions read books the exit. A
+  full-size stop on a flat account would open the reverse position if it filled.
 - Cooldowns are asymmetric: 10 min after a losing exit (regime likely
   turned), 5 min after a winner (trends that paid once often continue).
   They are kept in memory, so a restart clears them.
