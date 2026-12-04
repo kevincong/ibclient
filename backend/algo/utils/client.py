@@ -671,9 +671,13 @@ class BackendClient:
             return False
         return bool(resp and resp.get("success"))
 
+    def close_found_flat(self, symbol: str) -> bool:
+        """The last ``close_symbol`` of ``symbol`` was refused because the account held none."""
+        return symbol in self._flat_on_close
+
     def close_outcome(self, symbol: str) -> str:
         """How a False from ``close_symbol`` reads in a log line: an error only if it was one."""
-        return "found no position (already flat?)" if symbol in self._flat_on_close else "failed"
+        return "found no position (already flat?)" if self.close_found_flat(symbol) else "failed"
 
     # Deliberately no close_all(): several algos share one account, so an
     # algo must only ever close the symbols it owns.

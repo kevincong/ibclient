@@ -1278,21 +1278,42 @@ class TopTradeRateAlgo:
     async def _close_now(self, pos: ActivePosition, reason: str) -> None:
         """Close a position at once (caller holds the manage lock): cancel its
         broker exits, then close the symbol; if the close fails, put the
-        protective stop back."""
+        protective stop back for the shares still held."""
         symbol = pos.symbol
         await self._cancel_exits(pos)
         pos.native = False  # broker exits are gone; software manages what's left
         if not await self.backend.close_symbol(symbol):
+            shares = pos.shares
+            if self.backend.close_found_flat(symbol):
+                # The account held none: a broker exit filled a moment earlier (ABNB 11-27,
+                # SPCX 12-01). A full-size stop now would open the reverse position if it
+                # filled. Size it from a fresh read; the next tick records the exit.
+                shares = await self._held_shares(pos)
+                if shares == 0:
+                    log(
+                        f"[{symbol}] {reason} close found no position (already flat?); "
+                        "no stop re-placed, the next positions read records the exit"
+                    )
+                    return
             log(
                 f"[{symbol}] {reason} close {self.backend.close_outcome(symbol)}; "
-                "re-placing protective stop"
+                f"re-placing protective stop for {shares} share(s)"
             )
             pos.hard_stop_id = await self.backend.place_stop(
-                symbol, pos.shares, self._protective_stop_price(pos), pos.exit_action
+                symbol, shares, self._protective_stop_price(pos), pos.exit_action
             )
             return
         self.guarding.pop(symbol, None)
         await self._handle_exit(symbol, pos, reason, wait_for_fills=True)
+
+    async def _held_shares(self, pos: ActivePosition) -> int:
+        """Shares of ``pos``'s side the account holds now, at most ``pos.shares``; ``pos.shares``
+        when positions can't be read (unknown isn't flat)."""
+        held = await self.backend.positions_or_none()
+        if held is None:
+            return pos.shares
+        signed = int((held.get(pos.symbol) or {}).get("position") or 0)
+        return max(0, min(pos.shares, pos.side * signed))
 
     def _short_time_up(self, pos: ActivePosition) -> bool:
         """ST10: a short past SHORT_TIME_STOP that never reached the break-even

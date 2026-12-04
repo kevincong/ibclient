@@ -51,6 +51,7 @@ class MockBroker:
         self.data_live = True  # /health market_data.live
         self.mode = None  # /health mode (paper_trading | live_trading); None: not reported
         self.requests = []  # every request received (headers, paths)
+        self.close_status = {}  # symbol -> HTTP status /positions/close/{symbol} answers instead
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -97,6 +98,8 @@ class MockBroker:
             return ok(list(self.positions.values()))
         if path.startswith("/positions/close/"):
             sym = path.rsplit("/", 1)[1]
+            if sym in self.close_status:
+                return httpx.Response(self.close_status[sym], json={"detail": "refused"})
             self.positions.pop(sym, None)
             return ok({"closed": sym})
         if path == "/positions/close-all":
