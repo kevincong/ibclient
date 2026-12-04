@@ -511,7 +511,9 @@ contents (PR #88 wiped the backtest data this way).
   `protection` per owned symbol: the shares the algo's own (`algo:<key>`)
   working exit-side stops / trails cover, from the IB session's open trades
   (no request), with `status` ok / over (more than held: two live stops
-  would over-sell into the other side) / under / none, and `expected` false
+  would over-sell into the other side) / under / none / pending (no stop on a fill
+  inside the 60 s fresh-fill window that the account doesn't hold: just opened or just
+  closed, not alerted on), and `expected` false
   for the algos without broker stops by design (`NO_BROKER_STOPS`: dm, rsi,
   pairs, news, options); null while IB is disconnected. The card shows a red
   line for over, and for under / none where a stop is expected.
