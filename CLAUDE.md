@@ -783,7 +783,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   doesn't (off the scanner, outranked, entered, in a cooldown); each watch's start and
   end, with the reason, and each entry signal go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
   are logged per scan;
-  scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
+  scores go to `logs/top_trade_rate_rank.csv` (`time` UTC, `ny` New York like the turns file and journal;
+  `watched` = among the logged top, `depth` = given one of the algo's depth lines that scan). `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance
   (`utils.indicators.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
   price merged across exchanges). A 5-read mean ≥ 0.6 with the latest ≥ 0.45

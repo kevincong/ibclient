@@ -84,6 +84,7 @@ import random
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from utils import (
     BACKEND_URL,
@@ -113,6 +114,7 @@ POLL_INTERVAL_SECONDS = 60  # scanner refresh (and the depth turn when ranking i
 # scanner names are sampled every RANK_QUOTE_SECONDS for the ranking's spread and
 # mid momentum.
 RANK_DEPTH = os.environ.get("TTR_RANK", "1") != "0"
+NY = ZoneInfo("America/New_York")
 RANK_TOP = int(os.environ.get("TTR_RANK_TOP", "6"))
 RANK_QUOTE_SECONDS = 10
 RANK_QUOTE_MAX = 25  # scanner names whose quotes are sampled
@@ -700,6 +702,7 @@ class TopTradeRateAlgo:
         self._open_turns: set[str] = set()  # turns logged as started, not yet as ended
         self._arm_rng = random.Random(now_ny().date().isoformat())
         self.ranked: list[RankCandidate] = []
+        self._rank_time: float | None = None  # this scan's ranking, logged after the depth lines
 
     async def close(self) -> None:
         if self._book_writer:
@@ -1003,6 +1006,9 @@ class TopTradeRateAlgo:
                 refused.add(symbol)
         self._end_turns(set(watching), held, set(symbols), refused)
         self.watching = watching
+        if self._rank_time is not None:
+            self._log_rank(self._rank_time)
+            self._rank_time = None
         self._bars.clear()  # only this scan's bars may stand in for a fresh read
         log(
             f"scanner {len(symbols)}, eligible {len(eligible)} | watching depth: "
@@ -1112,19 +1118,23 @@ class TopTradeRateAlgo:
                 )
             )
         self.ranked = rank_score(candidates)
-        self._log_rank(now)
+        self._rank_time = now  # logged once refresh_watch has given out the depth lines
         return self.ranked
 
     def _log_rank(self, now: float) -> None:
         """One row per ranked name and scan (logs/top_trade_rate_rank.csv), so
-        whether high-ranked names really moved, and rose, can be measured."""
-        stamp = datetime.fromtimestamp(now, UTC).isoformat()
+        whether high-ranked names really moved, and rose, can be measured.
+        ``watched`` = among the top RANK_TOP; ``depth`` = given a depth line this scan
+        (with one line, at most one name: 12-04, a study of watched time read the top 6
+        as watched); ``ny`` = ``time`` in New York, as the turns file and journal stamp."""
+        stamp = datetime.fromtimestamp(now, UTC)
         for position, c in enumerate(self.ranked):
             quote = self._quotes.get(c.symbol)
             run_logger.append_csv(
                 "top_trade_rate_rank",
                 {
-                    "time": stamp,
+                    "time": stamp.isoformat(),
+                    "ny": stamp.astimezone(NY).isoformat(timespec="seconds"),
                     "symbol": c.symbol,
                     "position": position,
                     "score": round(c.score, 4),
@@ -1139,6 +1149,7 @@ class TopTradeRateAlgo:
                     "mid_move_bps": _round(c.mid_move_bps, 2),
                     "mid": round((quote[0] + quote[1]) / 2, 4) if quote else "",
                     "watched": int(position < RANK_TOP),
+                    "depth": int(c.symbol in self.watching),
                 },
             )
 

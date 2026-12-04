@@ -170,5 +170,10 @@ def test_ranking_logs_every_ranked_name(ranked_algo, monkeypatch):
     rows = [(name, r) for name, r in rows if name == "top_trade_rate_rank"]
     assert sorted(r["symbol"] for _, r in rows) == sorted(names)
     assert sum(r["watched"] for _, r in rows) == 3
+    # depth: the names given a line this scan, decided after the ranking (12-04: "watched" = the
+    # top 6 was read as the names holding ttr's one depth line)
+    assert {r["symbol"] for _, r in rows if r["depth"]} == set(algo.watching)
+    assert sum(r["depth"] for _, r in rows) == 2 < sum(r["watched"] for _, r in rows)
+    assert all(r["ny"].endswith(("-05:00", "-04:00")) for _, r in rows)
     assert all(r["mid"] for _, r in rows)
     assert {"p_trend", "p_surge", "trend_bps", "surge"} <= set(rows[0][1])
