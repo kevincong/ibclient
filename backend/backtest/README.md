@@ -732,6 +732,14 @@ measured), then the medians and the dollar total by owner, liquidity, session an
 orders, and the `excluded.json` fills apart. Days saved before the arrival quote existed (up to
 11-30) have no arrivals, so the report says "none measured".
 
+Coverage is also split by owner and leg, `open` or `close`, so a leg that is never measured shows up.
+An order is a close when IB booked realized P&L on one of its fills (`realizedPNL`: 0 or null on
+opening fills). This is account-level, so a sell that reduces another owner's long counts as a
+close. On 11-30..12-03 the closes of gap continuation (1 of 20 measured), ORB (1 of 17) and top
+trade rate (1 of 126) were almost all unmeasured, against every one of their opens. Stops and
+trails have no arrival by design. A market or limit close goes unmeasured when nothing streamed
+its quote when it was sent.
+
 Short sales are also grouped by SEC Rule 201 (the short sale restriction, SSR): restricted, not
 restricted, or unknown. Under SSR a short sale can't take the bid, so it rests a tick above it
 and fills passively or later. A sell counts as a short sale when the account's position in the

@@ -178,3 +178,23 @@ def test_short_sales_follow_the_account_position_and_get_their_ssr_line(tmp_path
     text = execq.report(fills, {}, prior, _ssr_book(tmp_path))
     assert "short sales, SSR restricted: 1 of 1 measured" in text
     assert "short sales, SSR not restricted: 1 of 1 measured" in text
+
+
+def test_coverage_by_owner_and_leg_shows_an_unmeasured_leg():
+    """A close (IB booked realized P&L on a fill: 0 / null on opens, the 11-24..12-01 and the
+    ib_async 3 days' forms) without an arrival shows as its own leg: on 11-30..12-03 gap
+    continuation's 15:55 closes were 1 of 17 measured and the overall line hid it."""
+    opened = [
+        _fill("o1", 1, "BOT", 10, 10.02, 10.00, 10.02),
+        _fill("o2", 2, "BOT", 10, 10.02, 10.00, 10.02),
+    ]
+    opened[0]["realizedPNL"] = 0.0  # older saves: 0 on an opening fill
+    opened[1]["realizedPNL"] = None  # ib_async 3 saves: unset
+    closes = [_fill("c1", 3, "SLD", 10, 10.10), _fill("c2", 4, "SLD", 10, 10.10)]  # no arrival
+    for f in closes:
+        f["realizedPNL"] = 0.75
+    rows = _by_order(opened + closes)
+    assert [rows[k]["leg"] for k in (1, 2, 3, 4)] == ["open", "open", "close", "close"]
+    text = execq.report(opened + closes)
+    assert "owner, leg algo:x open: 2 of 2 measured" in text
+    assert "owner, leg algo:x close: 2 orders, none measured" in text
