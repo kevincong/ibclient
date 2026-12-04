@@ -442,7 +442,9 @@ class OpeningRangeBreakoutAlgo:
             if await self.backend.close_symbol(symbol):
                 await self._handle_exit(symbol, pos)
             else:
-                log(f"[{symbol}] EOD close failed; will retry next tick")
+                log(
+                    f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick"
+                )
 
     # --- startup reconciliation ---
 

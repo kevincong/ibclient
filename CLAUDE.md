@@ -745,7 +745,7 @@ never `app.*` directly: `utils` puts `backend/` on the path. Shared mechanics: `
 wrapper for the backend REST API; idle connections expire after 3 s, before
 uvicorn's 5 s keep-alive, and a GET that loses its connection is resent once,
 never a POST; a GET path that keeps failing is logged on its first failure, then once per 15 min
-with the count, then once when it answers again, each failure in one line with the HTTP status and the backend's `detail` (httpx's own text adds a second line, a link that error alerts then quoted) — market data, positions, orders incl.
+with the count, then once when it answers again, each failure in one line with the HTTP status and the backend's `detail`; a close answered 404 (the account holds none: a broker stop filled first) is logged as "already flat?", not as a failure, and `close_outcome(symbol)` words the caller's line the same way (httpx's own text adds a second line, a link that error alerts then quoted) — market data, positions, orders incl.
 `fill_limit` (marketable limit that cancels and re-reads the remainder) and
 `buy_with_stop`, cancels, closes, `market_data_live()`, and the option calls
 — regime, chain, strategy / legs preview, combo order, option positions —
