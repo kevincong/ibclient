@@ -411,14 +411,19 @@ class OpeningRangeBreakoutAlgo:
         self._pnl_stale = False
 
     async def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
-        # An estimate (last position price seen, no fees) until the fills are read.
-        exit_price = pos.last_market_price or pos.entry_price
+        # The exit fills' price when they are there; else an estimate (the last position
+        # price seen), which a stop filling through it can miss by dollars (12-03: AMD's
+        # break-even stop filled 1.75 under the 484.36 seen).
+        execs = await self.backend.executions()
+        filled = fills.exit_fill(execs or [], symbol, ORDER_REF, "SLD", pos.shares, pos.entry_time)
+        exit_price = filled or pos.last_market_price or pos.entry_price
         realized = (exit_price - pos.entry_price) * pos.shares
         self._estimated_pnl += realized
         self.daily_pnl = min(self.daily_pnl + realized, self._estimated_pnl)
         self._pnl_stale = True
+        how = f"@ {exit_price:.2f} (fills)" if filled else f"~@ {exit_price:.2f} est."
         log(
-            f"[{symbol}] exited ~@ {exit_price:.2f} est. realized={realized:+.2f} before fees"
+            f"[{symbol}] exited {how} realized={realized:+.2f} before fees"
             f" | dailyPnL~{self.daily_pnl:+.2f}"
         )
         await self.backend.cancel(pos.hard_stop_id)
