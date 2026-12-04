@@ -381,6 +381,11 @@ fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
 and everything is closed at 15:55. One entry pass a day: started after 10:30
 it does nothing until tomorrow.
 
+Each 15:55 close reads the symbol's quote first, only so the backend has a
+streaming line to stamp the order's arrival quote from (`python -m backtest
+execq` then measures the exit's cost; without it 16 of the 17 closes of
+11-30..12-03 had none). The close goes out whatever the read returns.
+
 Scan universe (research option, off by default; the algo has no edge in its backtests):
 `GAP_UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP` (any IB scan codes) replaces
 the scanner names with the top `GAP_UNIVERSE_TOP` (20) of each scan,

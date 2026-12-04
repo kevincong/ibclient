@@ -884,7 +884,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`GAP_SHORTS=0` = longs only). Fixed $1,500 per position (`GAP_NOTIONAL`;
   risk-based sizing made positions too small for the $1 minimum commission),
   broker disaster stop one 14-day ATR away (tighter stops and trails lost the
-  edge in backtests), flat 5 min before the close, one entry pass a day (none
+  edge in backtests), flat 5 min before the close (a quote read before each close
+  so its arrival quote is stamped for `execq`), one entry pass a day (none
   if started after 10:30). On restart it adopts its positions with the stop
   already working. Backtest evidence is 17 days only (see the runbook).
   Research option `GAP_UNIVERSE_SCANS` (off by default, e.g.
