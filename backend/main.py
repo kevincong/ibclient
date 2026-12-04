@@ -39,7 +39,16 @@ async def lifespan(app: FastAPI):
     await ib_connection.disconnect()
 
 
-app = FastAPI(title="IBKR Trading API", version="1.0.0", lifespan=lifespan)
+# FastAPI's native OpenTelemetry logs off: this backend exports none. FastAPI turns them on when it
+# can't tell the global logger provider is the default one, and with opentelemetry 1.46 it can't
+# (the default moved to opentelemetry.logs); fastapi 0.165.1 then calls 1.46's get_logger with
+# positional arguments it now refuses, and every request failed with a TypeError (CI 2026-12-04).
+app = FastAPI(
+    title="IBKR Trading API",
+    version="1.0.0",
+    lifespan=lifespan,
+    telemetry={"logs": False},
+)
 
 
 @app.exception_handler(AppError)

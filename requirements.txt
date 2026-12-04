@@ -1,8 +1,5 @@
 ib_async>=3.0.0,<4
 fastapi[standard]>=0.165
-# fastapi 0.165.1's telemetry passes opentelemetry's get_logger arguments positionally; 1.46.0 made
-# them keyword-only, so every request fails with a TypeError (CI 2026-12-04). Lift once fastapi fixes it.
-opentelemetry-api<1.46
 uvicorn[standard]>=0.30  # start.sh runs it directly (scoped reload)
 mcp>=2.3,<3
 httpx>=0.29

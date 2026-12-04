@@ -9,7 +9,8 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 ## Tech Stack
 
 **Backend:**
-- FastAPI for REST API
+- FastAPI for REST API (its native OpenTelemetry logs off, `telemetry={"logs": False}` in
+  `main.py`: with opentelemetry 1.46 fastapi 0.165.1 failed every request; nothing is exported)
 - ib_async 3.x for IBKR connectivity (IBKR's protobuf protocol: TWS / IB Gateway
   10.51 or newer, which IBKR requires from December 2026). It reports IB's numbers as
   `Decimal` (orders, fills, positions, bars) and unset values as `None`; services read
