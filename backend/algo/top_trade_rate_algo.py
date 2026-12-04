@@ -1283,7 +1283,10 @@ class TopTradeRateAlgo:
         await self._cancel_exits(pos)
         pos.native = False  # broker exits are gone; software manages what's left
         if not await self.backend.close_symbol(symbol):
-            log(f"[{symbol}] {reason} close failed; re-placing protective stop")
+            log(
+                f"[{symbol}] {reason} close {self.backend.close_outcome(symbol)}; "
+                "re-placing protective stop"
+            )
             pos.hard_stop_id = await self.backend.place_stop(
                 symbol, pos.shares, self._protective_stop_price(pos), pos.exit_action
             )
@@ -1662,7 +1665,10 @@ class TopTradeRateAlgo:
                     )
                 continue
             if not await self.backend.close_symbol(symbol):
-                log(f"[{symbol}] end-of-day close failed; will retry next tick")
+                log(
+                    f"[{symbol}] end-of-day close {self.backend.close_outcome(symbol)}; "
+                    "will retry next tick"
+                )
                 continue
             await self._handle_exit(symbol, pos, reason or "eod", wait_for_fills=True)
 

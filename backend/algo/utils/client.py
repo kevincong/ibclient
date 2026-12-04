@@ -82,6 +82,7 @@ class BackendClient:
         self._last_positions: dict[str, dict] = {}
         # path -> [first failure (monotonic), failures, last logged (monotonic)]
         self._failing: dict[str, list[float]] = {}
+        self._flat_on_close: set[str] = set()  # symbols whose last close found no position
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
         self.headers = {"X-Order-Ref": algo_ref(owner)} if owner else {}
@@ -644,8 +645,35 @@ class BackendClient:
     # --- position exits ---
 
     async def close_symbol(self, symbol: str) -> bool:
-        resp = await self.post(f"/positions/close/{symbol}")
+        """Close the account's whole stock position in ``symbol``; True once the close is sent.
+
+        A 404 means the backend's positions hold none, usually because a stop or the algo's
+        own exit flattened it a moment earlier (top trade rate's session-end flattens: ABNB
+        2026-11-27, SPCX 12-01). It is logged without the word "failed", which error alerts
+        count, and still returns False: the caller decides from its next positions read, since
+        an empty position list is not proof enough to forget a position."""
+        path = f"/positions/close/{symbol}"
+        try:
+            r = await self.http.post(path, headers=self.headers)
+        except Exception as e:
+            self.log(f"POST {path} failed: {describe(e)}")
+            return False
+        self._flat_on_close.discard(symbol)
+        if r.status_code == 404:
+            self._flat_on_close.add(symbol)
+            self.log(f"close {symbol}: the account holds no {symbol} position (already flat?)")
+            return False
+        try:
+            r.raise_for_status()
+            resp = r.json()
+        except Exception as e:
+            self.log(f"POST {path} failed: {describe(e)}")
+            return False
         return bool(resp and resp.get("success"))
+
+    def close_outcome(self, symbol: str) -> str:
+        """How a False from ``close_symbol`` reads in a log line: an error only if it was one."""
+        return "found no position (already flat?)" if symbol in self._flat_on_close else "failed"
 
     # Deliberately no close_all(): several algos share one account, so an
     # algo must only ever close the symbols it owns.

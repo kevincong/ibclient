@@ -123,3 +123,29 @@ def test_an_http_error_is_one_line_with_the_backends_detail():
         "POST /orders/limit failed: HTTPStatusError: 503 Service Unavailable",
     ]
     assert not any("\n" in line or "mozilla" in line for line in logged)
+
+
+def test_closing_a_symbol_already_flat_is_not_logged_as_a_failure():
+    """ttr's session-end flatten 2026-12-01 15:55:02: SPCX's stop had just closed it, the close
+    got 404 and the log line 'POST /positions/close/SPCX failed' raised an error alert. A 404 is
+    logged without "failed" and still returns False (the caller re-reads positions)."""
+
+    def handler(request):
+        if request.url.path == "/positions/close/SPCX":
+            return httpx.Response(
+                404, json={"success": False, "detail": "No stock position found for symbol: SPCX"}
+            )
+        if request.url.path == "/positions/close/BAD":
+            return httpx.Response(503, json={"success": False, "detail": "IB not connected"})
+        return httpx.Response(200, json={"success": True, "data": {"orderId": 7}})
+
+    client, logged = _client(handler)
+    assert asyncio.run(client.close_symbol("SPCX")) is False
+    assert asyncio.run(client.close_symbol("BAD")) is False
+    assert asyncio.run(client.close_symbol("AAA")) is True
+    assert client.close_outcome("SPCX") == "found no position (already flat?)"
+    assert client.close_outcome("BAD") == "failed"
+    assert logged == [
+        "close SPCX: the account holds no SPCX position (already flat?)",
+        "POST /positions/close/BAD failed: HTTPStatusError: 503 Service Unavailable: IB not connected",
+    ]
