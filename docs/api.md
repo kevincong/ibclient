@@ -6,7 +6,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 |--------|------|--------------|
 | GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked), `ib_runtime` (ib_async's counts since the connect: requests by outcome, throttling, streams held, IB error codes) |
 | GET  | `/account/profile`, `/account/portfolio`, `/account/pnl` | Account summary, portfolio, daily/unrealized/realized P&L |
-| GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live` |
+| GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live`, and the touch's sizes `bid_size` / `ask_size` (shares) |
 | GET  | `/market/history/{symbol}` | Historical bars |
 | GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription); `peek=true`: only a book already streaming, never takes a line (404 otherwise), with exchange per level, spread, imbalance, microprice |
 | GET  | `/market/depth/active` | the books streaming now (IBKR allows 3) and who reads each |

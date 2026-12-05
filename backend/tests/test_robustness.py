@@ -4,6 +4,7 @@ and the error envelope for validation / unknown routes."""
 
 import asyncio
 import math
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -122,6 +123,34 @@ def test_concurrent_requests_share_one_subscription(mkt_ib):
     assert ib.subscribed == [(756733, "236")]
     assert ib.cancelled == [756733], "subscription must be released after the linger"
     assert quote["bid"] == 99.0 and quote["ask"] == 101.0 and price == 100.0
+
+
+def _fill_book_with_sizes(ticker):
+    _fill_book(ticker)
+    ticker.bidSize, ticker.askSize = Decimal("300"), Decimal("1200")  # ib_async 3: Decimal
+
+
+def test_quote_carries_the_sizes_at_the_touch(mkt_ib):
+    """bid_size / ask_size (shares) beside the prices: what an L1 imbalance or microprice is read
+    from without a depth line; None for a side without a price."""
+    mkt_ib(on_subscribe=_fill_book_with_sizes)
+    quote = asyncio.run(market_service.get_contract_quote(SPY))
+    assert (quote["bid_size"], quote["ask_size"]) == (300.0, 1200.0)
+    assert isinstance(quote["bid_size"], float)
+
+
+def test_quote_sizes_are_none_without_a_price(mkt_ib, monkeypatch):
+    def ask_only(ticker):
+        ticker.ask, ticker.askSize, ticker.bidSize = 101.0, Decimal("500"), Decimal("700")
+
+    mkt_ib(on_subscribe=ask_only)
+
+    async def no_bar(contract):
+        return None
+
+    monkeypatch.setattr(market_service, "_last_bar_close", no_bar)
+    quote = asyncio.run(market_service.get_contract_quote(SPY))
+    assert quote["bid"] is None and quote["bid_size"] is None and quote["ask_size"] == 500.0
 
 
 def test_resubscribe_does_not_return_stale_quote(mkt_ib):

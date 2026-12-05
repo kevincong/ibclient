@@ -72,6 +72,7 @@ CATALOG: list[Dataset] = [
     _rec("book_ttr", "books top_trade_rate read while trading (TTR_RECORD_BOOKS)"),
     _rec("book_ofi", "books order_flow_imbalance read while trading (OFI_RECORD_BOOKS)"),
     _rec("quotes", "5-s quotes in every session (quote_recorder)"),
+    _rec("quotes_held", "1-s quotes with touch sizes of what the algos hold (quote_recorder)"),
     _rec("scans", "IB scanner snapshots (scan_recorder)"),
     _rec("scanner", "each day's scanner universe"),
     _rec("executions", "today's fills, saved nightly: IB keeps one day", sensitive=True),

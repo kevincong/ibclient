@@ -353,7 +353,8 @@ contents (PR #88 wiped the backtest data this way).
   trade, falling back to the latest 1-min bar close, extended hours included,
   and only then to IB's close tick, which between sessions can be a session
   stale), live bid/ask quote (`GET /market/quote/{symbol}`:
-  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
+  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`, and `bid_size`/`ask_size` = the shares at the
+  touch, beside a price only (an L1 imbalance / microprice without a depth line); `data_type` is `none`
   when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
   history pacing), historical bars
@@ -676,7 +677,15 @@ time (about a second per trading day). `SimHTTP` replaces
   the simulator's per window (overnight, pre 04-07, pre 07-09:30, regular,
   after 16-20; `--same-days` once the recorded days' bars are fetched). The
   spread model was fitted on RTH books only; IB has no overnight 1-minute
-  bars, so the overnight window has a recorded side only.
+  bars, so the overnight window has a recorded side only. Rows carry the
+  touch's sizes (`bid_size` / `ask_size`; a file started without them keeps
+  its columns). Follow mode (`QREC_FOLLOW`, default `top_trade_rate`; empty =
+  off): every `QREC_FOLLOW_SECONDS` (1) the quote of each symbol a followed
+  algo's ledger holds (read only, re-read every 5 s; at most `QREC_FOLLOW_MAX`,
+  8, newest fills first: each holds a quote line) goes to
+  `backtest/data/quotes_held/<date>/<SYMBOL>.csv`: the touch during a hold, for
+  exit research (ttr stops reading a symbol's book once it enters: 2 of 236 real
+  trades 11-25..12-04 had a recorded book for most of the hold).
 - Scanner universes: IB keeps no scanner history, so
   `algo/utils/scan_recorder.py` (dashboard card "Scan Recorder", `trades:
   False`) snapshots `backtest.scans.JOBS` on trading days through
@@ -1023,7 +1032,7 @@ python backend/algo/rsi_pullback_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
-python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
+python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session, and 1-s quotes of what ttr holds (see Backtesting)
 python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight); after midnight posts the day's summary to Discord (#alerts if memory got tight, else one #highlights line), keeps 3 days (MEMREC_KEEP_DAYS)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
 python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)
