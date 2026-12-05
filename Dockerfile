@@ -1,6 +1,6 @@
 # The backend API only (FastAPI + the IBKR session). The dashboard, the algos and the
 # MCP server run on the host; see docs/setup.md ("Docker") for how to reach TWS.
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
