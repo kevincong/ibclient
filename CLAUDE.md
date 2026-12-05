@@ -96,7 +96,7 @@ docs/                  # setup.md (first-time guide), runbook.md (operating comm
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); resume (algos a stop stopped); deploy; remote (phone)
-scripts/               # operations tools (index: scripts/README.md): preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
+scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -121,6 +121,10 @@ fastapi dev backend/main.py
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
 scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
+
+# CI's gates in one go (ruff check, format check, mypy, pytest; --frontend adds npm ci, lint, build):
+# stops at the first failure with its exit code; use it rather than chaining the commands through `| tail`
+scripts/ci_check.sh
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest

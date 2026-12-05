@@ -19,10 +19,7 @@ account must start with `DU`. Test orders show up in TWS: say so before you send
 ## 1. Static (no IB): the change is sound
 
 ```bash
-pytest                                   # from the repo root
-ruff check backend scripts research/judges research/check_registry.py && ruff format --check backend scripts
-mypy
-cd frontend && npm ci && npm run lint && npm run build
+scripts/ci_check.sh --frontend   # CI's gates: ruff check + format, mypy, pytest, npm ci, lint, build
 ```
 
 Pass: all green. A test that fails only on CI is timing-dependent: reproduce it by stretching the
