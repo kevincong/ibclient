@@ -394,3 +394,19 @@ def test_a_pending_fresh_fill_is_not_a_stop_alert(dn):
             "protection": {"ARM": {"shares": -2, "status": "pending", "expected": True},
                            "NBIS": {"shares": -5, "status": "none", "expected": True}}}  # fmt: skip
     assert list(mod.protection_alerts(algo)) == ["prot:top_trade_rate:NBIS"]
+
+
+def test_a_portfolio_gap_alerts_once_it_outlasts_a_fills_lag():
+    from utils import discord_notifier as mod
+
+    up = {"ib_connected": True, "ib_server_connected": True}
+    gap = {"synced": False, "missing": ["EFA", "KO"], "missing_s": 1.0, "resyncs": 0}
+    assert "portfolio" not in mod.health_alerts(
+        {**up, "portfolio": gap}, NOW
+    )  # a fill's ~0.1 s lag
+    gap["missing_s"], gap["resyncs"] = 45.0, 1
+    text = mod.health_alerts({**up, "portfolio": gap}, NOW)["portfolio"]
+    assert "EFA, KO" in text and "45 s" in text and "503" in text
+    ok = {"synced": True, "missing": [], "missing_s": 0.0, "resyncs": 1}
+    assert "portfolio" not in mod.health_alerts({**up, "portfolio": ok}, NOW)
+    assert "portfolio" not in mod.health_alerts(up, NOW)  # an older backend without the field

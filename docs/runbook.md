@@ -145,7 +145,8 @@ scripts/rotate_logs.sh --dry-run               # logs/*.log over 50 MB (MAX_MB) 
 ```
 
 `preflight.py` prints `OK` / `WARN` / `FAIL` lines and exits 1 on a FAIL (not a paper account, IB
-down, disk nearly full). A WARN needs a look: an algo not running, a recorder quiet for too long,
+down, the portfolio missing held positions: restart the backend for a fresh IB session, disk
+nearly full). A WARN needs a look: an algo not running, a recorder quiet for too long,
 settings that need a restart, a missing S3 setting, a default AWS profile that is the root user, a
 sync with `FAILED` lines. `verify_backup.py` lists the bucket with the upload profile and exits 1
 if a finished file or an archive is missing; a growing journal may differ in size (expected).

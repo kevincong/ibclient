@@ -553,3 +553,20 @@ def test_after_close_reconciles_ttr_on_its_recorded_books_after_fetching_its_bar
     )
     assert "--data backtest/data/ttr_dyn" in step and "SKIP_RECONCILE" in line
     assert text.index("--data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt") < i  # its bars first
+
+
+def test_preflight_fails_while_the_portfolio_misses_held_positions():
+    good = {
+        "mode": "paper_trading",
+        "accounts": ["DU1"],
+        "ib_connected": True,
+        "market_data": {"live": True},
+    }
+    synced = {**good, "portfolio": {"synced": True, "missing": [], "missing_s": 0.0, "resyncs": 0}}
+    assert levels(preflight.check_health(synced)) == ["OK", "OK", "OK", "OK"]
+    gap = {
+        **good,
+        "portfolio": {"synced": False, "missing": ["EFA"], "missing_s": 120.0, "resyncs": 2},
+    }
+    row = next(r for r in preflight.check_health(gap) if "portfolio" in r[1])
+    assert row[0] == "FAIL" and "EFA" in row[1] and "120.0 s" in row[1]

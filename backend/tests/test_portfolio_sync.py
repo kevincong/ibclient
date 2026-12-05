@@ -9,7 +9,7 @@ import pytest
 from ib_async import Stock
 
 from app.core import clock
-from app.core.ib_connection import ib_connection
+from app.core.ib_connection import IBConnection, ib_connection
 from app.services import position_service as ps
 from conftest import api_request
 
@@ -50,6 +50,7 @@ def clock_at(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(clock, "monotonic", lambda: now[0])
     monkeypatch.setattr(ps, "_missing_since", {}, raising=False)
+    monkeypatch.setattr(ps, "_resync_count", 0, raising=False)
     monkeypatch.setattr(ps, "_resync_at", -getattr(ps, "RESYNC_EVERY", 60.0), raising=False)
     return now
 
@@ -116,3 +117,27 @@ def _never_heals(ib):
         ib.resyncs.append(account)
 
     return request
+
+
+def test_health_reports_the_gap_and_reading_it_re_requests(monkeypatch, clock_at):
+    ib = _install(monkeypatch, PortfolioIB({EFA: 19, KO: 21}, {KO: 21}))
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    monkeypatch.setattr(ib, "managedAccounts", lambda: ["DU1"], raising=False)
+    monkeypatch.setattr(ib_connection, "ib", ib)
+    first = api_request("GET", "/health").json()["portfolio"]
+    assert first == {"synced": False, "missing": ["EFA"], "missing_s": 0.0, "resyncs": 0}
+    clock_at[0] += ps.RESYNC_AFTER
+    later = api_request("GET", "/health").json()["portfolio"]  # nobody read /positions meanwhile
+    assert later["missing_s"] == ps.RESYNC_AFTER and later["resyncs"] == 1 and ib.resyncs == ["DU1"]
+    assert api_request("GET", "/health").json()["portfolio"]["synced"] is True  # the rows came back
+
+
+def test_health_portfolio_is_none_while_disconnected(monkeypatch, clock_at):
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: False))
+    assert ps.portfolio_status() is None
+
+
+def test_health_answers_when_the_portfolio_read_fails(monkeypatch, clock_at):
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    monkeypatch.setattr(ib_connection, "get_ib", lambda: SimpleNamespace())  # no positions()
+    assert ps.portfolio_status() is None
