@@ -263,7 +263,8 @@ Results land in `backend/backtest/results/` and as PRs to review.
 ## Docker
 
 The image runs **only the backend API** (the dashboard, the algos and the MCP
-server run on the host). Python 3.14, non-root user; CI builds it on every push.
+server run on the host). Python 3.15, non-root user; CI builds it on every push, and runs the
+tests on 3.14 (the floor) and 3.15 (the image's interpreter).
 
 ```bash
 docker build -t ibclient .
