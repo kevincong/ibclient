@@ -920,7 +920,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   it beats the T-bill proxy (BIL), else rotate to the defensive ETF (IEF). One
   ~$2k position decided daily in the last 20 minutes before the close with a
   hysteresis margin; a handful of trades a year, no stop by design (the
-  absolute-momentum filter is the risk control). Holds across sessions.
+  absolute-momentum filter is the risk control). Holds across sessions. A rotation
+  sell logs `realized=` at its fills vs IB's average cost (read by `scripts/pnl_check.py`).
   `DM_LOOKBACKS` ranks on the mean of several returns (sessions) and
   `DM_MARGIN` sets the switching margin; the defaults are the best tested so
   far, `42,126,252` (2 / 6 / 12 months) and 1% (`backtest/results/dm_cadence`:

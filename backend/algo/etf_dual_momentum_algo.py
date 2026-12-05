@@ -103,6 +103,17 @@ def decide_window_label(now=None) -> str:
     return f"{start:%H:%M}-{end:%H:%M}"
 
 
+def _realized(held: dict, filled: int, price) -> str:
+    """` @ <fill> realized=<P&L>` for a sell of ``filled`` of the long ``held``: before fees,
+    at the fills' average against IB's average cost, so the run-log summary and
+    scripts/pnl_check.py can check the scorecard. Empty when either price is missing."""
+    cost = held.get("avgCost")
+    if not filled or not price or not cost:
+        return ""
+    pnl = (float(price) - float(cost)) * filled
+    return f" (fills @ {float(price):.2f}) realized={pnl:+.2f}"
+
+
 class EtfDualMomentumAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="etf_dual_momentum")
@@ -202,10 +213,14 @@ class EtfDualMomentumAlgo:
             return False
         result = await self.backend.fill_limit(symbol, "SELL", shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
+        realized = _realized(held, filled, (result or {}).get("avgFillPrice"))
         if filled < shares:
-            log(f"[{symbol}] rotation sell partial/unfilled {filled}/{shares}; retrying next cycle")
+            log(
+                f"[{symbol}] rotation sell partial/unfilled {filled}/{shares}{realized};"
+                " retrying next cycle"
+            )
             return False
-        log(f"[{symbol}] rotated out: SOLD {shares} @ ~{limit_price:.2f}")
+        log(f"[{symbol}] rotated out: SOLD {shares} @ ~{limit_price:.2f}{realized}")
         self.holding = None
         return True
 

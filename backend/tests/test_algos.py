@@ -573,6 +573,51 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_dual_momentum_rotation_logs_realized_at_the_fills(broker, monkeypatch):
+    """A rotation sell logs `realized=` (before fees, fills' average vs IB's average cost) as
+    scripts/pnl_check.py reads it: without it every rotation day was a CHECK (12-04: scorecard
+    +74.28 vs 0 logged exits). No cost or no fill logs no guessed P&L."""
+    import importlib.util
+    from pathlib import Path
+
+    import etf_dual_momentum_algo as dm
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "pnl_check.py"
+    spec = importlib.util.spec_from_file_location("pnl_check", script)
+    pnl_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pnl_check)
+
+    lines = []
+    monkeypatch.setattr(dm, "log", lines.append)
+    broker.quotes["SCHX"] = {
+        "symbol": "SCHX",
+        "bid": 28.68,
+        "ask": 28.69,
+        "last": 28.68,
+        "spread_pct": 0.0003,
+    }
+    broker.positions["SCHX"] = {"symbol": "SCHX", "position": 72, "avgCost": 27.62}
+    algo = dm.EtfDualMomentumAlgo()
+    algo.backend.http = broker.client()
+    algo.holding = "SCHX"
+
+    async def run():
+        # The algo's own 72 shares (the ledger) at IB's average cost.
+        algo.backend.ledger.add("SCHX", 72)
+        assert await algo._sell_holding(await algo.backend.owned_positions())
+        fill = broker.orders_of("limit", action="SELL")[-1]["limit_price"]
+        want = (fill - 27.62) * 72
+        assert f"(fills @ {fill:.2f}) realized={want:+.2f}" in lines[-1]
+        assert [float(v) for v in pnl_check.PNL.findall(lines[-1])] == [round(want, 2)]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+    assert dm._realized({"avgCost": 10.0}, 3, 9.5).endswith("realized=-1.50")
+    assert dm._realized({"avgCost": 10.0}, 0, 9.5) == ""  # nothing filled
+    assert dm._realized({}, 3, 9.5) == ""  # no cost: no guessed P&L
+
+
 def test_dual_momentum_defaults_are_the_best_tested_configuration():
     """2 / 6 / 12-month mean score with a 1% margin (results/dm_cadence, #83):
     it beat the 12-month / 0.5% rule in the tune and the judge."""
