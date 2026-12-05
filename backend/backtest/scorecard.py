@@ -326,14 +326,17 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
         today = [t for t in closed if ny_day(t["exit_time"]) == day]
         by_hand = [t for t in closed if t["by_hand"]]
         net = sum(t["pnl"] for t in closed)
+        exp = EXPECTATIONS.get(algo)
+        # Judged only from the expectation's first day on (a changed configuration's own set).
+        since = exp.since if exp else ""
+        judged = [t for t in closed if ny_day(t["entry_time"]) >= since]
         totals = {
-            "days": len(days),
-            "real_trades": len(closed),
-            "real_pnl": net,
-            "real_pnl_fixed": sum(t.get("pnl_fixed", t["pnl"]) for t in closed),
+            "days": len([d for d in days if d >= since]),
+            "real_trades": len(judged),
+            "real_pnl": sum(t["pnl"] for t in judged),
+            "real_pnl_fixed": sum(t.get("pnl_fixed", t["pnl"]) for t in judged),
             "sim_trades": None,  # no simulated side here: see `backtest reconcile`
         }
-        exp = EXPECTATIONS.get(algo)
         missing = sum(
             1
             for e in fills

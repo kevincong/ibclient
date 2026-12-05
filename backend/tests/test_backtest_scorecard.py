@@ -1,5 +1,7 @@
 """The daily paper scorecard (backtest/scorecard.py)."""
 
+import dataclasses
+
 import pytest
 from backtest import reconcile, scorecard
 
@@ -267,3 +269,45 @@ def test_rows_carry_the_net_at_tiered(tmp_path):
     # gross $20; billed $1 + $1 at Fixed; at Tiered both orders take liquidity (venue fee
     # passed through), which on 200 shares costs more than Fixed's $1 minimum
     assert r["all_net"] == 18.0 and r["all_net_tiered"] == round(20.0 - t["fees_tiered"], 2)
+
+
+def test_an_expectation_since_a_day_judges_only_trades_from_it(tmp_path, monkeypatch):
+    """A changed configuration starts its own judge set: trades entered before the
+    expectation's `since` and the days before it leave the checks (12-04: ofi's 61 XLF
+    trades were pooled with its 125 SOXX ones against an XLF expectation)."""
+    folder = str(tmp_path)
+    old = [  # 40 losing trades on 12-01, before the change
+        f
+        for i in range(40)
+        for f in (
+            fill(2 * i, "orb", "AAPL", "BOT", 1, 100.0, f"2026-12-01T15:{i:02d}:00+00:00"),
+            fill(2 * i + 1, "orb", "AAPL", "SLD", 1, 90.0, f"2026-12-01T15:{i:02d}:30+00:00"),
+        )
+    ]
+    new = [  # 40 trades on 12-02 losing $2.00 each (1 + 1 fees, flat price)
+        f
+        for i in range(40)
+        for f in (
+            fill(100 + 2 * i, "orb", "AAPL", "BOT", 1, 100.0, f"2026-12-02T15:{i:02d}:00+00:00"),
+            fill(101 + 2 * i, "orb", "AAPL", "SLD", 1, 100.0, f"2026-12-02T15:{i:02d}:30+00:00"),
+        )
+    ]
+    scorecard.save(folder, old + new)
+    exp = reconcile.Expectation(-2.0, 1.0, (1, 60), 25.0, 40, min_days=1)
+    monkeypatch.setitem(reconcile.EXPECTATIONS, "orb", exp)
+    pooled = row(scorecard.build(folder, "2026-12-02"), "orb")["checks"]
+    assert pooled[0][0] == "OUTSIDE" and "over 80 trades," in pooled[0][1]
+    monkeypatch.setitem(reconcile.EXPECTATIONS, "orb", dataclasses.replace(exp, since="2026-12-02"))
+    judged = row(scorecard.build(folder, "2026-12-02"), "orb")["checks"]
+    assert judged[0] == (
+        "OK",
+        "real net per trade at Fixed fees -2.00 over 40 trades since 2026-12-02, band -2.32..-1.68",
+    )
+    assert judged[1] == (
+        "OK",
+        "real trades per day 40.0 over 1 day(s) since 2026-12-02, band 1..60",
+    )
+    assert row(scorecard.build(folder, "2026-12-02"), "orb")["all_trades"] == 80  # totals unchanged
+    monkeypatch.setitem(reconcile.EXPECTATIONS, "orb", dataclasses.replace(exp, since="2026-12-07"))
+    waiting = row(scorecard.build(folder, "2026-12-02"), "orb")["checks"]
+    assert waiting[0] == ("WAIT", "real net per trade: no trades since 2026-12-07 yet")

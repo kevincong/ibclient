@@ -374,6 +374,14 @@ against its noise, 2 sd x sqrt(sim + real trades) / sqrt(2) (outside it,
 check the fill model); and today's worst real trade against the loss limit
 (outside it, check that trade's stop and size). Write an algo's expectation
 down from its backtests before its paper days are read, not after.
+When an algo's configuration changes (another symbol, a new rule), write a new
+expectation with `since` = its first day: trades entered and days before it
+leave the checks (the scorecard's and the tally's), which say `WAIT` until
+trades arrive, while the totals keep everything. order_flow_imbalance moved
+from XLF to SOXX on 11-26 without one, and its check pooled both symbols
+against XLF's one-day sd: OUTSIDE at -2.57 over 186 trades, where the real sd
+($2.98, not $2.00) would have kept it inside. Its expectation was re-set from
+the SOXX paper days and is judged from 2026-12-07.
 
 Read it per algo. For ORB on 2026-11-19 the one trade matched to $0.20. On
 11-20 only 2 of 5 matched, though the opening ranges were identical: ORB

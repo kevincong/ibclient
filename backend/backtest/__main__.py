@@ -467,6 +467,8 @@ def cmd_reconcile(args) -> None:
         print(reconcile.format_gaps(reconcile.entry_gaps(trades, args.algo)))
         print(reconcile.format_gap_parts(reconcile.entry_gap_parts(trades, args.algo)))
         exp = reconcile.EXPECTATIONS.get(args.algo)
+        if exp and exp.since:
+            t = reconcile.totals(args.tally, args.algo, exp.since)
         if exp and t["days"]:
             print(reconcile.format_check(args.algo, reconcile.check(t, real, exp)))
     if args.json:
