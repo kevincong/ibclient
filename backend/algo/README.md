@@ -343,6 +343,11 @@ lower of that and the run's own exit estimate while a commission report is
 still on its way. The exit log line is the estimate (last position price,
 before fees): on 2026-11-23 it said -$8.65 for a stop that really lost
 -$12.71.
+Each 15:55 close reads the symbol's quote first, only so the backend has a
+streaming line to stamp the order's arrival quote from (`python -m backtest
+execq` then measures the exit's cost; without it 4 of the 5 closes of
+11-30..12-04 had none). The close goes out whatever the read returns, as in
+gap continuation.
 
 Scan universe (research option, off by default): `ORB_UNIVERSE_SCAN=SCAN_stVolumeVsAvg5min_DESC`
 (any IB scan code) replaces the fixed list with the scan's top
