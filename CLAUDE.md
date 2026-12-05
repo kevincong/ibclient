@@ -556,7 +556,8 @@ contents (PR #88 wiped the backtest data this way).
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
-  competing IBKR login blocks), an "IB requests" dot from `ib_runtime` (amber on
+  competing IBKR login blocks; another while `/health` `portfolio` misses held positions for
+  10 s+), an "IB requests" dot from `ib_runtime` (amber on
   throttling or any timed-out / refused / failed request; counts in its tooltip), session clock, cancel-all and flatten-all
   kill switches
 - KPI strip: net liq, P&L, leverage, open risk to stops, margin cushion
