@@ -19,11 +19,11 @@ No IBKR connection is needed for the tests: they use a mocked backend and in-pro
 ## Before you open a PR
 
 ```bash
-pytest
-ruff check backend && ruff format --check backend
-mypy                                # type check: the modules in mypy.ini
-cd frontend && npm run lint && npm run build     # when you touched the frontend
+scripts/ci_check.sh                 # CI's backend job: ruff check, ruff format --check, mypy, pytest
+scripts/ci_check.sh --frontend      # + npm ci, lint and build, when you touched the frontend
 ```
+
+It stops at the first failing step, shows that step's output and exits with its code.
 
 CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 26) plus a
 [gitleaks](https://github.com/gitleaks/gitleaks) scan of the history for secrets. To check locally:
