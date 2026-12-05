@@ -70,13 +70,15 @@ def load(folder: str, day: str) -> list[dict]:
 
 
 ARRIVAL_FIELDS = ("arrivalBid", "arrivalAsk", "arrivalAgeS", "arrivalSource")
+STOP_FIELDS = ("stopOrderType", "stopPrice", "stopBid", "stopAsk", "stopQuoteAgeS")
 
 
 def save(folder: str, executions: list[dict]) -> dict[str, int]:
     """Merge executions into their day's file; returns {day: fills in file}.
     A row already saved is replaced only by one that knows its commission
-    (IB reports commissions a moment after the fill). A saved arrival quote
-    survives a later save without one (the backend restarted in between)."""
+    (IB reports commissions a moment after the fill). A saved arrival quote,
+    and a stop fill's stop fields, survive a later save without them (the backend
+    restarted in between)."""
     by_day: dict[str, list[dict]] = {}
     for e in executions:
         by_day.setdefault(ny_day(e["time"]), []).append(e)
@@ -93,6 +95,12 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
                 ):
                     # a backend restart forgets arrivals: keep the one saved before it
                     e = e | {k: old.get(k) for k in ARRIVAL_FIELDS}
+                if (
+                    old is not None
+                    and e.get("stopOrderType") is None
+                    and old.get("stopOrderType") is not None
+                ):
+                    e = e | {k: old.get(k) for k in STOP_FIELDS}  # the same for a stop fill
                 kept[e["execId"]] = e
         rows = sorted(kept.values(), key=lambda e: (_when(e["time"]), e["execId"]))
         os.makedirs(folder, exist_ok=True)

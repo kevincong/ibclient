@@ -124,6 +124,7 @@ class FakeConnIB:
         self.disconnectedEvent = Event()
         self.errorEvent = Event()
         self.streamErrorEvent = Event()
+        self.execDetailsEvent = Event()
         FakeConnIB.instances.append(self)
 
     async def connectAsync(self, **kwargs):

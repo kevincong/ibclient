@@ -3,7 +3,7 @@ import logging
 
 from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 
-from app.core import arrivals, market_calendar, routing
+from app.core import arrivals, market_calendar, routing, stop_fills
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
@@ -495,6 +495,7 @@ class OrderService:
                     "realizedPNL": num(c.realizedPNL) if c and c.execId else None,
                     "liquidity": LIQUIDITY.get(e.lastLiquidity),
                     **arrivals.fields(e.clientId, e.orderId),
+                    **stop_fills.fields(e.execId),
                 }
             )
         rows.sort(key=lambda r: r["time"] or "")

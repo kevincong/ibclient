@@ -15,7 +15,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
 | GET  | `/market/contract/{symbol}` | Stock type, industry, listing |
 | POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick` | Place orders (tag with `X-Order-Ref`) |
-| GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills (with `commission`, `realizedPNL` and `liquidity`: `add` / `remove` / `routed` from IB's `lastLiquidity`, null when IB sent none; `arrivalBid` / `arrivalAsk` / `arrivalAgeS`: the quote streaming when this backend sent the order, stock market / limit orders only, null when unknown), one order (with its arrival quote) |
+| GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills (with `commission`, `realizedPNL` and `liquidity`: `add` / `remove` / `routed` from IB's `lastLiquidity`, null when IB sent none; `arrivalBid` / `arrivalAsk` / `arrivalAgeS`: the quote streaming when this backend sent the order, stock market / limit orders only, null when unknown; on a stock stop fill `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS`: the stop's type and level at the fill (a trail's ratcheted `trailStopPrice`) and the quote streaming then, null otherwise), one order (with its arrival quote) |
 | POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
 | GET  | `/positions/` | Positions |
 | POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |
