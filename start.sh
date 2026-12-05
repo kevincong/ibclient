@@ -420,9 +420,12 @@ case "$1" in
         tail -n 50 -F "$LOG_DIR/backend.log" "$LOG_DIR/frontend.log"
         ;;
     restart)
+        # Waits for /health like deploy: start returns before uvicorn answers, and a check
+        # run right after it read a refused connection as an empty body (12-05 07:52).
         stop
         sleep 1
         start
+        wait_healthy
         ;;
     *)
         echo "Usage: $0 {start|stop|restart|resume|deploy|deploy-check|logs|remote [session-name]}"
