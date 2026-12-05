@@ -40,7 +40,16 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from utils import BACKEND_URL, BackendClient, make_logger, now_ny, order_flags, run_algo
+from utils import (
+    BACKEND_URL,
+    BackendClient,
+    algo_ref,
+    fills,
+    make_logger,
+    now_ny,
+    order_flags,
+    run_algo,
+)
 from utils import session as market_session
 
 # Watchlist: liquid, heavily-covered names that generate tradable news.
@@ -227,6 +236,7 @@ def score_sentiment(headline: str) -> tuple[int, bool]:
 
 
 log = make_logger("news_sentiment", time_fmt="%m-%d %H:%M:%S")
+ORDER_REF = algo_ref("news_sentiment")  # BackendClient(owner="news_sentiment") tags our orders
 
 
 @dataclass
@@ -515,9 +525,20 @@ class NewsSentimentAlgo:
     ) -> None:
         if pos.broker_trail_id is not None:
             await self.backend.cancel(pos.broker_trail_id)
-        price = exit_price if exit_price is not None else (pos.last_market_price or pos.entry_price)
-        pnl = (price - pos.entry_price) * pos.shares
-        log(f"[{symbol}] exited ~@ {price:.2f} pnl={pnl:+.2f} ({reason})")
+        how = "(fills)"
+        if exit_price is None:
+            # Closed by the broker trail or by hand: the closing fills' price when they are
+            # there, else the last price seen, which a stop filling through it can miss by
+            # dollars (12-04: UNH's trail filled at 367.34 on the opening print, 369.13 seen).
+            execs = await self.backend.executions()
+            exit_price = fills.exit_fill(
+                execs or [], symbol, ORDER_REF, "SLD", pos.shares, pos.entry_time
+            )
+        if exit_price is None:
+            how = "est."
+            exit_price = pos.last_market_price or pos.entry_price
+        pnl = (exit_price - pos.entry_price) * pos.shares
+        log(f"[{symbol}] exited @ {exit_price:.2f} {how} pnl={pnl:+.2f} ({reason})")
         self.active.pop(symbol, None)
         self._start_cooldown(symbol)
 

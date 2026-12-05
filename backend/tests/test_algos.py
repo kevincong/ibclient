@@ -1134,6 +1134,47 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_news_sentiment_logs_an_outside_close_at_the_fills(broker, monkeypatch):
+    """12-04: UNH's broker trail filled at 367.34 on the opening print while the last price
+    seen was 369.13; the exit line (read by pnl_check) carries the fill, the estimate only
+    without fills, and never another algo's fill."""
+    import news_sentiment_algo as nsa
+
+    lines = []
+    monkeypatch.setattr(nsa, "log", lines.append)
+    algo = nsa.NewsSentimentAlgo()
+    algo.backend.http = broker.client()
+    entry = FAKE_NOW.replace(hour=10, minute=8)
+
+    def pos():
+        return nsa.ActivePosition(
+            symbol="UNH",
+            shares=2,
+            entry_price=365.80,
+            entry_time=entry,
+            last_market_price=369.13,
+        )
+
+    fill = {
+        "symbol": "UNH",
+        "side": "SLD",
+        "shares": 2.0,
+        "price": 367.34,
+        "time": _utc(entry + timedelta(days=1)),
+    }
+
+    async def run():
+        broker.executions = [{**fill, "orderRef": "algo:news_sentiment"}]
+        await algo._finalize_exit("UNH", pos(), "closed externally")
+        assert lines[-1] == "[UNH] exited @ 367.34 (fills) pnl=+3.08 (closed externally)"
+        broker.executions = [{**fill, "orderRef": "algo:orb"}]  # another algo's sell
+        await algo._finalize_exit("UNH", pos(), "closed externally")
+        assert lines[-1] == "[UNH] exited @ 369.13 est. pnl=+6.66 (closed externally)"
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_news_sentiment_reads_headline_times_as_utc(monkeypatch):
     """IB stamps headlines in UTC. Read as New York time, a 4-hour-old
     headline looked 1 hour in the future and passed the age gate."""
