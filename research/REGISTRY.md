@@ -79,6 +79,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R40 | 2026-12-02 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R41 | 2026-12-04 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R42 | 2026-12-05 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R43 | 2026-12-05 | H-1MREV: fade an extreme 1-minute move (absolute return > k x sd of the prior 30, filtered ex ante so 0.31 x the move beats Fixed fees + the spread) at $1,500, out after H minutes; vs top trade rate under the same cap | Scan Recorder TOP_TRADE_RATE names 11-25..12-04 (tune), 1-min TRADES + BID_ASK bars; judge = first 5 RTH days >= 12-07 | 4 (k 3/4 x H 1/3) | yes | FAIL | FAIL at tune: every variant < 0 net and gross (net -27.2..-34.4 bp, $-4.37..-5.11 a trade, t -4.0..-7.4; 0-1 of 7 days > 0; hit 22-28%); judge not run. Top trade rate on the same days: -38.5 bp, $-2.49 a trade (average notional $798). A cost gate before it read move sizes only | judges/mrev_judge.py |
 <!-- registry:end -->
 
 ## Variants tried per dataset
