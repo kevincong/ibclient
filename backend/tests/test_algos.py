@@ -401,6 +401,8 @@ def test_top_trade_rate_mini_profit_ladder_and_no_time_stop(broker, monkeypatch)
     spread-gated / ask-priced entry path."""
     import top_trade_rate_algo as tt
 
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
+
     # Pin the clock mid-session: at real 15:55-16:00 ET the monitor would be
     # in its end-of-day flatten window and never reach the ratchet logic.
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
@@ -1008,6 +1010,8 @@ def test_top_trade_rate_failed_trail_never_leaves_position_naked(broker, monkeyp
     a live protective order — the old stop is already cancelled by then — and
     the graduation must be retried on the next monitor pass."""
     import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
 
@@ -1902,6 +1906,8 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
     conversion to a trail, and widens it in tiers sized to the runner."""
     import top_trade_rate_algo as tt
 
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
+
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(tt, "NATIVE_EXITS", True)
     algo = tt.TopTradeRateAlgo()
@@ -1951,11 +1957,149 @@ def test_top_trade_rate_native_exit_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_top_trade_rate_ladder_stop_levels():
+    """X5: the stop wants the all-cost break-even once the price is 0.05 R past it, then +0.25 R
+    from +0.5 R (whichever is tighter), and nothing before; mirrored for shorts."""
+    import top_trade_rate_algo as tt
+
+    # long: entry 100, R 2.00, break-even line 100.30
+    assert tt.ladder_stop(1, 100.0, 2.0, 100.39, 100.30) is None  # 0.045 R past the line
+    assert tt.ladder_stop(1, 100.0, 2.0, 100.40, 100.30) == 100.30  # 0.05 R past it
+    assert tt.ladder_stop(1, 100.0, 2.0, 100.99, 100.30) == 100.30  # lock not yet (0.495 R)
+    assert tt.ladder_stop(1, 100.0, 2.0, 101.00, 100.30) == 100.50  # +0.5 R: lock +0.25 R
+    assert (
+        tt.ladder_stop(1, 100.0, 2.0, 101.00, 100.70) == 100.70
+    )  # costs above the lock: break-even
+    # short: entry 50, R 1.00, break-even line 49.85
+    assert tt.ladder_stop(-1, 50.0, 1.0, 49.81, 49.85) is None
+    assert tt.ladder_stop(-1, 50.0, 1.0, 49.80, 49.85) == 49.85
+    assert tt.ladder_stop(-1, 50.0, 1.0, 49.50, 49.85) == 49.75
+
+
+def test_top_trade_rate_ladder_native_lifecycle(broker, monkeypatch):
+    """X5 on a real entry: IB's adjustable stop moves the stop to the all-cost break-even (a plain
+    stop, no trail) 0.05 R past it; at +0.5 R the software locks +0.25 R (cancel, then place);
+    a dip never loosens it; at +1.5 R a 0.5 R trail replaces it, widened from the 3.3 R tier."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "NATIVE_EXITS", True)
+    assert tt.EXIT_LADDER  # the default
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        pos = algo.active_positions["ABC"]
+        limit = round(50.0 * (1 + tt.QUOTE_BUFFER_PCT), 2)
+        r_limit = limit - round(limit * 0.98, 2)
+        stop = broker.orders_of("stop")[-1]
+        start = stop["stop_adjust_stop_price"]
+        assert _covers_costs(start, limit, 1, 10)
+        assert stop["stop_adjust_trigger_price"] == round(start + 0.05 * r_limit, 2)
+        assert not stop.get("stop_adjust_trailing_amount")  # a plain stop move, not a trail
+        assert not broker.orders_of("limit", "SELL")  # no take-profit: the whole position rides
+        r = pos.entry_price * pos.stop_pct
+        n_stops = len(broker.orders_of("stop"))
+
+        async def at(price):
+            broker.positions["ABC"]["marketPrice"] = round(price, 2)
+            await algo.monitor_positions()
+
+        await at(stop["stop_adjust_trigger_price"])  # IB moved the stop: nothing to send
+        assert pos.breakeven_moved and pos.stop_at == pos.breakeven_level()
+        assert not broker.cancelled and len(broker.orders_of("stop")) == n_stops
+
+        await at(pos.entry_price + 0.6 * r)  # lock
+        assert broker.cancelled == [stop["orderId"]]
+        lock = broker.orders_of("stop")[-1]
+        want = max(round(pos.entry_price + 0.25 * r, 2), pos.breakeven_level())
+        assert (lock["stop_price"], lock["quantity"]) == (want, 10) and pos.stop_at == want
+
+        await at(pos.entry_price + 0.3 * r)  # a dip: the stop stays
+        assert len(broker.orders_of("stop")) == n_stops + 1 and len(broker.cancelled) == 1
+
+        await at(pos.entry_price + 1.6 * r)  # the trail
+        assert lock["orderId"] in broker.cancelled
+        trail = broker.orders_of("trailing-stop")[-1]
+        assert (
+            trail["trailing_percent"] == round(0.5 * pos.stop_pct * 100, 2) and pos.trailing_placed
+        )
+
+        await at(pos.entry_price + 3.4 * r)  # the 3.3 R tier: 1.33 R
+        assert broker.orders_of("trailing-stop")[-1]["trailing_percent"] == round(
+            1.33 * pos.stop_pct * 100, 2
+        )
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_ladder_failed_move_keeps_the_old_stop(broker, monkeypatch):
+    """A ladder move IB refuses puts the previous stop back: the position is never naked."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    pos = tt.ActivePosition(
+        symbol="ABC", shares=10, entry_price=50.0, entry_time=FAKE_NOW - timedelta(minutes=1),
+        stop_pct=0.02, last_market_price=50.0, hard_stop_id=7,
+    )  # fmt: skip
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {
+        "symbol": "ABC",
+        "position": 10,
+        "avgCost": 50.0,
+        "marketPrice": 50.6,
+    }
+    real = algo.backend.place_stop
+    asked = []
+
+    async def refuse_the_lock(symbol, shares, price, action="SELL", **kw):
+        asked.append(price)
+        return None if len(asked) == 1 else await real(symbol, shares, price, action, **kw)
+
+    monkeypatch.setattr(algo.backend, "place_stop", refuse_the_lock)
+
+    async def run():
+        await algo.monitor_positions()
+        assert asked == [max(50.25, pos.breakeven_level()), pos.stop_level()]
+        assert pos.hard_stop_id is not None and pos.stop_at == 0.0  # back at the initial stop
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_short_time_stop_keeps_its_arm_under_the_ladder(broker, monkeypatch):
+    """The ladder moves a short's stop to break-even long before +0.5 R; ST10 still closes a
+    short that never reached +0.5 R, as it was forward-tested."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    old = FAKE_NOW - timedelta(seconds=tt.SHORT_TIME_STOP + 60)
+    pos = _ttr_short(tt, entry_time=old, breakeven_moved=True, low_price=49.8)  # +0.2 R best
+    assert algo._short_time_up(pos)
+    assert not algo._short_time_up(
+        _ttr_short(tt, entry_time=old, breakeven_moved=True, low_price=49.5)
+    )
+
+
 def test_top_trade_rate_default_exits_ride_the_whole_position(broker, monkeypatch):
     """By default nothing is scaled out: the bracket carries only the
     adjustable stop, which IB turns at +0.5R into a trail from the entry one
     stop width behind the high."""
     import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
     algo = tt.TopTradeRateAlgo()
@@ -1995,6 +2139,8 @@ def test_top_trade_rate_take_profit_fill_means_the_stop_trails(broker, monkeypat
     IB has turned the stop into a trail — even when the polled portfolio
     price (slow) never showed the trigger."""
     import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(tt, "NATIVE_EXITS", True)
@@ -2064,6 +2210,8 @@ def test_top_trade_rate_native_cleanup_cancels_take_profit(broker, monkeypatch):
     flip exit) first cancels a still-resting take-profit, so it can never
     over-sell."""
     import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
 
     monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
     algo = tt.TopTradeRateAlgo()
@@ -2577,6 +2725,7 @@ def test_top_trade_rate_short_native_exit_lifecycle(broker, monkeypatch):
     """Broker take-profit books a gain as price falls, the trigger is read from
     the low, and the trail is replaced with a BUY trail."""
     tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
     pos = _ttr_short(
         tt, native=True, hard_stop_id=7, tp_id=8, tp_price=49.5, tp_remaining=5, adjust_trigger=49.5
     )
@@ -2603,6 +2752,7 @@ def test_top_trade_rate_short_time_stop_closes_a_short_that_never_got_going(brok
     ~10 min): with TTR_SHORT_TIME_STOP a short past it that never reached the
     break-even arm is closed; one younger, one that reached it, and longs ride."""
     tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
     monkeypatch.setattr(tt, "SHORT_TIME_STOP", 600)
     old = FAKE_NOW - timedelta(minutes=11)
     stale = _ttr_short(tt, entry_time=old, native=True, hard_stop_id=7, adjust_trigger=49.5)
@@ -2690,6 +2840,7 @@ def test_top_trade_rate_short_software_ladder(broker, monkeypatch):
     """Without broker exits: buy back half at the ask, breakeven BUY stop, then a
     BUY trail."""
     tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
     pos = _ttr_short(tt, hard_stop_id=7)
     algo.active_positions["ABC"] = pos
     broker.positions["ABC"] = {"symbol": "ABC", "position": -10, "marketPrice": 49.45}
@@ -2825,7 +2976,7 @@ def test_top_trade_rate_adopts_shorts_on_restart(broker, monkeypatch):
         }
     )
     broker.open_orders = [
-        {"symbol": "ABC", "action": "BUY", "orderType": "STP", "orderId": 7},
+        {"symbol": "ABC", "action": "BUY", "orderType": "STP", "orderId": 7, "auxPrice": 49.9},
         {
             "symbol": "ABC",
             "action": "BUY",
@@ -2844,6 +2995,7 @@ def test_top_trade_rate_adopts_shorts_on_restart(broker, monkeypatch):
     asyncio.run(run())
     abc, de = algo.active_positions["ABC"], algo.active_positions["DEF"]
     assert (abc.side, abc.shares, abc.hard_stop_id, abc.tp_id, abc.native) == (-1, 10, 7, 8, True)
+    assert abc.stop_at == 49.9  # the exit ladder starts from the stop IB holds
     assert (de.side, de.shares) == (-1, 4)
     stop = broker.orders_of("stop")[-1]
     assert (stop["symbol"], stop["action"]) == ("DEF", "BUY")

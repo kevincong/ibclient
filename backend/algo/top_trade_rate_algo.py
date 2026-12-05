@@ -238,6 +238,20 @@ TRAIL_TIERS = [
 # Broker-managed exits (bracket take-profit + IB adjustable stop); "0" uses
 # the software ladder (_bank_mini_profit / _graduate_to_trailing) instead.
 NATIVE_EXITS = os.environ.get("TTR_NATIVE_EXITS", "1") != "0"
+# Exit ladder X5 (RTH, broker stops; on by default, TTR_EXIT_LADDER=0 = the exits before it).
+# Judged 2026-12-03 on ttr's real trades (5-second replays, 11-27..12-03, 92 trades): +0.068 R
+# a trade vs the exits it replaced (paired t 1.32), giving back 15% of the peak profit vs 37%.
+# Every step only tightens the stop:
+# - break-even: the stop moves to the all-cost break-even line once the price is LADDER_BE_R past it
+#   (IB's adjustable stop does it at the trigger: a plain stop move, no trail);
+# - lock: at +LADDER_LOCK_AT_R past entry the stop locks +LADDER_LOCK_R;
+# - trail: from +LADDER_TRAIL_AT_R a trail LADDER_FIRST_W x the tier width (0.5 R) behind; the
+#   TRAIL_TIERS widths from the 3.3 R tier on.
+EXIT_LADDER = os.environ.get("TTR_EXIT_LADDER", "1") != "0"
+LADDER_BE_R = 0.05
+LADDER_LOCK_AT_R, LADDER_LOCK_R = 0.5, 0.25
+LADDER_TRAIL_AT_R = 1.5
+LADDER_FIRST_W = 0.5
 TRAIL_MIN_PCT = 0.5  # absolute clamp on placed trail width (percent)
 TRAIL_MAX_PCT = 4.0
 
@@ -351,6 +365,19 @@ def trail_width_mult(r_multiple: float) -> float:
     return width
 
 
+def ladder_stop(side: int, entry: float, r: float, best: float, breakeven: float) -> float | None:
+    """The stop level the exit ladder wants below the trail, for a position whose best price so
+    far is ``best`` (one R = ``r`` per share; ``breakeven`` = the all-cost break-even line), or
+    None while it wants the initial stop. The trail itself starts at LADDER_TRAIL_AT_R."""
+    level = None
+    if side * (best - breakeven) >= LADDER_BE_R * r:
+        level = breakeven
+    if side * (best - entry) >= LADDER_LOCK_AT_R * r:
+        lock = entry + side * LADDER_LOCK_R * r
+        level = lock if level is None else (max(level, lock) if side > 0 else min(level, lock))
+    return None if level is None else round(level, 2)
+
+
 def realized_today(execs: list[dict]) -> float:
     """Today's realized P&L (after fees) on the symbols this algo traded,
     including manual closes of them; other algos' fills don't count."""
@@ -389,7 +416,10 @@ class ActivePosition:
     tp_id: int | None = None  # resting half-size take-profit limit
     tp_price: float = 0.0
     tp_remaining: int = 0  # take-profit shares not yet filled
-    adjust_trigger: float = 0.0  # price at which IB converts the stop to a trail
+    adjust_trigger: float = (
+        0.0  # price at which IB adjusts the stop (a trail; the ladder: break-even)
+    )
+    stop_at: float = 0.0  # the exit ladder's current broker stop level (0: the initial stop)
     # Software-managed protection (outside RTH): no broker stop is working.
     soft: bool = False
     soft_stop: float = 0.0
@@ -861,6 +891,10 @@ class TopTradeRateAlgo:
                 tp_price=float(tp.get("limitPrice") or 0.0) if tp else 0.0,
                 tp_remaining=int(tp.get("remaining") or tp.get("quantity") or 0) if tp else 0,
                 adjust_trigger=float(tp.get("limitPrice") or 0.0) if tp else 0.0,
+                # The ladder starts from the stop IB holds (it may be at break-even or locked).
+                stop_at=float(stop.get("auxPrice") or 0.0)
+                if stop and not is_trail and EXIT_LADDER
+                else 0.0,
             )
 
             if stop is None and entry > 0:
@@ -1320,7 +1354,9 @@ class TopTradeRateAlgo:
         arm (no trail, no break-even move, no scale-out)."""
         if SHORT_TIME_STOP <= 0 or pos.side > 0 or pos.soft:
             return False
-        if pos.trailing_placed or pos.breakeven_moved or pos.scaled_out:
+        # The ladder's break-even step comes earlier than this arm: ST10 keeps its +0.5 x stop
+        # arm, as it was forward-tested.
+        if pos.trailing_placed or pos.scaled_out or (pos.breakeven_moved and not EXIT_LADDER):
             return False
         if (now_ny() - pos.entry_time).total_seconds() < SHORT_TIME_STOP:
             return False
@@ -1424,11 +1460,23 @@ class TopTradeRateAlgo:
         if not NATIVE_EXITS:
             return None, 0.0, 0, 0.0
         r = abs(limit_price - stop_price)
+        start = breakeven_stop(limit_price, side, shares, spread_half)
+        if EXIT_LADDER:
+            # The ladder's first step: at LADDER_BE_R past the break-even line IB moves the stop
+            # there (a plain stop); the lock and the trail are software moves (_manage_ladder).
+            trigger = round(start + side * max(LADDER_BE_R * r, 0.01), 2)
+            if round(r, 2) == 0:  # sub-tick R: nothing sensible to adjust
+                return None, 0.0, 0, 0.0
+            exits = {
+                "oca_type": 2,
+                "stop_adjust_trigger_price": trigger,
+                "stop_adjust_stop_price": start,
+            }
+            return exits, trigger, scale_out_qty(shares, abs(trigger - limit_price)), trigger
         trigger = round(limit_price + side * BREAKEVEN_FRACTION * r, 2)
         trail = max(0.01, round(TRAIL_TIERS[0][1] * r, 2))
         if trigger == limit_price:  # sub-tick R: nothing sensible to adjust
             return None, 0.0, 0, 0.0
-        start = breakeven_stop(limit_price, side, shares, spread_half)
         if side * (trigger - start) <= 0:  # the costs reach past it: convert later
             trigger = round(start + side * 0.01, 2)
         exits = {
@@ -1762,6 +1810,10 @@ class TopTradeRateAlgo:
                 await self._manage_native(pos, pos.side * int(port.get("position") or 0), pnl_pct)
                 continue
 
+            if EXIT_LADDER:
+                await self._manage_ladder(pos, pnl_pct)
+                continue
+
             # All brackets are multiples of this position's vol-scaled stop width.
             if not pos.trailing_placed:
                 if pnl_pct >= TRAIL_TRIGGER_FRACTION * pos.stop_pct:
@@ -1798,6 +1850,21 @@ class TopTradeRateAlgo:
                 f"[{pos.symbol}] broker take-profit: banked {sold} @ ~{pos.tp_price:.2f} "
                 f"({banked:+.2f}) | {pos.shares} riding | dailyPnL={self.daily_pnl:+.2f}"
             )
+
+        if EXIT_LADDER:
+            if (
+                not pos.breakeven_moved
+                and pos.adjust_trigger
+                and pos.side * (pos.best_price - pos.adjust_trigger) >= 0
+            ):
+                # IB moved the stop to the break-even line at the trigger (no request needed).
+                pos.breakeven_moved = True
+                pos.stop_at = pos.breakeven_level()
+                log(
+                    f"[{pos.symbol}] reached {pos.adjust_trigger:.2f}: broker stop at break-even {pos.stop_at:.2f}"
+                )
+            await self._manage_ladder(pos, pnl_pct)
+            return
 
         if not pos.trailing_placed and pos.side * (pos.best_price - pos.adjust_trigger) >= 0:
             # IB adjusts the stop on touch; the polled price (slow IB portfolio
@@ -2279,10 +2346,59 @@ class TopTradeRateAlgo:
         pos.breakeven_moved = True
         log(f"[{pos.symbol}] remainder {pos.shares} stopped at breakeven @ {stop_price:.2f}")
 
+    async def _manage_ladder(self, pos: ActivePosition, pnl_pct: float) -> None:
+        """The exit ladder on a broker-stopped RTH position (see EXIT_LADDER): move the stop to
+        the level it wants (cancel-then-place, only ever tighter); from +LADDER_TRAIL_AT_R a
+        trail, widened in tiers."""
+        if pos.trailing_placed:
+            await self._maybe_widen_trail(pos, pnl_pct)
+            return
+        r = pos.entry_price * pos.stop_pct
+        if not r:
+            return
+        if pos.gain(pos.best_price) >= LADDER_TRAIL_AT_R * r:
+            if pos.tp_id is not None:  # the trail leaves the stop's OCA group
+                await self.backend.cancel(pos.tp_id)
+                pos.tp_id, pos.tp_remaining = None, 0
+            await self._graduate_to_trailing(
+                pos, pos.gain(pos.last_market_price) * pos.shares, pnl_pct
+            )
+            return
+        want = ladder_stop(pos.side, pos.entry_price, r, pos.best_price, pos.breakeven_level())
+        have = pos.stop_at or pos.stop_level()
+        if want is None or pos.side * (want - have) < 0.01:
+            return
+        await self._move_stop(pos, want)
+
+    async def _move_stop(self, pos: ActivePosition, level: float) -> None:
+        """Replace the broker stop with one at ``level``: cancel first (two live exit-side stops
+        would over-close), put the old level back if the new one fails."""
+        if pos.tp_id is not None:  # a stop placed alone leaves the take-profit's OCA group
+            await self.backend.cancel(pos.tp_id)
+            pos.tp_id, pos.tp_remaining = None, 0
+        old = pos.stop_at or pos.stop_level()
+        if pos.hard_stop_id is not None:
+            await self.backend.cancel(pos.hard_stop_id)
+            pos.hard_stop_id = None
+        new_id = await self.backend.place_stop(pos.symbol, pos.shares, level, pos.exit_action)
+        if new_id is None:
+            pos.hard_stop_id = await self.backend.place_stop(
+                pos.symbol, pos.shares, old, pos.exit_action
+            )
+            status = "kept" if pos.hard_stop_id is not None else "FAILED to re-arm"
+            log(f"[{pos.symbol}] ladder stop @ {level:.2f} failed; {status} stop @ {old:.2f}")
+            return
+        pos.hard_stop_id = new_id
+        pos.stop_at = level
+        pos.breakeven_moved = pos.breakeven_moved or pos.side * (level - pos.breakeven_level()) >= 0
+        log(f"[{pos.symbol}] ladder: stop {old:.2f} -> {level:.2f} (best {pos.best_price:.2f})")
+
     @staticmethod
     def _protective_stop_price(pos: ActivePosition) -> float:
         """Hard-stop level for a position: breakeven once ratcheted, else the
         original vol-scaled stop off entry."""
+        if pos.stop_at:
+            return pos.stop_at
         if pos.breakeven_moved:
             return pos.breakeven_level()
         return pos.stop_level()
@@ -2307,7 +2423,10 @@ class TopTradeRateAlgo:
         stop-width multiples, so quiet and wild symbols scale equivalently;
         the placed width is clamped to sane absolute bounds."""
         r_multiple = pnl_pct / stop_pct if stop_pct else 0.0
-        trail = trail_width_mult(r_multiple) * stop_pct * 100.0  # percent of price
+        mult = trail_width_mult(r_multiple)
+        if EXIT_LADDER and r_multiple < TRAIL_TIERS[2][0]:
+            mult *= LADDER_FIRST_W  # the ladder's tighter first trail (broker trails, RTH)
+        trail = mult * stop_pct * 100.0  # percent of price
         return round(min(max(trail, TRAIL_MIN_PCT), TRAIL_MAX_PCT), 2)
 
     async def _graduate_to_trailing(

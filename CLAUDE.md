@@ -795,9 +795,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   from the "stocks in play" risk design (Zarattini/Barbon/Aziz): vol-scaled stop
   width (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,
   ≤$1.5k). Exits are the same for both sides, mirrored (`ActivePosition.side`),
-  and broker-managed by default (`TTR_NATIVE_EXITS`): an IB adjustable stop that
-  IB converts at +0.5×stop into a trail from break-even after all costs
-  (1×stop behind the best price); software widens the trail in tiers. The whole position rides it:
+  and broker-managed by default (`TTR_NATIVE_EXITS`) with the X5 exit ladder
+  (`TTR_EXIT_LADDER`, default on; `ladder_stop`): at 0.05×stop past the all-cost break-even IB's
+  adjustable stop moves the stop there (a plain stop), at +0.5×stop the software locks +0.25×stop,
+  from +1.5×stop a trail 0.5×stop behind, widened in tiers from 3.3×stop (only ever tighter; cancel
+  then place, the old stop restored if a move fails; ST10 keeps its +0.5×stop arm). Without the
+  ladder: an IB adjustable stop that IB converts at +0.5×stop into a trail from break-even after all
+  costs (1×stop behind the best price); software widens the trail in tiers. The whole position rides it:
   the mini-profit scale-out is off by default (`SCALE_OUT_FRACTION = 0`; it
   lost more in backtests, its order fee being a third of its gain at this
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the

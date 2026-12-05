@@ -176,6 +176,7 @@ def test_protection_hands_over_at_session_changes(broker, monkeypatch):
     """RTH -> after-hours: broker exits are cancelled and the same level is
     held in software. After-hours -> next RTH: a broker stop goes back in."""
     tt, algo, clock = _ttr(broker, monkeypatch, ny(11, 2, 15, 30), {"RTH", "EXT"})
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder
 
     async def run():
         pos = tt.ActivePosition(

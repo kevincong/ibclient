@@ -231,7 +231,18 @@ Per position, all brackets are multiples of a vol-scaled stop width
 (1.5 × realized 30-min vol, clamped 0.8%–2.5%); shares = $12 risk / stop
 distance, capped at $1,500 notional:
 
-- **+0.5× stop — the trade can no longer lose**: the position is protected
+- **Exit ladder X5 (default since 2026-12-03, `TTR_EXIT_LADDER=0` = the exits below):**
+  in RTH with broker stops, three steps that only ever tighten the stop. (1) Once the price
+  is 0.05 R past the all-cost break-even line, the stop moves to that line: the entry
+  bracket's IB adjustable stop does it at its trigger (a plain stop move, no trail). (2) At
+  +0.5 R past entry the stop locks +0.25 R (or stays at break-even if the costs reach past
+  that). (3) From +1.5 R a trail 0.5 R behind the price, widened in the `TRAIL_TIERS` from
+  the 3.3 R tier (1.33 R, 2 R, 2.66 R). Steps 2 and 3 are software moves: cancel, then place;
+  a refused move puts the previous stop back. Positions adopted after a restart start from
+  the stop IB holds. Outside RTH (software stops) the ladder below still applies. Why: on the
+  algo's real trades of 11-27..12-03 (5-second replays, 92 trades) it beat the exits below by
+  +0.068 R a trade (paired t 1.32) and gave back 15% of the peak profit instead of 37%.
+- **+0.5× stop — the trade can no longer lose** (the exits before X5): the position is protected
   from breakeven. By default IB does this itself: the entry bracket's stop is
   an IB *adjustable stop* that IB converts at +0.5× stop into a trailing stop
   starting at break-even **after all costs** (both commissions, half the
@@ -273,7 +284,7 @@ distance, capped at $1,500 notional:
   until the end-of-day flatten.
 - **Short time stop (ST10, `TTR_SHORT_TIME_STOP`, default 600 s; 0 turns it
   off):** a short that hasn't reached the break-even arm
-  (+0.5 x stop) within the limit is closed (journal reason `time`). Why: the
+  (+0.5 x stop; under the X5 ladder too, though its break-even step comes earlier) within the limit is closed (journal reason `time`). Why: the
   book lean shows no direction past ~10 min for either side, and shorts held
   against the scanner names' up-drift ran into their stops (11-24/25: 1 win in
   28 shorts). A 5-s replay of the rule on the real shorts: +$171 on 27 trades,
@@ -728,6 +739,7 @@ If you start/stop them manually:
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
 | `OFI_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ofi/`; the dashboard's Start sets it) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
+| `TTR_EXIT_LADDER`     | `1` (X5 exit ladder; `0`: the exits before it) | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
 | `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
