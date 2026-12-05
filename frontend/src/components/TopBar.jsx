@@ -5,6 +5,10 @@ import { useHealth, useTradeAction } from '../lib/hooks'
 import { Badge, Button, ConfirmDialog } from './ui'
 import { useToast } from '../lib/toast'
 
+// s a held position may lack its portfolio row before the banner shows: a fill's row trails its
+// position event by ~0.1 s; at 10 s the backend starts re-requesting the account updates
+const PORTFOLIO_GAP_S = 10
+
 const SESSIONS = {
   RTH: { label: 'Regular hours', tone: 'gain' },
   EXT: { label: 'Extended hours', tone: 'warn' },
@@ -187,6 +191,16 @@ export default function TopBar() {
             .join('; ') || 'market data is degraded'}
           . Algos have paused new entries and software stops. Log out of the IBKR mobile app (closing it isn't enough) or use a
           second username for it.
+        </div>
+      )}
+
+      {!isError && health?.portfolio?.synced === false && health.portfolio.missing_s >= PORTFOLIO_GAP_S && (
+        <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5 text-center text-xs text-loss" role="alert">
+          <b>TWS holds {health.portfolio.missing.join(', ')} but hasn't sent their portfolio rows</b>
+          {` (${Math.round(health.portfolio.missing_s)} s)`}
+          {' — '}positions reads are refused, so algos keep their last snapshot and the positions table may be
+          incomplete. The backend re-requests the account updates every minute; if this stays, restart the backend
+          (<code className="num">./start.sh restart</code>) for a fresh IB session.
         </div>
       )}
 

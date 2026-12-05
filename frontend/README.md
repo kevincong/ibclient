@@ -12,7 +12,8 @@ standalone algos.
   refused or failed this session; the counts and IB's error / warning codes in its tooltip) (a red
   banner when another login on the same IBKR username, such as the mobile
   app, blocks live quotes and/or historical data; the order ticket then tags
-  quotes DELAYED / FROZEN), current US
+  quotes DELAYED / FROZEN; another red banner while `/health` `portfolio` reports held
+  positions without portfolio rows for 10 s or more: positions reads are refused until they arrive), current US
   market session with the New York clock, theme toggle, and the two kill
   switches (cancel all orders, flatten all), both behind a confirmation.
 - **KPI strip**: net liquidation, day / unrealized / realized P&L, gross
