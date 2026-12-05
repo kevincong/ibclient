@@ -99,6 +99,43 @@ def test_orb_full_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_orb_reads_the_quote_before_each_end_of_day_close(broker, monkeypatch):
+    """The backend stamps an order's arrival quote only from a line already streaming, so the
+    15:55 close goes out right after a quote read (execq measures the exit's crossing cost);
+    a failed read never holds the close up."""
+    import opening_range_breakout_algo as orb
+
+    now = [FAKE_NOW]
+    monkeypatch.setattr(orb, "now_ny", lambda: now[0])
+    specs = [(9, 30 + i, 100.5, 101.0, 100.0, 100.5, 1000) for i in range(15)]
+    specs += [(9, 45 + i, 100.8, 101.0, 100.6, 100.9, 900) for i in range(14)]
+    specs += [(9, 59, 101.0, 101.4, 101.0, 101.3, 2500)]
+    for sym in ("TSLA", "NVDA"):
+        broker.history[sym] = bars_for(DAY, specs)
+        broker.quotes[sym] = {
+            "symbol": sym, "bid": 101.28, "ask": 101.32, "last": 101.30, "spread_pct": 0.0004,
+        }  # fmt: skip
+    for s in orb.SYMBOLS:
+        broker.history.setdefault(s, [])
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        await algo._cycle()
+        assert {"TSLA", "NVDA"} <= set(algo.active)
+        broker.quotes.pop("NVDA")  # its quote now fails
+        now[0] = FAKE_NOW.replace(hour=15, minute=56)
+        broker.requests.clear()
+        await algo._cycle()
+        assert "TSLA" not in broker.positions and "NVDA" not in broker.positions
+        paths = [r.url.path for r in broker.requests]
+        for sym in ("TSLA", "NVDA"):
+            assert f"/market/quote/{sym}" in paths[: paths.index(f"/positions/close/{sym}")]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_orb_loss_limit_reads_the_fills_and_survives_a_restart(broker, monkeypatch):
     """11-23: a stop filled at 347.56 with $2.03 fees lost $12.71, but the
     estimate from the last position price (348.07, no fees) said -$8.65. The

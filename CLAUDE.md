@@ -882,7 +882,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   risk with the stop at the range midpoint, ratchets to break-even after all
   costs at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
-  before the close. A restart adopts its longs with the stop or trail already
+  before the close (a quote read before each close so its arrival quote is stamped
+  for `execq`). A restart adopts its longs with the stop or trail already
   working (never a second one). Its exit line logs `realized=` at the closing fills' average
   (`fills.exit_fill`; the last position price seen, `~@ ... est.`, only before they arrive), which
   `scripts/pnl_check.py` reads. Research option `ORB_UNIVERSE_SCAN` (off by default): the
