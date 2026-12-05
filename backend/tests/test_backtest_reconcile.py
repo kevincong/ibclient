@@ -351,3 +351,26 @@ def test_a_fixed_billed_round_trip_is_also_priced_at_tiered_from_its_liquidity()
     assert t["fees_tiered"] == pytest.approx(tiered, abs=0.005)
     assert t["pnl_tiered"] == pytest.approx(20.0 - tiered, abs=0.005)
     assert t["pnl_fixed"] == pytest.approx(t["pnl"], abs=0.01)  # billed Fixed
+
+
+def test_each_expectation_is_written_for_the_pinned_run_env():
+    """A forward test's expectation holds for one configuration: order flow moved from XLF to SOXX
+    on 11-26 (#140) and its check pooled both symbols against XLF's band until 12-04. Changing an
+    algo's pinned run_env now fails here until its expectation is re-set (new ``since``) or the
+    fingerprint is updated with a comment saying why the old one still holds."""
+    from app.services.algo_service import ALGOS
+
+    by_key = {a["key"]: a for a in ALGOS}
+    stale = {
+        key: reconcile.env_fingerprint(by_key[key].get("run_env"))
+        for key, exp in reconcile.EXPECTATIONS.items()
+        if exp.run_env != reconcile.env_fingerprint(by_key[key].get("run_env"))
+    }
+    assert not stale, f"run_env changed since the expectation was written (now {stale})"
+
+
+def test_env_fingerprint_ignores_key_order_and_sees_values():
+    a = reconcile.env_fingerprint({"OFI_SYMBOLS": "XLF", "OFI_RECORD_BOOKS": "1"})
+    assert a == reconcile.env_fingerprint({"OFI_RECORD_BOOKS": "1", "OFI_SYMBOLS": "XLF"})
+    assert a != reconcile.env_fingerprint({"OFI_SYMBOLS": "SOXX", "OFI_RECORD_BOOKS": "1"})
+    assert reconcile.env_fingerprint(None) == reconcile.env_fingerprint({})
