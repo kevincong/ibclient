@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.15"
       - name: Build pages
         run: python scripts/sync_wiki.py "$RUNNER_TEMP/wiki-out" "$GITHUB_REPOSITORY"
       - name: Push to the wiki

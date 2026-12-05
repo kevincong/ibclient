@@ -239,7 +239,7 @@ Laptop setup, once:
 1. Install TWS or Gateway, log in to the **paper** account and apply the API
    settings from [step 3 of the setup guide](setup.md#3-tws--ib-gateway-settings).
 2. Clone the repo (same path as on the main machine if you can), then
-   `python3.14 -m venv .venv && source .venv/bin/activate`, `pip install -r
+   `python3.15 -m venv .venv && source .venv/bin/activate`, `pip install -r
    requirements.txt -r requirements-dev.txt`, `cd frontend && npm install`.
 3. Copy `.env` and, if you use them, `private/` and the data folders above.
 4. Run `pytest` to confirm the checkout works; run `./start.sh start` only if

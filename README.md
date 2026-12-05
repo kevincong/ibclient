@@ -9,7 +9,7 @@ MCP server so Claude can look at and operate the account.
 
 [![CI](https://github.com/kevincong/ibclient/actions/workflows/ci.yml/badge.svg)](https://github.com/kevincong/ibclient/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)
+![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB?logo=python&logoColor=white)
 ![Node 22 | 24 | 26](https://img.shields.io/badge/node-22%20%7C%2024%20%7C%2026-339933?logo=node.js&logoColor=white)
 ![React 19](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
 ![IBKR](https://img.shields.io/badge/broker-Interactive%20Brokers-D81222)
@@ -129,7 +129,7 @@ setting. Then:
 
 ```bash
 git clone https://github.com/kevincong/ibclient.git && cd ibclient
-python3.14 -m venv .venv && source .venv/bin/activate
+python3.15 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 (cd frontend && npm install)
 

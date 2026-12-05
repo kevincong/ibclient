@@ -17,9 +17,9 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
   them through `app/core/ib_numbers.py` (`num` / `qty` / `has`, `bar_time` = a bar's
   UTC stamp in New York time) so responses stay floats as before. `order_tags.tagged`
   gives every order without a `tif` DAY (an empty one is refused, error 10052)
-- Python 3.14 (`ruff.toml` targets py314; ruff formats `except (A, B):` as the
-  3.14-only `except A, B:`, so older interpreters can't import the code); the Docker
-  image runs 3.15, and CI runs the backend checks on both
+- Python 3.15, everywhere: the local `.venv`, CI and the Docker image (`ruff.toml` targets
+  py315, `mypy.ini` 3.15; ruff formats `except (A, B):` as the 3.14+ `except A, B:`, so
+  older interpreters can't import the code)
 
 **Frontend:**
 - React 19 + Vite, Tailwind CSS v4 (semantic theme tokens, dark default +
