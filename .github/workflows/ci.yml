@@ -15,9 +15,9 @@ jobs:
           python-version: "3.15"  # the project's one Python: local venv, CI and the Docker image
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - run: pip install -r requirements.txt -r requirements-dev.txt
+            requirements*.txt
+            constraints.txt
+      - run: pip install -r requirements-dev.txt -c constraints.txt  # the tested versions, as local and Docker
       - run: ruff check backend scripts research/judges research/check_registry.py
       - run: ruff format --check backend scripts
       - run: mypy  # the gated modules in mypy.ini; known-error modules are listed there and skipped

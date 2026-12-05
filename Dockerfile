@@ -15,8 +15,8 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Dependencies first, for layer caching.
-COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+COPY requirements.txt constraints.txt .
+RUN pip install --upgrade pip && pip install -r requirements.txt -c constraints.txt
 
 # Application code (backend/config.json is part of it; mount your own over it).
 COPY backend/ ./backend/

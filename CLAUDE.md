@@ -104,9 +104,10 @@ scripts/               # operations tools (index: scripts/README.md): preflight.
 ## Development Commands
 
 ```bash
-# Install dependencies (runtime / +dev tooling)
-pip install -r requirements.txt
-pip install -r requirements-dev.txt
+# Install dependencies (runtime / +dev tooling) at the tested versions: requirements*.txt are floors,
+# constraints.txt pins what CI, the Docker image and local venvs install (tests/test_constraints.py)
+pip install -r requirements.txt -c constraints.txt
+pip install -r requirements-dev.txt -c constraints.txt
 
 # Run FastAPI development server
 fastapi dev backend/main.py

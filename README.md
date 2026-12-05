@@ -130,7 +130,7 @@ setting. Then:
 ```bash
 git clone https://github.com/kevincong/ibclient.git && cd ibclient
 python3.15 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt   # the versions CI tests
 (cd frontend && npm install)
 
 ./start.sh start                # backend :8000 + dashboard :5173 (logs in logs/)
@@ -192,7 +192,7 @@ Dockerfile            the backend API only (see docs/setup.md)
 ## Development
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c constraints.txt
 pytest                              # no IBKR needed
 ruff check backend && ruff format --check backend
 cd frontend && npm run lint && npm run build

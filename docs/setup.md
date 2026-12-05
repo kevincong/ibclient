@@ -95,8 +95,8 @@ git clone https://github.com/kevincong/ibclient.git
 cd ibclient
 python3.15 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt      # runtime
-pip install -r requirements-dev.txt  # + test / lint tools (optional)
+pip install -r requirements.txt -c constraints.txt      # runtime, at the tested versions
+pip install -r requirements-dev.txt -c constraints.txt  # + test / lint tools (optional)
 cd frontend && npm install && cd ..
 ```
 

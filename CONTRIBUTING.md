@@ -10,7 +10,7 @@ on code you only need:
 
 ```bash
 python3.15 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c constraints.txt   # the versions CI tests
 (cd frontend && npm install)        # Node 22.12 or newer
 ```
 
