@@ -78,6 +78,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R39 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R40 | 2026-12-02 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R41 | 2026-12-04 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R42 | 2026-12-05 | - | - | - | yes | OPEN | pre-registered before its data | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
