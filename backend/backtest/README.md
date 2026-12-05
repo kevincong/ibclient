@@ -485,7 +485,9 @@ The spread model (`synth.py`: a base, a term for the bar's range and a
 liquidity term from the day's average dollar volume) was fitted on RTH
 books. `algo/utils/quote_recorder.py` (the **Quote Recorder** dashboard
 card) records the real quote every 5 s in every session to
-`data/quotes/<date>/<SYMBOL>.csv` (`quotes.py`), and
+`data/quotes/<date>/<SYMBOL>.csv` (`quotes.py`; with the touch's sizes,
+`bid_size` / `ask_size`), plus, once a second, the quote of every symbol
+top trade rate holds to `data/quotes_held/` (`QREC_FOLLOW`), and
 
 ```bash
 python -m backtest spreads --data backtest/data/ext            # all bar days vs all recordings

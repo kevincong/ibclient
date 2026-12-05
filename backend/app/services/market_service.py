@@ -240,6 +240,10 @@ class MarketService:
             )
             bid = _first_valid(ticker.bid)
             ask = _first_valid(ticker.ask)
+            # the sizes at the touch (shares), only beside a price: the touch's lean predicts
+            # the next tick (L1 imbalance / microprice, `app/core/order_book.py`)
+            bid_size = num(getattr(ticker, "bidSize", None)) if bid is not None else None
+            ask_size = num(getattr(ticker, "askSize", None)) if ask is not None else None
             last = _ticker_price(ticker)
             close = _first_valid(ticker.close)
             # marketDataType is None until IB reports the stream's type ("unknown",
@@ -267,6 +271,8 @@ class MarketService:
             "symbol": contract.symbol,
             "bid": bid,
             "ask": ask,
+            "bid_size": bid_size,
+            "ask_size": ask_size,
             "last": last,
             "spread_pct": spread_pct,
             # Algos must not price orders or run stops off non-live data

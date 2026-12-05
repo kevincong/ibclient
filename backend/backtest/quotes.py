@@ -30,7 +30,23 @@ from .data import DataStore, ny_date
 from .synth import DaySeries, SimParams
 
 QUOTE_DIR = os.path.join(DATA_DIR, "quotes")
-FIELDS = ["ts", "ny", "session", "bid", "ask", "last", "spread_pct", "data_type", "live"]
+# the touch's sizes last: a file started before they were recorded keeps its own header
+FIELDS = [
+    "ts",
+    "ny",
+    "session",
+    "bid",
+    "ask",
+    "last",
+    "spread_pct",
+    "data_type",
+    "live",
+    "bid_size",
+    "ask_size",
+]
+# 1-s quotes of what the trading algos hold (the Quote Recorder's follow mode): the touch during a hold,
+# for exit research (a touch-based lock vs the shipped exits); same columns
+HELD_DIR = os.path.join(DATA_DIR, "quotes_held")
 SAMPLE_SECONDS = 5
 # (label, start, end), New York time; overnight wraps midnight
 WINDOWS = [
