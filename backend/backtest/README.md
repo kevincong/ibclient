@@ -394,6 +394,12 @@ from XLF to SOXX on 11-26 without one, and its check pooled both symbols
 against XLF's one-day sd: OUTSIDE at -2.57 over 186 trades, where the real sd
 ($2.98, not $2.00) would have kept it inside. Its expectation was re-set from
 the SOXX paper days and is judged from 2026-12-07.
+Each expectation also carries `run_env`, a fingerprint (`env_fingerprint`) of
+the algo's pinned `run_env` in `algo_service.ALGOS` it was written for, and a
+test fails while the two differ: a change there has to re-set the expectation
+or update the fingerprint with a comment saying why the old one still holds.
+Top trade rate's and gap's exclusion lists are built from every algo's paper
+symbols, so another algo's new symbol flags them too.
 
 Read it per algo. For ORB on 2026-11-19 the one trade matched to $0.20. On
 11-20 only 2 of 5 matched, though the opening ranges were identical: ORB
