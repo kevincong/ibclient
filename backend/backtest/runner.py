@@ -32,6 +32,7 @@ from app.core import costs
 from app.core.market_calendar import NY, is_trading_day
 
 from . import vclock, workers
+from .book import RecordedBooks
 from .broker import SimBroker, trip_row
 from .data import DataStore
 from .news import NEWS_DIR, SimNews
@@ -84,7 +85,8 @@ def run_window(task: dict) -> dict:
     module_name, class_name = ALGOS[task["algo"]]
     constants, sim, env = split_overrides(task.get("overrides") or {})
     params = SimParams(**sim)
-    market = MarketSim(DataStore(task["data_dir"]), params)
+    books = RecordedBooks(task["books_dir"]) if task.get("books_dir") else None
+    market = MarketSim(DataStore(task["data_dir"]), params, books)
     broker = SimBroker(market, params)
     backend = SimBackend(
         market,
@@ -174,6 +176,7 @@ def run_window(task: dict) -> dict:
         "executions": len(broker.executions),
         "requests": backend.requests,
         "screener": backend.screener,
+        "books": {"served": books.served, "synthetic": books.synthetic} if books else {},
         "journal": journal,
         "error": error,
     }
