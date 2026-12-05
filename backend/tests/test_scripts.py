@@ -515,3 +515,41 @@ def test_rotate_logs_gzips_and_empties_big_logs_and_keeps_the_newest_archives(tm
     assert r.returncode == 0 and (logs / "backend.log").stat().st_size == 0
     assert (logs / "frontend.log").stat().st_size == 10
     assert len(list(logs.glob("backend.log.*.gz"))) == 2  # the new archive and the newest old one
+
+
+# --- after_close.sh ----------------------------------------------------------------------------
+
+
+def _step(text: str, needle: str) -> tuple[int, str, str]:
+    """(where, first line, the command with its continuation lines) of the step running ``needle``."""
+    line = next(x for x in text.splitlines() if needle in x)
+    i = text.index(line)
+    end = i
+    while True:
+        end = text.index("\n", end) + 1
+        if not text[:end].rstrip("\n").endswith("\\"):
+            return i, line, text[i:end]
+
+
+def test_after_close_reconciles_from_the_saved_fills():
+    """Each reconcile reads the fills the scorecard saved: from the backend, a past day (``after_close.sh
+    DAY``) would reconcile 0 real trades, since IB keeps only today's (12-04: ttr's 12-02 / 12-03 rows)."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    for algo in ("orb", "top_trade_rate"):
+        _, _, step = _step(text, f"reconcile {algo} ")
+        assert "--executions backtest/data/executions/$DAY.json" in step, algo
+    assert text.index("backtest scorecard") < text.index(
+        "reconcile orb "
+    )  # the fills are saved first
+
+
+def test_after_close_reconciles_ttr_on_its_recorded_books_after_fetching_its_bars():
+    """top_trade_rate's daily reconcile replays the books it read (book_ttr) and the recorded scans:
+    without them the simulator matched 10 of 130 real trades over 12-02..12-04, with them 41."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    i, line, step = _step(text, "reconcile top_trade_rate ")
+    assert (
+        "--books-dir backtest/data/book_ttr" in step and "--scans-dir backtest/data/scans" in step
+    )
+    assert "--data backtest/data/ttr_dyn" in step and "SKIP_RECONCILE" in line
+    assert text.index("--data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt") < i  # its bars first
