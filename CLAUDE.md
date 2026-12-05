@@ -906,7 +906,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   pre/after-hours (and overnight) run the same trail in software and exit via
   session-configured marketable limits, since native stops don't fill outside
   RTH. Strongly bearish fresh news force-exits a holding; an exit that only
-  partly fills keeps the remainder tracked and retries every tick. Runs RTH,
+  partly fills keeps the remainder tracked and retries every tick. Its exit line logs
+  `pnl=` at the closing fills, also for a close by the broker trail or by hand (`fills.exit_fill`;
+  the last price seen, `est.`, only before they arrive), which `scripts/pnl_check.py` reads. Runs RTH,
   extended, and overnight. Opt-in filters (off by default): `NEWS_SESSIONS`
   (entry sessions), `REQUIRE_NAME` (the headline must name the company: IB
   files peer stories under a symbol) and `DEDUPE_JACCARD` (skip retellings of
