@@ -96,6 +96,9 @@ def test_tally_keeps_one_row_per_algo_day_and_sums_them(tmp_path):
     assert t["real_pnl"] == pytest.approx(-31.89) and t["sim_pnl"] == pytest.approx(-69.87)
     assert t["matched"] == 3 and t["real_only"] == 3 and t["sim_only"] == 2
     assert "tally over 2 day(s): real 6 trades -31.89" in reconcile.format_totals(t)
+    # from an expectation's `since`: only that day on
+    t = reconcile.totals(path, "orb", since="2026-11-20")
+    assert t["days"] == 1 and t["real_trades"] == 5 and t["real_pnl"] == pytest.approx(-21.29)
 
 
 def _totals(days, real, real_pnl, sim, sim_pnl):

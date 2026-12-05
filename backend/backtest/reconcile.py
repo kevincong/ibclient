@@ -335,9 +335,9 @@ def format_gaps(gaps: list[float]) -> str:
     )
 
 
-def totals(path: str, algo: str) -> dict:
-    """The algo's tally summed over its days."""
-    rows = [r for r in read_tally(path) if r["algo"] == algo]
+def totals(path: str, algo: str, since: str = "") -> dict:
+    """The algo's tally summed over its days (from ``since``, a YYYY-MM-DD, when given)."""
+    rows = [r for r in read_tally(path) if r["algo"] == algo and r["day"] >= since]
     out = {"days": len(rows)}
     for key in ("real_trades", "sim_trades", "matched", "real_only", "sim_only"):
         out[key] = sum(int(r[key]) for r in rows)
@@ -371,6 +371,9 @@ class Expectation:
     min_trades: int  # the mean is judged only from this many real trades
     min_days: int = 5  # trades per day are judged only from this many days
     source: str = ""
+    # First day (YYYY-MM-DD) of the configuration this is written for: trades entered and days
+    # before it are left out of the checks, so a changed algo starts a new judge set ("" = all).
+    since: str = ""
 
 
 ALL_PAPER = "all algos on paper, 2026-11-24"
@@ -391,7 +394,13 @@ EXPECTATIONS = {
     "top_trade_rate": Expectation(-2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER),
     "vwap_reversion": Expectation(-2.2, 2.0, (0, 6), 10.0, 40, source=ALL_PAPER),
     "gap_continuation": Expectation(-2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER),
-    "order_flow_imbalance": Expectation(-2.2, 2.0, (0, 40), 15.0, 40, source=ALL_PAPER),
+    # Re-set 2026-12-04 for SOXX (#140 moved it off XLF 11-26 without a new expectation, so the
+    # check pooled both symbols against XLF's one-day sd: -2.57 over 186 trades, OUTSIDE -2.49..-1.91;
+    # with the real sd, $2.98, it was inside). From the SOXX paper trades 11-27..12-04: 125, mean
+    # -$2.77 at Fixed, sd $3.00, 10-40 a day, worst -$7.20. Judged on new days only (from 12-07).
+    "order_flow_imbalance": Expectation(
+        -2.8, 3.0, (0, 40), 15.0, 40, source="SOXX paper 11-27..12-04", since="2026-12-07"
+    ),
     "news_sentiment": Expectation(-2.0, 15.0, (0, 3), 45.0, 20, source=ALL_PAPER),
     # Trades per day re-set 2026-12-01 (user OK): its own 40-day backtest (results/soxl_unknown_ab) trades
     # 3.3 / 10.9 a day by half; 1-4 took the first half only. Paper: 6 a day lately.
@@ -401,6 +410,10 @@ EXPECTATIONS = {
 }
 
 
+def _since(exp: Expectation) -> str:
+    return f" since {exp.since}" if exp.since else ""
+
+
 def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]:
     """The pre-registered checks of a forward test, as (status, line) with
     status OK, OUTSIDE or WAIT (too few trades or days to judge yet).
@@ -408,6 +421,8 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
     ``t`` is the tally's totals, ``today`` the day's closed real trades."""
     out = []
     n = t["real_trades"]
+    if not n and exp.since:  # a new judge set that hasn't started: say so, not nothing
+        out.append(("WAIT", f"real net per trade: no trades since {exp.since} yet"))
     if n:
         # judged at Fixed fees, as the expectation was written (``round_trips``)
         mean = t.get("real_pnl_fixed", t["real_pnl"]) / n
@@ -419,7 +434,7 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
         out.append(
             (
                 status,
-                f"real net per trade at Fixed fees {mean:+.2f}{paid} over {n} trades, "
+                f"real net per trade at Fixed fees {mean:+.2f}{paid} over {n} trades{_since(exp)}, "
                 f"band {lo:+.2f}..{hi:+.2f}"
                 + (f" (judged from {exp.min_trades} trades)" if status == "WAIT" else ""),
             )
@@ -432,7 +447,7 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
         out.append(
             (
                 status,
-                f"real trades per day {per_day:.1f} over {days} day(s), band {lo:g}..{hi:g}"
+                f"real trades per day {per_day:.1f} over {days} day(s){_since(exp)}, band {lo:g}..{hi:g}"
                 + (f" (judged from {exp.min_days} days)" if status == "WAIT" else ""),
             )
         )
