@@ -340,7 +340,11 @@ contents (PR #88 wiped the backtest data this way).
   order while it keeps working, so a TWS / MCP-server order is a 400 naming
   its client), and a global kill switch
   (`POST /orders/cancel-all`)
-- Positions with single and bulk exit
+- Positions with single and bulk exit. `/positions/` and `/account/portfolio` answer 503 while
+  TWS's position list holds something its portfolio stream hasn't reported (after TWS restarted
+  itself on 12-04 the reconnected session got positions but no portfolio rows: `[]` read as flat,
+  and a restarted algo's ledger shrank to it); after 10 s the backend re-requests the account
+  updates (at most once a minute)
 - Hedge suggestions (`GET /positions/hedge/{symbol}?quantity=` signed,
   `services/hedge_service.py`, math in `core/hedge_math.py`; 1 Y daily bars
   cached 10 min): a stop 2 x ATR(14) away with its max loss, the one-day 95%
