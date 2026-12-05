@@ -190,6 +190,9 @@ class IBConnection:
         ib.disconnectedEvent += self._on_disconnected
         ib.errorEvent += self._on_error
         ib.streamErrorEvent += self._on_stream_error
+        from app.core import stop_fills  # here: it imports market data, which imports this module
+
+        ib.execDetailsEvent += stop_fills.on_exec  # where each live stop fill stood
         self.ib = ib
         self.connected_at = time.time()
         self.scanner_cancels = 0  # this session's routine 162s (ib_async counts them as errors)

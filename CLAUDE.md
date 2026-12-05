@@ -338,7 +338,13 @@ contents (PR #88 wiped the backtest data this way).
   clients' orders without a saved line; kept in memory and appended to
   `backtest/data/arrivals/<day>.jsonl` (a recording), so a backend reload or restart doesn't
   lose them; also on `GET /orders/{id}`;
-  saved with the day's fills, and a later save without it keeps it)
+  saved with the day's fills, and a later save without it keeps it), and on a stock stop fill
+  (STP / STP LMT / TRAIL / TRAIL LIMIT, an adjustable stop in whatever type IB converted it to)
+  `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS` (`app/core/stop_fills.py`:
+  the stop level TWS last reported before the fill, a trail's ratcheted `trailStopPrice`, and the
+  bid / ask already streaming then, never requested; kept per execution, appended to
+  `backtest/data/stopfills/<day>.jsonl` (a recording) and saved with the day's fills like the
+  arrivals; slippage = side x (stop - fill))
   (`GET /orders/executions`; backend.log keeps live fills and IB's correction warnings, not ib_async's
   line per execution IB re-sends to answer each request), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids

@@ -283,6 +283,17 @@ def isolated_arrivals(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_stop_fills(tmp_path, monkeypatch):
+    """Stop fills go to a per-test folder, never backend/backtest/data/stopfills."""
+    from app.core import stop_fills
+
+    monkeypatch.setattr(stop_fills, "DIR", tmp_path / "stopfills")
+    stop_fills.clear()
+    yield
+    stop_fills.clear()
+
+
+@pytest.fixture(autouse=True)
 def isolated_conn_events(tmp_path, monkeypatch):
     """The IB connection history goes to a per-test folder, never backend/backtest/data/ib_events."""
     from app.core import conn_events

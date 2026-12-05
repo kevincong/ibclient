@@ -182,6 +182,7 @@ class _PoolIB:
         self.errorEvent = Event("errorEvent")
         self.disconnectedEvent = Event("disconnectedEvent")
         self.streamErrorEvent = Event("streamErrorEvent")
+        self.execDetailsEvent = Event("execDetailsEvent")
         self.wrapper = None
         self._connected = False
 
