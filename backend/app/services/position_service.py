@@ -34,6 +34,7 @@ _missing_since: dict[
 ] = {}  # conId -> when ib.positions() first held it without a portfolio row
 _resync_at = -RESYNC_EVERY
 _resync_tasks: set = set()
+_resync_count = 0  # account-update re-requests on this backend's life
 
 
 def _unreported(ib) -> list[str]:
@@ -56,13 +57,14 @@ def _unreported(ib) -> list[str]:
 def _resync(ib) -> None:
     """Re-request the account updates (which carry the portfolio rows) once the gap has lasted
     RESYNC_AFTER, at most every RESYNC_EVERY; in the background, never awaited by the read."""
-    global _resync_at
+    global _resync_at, _resync_count
     now = clock.monotonic()
     if not _missing_since or now - min(_missing_since.values()) < RESYNC_AFTER:
         return
     if now - _resync_at < RESYNC_EVERY:
         return
     _resync_at = now
+    _resync_count += 1
     accounts = sorted({p.account for p in ib.positions() if qty(p.position)})
     for account in accounts:
         log.warning(
@@ -81,6 +83,30 @@ async def _request_updates(ib, account: str) -> None:
         await asyncio.wait_for(ib.reqAccountUpdatesAsync(account), 30)
     except Exception as e:  # the next read tries again after RESYNC_EVERY
         log.warning("account updates re-request failed: %s: %s", type(e).__name__, e)
+
+
+def portfolio_status() -> dict | None:
+    """/health's view of the gap /positions refuses: ``synced`` false while TWS holds a position its
+    portfolio hasn't reported, the symbols, how long the oldest has been missing (s) and the
+    account-update re-requests so far. Reading it also starts a due re-request, so the gap heals
+    even while no algo reads positions. None while IB is disconnected."""
+    if not ib_connection.connected:
+        return None
+    try:  # /health must answer whatever this read meets
+        ib = ib_connection.get_ib()
+        missing = _unreported(ib)
+        if missing:
+            _resync(ib)
+    except Exception as e:
+        log.warning("portfolio status unavailable: %s: %s", type(e).__name__, e)
+        return None
+    since = min(_missing_since.values()) if _missing_since else None
+    return {
+        "synced": not missing,
+        "missing": missing,
+        "missing_s": round(clock.monotonic() - since, 1) if since is not None else 0.0,
+        "resyncs": _resync_count,
+    }
 
 
 def portfolio_items() -> list[dict]:

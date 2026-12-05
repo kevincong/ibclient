@@ -150,6 +150,9 @@ _COVERAGE = {
 }
 
 
+PORTFOLIO_ALERT_S = 30  # s: a fill's position event leads its portfolio row by ~0.1 s
+
+
 def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
     """Alert key -> text for the backend / TWS / IB server / market data."""
     if health is None:
@@ -164,6 +167,13 @@ def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
             found["tws"] += f" — IB error {code if code is not None else '?'}: {what}"
     elif health.get("ib_server_connected") is False:
         found["ib_server"] = "🔴 TWS cut off from IB's servers"
+    pf = health.get("portfolio") or {}
+    if pf.get("synced") is False and (pf.get("missing_s") or 0) >= PORTFOLIO_ALERT_S:
+        found["portfolio"] = (
+            f"🔴 Portfolio missing held {', '.join(pf.get('missing') or [])} for "
+            f"{pf.get('missing_s'):.0f} s: /positions answers 503, algos keep their last snapshot "
+            f"({pf.get('resyncs', 0)} re-request(s); a backend restart opens a fresh session)"
+        )
     md = health.get("market_data") or {}
     if md.get("live") is False and market_session(now) != "CLOSED":
         blocked = ", ".join(md.get("blocked") or []) or "competing login?"

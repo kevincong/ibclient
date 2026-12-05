@@ -4,7 +4,8 @@
 Usage: scripts/preflight.py [--backend URL] [--min-free-gb 10] [--skip-aws]
 Exit status 1 if anything is FAIL (not paper, IB down, disk nearly full); WARN lines need a look.
 
-Checks: /health is paper_trading with a DU account and IB connected; market data live; every algo
+Checks: /health is paper_trading with a DU account and IB connected; the portfolio holds every
+position TWS reports (else /positions answers 503); market data live; every algo
 and recorder that should run is running, not stale and not on an outdated env; free disk;
 the S3 backup settings, the credentials of the upload profile, a root default AWS profile; and
 that the last after-close / tick-close S3 sync was recent and without FAILED lines; and that the
@@ -51,6 +52,17 @@ def check_health(h: dict) -> list[tuple[str, str]]:
     out.append(
         (OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}{why}")
     )
+    pf = h.get("portfolio")
+    if pf is not None:
+        out.append(
+            (OK, "portfolio synced with positions")
+            if pf.get("synced")
+            else (
+                FAIL,
+                f"portfolio misses held {', '.join(pf.get('missing') or [])} for "
+                f"{pf.get('missing_s')} s: /positions answers 503 (restart the backend)",
+            )
+        )
     md = h.get("market_data") or {}
     lines = md.get("lines") or {}
     out.append(
