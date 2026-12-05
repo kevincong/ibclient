@@ -99,6 +99,7 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
             "data_dir": args.data,
             "news_dir": getattr(args, "news_dir", news.NEWS_DIR),
             "scans_dir": getattr(args, "scans_dir", scans.SCAN_DIR),
+            "books_dir": getattr(args, "books_dir", None),
             "label": label,
             "start": t0,
             "end": t1,
@@ -121,6 +122,11 @@ def _combine(results: list[dict]) -> dict:
         screener.update(r.get("screener") or {})
     if screener["recorded"] or screener["fixed"]:
         summary["screener"] = dict(screener)
+    books = Counter()
+    for r in results:
+        books.update(r.get("books") or {})
+    if books:
+        summary["books"] = dict(books)
     return {
         "summary": summary,
         "trades": trades,
@@ -444,6 +450,13 @@ def cmd_reconcile(args) -> None:
         print(f"  ERROR {error}")
     rows = reconcile.match(real, combined["trades"] + combined["open"], args.match_seconds)
     print(f"{args.algo} {day}: simulated vs real (orderRef algo:{args.algo})")
+    books = combined["summary"].get("books")
+    if books:
+        reads = books.get("served", 0) + books.get("synthetic", 0)
+        print(
+            f"recorded books ({args.books_dir}): {books.get('served', 0)} of {reads} depth reads"
+            " served as recorded, the rest synthetic"
+        )
     print(reconcile.format_report(rows, still_open))
     if args.tally:
         reconcile.record(
@@ -645,6 +658,11 @@ def main() -> None:
             default=scans.SCAN_DIR,
             help="recorded scans served as /watchlist/scan/{code} (default backtest/data/scans)",
         )
+        p.add_argument(
+            "--books-dir",
+            help="recorded books served as /market/depth where one is at most 2 s old, else the"
+            " synthetic book (e.g. backtest/data/book_ttr: the books top trade rate read)",
+        )
         p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD (default: all data)")
         p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
         p.add_argument(
@@ -794,6 +812,16 @@ def main() -> None:
         "--executions-dir",
         default=scorecard.EXECUTIONS_DIR,
         help="folder whose excluded.json lists the e2e test fills to leave out",
+    )
+    p.add_argument(
+        "--scans-dir",
+        default=scans.SCAN_DIR,
+        help="recorded scans served as /watchlist/scan/{code} (default backtest/data/scans)",
+    )
+    p.add_argument(
+        "--books-dir",
+        help="recorded books served as /market/depth where one is at most 2 s old, else the"
+        " synthetic book (e.g. backtest/data/book_ttr: the books top trade rate read)",
     )
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))

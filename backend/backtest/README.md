@@ -343,6 +343,18 @@ traded), plus any listed (`--fetch A,B`). Use a separate
 `--data` folder for a partial day. `--executions FILE` reads saved fills
 instead.
 
+A book-driven algo's entries depend on the book it reads, and the simulator's
+book is synthetic (built from the bars), so its entries land at other moments
+than the real ones. `--books-dir DIR` (also on `run` / `sweep`) serves the
+recorded books instead wherever one is at most 2 s old at the simulated
+second (`book.RecordedBooks`: the latest row at or before it, never a later
+one), e.g. `backtest/data/book_ttr`, every book top trade rate read
+(`TTR_RECORD_BOOKS`). Elsewhere the synthetic book is served as before, and
+quotes and fills stay the simulator's own either way. `reconcile` prints how many
+depth reads were served as recorded: only books the real algo read at that
+moment exist, so where the simulation watches another name the book is
+synthetic. `reconcile` also takes `--scans-dir` like `run`.
+
 Every run also records the day's totals (trades and P&L on each side,
 matched, one-side-only, the matched P&L gap, positions still open, the
 overrides) in a running tally, `backtest/results/reconcile_tally.csv`, one
