@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.15"  # the project's one Python: local venv, CI and the Docker image
           cache: pip
           cache-dependency-path: |
             requirements.txt
