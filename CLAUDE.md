@@ -114,6 +114,7 @@ fastapi dev backend/main.py
 # Start/stop backend + frontend (the MCP server is launched by Claude)
 ./start.sh start
 ./start.sh stop            # stops the algos too and saves which ran (logs/stopped_algos.txt)
+./start.sh restart         # stop + start, then waits for /health (up to 90 s) and prints it, as deploy does
 ./start.sh resume          # start the algos the last stop stopped (start / restart / deploy never do; they say so)
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
