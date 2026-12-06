@@ -89,8 +89,7 @@ flowchart LR
   the CSV text gives. The converter writes in 64 MB chunks (bounded memory), then re-reads the
   written file against the CSV; a day that does not match exactly (a price with more than 4
   decimals, a NaN, an unparseable file) is gzipped instead. A simulated day of 3.5 million ticks
-  went from 137.5 MB of CSV to 16.8 MB. `pip install -r requirements-research.txt` adds pyarrow;
-  without it days are gzipped.
+  went from 137.5 MB of CSV to 16.8 MB. pyarrow is in `requirements.txt`; without it days are gzipped.
 - **Reading it.** `backtest.ticks.read(day, symbol, "quotes" | "trades")` opens a day in any form
   and returns the same rows. In pandas or DuckDB the columns are the stored integers:
 
@@ -100,6 +99,21 @@ q = pd.read_parquet("SPY_quotes.parquet")
 q["ts"] = pd.to_datetime(q.ts_ms, unit="ms", utc=True).dt.tz_convert("America/New_York")
 q["bid"], q["ask"] = q.bid_c / 1e4, q.ask_c / 1e4
 ```
+
+### Other analytics data: Parquet (migration in progress)
+
+Data that may be analysed (recordings, market bars) is being moved from CSV to Parquet; backup-only data
+(saved fills, journal backups, result archives) keeps its form. `backtest/columnar.py` converts one CSV:
+
+- column types follow the cells: integer, number or text (a number written with leading zeros, such as a
+  `0930` time slot, stays text); an empty cell is null;
+- the written file must read back with the CSV's values, every cell and the header, before it is kept;
+  a typed file that doesn't is written again as all text, and a file that can't be a table (rows with
+  more or fewer cells than the header, e.g. a vendor download with a preamble) is refused;
+- it streams in blocks of 100,000 rows (bounded memory); zstd level 9, text dictionary-encoded.
+
+On the data folders of 2026-12-06 (16,185 CSVs, 80.3 M rows, 4.54 GB) it wrote 738 MB of Parquet in 11
+minutes on one core, every file matching its CSV; two raw Fama-French downloads were refused.
 
 ```sql
 select count(*), avg(ask_c - bid_c) / 100 as avg_spread_cents from read_parquet('SPY_quotes.parquet');
