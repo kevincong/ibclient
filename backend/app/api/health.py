@@ -12,15 +12,6 @@ async def root():
     return {"message": "IBKR Trading API", "status": "running"}
 
 
-def _server_version() -> int | None:
-    """The connected TWS's API server version; None if it can't be read (health never fails on it)."""
-    ib = ib_connection.ib
-    try:
-        return ib.client.serverVersion() if ib is not None else None
-    except AttributeError:
-        return None
-
-
 @router.get("/health")
 async def health():
     connected = ib_connection.connected
@@ -34,7 +25,7 @@ async def health():
         "mode": ib_connection.mode,
         "client_id": ib_connection.client_id,
         # TWS / IB Gateway's API server version (None while disconnected): includeEarly needs 228+.
-        "server_version": _server_version() if connected else None,
+        "server_version": ib_connection.server_version,
         "accounts": ib_connection.ib.managedAccounts() if connected else [],
         # US equity session (RTH | EXT | OVERNIGHT | CLOSED) and the NY clock.
         "session": session(now := now_ny()),

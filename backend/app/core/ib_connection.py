@@ -155,6 +155,18 @@ class IBConnection:
     def connected(self) -> bool:
         return bool(self.ib and self.ib.isConnected())
 
+    @property
+    def server_version(self) -> int | None:
+        """The connected TWS's API server version (``includeEarly`` needs
+        ``routing.EARLY_SESSION_SERVER_VERSION``); None while disconnected or
+        when it can't be read (a status report never fails on it)."""
+        if not self.connected or self.ib is None:
+            return None
+        try:
+            return self.ib.client.serverVersion()
+        except AttributeError:
+            return None
+
     async def connect(self):
         if self.connected:
             return self.ib
