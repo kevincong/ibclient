@@ -414,7 +414,10 @@ contents (PR #88 wiped the backtest data this way).
   `carried_over` (the last session fell to <= 90% of the close before it), `triggered_today`
   (also restricts the next trading day), `prev_close`, `trigger_price`, `today_low`; from IB's
   regular-session daily bars (consolidated: the listing market's trigger can differ by cents);
-  cached 60 s. `backtest.execq.SsrBook` applies the same rule to saved bars (a test pins it)
+  cached 60 s. `backtest.execq.SsrBook` applies the same rule to saved bars (a test pins it).
+  Algos read it with `BackendClient.ssr(symbol)`: True / False, None when unknown or the backend
+  can't be asked (treat None as restricted); the simulator doesn't serve the route yet, so in a
+  backtest it reads None
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)

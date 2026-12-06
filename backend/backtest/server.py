@@ -5,7 +5,7 @@ so every ``BackendClient`` method — and with it the algo — runs unchanged.
 Request bodies are validated with the backend's own pydantic models and the
 responses have the backend's shapes. News headlines come from the archive
 (``backtest/news.py``: ``fetch --news``), each one ``sim.news_delay`` after its
-stamp. Not simulated: article bodies, options, order flow and RVOL (404).
+stamp. Not simulated: article bodies, options, order flow, RVOL and SSR state (404).
 """
 
 import asyncio

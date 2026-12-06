@@ -235,6 +235,15 @@ class BackendClient:
         value = (data.get("data") or {}).get("rvol") if data and data.get("success") else None
         return float(value) if value is not None else None
 
+    async def ssr(self, symbol: str) -> bool | None:
+        """Is shorting ``symbol`` under SEC Rule 201 today (the next trading
+        day while the market is shut)? True / False, None when unknown (a
+        missing daily bar) or the backend can't be asked: a caller gating
+        shorts treats None as restricted."""
+        data = await self.get(f"/market/ssr/{symbol}")
+        value = (data.get("data") or {}).get("restricted") if data and data.get("success") else None
+        return bool(value) if value is not None else None
+
     async def executions(self) -> list[dict] | None:
         """Today's stock fills with commissions; None (not []) when
         unreachable so callers can tell "no fills" from "couldn't ask".
