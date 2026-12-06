@@ -122,7 +122,8 @@ books, quotes, scans, 5-second bars, memory samples, index membership) and the r
 those folders go through it, and `fetch` / `exits fetch` write Parquet. The recorders still append CSV
 for the day they are recording.
 
-`python -m backtest data --parquet` converts every finished data CSV in place (`--dry-run` lists them):
+`python -m backtest data --parquet` converts every finished data CSV in place (`--dry-run` lists them; `tick_close.sh`
+runs it every night before the S3 sync, so the recorders' finished days are stored and uploaded as Parquet):
 not under a folder dated today or later, not written to for 10 minutes, not a tick day (those have
 `ticks.py`); each CSV is removed only after its Parquet reads back the same. One file at a time; it waits
 while free memory is under 40% and stops under 25%. A file that can't be a table stays a CSV.
@@ -180,7 +181,7 @@ is missing; output is masked) and `scripts/preflight.py` (also reports the last 
 
 When it runs: `scripts/after_close.sh` runs the sync last (step 9, after `DONE.txt`, so a slow
 upload never holds the day's data steps), and `scripts/tick_close.sh` (convert the closed tick
-days, then sync) runs once a day after midnight New York time. Output lands in
+days and the other finished data CSVs, then sync) runs once a day after midnight New York time. Output lands in
 `backend/backtest/results/after_close/<day>/` (`s3_sync.txt`, `ticks_close.txt`).
 
 ## Set up the bucket
