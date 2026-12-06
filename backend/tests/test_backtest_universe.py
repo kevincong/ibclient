@@ -6,7 +6,7 @@ import sys
 from datetime import date
 
 import pytest
-from backtest import daily, daily_strategies
+from backtest import columnar, daily, daily_strategies
 from backtest.data import DataStore
 from backtest.universe import Membership
 from test_backtest_daily import BACKEND, _dates
@@ -15,7 +15,15 @@ from test_backtest_daily import BACKEND, _dates
 def _csv(tmp_path, rows):
     path = tmp_path / "members.csv"
     path.write_text("date,tickers\n" + "".join(f'{d},"{t}"\n' for d, t in rows))
+    columnar.convert_in_place(str(path))  # stored as members.parquet, read under its CSV name
     return str(path)
+
+
+def test_a_csv_only_download_is_refused_with_the_convert_command(tmp_path):
+    path = tmp_path / "members.csv"
+    path.write_text('date,tickers\n2020-01-02,"AAA"\n')
+    with pytest.raises(columnar.UnconvertedCSV, match="convert_in_place"):
+        Membership.load(str(path))
 
 
 def test_membership_is_the_latest_snapshot_on_or_before_the_day(tmp_path):

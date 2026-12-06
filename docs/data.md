@@ -100,7 +100,7 @@ q["ts"] = pd.to_datetime(q.ts_ms, unit="ms", utc=True).dt.tz_convert("America/Ne
 q["bid"], q["ask"] = q.bid_c / 1e4, q.ask_c / 1e4
 ```
 
-### Other analytics data: Parquet (migration in progress)
+### Other analytics data: Parquet
 
 Data that may be analysed (recordings, market bars) is being moved from CSV to Parquet; backup-only data
 (saved fills, journal backups, result archives) keeps its form. `backtest/columnar.py` converts one CSV:
@@ -115,12 +115,15 @@ Data that may be analysed (recordings, market bars) is being moved from CSV to P
 On the data folders of 2026-12-06 (16,185 CSVs, 80.3 M rows, 4.54 GB) it wrote 738 MB of Parquet in 11
 minutes on one core, every file matching its CSV; two raw Fama-French downloads were refused.
 
-Reading and writing: a data file keeps its CSV name in the code (`<dir>/<name>.csv`); `columnar.dict_rows`
-reads it from `<name>.parquet` when there is one, else from the CSV, as `csv.DictReader` rows (every value
-text, a number in its canonical spelling: `102` may read back as `102.0`). The backtest readers (bars,
-books, quotes, scans, 5-second bars, memory samples, index membership) and the research judges that read
-those folders go through it, and `fetch` / `exits fetch` write Parquet. The recorders still append CSV
-for the day they are recording.
+Reading and writing: a data file keeps its CSV name in the code (`<dir>/<name>.csv`) and is read from
+`<name>.parquet` by `columnar.dict_rows`, as `csv.DictReader` rows (every value text, a number in its
+canonical spelling: `102` may read back as `102.0`). Data is read from Parquet only, with one exception:
+the recordings (books, quotes, scans, memory samples; `recording=True`), whose recorders append a CSV for
+the day they record until the nightly conversion. Anywhere else a CSV is refused (`columnar.UnconvertedCSV`,
+naming the convert command) rather than skipped, so its rows are never silently missed or overwritten: a
+downloaded file such as the S&P 500 membership list is stored with
+`python -c 'from backtest import columnar; columnar.convert_in_place("PATH.csv")'` first. `fetch` /
+`exits fetch` write Parquet. The 2 raw Fama-French downloads (not tables) stay CSV; nothing reads them.
 
 `python -m backtest data --parquet` converts every finished data CSV in place (`--dry-run` lists them; `tick_close.sh`
 runs it every night before the S3 sync, so the recorders' finished days are stored and uploaded as Parquet):

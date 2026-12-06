@@ -54,28 +54,17 @@ def _read_json(path: str):
 
 def _first_last_day(path: str) -> tuple[str, str, str] | None:
     """Dates of a bar file's first and last rows, and the first row's time of
-    day (HH:MM, New York), without reading it all (a Parquet file: its date column only)."""
+    day (HH:MM, New York), from its Parquet's date column only."""
     stored = columnar.stored(path)
-    if stored and stored.endswith(".parquet"):
-        import pyarrow.parquet as pq
+    if stored is None:
+        return None
+    import pyarrow.parquet as pq
 
-        dates = pq.read_table(stored, columns=["date"]).column("date")
-        if len(dates) == 0:
-            return None
-        first_s, last_s = str(dates[0]), str(dates[-1])
-        return first_s[:10], last_s[:10], first_s[11:16]
-    try:
-        with open(path, "rb") as f:
-            f.readline()  # header
-            first = f.readline().decode()
-            f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 400))
-            tail = [ln for ln in f.read().decode(errors="replace").splitlines() if ln.strip()]
-    except OSError:
+    dates = pq.read_table(stored, columns=["date"]).column("date")
+    if len(dates) == 0:
         return None
-    if not first.strip() or not tail:
-        return None
-    return first[:10], tail[-1][:10], first[11:16]
+    first, last = str(dates[0]), str(dates[-1])
+    return first[:10], last[:10], first[11:16]
 
 
 class BacktestService:

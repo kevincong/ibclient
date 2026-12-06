@@ -88,7 +88,7 @@ def recorded(root: str = QUOTE_DIR) -> list[tuple[date, str]]:
             day = date.fromisoformat(os.path.basename(os.path.dirname(folder)))
         except ValueError:
             continue
-        out += [(day, name[:-4]) for name in columnar.names(folder)]
+        out += [(day, name[:-4]) for name in columnar.names(folder, recording=True)]
     return out
 
 
@@ -99,7 +99,7 @@ def read(day: date, symbol: str, root: str = QUOTE_DIR) -> list[Quote]:
     and a torn last line are skipped."""
     path = os.path.join(root, str(day), f"{symbol}.csv")
     out = []
-    for row in columnar.dict_rows(path):
+    for row in columnar.dict_rows(path, recording=True):
         try:
             if row.get("live") != "True":
                 continue

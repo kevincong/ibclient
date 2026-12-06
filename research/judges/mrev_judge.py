@@ -44,7 +44,7 @@ def load(sym: str, day: str):
 
 
 def universe(day: str) -> list[str]:
-    rows = columnar.dict_rows(os.path.join(DATA, "scans", day, "TOP_TRADE_RATE.csv"))
+    rows = columnar.dict_rows(os.path.join(DATA, "scans", day, "TOP_TRADE_RATE.csv"), recording=True)
     return sorted({r["symbol"] for r in rows if r["rank"] != "-1" and "09:30" <= r["slot"] < "16:00"})
 
 

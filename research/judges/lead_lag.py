@@ -19,7 +19,7 @@ HS = (1, 2)  # grid steps of 5 s
 
 def load(day, sym):
     out = {}
-    for r in columnar.dict_rows(os.path.join(ROOT, day, f"{sym}.csv")):
+    for r in columnar.dict_rows(os.path.join(ROOT, day, f"{sym}.csv"), recording=True):
         if r["session"] != "RTH":
             continue
         try:
