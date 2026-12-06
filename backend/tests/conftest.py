@@ -392,3 +392,24 @@ def no_fetch_retry_pause(monkeypatch):
     from backtest import fetch
 
     monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
+
+
+# TEST_CLOCK_SHIFT_DAYS=N runs every test with the process clock (app/core/clock.py: now_ny, the
+# session calendar, the algos' clocks) N days ahead, so a dated switch in the code (e.g. routing's
+# 2026-12-06 overnight venue change) fails a test before the day it reaches every CI run.
+# Re-applied before each test: the backtester's virtual clock restores the real one when it ends.
+CLOCK_SHIFT_DAYS = float(os.environ.get("TEST_CLOCK_SHIFT_DAYS") or 0)
+
+
+@pytest.fixture(autouse=True)
+def _clock_shift():
+    if not CLOCK_SHIFT_DAYS:
+        yield
+        return
+    import time as _time
+
+    from app.core import clock
+
+    clock.use(lambda: _time.time() + CLOCK_SHIFT_DAYS * 86400)
+    yield
+    clock.use(None)
