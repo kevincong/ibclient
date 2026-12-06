@@ -396,6 +396,18 @@ def test_a_pending_fresh_fill_is_not_a_stop_alert(dn):
     assert list(mod.protection_alerts(algo)) == ["prot:top_trade_rate:NBIS"]
 
 
+def test_a_tws_too_old_for_include_early_alerts(monkeypatch):
+    from utils import discord_notifier as mod
+
+    up = {"ib_connected": True, "ib_server_connected": True}
+    text = mod.health_alerts({**up, "server_version": 227}, NOW)["tws_version"]
+    assert "227 < 228" in text and "IB_INCLUDE_EARLY=0" in text
+    for ok in (228, 229, None):  # current; newer; an older backend without the field
+        assert "tws_version" not in mod.health_alerts({**up, "server_version": ok}, NOW), ok
+    monkeypatch.setattr(mod, "EARLY_ENABLED", False)  # nothing sends includeEarly
+    assert "tws_version" not in mod.health_alerts({**up, "server_version": 227}, NOW)
+
+
 def test_a_portfolio_gap_alerts_once_it_outlasts_a_fills_lag():
     from utils import discord_notifier as mod
 
