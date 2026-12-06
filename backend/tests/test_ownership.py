@@ -316,6 +316,29 @@ def test_mcp_get_status_reports_its_own_ib_runtime(monkeypatch):
     assert status["ib_runtime"] == seen
 
 
+def test_mcp_get_status_reports_the_tws_api_version(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    import mcp_server
+
+    conn = mcp_server.ib_connection
+    monkeypatch.setattr(type(conn), "connected", property(lambda self: True))
+    ib = SimpleNamespace(client=SimpleNamespace(serverVersion=lambda: 228))
+    monkeypatch.setattr(conn, "ib", ib, raising=False)
+    monkeypatch.setattr(conn, "runtime_status", lambda: {})
+    monkeypatch.setattr(mcp_server, "algo_service", SimpleNamespace(list_algos=lambda: []))
+    status = json.loads(asyncio.run(mcp_server.get_status()))
+    assert status["connection"]["server_version"] == 228
+    # an ib_async without serverVersion reads as unknown, never as a failed status
+    monkeypatch.setattr(conn, "ib", SimpleNamespace(client=SimpleNamespace()), raising=False)
+    assert json.loads(asyncio.run(mcp_server.get_status()))["connection"]["server_version"] is None
+    # disconnected: the old session's version is not reported
+    monkeypatch.setattr(conn, "ib", ib, raising=False)
+    monkeypatch.setattr(type(conn), "connected", property(lambda self: False))
+    assert json.loads(asyncio.run(mcp_server.get_status()))["connection"]["server_version"] is None
+
+
 def test_mcp_orders_are_tagged_manual(monkeypatch):
     import mcp_server
     from app.core.order_tags import ORDER_REF
