@@ -4,3 +4,4 @@ uvicorn[standard]>=0.55.0  # start.sh runs it directly (scoped reload)
 mcp>=2.3,<3
 httpx>=0.29
 python-dotenv>=1.2.4
+pyarrow>=26.0.1  # Parquet: the analytics data (backtest/columnar.py, backtest/ticks.py)
