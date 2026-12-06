@@ -619,6 +619,22 @@ def cmd_execq(args) -> None:
 def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
+    if args.parquet:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from . import DATA_DIR, columnar
+
+        today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+        done = columnar.convert_finished(DATA_DIR, today, dry_run=args.dry_run)
+        print(
+            f"{done['pending']} finished CSVs; converted {done['converted']} ({done['rows']} rows);"
+            f" left as CSV (not a table) {len(done['refused'])}; failed {len(done['failed'])}"
+            + (f"; STOPPED: {done['stopped']}" if done["stopped"] else "")
+        )
+        if done["failed"] or done["stopped"]:
+            raise SystemExit(1)
+        return
     if args.plan:
         for src, dst in datasets.backup_plan(BACKEND_DIR, not args.no_sensitive):
             print(f"{src} -> {dst}")
@@ -899,7 +915,15 @@ def main() -> None:
         action="store_true",
         help="copy the finished days of the recordings to S3 (TICK_S3_BUCKET, AWS_PROFILE, AWS_REGION in .env)",
     )
-    p.add_argument("--dry-run", action="store_true", help="with --sync: show, don't upload")
+    p.add_argument(
+        "--dry-run", action="store_true", help="with --sync / --parquet: show, don't change"
+    )
+    p.add_argument(
+        "--parquet",
+        action="store_true",
+        help="convert every finished data CSV to Parquet (checked value by value, then the CSV removed;"
+        " today's recordings and tick days are left)",
+    )
     p.set_defaults(func=cmd_data)
 
     p = sub.add_parser("tickcheck", help="data quality of recorded tick days (before a judge)")

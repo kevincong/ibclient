@@ -5,6 +5,9 @@ import os
 import statistics as st
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "backend"))
+from backtest import columnar
+
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "backend", "backtest", "data", "quotes")
 
 if not os.path.isdir(ROOT):
@@ -16,18 +19,15 @@ HS = (1, 2)  # grid steps of 5 s
 
 def load(day, sym):
     out = {}
-    with open(os.path.join(ROOT, day, f"{sym}.csv")) as f:
-        next(f)
-        for line in f:
-            p = line.rstrip("\n").split(",")
-            if p[2] != "RTH":
-                continue
-            try:
-                bid, ask = float(p[3]), float(p[4])
-            except ValueError:
-                continue
-            if bid > 0 and ask > bid:
-                out[int(float(p[0]) // 5)] = (bid, ask)
+    for r in columnar.dict_rows(os.path.join(ROOT, day, f"{sym}.csv")):
+        if r["session"] != "RTH":
+            continue
+        try:
+            bid, ask = float(r["bid"]), float(r["ask"])
+        except ValueError:
+            continue
+        if bid > 0 and ask > bid:
+            out[int(float(r["ts"]) // 5)] = (bid, ask)
     return out
 
 

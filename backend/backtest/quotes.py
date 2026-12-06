@@ -15,7 +15,6 @@ only. IB has no 1-minute bars between 20:00 and 04:00, so the overnight
 window has no simulated side: the backtester can't simulate that session.
 """
 
-import csv
 import glob
 import os
 import statistics
@@ -25,7 +24,7 @@ from datetime import date, datetime
 
 from app.core.market_calendar import NY
 
-from . import DATA_DIR
+from . import DATA_DIR, columnar
 from .data import DataStore, ny_date
 from .synth import DaySeries, SimParams
 
@@ -84,12 +83,12 @@ def _hhmm(ts: float) -> str:
 def recorded(root: str = QUOTE_DIR) -> list[tuple[date, str]]:
     """(day, symbol) of every recording, oldest first."""
     out = []
-    for path in sorted(glob.glob(os.path.join(root, "*", "*.csv"))):
+    for folder in sorted(glob.glob(os.path.join(root, "*", ""))):
         try:
-            day = date.fromisoformat(os.path.basename(os.path.dirname(path)))
+            day = date.fromisoformat(os.path.basename(os.path.dirname(folder)))
         except ValueError:
             continue
-        out.append((day, os.path.basename(path)[:-4]))
+        out += [(day, name[:-4]) for name in columnar.names(folder)]
     return out
 
 
@@ -100,16 +99,15 @@ def read(day: date, symbol: str, root: str = QUOTE_DIR) -> list[Quote]:
     and a torn last line are skipped."""
     path = os.path.join(root, str(day), f"{symbol}.csv")
     out = []
-    with open(path, newline="") as f:
-        for row in csv.DictReader(f):
-            try:
-                if row.get("live") != "True":
-                    continue
-                q = Quote(float(row["ts"]), float(row["bid"]), float(row["ask"]))
-            except TypeError, ValueError:
+    for row in columnar.dict_rows(path):
+        try:
+            if row.get("live") != "True":
                 continue
-            if 0 < q.bid < q.ask:
-                out.append(q)
+            q = Quote(float(row["ts"]), float(row["bid"]), float(row["ask"]))
+        except TypeError, ValueError:
+            continue
+        if 0 < q.bid < q.ask:
+            out.append(q)
     out.sort(key=lambda q: q.ts)
     return out
 

@@ -115,6 +115,18 @@ Data that may be analysed (recordings, market bars) is being moved from CSV to P
 On the data folders of 2026-12-06 (16,185 CSVs, 80.3 M rows, 4.54 GB) it wrote 738 MB of Parquet in 11
 minutes on one core, every file matching its CSV; two raw Fama-French downloads were refused.
 
+Reading and writing: a data file keeps its CSV name in the code (`<dir>/<name>.csv`); `columnar.dict_rows`
+reads it from `<name>.parquet` when there is one, else from the CSV, as `csv.DictReader` rows (every value
+text, a number in its canonical spelling: `102` may read back as `102.0`). The backtest readers (bars,
+books, quotes, scans, 5-second bars, memory samples, index membership) and the research judges that read
+those folders go through it, and `fetch` / `exits fetch` write Parquet. The recorders still append CSV
+for the day they are recording.
+
+`python -m backtest data --parquet` converts every finished data CSV in place (`--dry-run` lists them):
+not under a folder dated today or later, not written to for 10 minutes, not a tick day (those have
+`ticks.py`); each CSV is removed only after its Parquet reads back the same. One file at a time; it waits
+while free memory is under 40% and stops under 25%. A file that can't be a table stays a CSV.
+
 ```sql
 select count(*), avg(ask_c - bid_c) / 100 as avg_spread_cents from read_parquet('SPY_quotes.parquet');
 ```

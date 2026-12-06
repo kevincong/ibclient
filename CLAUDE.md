@@ -657,7 +657,10 @@ time (about a second per trading day). `SimHTTP` replaces
   never `time.time()`, `time.monotonic()` or `datetime.now()`.
 - Data: real 1-minute bars in `backtest/data/` (`fetch` pages back through
   `GET /market/history?end=`; `fetch --scanner` also saves the day's scanner
-  list, which becomes that day's universe). Per-second quotes and the Level 2
+  list, which becomes that day's universe). Data files are Parquet (`backtest/columnar.py`, docs/data.md;
+  the migration is in progress): read one with `columnar.dict_rows("<dir>/<name>.csv")` (its Parquet if
+  there is one, else the CSV) and list a folder with `columnar.names`, never `open` / `glob("*.csv")`;
+  `python -m backtest data --parquet` converts the finished CSVs. Per-second quotes and the Level 2
   book inside each bar are modelled (`synth.py`); `sim.edge` is the assumed
   correlation between book imbalance and the coming move — results for
   book-driven entries are only as good as that assumption, so sweep it.

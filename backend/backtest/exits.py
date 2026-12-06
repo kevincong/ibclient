@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 
 from app.core.costs import BREAKEVEN_SLIPPAGE_BPS, commission
 
-from . import BACKEND_DIR, DATA_DIR
+from . import BACKEND_DIR, DATA_DIR, columnar
 
 LOGS_DIR = os.path.join(BACKEND_DIR, "algo", "logs")  # read only
 FIVE_SEC_DIR = os.path.join(DATA_DIR, "ttr_5s")
@@ -62,12 +62,9 @@ FILL = re.compile(
 
 def _read_bars(path: str, key_len: int) -> dict[str, tuple[float, float, float, float]]:
     out = {}
-    if os.path.exists(path):
-        with open(path) as f:
-            for r in csv.DictReader(f):
-                out[r["date"][:key_len]] = tuple(
-                    float(r[c]) for c in ("open", "high", "low", "close")
-                )
+    if columnar.exists(path):
+        for r in columnar.dict_rows(path):
+            out[r["date"][:key_len]] = tuple(float(r[c]) for c in ("open", "high", "low", "close"))
     return out
 
 
@@ -445,18 +442,13 @@ def fetch_requests(windows: dict) -> list[tuple[str, str, dt.datetime, bool]]:
 
 def save_bars(path: str, bars: list[dict]) -> None:
     rows = {}
-    if os.path.exists(path):
-        with open(path) as f:
-            rows = {r["date"]: r for r in csv.DictReader(f)}
+    if columnar.exists(path):
+        rows = {r["date"]: r for r in columnar.dict_rows(path)}
     for b in bars:
         rows[b["date"]] = {k: b[k] for k in ("date", "open", "high", "low", "close", "volume")}
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["date", "open", "high", "low", "close", "volume"])
-        w.writeheader()
-        for k in sorted(rows):
-            w.writerow(rows[k])
-    os.replace(path + ".tmp", path)
+    columnar.write_rows(
+        path, ["date", "open", "high", "low", "close", "volume"], (rows[k] for k in sorted(rows))
+    )
 
 
 def fetch(
