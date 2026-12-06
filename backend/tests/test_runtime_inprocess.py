@@ -11,6 +11,8 @@ import pytest
 from utils import run_logger, runtime
 from utils.runtime import make_logger, run_algo
 
+REAL_WRITE_LINE = run_logger.write_line  # before conftest's autouse stub replaces it
+
 
 class FakeAlgo:
     """Runs until cancelled; sends itself ``sig`` shortly after starting when asked."""
@@ -108,3 +110,43 @@ def test_make_logger_prints_and_appends_to_the_run_file(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert out.startswith("[") and out.strip().endswith("hello")
     assert written and written[0][0] == "some_algo" and written[0][1].endswith("hello")
+
+
+def _logger_made_in(module_name: str, prefix: str):
+    """A logger created at module level by a module named ``module_name``, as an algo does."""
+    scope = {"__name__": module_name, "make_logger": make_logger}
+    exec(f"log = make_logger({prefix!r})", scope)
+    return scope["log"]
+
+
+@pytest.fixture
+def real_sink(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_logger, "write_line", REAL_WRITE_LINE)
+    monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(run_logger, "_sinks", {})
+    monkeypatch.setattr(run_logger, "_registered", set())
+    monkeypatch.setattr(run_logger, "_main", set())
+    yield tmp_path
+    for sink in run_logger._sinks.values():
+        sink.close()
+
+
+def test_an_imported_algo_module_never_takes_the_running_algos_log_or_marker(real_sink, capsys):
+    """12-05: a read-only check imported the Quote Recorder and called a method that logs: its line
+    opened a second run log and rewrote the running recorder's pid marker, deleted at its exit, so
+    /algos showed the recorder stopped while it kept recording."""
+    marker = real_sink / "quote_recorder.pid"
+    marker.write_text("89250")  # the running recorder's
+    log = _logger_made_in("utils.quote_recorder", "quote_recorder")
+    log("9 held symbols: following the 8 newest (QREC_FOLLOW_MAX)")
+    assert capsys.readouterr().out.strip().endswith("(QREC_FOLLOW_MAX)")  # still on the console
+    assert sorted(p.name for p in real_sink.iterdir()) == ["quote_recorder.pid"]
+    assert marker.read_text() == "89250"
+
+
+def test_the_algos_own_run_opens_its_log_and_marker(real_sink):
+    log = _logger_made_in("__main__", "quote_recorder")
+    log("following top_trade_rate's holdings")
+    logs = [p for p in real_sink.iterdir() if p.suffix == ".log"]
+    assert len(logs) == 1 and logs[0].read_text().strip().endswith("holdings")
+    assert (real_sink / "quote_recorder.pid").read_text() == str(os.getpid())
