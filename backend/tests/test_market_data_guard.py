@@ -167,7 +167,10 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     monkeypatch.setattr(health, "ib_connection", conn)
     monkeypatch.setattr(data_feed, "ib_connection", conn)
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
-    monkeypatch.setattr(conn, "ib", SimpleNamespace(managedAccounts=lambda: ["DU1"]), raising=False)
+    ib = SimpleNamespace(
+        managedAccounts=lambda: ["DU1"], client=SimpleNamespace(serverVersion=lambda: 228)
+    )
+    monkeypatch.setattr(conn, "ib", ib, raising=False)
     probes = []
 
     async def probe():
@@ -177,6 +180,7 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     monkeypatch.setattr(data_feed, "_last_probe", 0.0)
     body = api_request("GET", "/health").json()
     assert body["market_data"]["live"] is False and body["market_data"]["competing_since"]
+    assert body["server_version"] == 228
     assert probes == ["SPY"]
 
 
