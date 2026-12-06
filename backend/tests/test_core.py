@@ -43,9 +43,14 @@ def test_session_calendar():
     assert not mc.is_rth(ny(2026, 11, 26, 11, 0))
 
 
-def test_algo_order_flags():
+def test_algo_order_flags(monkeypatch):
     import utils
+    from app.core import routing
+    from utils import market_hours
 
+    # before IBKR's 2026-12-06 overnight venue change (after it: test_routing.py)
+    monkeypatch.setattr(market_hours, "now_ny", lambda: datetime(2026, 12, 4, 2, 0, tzinfo=mc.NY))
+    monkeypatch.setattr(routing, "PINNED_VENUE", None)
     assert utils.order_flags("RTH")["outside_rth"] is False
     assert utils.order_flags("EXT") == {
         "outside_rth": True,
