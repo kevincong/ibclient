@@ -99,8 +99,14 @@ def test_sessions_env_is_validated():
 def _ttr(broker, monkeypatch, now, sessions):
     import top_trade_rate_algo as tt
 
+    from app.core import routing
+    from utils import market_hours
+
     clock = {"now": now}
     monkeypatch.setattr(tt, "now_ny", lambda: clock["now"])
+    # order routing reads the clock too (the overnight venue changed on 2026-12-06): the same one
+    monkeypatch.setattr(market_hours, "now_ny", lambda: clock["now"])
+    monkeypatch.setattr(routing, "PINNED_VENUE", None)
     monkeypatch.setattr(tt, "SESSIONS", frozenset(sessions))
     algo = tt.TopTradeRateAlgo()
     algo.backend.http = broker.client()
