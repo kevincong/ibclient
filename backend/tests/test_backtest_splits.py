@@ -18,6 +18,7 @@ def _write(root, kind, symbol, rows):
         w = csv.writer(f)
         w.writerow(FIELDS)
         w.writerows(rows)
+    columnar.convert_in_place(str(root / kind / f"{symbol}.csv"))  # bars are read from Parquet only
 
 
 def _minute(day, price, volume=10):

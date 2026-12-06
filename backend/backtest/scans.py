@@ -105,7 +105,7 @@ def path(folder: str, day: date | str, code: str) -> str:
 def recorded_slots(folder: str, day: date | str, code: str) -> set[str]:
     """Slots already in the file (a restarted recorder doesn't repeat them)."""
     try:
-        return {row["slot"] for row in columnar.dict_rows(path(folder, day, code))}
+        return {row["slot"] for row in columnar.dict_rows(path(folder, day, code), recording=True)}
     except FileNotFoundError:
         return set()
 
@@ -125,7 +125,7 @@ def read(folder: str, day: date | str, code: str) -> dict[str, list[str]]:
     """``{slot: [symbols in rank order]}`` for one recorded scan and day."""
     out: dict[str, list[tuple[int, str]]] = defaultdict(list)
     try:
-        for row in columnar.dict_rows(path(folder, day, code)):
+        for row in columnar.dict_rows(path(folder, day, code), recording=True):
             out[row["slot"]]
             if row["symbol"]:
                 out[row["slot"]].append((int(row["rank"]), row["symbol"]))
@@ -141,7 +141,7 @@ def symbols_on(folder: str, day: date | str, codes: list[str] | None = None) -> 
     folder_day = os.path.join(folder, str(day))
     if not os.path.isdir(folder_day):
         return []
-    for name in columnar.names(folder_day):
+    for name in columnar.names(folder_day, recording=True):
         if not codes or name[:-4] in codes:
             for symbols in read(folder, day, name[:-4]).values():
                 seen.update(dict.fromkeys(symbols))
@@ -175,7 +175,7 @@ class SimScans:
         if key not in self._cache:
             stamps: dict[str, float] = {}
             try:
-                for row in columnar.dict_rows(path(self.folder, day, code)):
+                for row in columnar.dict_rows(path(self.folder, day, code), recording=True):
                     stamps.setdefault(row["slot"], float(row["ts"]))
             except FileNotFoundError:
                 pass

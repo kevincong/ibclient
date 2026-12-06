@@ -5,6 +5,7 @@ import csv
 import os
 from datetime import date
 
+import pytest
 from backtest import book, columnar, exits, quotes, scans, sysmem
 from backtest.data import DataStore
 
@@ -24,7 +25,7 @@ def test_dict_rows_same_from_parquet_as_from_csv(tmp_path):
         ["ts", "slot", "x", "e"],
         [["1.5", "0930", "3", ""], ["2", "1000", "-1", "z"]],
     )
-    from_csv = list(columnar.dict_rows(p))
+    from_csv = list(columnar.dict_rows(p, recording=True))
     columnar.convert_in_place(p)
     assert not os.path.exists(p) and os.path.exists(str(tmp_path / "a.parquet"))
     from_pq = list(columnar.dict_rows(p))
@@ -35,20 +36,29 @@ def test_dict_rows_same_from_parquet_as_from_csv(tmp_path):
     ]
 
 
-def test_names_lists_both_forms_once_and_not_temp_files(tmp_path):
-    for n in ("A.csv", "B.parquet", "C.csv", "C.parquet", "D.tmp.parquet", "x.json"):
+def test_names_parquet_only_except_recordings_and_never_temp_files(tmp_path):
+    for n in ("B.parquet", "C.parquet", "D.tmp.parquet", "E.writing.csv", "x.json"):
         (tmp_path / n).write_text("")
-    assert columnar.names(str(tmp_path)) == ["A.csv", "B.csv", "C.csv"]
+    assert columnar.names(str(tmp_path)) == ["B.csv", "C.csv"]
+    (tmp_path / "A.csv").write_text("")  # a recording's open day, or a CSV nobody converted
+    (tmp_path / "C.csv").write_text("")
+    assert columnar.names(str(tmp_path), recording=True) == ["A.csv", "B.csv", "C.csv"]
+    with pytest.raises(columnar.UnconvertedCSV, match="convert_in_place"):
+        columnar.names(str(tmp_path))  # a bar folder with a CSV in it: refused, not silently short
     assert columnar.names(str(tmp_path / "missing")) == []
 
 
-def test_stored_prefers_parquet(tmp_path):
+def test_stored_parquet_only_except_recordings(tmp_path):
     p = str(tmp_path / "a.csv")
-    assert columnar.stored(p) is None
+    assert columnar.stored(p) is None and columnar.stored(p, recording=True) is None
     (tmp_path / "a.csv").write_text("x\n1\n")
-    assert columnar.stored(p) == p
+    assert columnar.stored(p, recording=True) == p
+    with pytest.raises(columnar.UnconvertedCSV):
+        columnar.stored(p)
+    with pytest.raises(columnar.UnconvertedCSV):
+        list(columnar.dict_rows(p))
     (tmp_path / "a.parquet").write_text("")
-    assert columnar.stored(p) == str(tmp_path / "a.parquet")
+    assert columnar.stored(p) == columnar.stored(p, recording=True) == str(tmp_path / "a.parquet")
 
 
 def test_datastore_saves_parquet_and_reads_it_back(tmp_path):
@@ -107,20 +117,22 @@ def test_recording_readers_read_parquet(tmp_path):
             scans.symbols_on(str(tmp_path / "scans"), d),
             scans.recorded_slots(str(tmp_path / "scans"), d, "HOT"),
             sysmem.read(str(d), "system.csv", root=tmp_path / "sysmem"),
-            exits._read_bars(str(tmp_path / "ttr_5s" / str(d) / "AAA_trades.csv"), 19),
         )
 
-    before = read_all()
+    with pytest.raises(columnar.UnconvertedCSV):  # bars: Parquet only
+        exits._read_bars(str(tmp_path / "ttr_5s" / str(d) / "AAA_trades.csv"), 19)
+    before = read_all()[:8]  # the recordings read from their CSVs
     for root, _, fs in os.walk(tmp_path):
         for f in fs:
             os.utime(os.path.join(root, f), (1, 1))  # finished: idle long enough
-    assert before[0] and before[2] and before[4] and before[8]
+    assert before[0] and before[2] and before[4]
     done = columnar.convert_finished(str(tmp_path), "2026-12-02", free=lambda: 80)
     assert done["converted"] == 5 and not any(
         n.endswith(".csv") for _, _, fs in os.walk(tmp_path) for n in fs
     )
     after = read_all()
-    assert after[:7] == before[:7] and after[8] == before[8]
+    assert after[:7] == before[:7]
+    assert len(exits._read_bars(str(tmp_path / "ttr_5s" / str(d) / "AAA_trades.csv"), 19)) == 1
     assert [{k: float(v) for k, v in r.items()} for r in after[7]] == [
         {k: float(v) for k, v in r.items()} for r in before[7]
     ]
@@ -185,32 +197,26 @@ def test_ragged_file_stays_csv_and_low_memory_stops(tmp_path):
     assert sorted(os.listdir(tmp_path / "r")) == ["bad.csv", "ok.parquet"]
 
 
-def test_saving_over_a_csv_leaves_only_the_parquet(tmp_path):
+def test_saving_bars_never_replaces_an_unconverted_csv(tmp_path):
     _write(
         str(tmp_path / "1min" / "AAA.csv"),
         ["date", "open", "high", "low", "close", "volume"],
         [["2026-12-01 09:30:00-05:00", "1", "2", "0.5", "1.5", "100"]],
     )
-    store = DataStore(str(tmp_path))
-    assert (
-        store.save(
-            "AAA",
-            [
-                {
-                    "date": "2026-12-01 09:31:00-05:00",
-                    "open": 1,
-                    "high": 2,
-                    "low": 0.5,
-                    "close": 1.5,
-                    "volume": 1,
-                }
-            ],
-        )
-        == 2
-    )
-    assert os.listdir(tmp_path / "1min") == [
-        "AAA.parquet"
-    ]  # a stale CSV beside it would be read by nothing
+    bar = {
+        "date": "2026-12-01 09:31:00-05:00",
+        "open": 1,
+        "high": 2,
+        "low": 0.5,
+        "close": 1.5,
+        "volume": 1,
+    }
+    with pytest.raises(columnar.UnconvertedCSV):  # its rows would be lost: refused
+        DataStore(str(tmp_path)).save("AAA", [bar])
+    assert os.listdir(tmp_path / "1min") == ["AAA.csv"]  # untouched
+    columnar.convert_in_place(str(tmp_path / "1min" / "AAA.csv"))
+    assert DataStore(str(tmp_path)).save("AAA", [bar]) == 2  # merged with the converted bars
+    assert os.listdir(tmp_path / "1min") == ["AAA.parquet"]
 
 
 def test_backtest_service_reads_the_span_of_a_parquet_bar_file(tmp_path):
@@ -225,6 +231,6 @@ def test_backtest_service_reads_the_span_of_a_parquet_bar_file(tmp_path):
         ],
     )
     want = ("2026-11-30", "2026-12-01", "04:00")
-    assert _first_last_day(p) == want
     columnar.convert_in_place(p)
     assert _first_last_day(p) == want
+    assert _first_last_day(str(tmp_path / "missing.csv")) is None

@@ -137,7 +137,7 @@ def recorded(root: str = BOOK_DIR) -> list[tuple[date, str]]:
             day = date.fromisoformat(name)
         except ValueError:
             continue
-        for file in columnar.names(os.path.join(root, name)):
+        for file in columnar.names(os.path.join(root, name), recording=True):
             out.append((day, file[:-4]))
     return out
 
@@ -147,7 +147,9 @@ def read(day: date, symbol: str, root: str = BOOK_DIR) -> list[BookRow]:
     have no two-sided, uncrossed touch are dropped."""
     rows = []
     try:
-        for raw in columnar.dict_rows(os.path.join(root, str(day), f"{symbol}.csv")):
+        for raw in columnar.dict_rows(
+            os.path.join(root, str(day), f"{symbol}.csv"), recording=True
+        ):
             try:
                 bid, ask = float(raw["bid"]), float(raw["ask"])
                 if bid <= 0 or ask <= bid:

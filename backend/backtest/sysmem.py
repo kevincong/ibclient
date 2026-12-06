@@ -139,9 +139,9 @@ def lineage(pid: int, by_pid: dict[int, dict], depth: int = 8) -> str:
 
 def read(day: str, name: str, root: Path = DIR) -> list[dict]:
     path = str(Path(root) / day / name)
-    if not columnar.exists(path):
+    if not columnar.exists(path, recording=True):
         return []
-    return list(columnar.dict_rows(path))
+    return list(columnar.dict_rows(path, recording=True))
 
 
 def days(root: Path = DIR) -> list[str]:

@@ -13,9 +13,9 @@ Q = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath
 def rth(ny): h, m = int(ny[11:13]), int(ny[14:16]); return 570 <= h*60+m < 960
 def comm(sh, px): return min(max(0.005*sh, 1.0), 0.01*sh*px)
 rows = {}
-for f in sorted(os.path.join(d, n) for d in glob.glob(f"{Q}/*/") for n in columnar.names(d)):
+for f in sorted(os.path.join(d, n) for d in glob.glob(f"{Q}/*/") for n in columnar.names(d, recording=True)):
     sym = os.path.basename(f)[:-4]
-    for r in columnar.dict_rows(f):
+    for r in columnar.dict_rows(f, recording=True):
         try:
             b, a = float(r["bid"]), float(r["ask"])
         except ValueError:

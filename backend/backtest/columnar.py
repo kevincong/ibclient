@@ -43,6 +43,18 @@ class RaggedCSV(ValueError):
     """A row with more or fewer cells than the header."""
 
 
+class UnconvertedCSV(ValueError):
+    """A data file that is still a CSV where only Parquet is read (not a recording): reading past it would
+    silently miss its rows, and a writer would replace them. Not an OSError on purpose: readers that treat a
+    missing file as "no rows" (``except OSError``) must not swallow it."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            f"{path} is a CSV: data is read from Parquet only. Convert it first (from backend/):"
+            f" python -c 'from backtest import columnar; columnar.convert_in_place(\"{path}\")'"
+        )
+
+
 def value(cell: str) -> str | None:
     """A CSV cell's value as a comparable key: None (empty), the exact float (hex) of a number, else its text."""
     if cell == "":
@@ -178,8 +190,9 @@ def convert(src: str, dst: str | None = None) -> dict:
 
 
 # --- reading and writing the data files -------------------------------------------------------------------
-# A data file is named by its CSV path (``<dir>/<name>.csv``); it is stored as ``<name>.parquet`` once
-# converted. Only a recorder's open day (still being appended to) is a CSV.
+# A data file is named by its CSV path (``<dir>/<name>.csv``) and stored as ``<name>.parquet``. Data is read
+# from Parquet only, except a recording (``recording=True``: books, quotes, scans, memory samples): the recorders
+# append a CSV for the day they record, which stays a CSV until the nightly ``backtest data --parquet``.
 
 
 def parquet_path(path: str) -> str:
@@ -187,25 +200,35 @@ def parquet_path(path: str) -> str:
     return path[: -len(".csv")] + ".parquet" if path.endswith(".csv") else path
 
 
-def stored(path: str) -> str | None:
-    """The file holding ``<name>.csv``'s rows: its Parquet when there is one, else the CSV, else None."""
+def stored(path: str, recording: bool = False) -> str | None:
+    """The file holding ``<name>.csv``'s rows: its Parquet; for a recording, else the CSV not yet converted;
+    else None."""
     pq_path = parquet_path(path)
     if os.path.exists(pq_path):
         return pq_path
-    return path if os.path.exists(path) else None
+    if os.path.exists(path):
+        if not recording:
+            raise UnconvertedCSV(path)
+        return path
+    return None
 
 
-def exists(path: str) -> bool:
-    return stored(path) is not None
+def exists(path: str, recording: bool = False) -> bool:
+    return stored(path, recording) is not None
 
 
-def names(folder: str) -> list[str]:
-    """The data files in ``folder`` as CSV names (``<name>.csv``), whichever way each is stored, sorted."""
+def names(folder: str, recording: bool = False) -> list[str]:
+    """The data files in ``folder`` as CSV names (``<name>.csv``), sorted: the Parquet files, and for a
+    recording folder also the CSVs not yet converted."""
     try:
         files = os.listdir(folder)
     except FileNotFoundError:
         return []
-    out = {f for f in files if f.endswith(".csv")}
+    out = {
+        f for f in files if f.endswith(".csv") and not f.endswith(".writing.csv")
+    }  # not write_rows' temp file
+    if out and not recording:
+        raise UnconvertedCSV(os.path.join(folder, sorted(out)[0]))
     out |= {
         f[: -len(".parquet")] + ".csv"
         for f in files
@@ -223,11 +246,12 @@ def _text(v) -> str:
     return str(v) if isinstance(v, int) else repr(float(v))
 
 
-def dict_rows(path: str) -> Iterator[dict[str, str]]:
+def dict_rows(path: str, recording: bool = False) -> Iterator[dict[str, str]]:
     """The rows of ``<name>.csv`` as ``csv.DictReader`` gives them (every value text, empty = ""), read from
-    its Parquet when there is one. A number reads back in its canonical spelling (``102`` may come back as
-    ``102.0``): the same value. Raises FileNotFoundError when neither file exists, as ``open`` does."""
-    src = stored(path)
+    its Parquet (a recording not yet converted: from its CSV). A number reads back in its canonical spelling
+    (``102`` may come back as ``102.0``): the same value. Raises FileNotFoundError when there is no such file,
+    as ``open`` does."""
+    src = stored(path, recording)
     if src is None:
         raise FileNotFoundError(path)
     if src.endswith(".parquet"):

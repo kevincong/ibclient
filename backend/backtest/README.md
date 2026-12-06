@@ -260,7 +260,9 @@ The S&P 500 file comes from [fja05680/sp500](https://github.com/fja05680/sp500)
 (MIT; 1996-2019 from Andreas Clenow's *Trading Evolved*, Norgate data;
 maintained by hand since). It isn't in git: download
 `S&P 500 Historical Components & Changes (Updated).csv` pinned to a commit
-into `backtest/data/sp500/components.csv` and note the commit. Use 2001
+into `backtest/data/sp500/components.csv`, note the commit, and store it as Parquet
+(`python -c 'from backtest import columnar; columnar.convert_in_place("backtest/data/sp500/components.csv")'`
+from `backend/`: data is read from Parquet only; `--universe` keeps the `.csv` name). Use 2001
 onwards (the first years list only ~487 names), and expect the last
 snapshot to lag the index by weeks to months.
 
