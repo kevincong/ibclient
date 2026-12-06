@@ -97,6 +97,13 @@ class SsrBook:
     def __init__(self, dirs: list[str]) -> None:
         self.stores = [DataStore(d) for d in dirs if os.path.isdir(d)]
 
+    @classmethod
+    def of(cls, stores: list[DataStore]) -> SsrBook:
+        """A book over stores already open (the simulator's own)."""
+        book = cls([])
+        book.stores = list(stores)
+        return book
+
     def _minutes(self, symbol: str, d: date) -> list:
         start = datetime.combine(d, datetime.min.time(), NY).timestamp()
         for store in self.stores:

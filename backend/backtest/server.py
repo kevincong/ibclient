@@ -5,7 +5,9 @@ so every ``BackendClient`` method — and with it the algo — runs unchanged.
 Request bodies are validated with the backend's own pydantic models and the
 responses have the backend's shapes. News headlines come from the archive
 (``backtest/news.py``: ``fetch --news``), each one ``sim.news_delay`` after its
-stamp. Not simulated: article bodies, options, order flow, RVOL and SSR state (404).
+stamp. SSR state (``/market/ssr``) is ``execq.SsrBook`` on the simulation's bars at sim time: the
+previous sessions and today's completed minutes; only ``restricted`` (and ``day``) carry values. Not
+simulated: article bodies, options, order flow and RVOL (404).
 """
 
 import asyncio
@@ -97,6 +99,7 @@ class SimBackend:
         self.news = news or SimNews(delay=market.params.news_delay)
         self.scans = scans or SimScans()
         self.requests = 0
+        self._ssr_book = None
         # Top-trade-rate lists served: from the recording (of which empty for a
         # gap in it, and names listed / with bars), or the day's fixed names.
         self.screener = {"recorded": 0, "gaps": 0, "listed": 0, "priced": 0, "fixed": 0}
@@ -225,6 +228,8 @@ class SimBackend:
             }
         if what == "contract":
             return self.market.store.contract(symbol)
+        if what == "ssr":
+            return self._ssr(symbol, now)
         if what == "history":
             return self.market.history(
                 symbol,
@@ -234,6 +239,23 @@ class SimBackend:
                 now,
             )
         raise ApiError(404, f"/market/{what} is not simulated")
+
+    def _ssr(self, symbol: str, now: float) -> dict:
+        """The live route's shape (``market_service.get_ssr``); the rest of its fields are null here."""
+        if self._ssr_book is None:
+            from .execq import SsrBook  # lazy: execq pulls in the scorecard / fee modules
+
+            self._ssr_book = SsrBook.of([self.market.store])
+        return {
+            "symbol": symbol,
+            "day": datetime.fromtimestamp(now, NY).date().isoformat(),
+            "restricted": self._ssr_book.restricted(symbol, now),
+            "carried_over": None,
+            "triggered_today": None,
+            "prev_close": None,
+            "trigger_price": None,
+            "today_low": None,
+        }
 
     # --- orders ---
 
