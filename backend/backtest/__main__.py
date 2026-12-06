@@ -616,6 +616,19 @@ def cmd_execq(args) -> None:
     print(execq.main(args.days, args.dir or execq.EXECUTIONS_DIR, bars))
 
 
+def cmd_markout(args) -> None:
+    from . import markout
+
+    days = [d.strip() for d in (args.days or "").split(",") if d.strip()]
+    data = args.data or markout.DATA_DIR
+    folder = args.dir or os.path.join(data, "executions")
+    if args.action == "fetch":
+        days = days or markout.saved_days(folder)[-1:]
+        markout.fetch(days, args.backend, folder, data, dry=args.dry)
+        return
+    print(markout.main(days, folder, data))
+
+
 def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
@@ -954,6 +967,19 @@ def main() -> None:
         "(default backtest/data/scans_bars,backtest/data/ttr_dyn)",
     )
     p.set_defaults(func=cmd_execq)
+
+    p = sub.add_parser(
+        "markout", help="where the mid went 5 s .. 15 min after each real order filled (bp)"
+    )
+    p.add_argument("action", nargs="?", default="report", choices=("report", "fetch"))
+    p.add_argument("--days", help="YYYY-MM-DD[,...] saved days (default: the latest)")
+    p.add_argument(
+        "--data", help="data root (default backtest/data): markout_5s/, ttr_5s/, executions/"
+    )
+    p.add_argument("--dir", help="executions folder (default DATA/executions)")
+    p.add_argument("--dry", action="store_true", help="fetch: only count the requests")
+    p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    p.set_defaults(func=cmd_markout)
 
     p = sub.add_parser("outages", help="when the backend had no IB connection, per day")
     p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
