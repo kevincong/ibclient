@@ -201,7 +201,7 @@ contents (PR #88 wiped the backtest data this way).
   backend reconnects automatically if TWS/Gateway is down or restarts.
   `GET /health` reports `ib_connected`, `ib_server_connected`, `mode`,
   `client_id`, `server_version` (TWS's API version: IBKR's `includeEarly`, which overnight orders
-  placed 20:00-21:00 ET carry, needs 228 = TWS 10.53; `scripts/preflight.py` fails below it), the
+  placed 20:00-21:00 ET carry, needs 228 = TWS 10.53; `scripts/preflight.py` fails below it and the Discord notifier alerts), the
   market `session` and `ny_time`, `market_data`, and while
   disconnected `connect_error` (the IB error that refused the last attempt with a
   hint, e.g. 10141 = accept the paper-trading disclaimer in TWS; 502 = TWS not

@@ -55,6 +55,7 @@ from utils import session as market_session
 from backtest import scorecard
 
 from app.core.market_calendar import NY, is_trading_day
+from app.core.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION
 
 ENV_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
@@ -167,6 +168,14 @@ def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
             found["tws"] += f" — IB error {code if code is not None else '?'}: {what}"
     elif health.get("ib_server_connected") is False:
         found["ib_server"] = "🔴 TWS cut off from IB's servers"
+    version = health.get("server_version")
+    if EARLY_ENABLED and version is not None and version < EARLY_SESSION_SERVER_VERSION:
+        # ib_async refuses an includeEarly order before sending it on TWS < 10.53 (#354)
+        found["tws_version"] = (
+            f"🔴 TWS API server version {version} < {EARLY_SESSION_SERVER_VERSION} (TWS 10.53): "
+            "overnight orders placed 20:00-21:00 ET will fail; update TWS, or set IB_INCLUDE_EARLY=0 "
+            "and restart the backend and the algos"
+        )
     pf = health.get("portfolio") or {}
     if pf.get("synced") is False and (pf.get("missing_s") or 0) >= PORTFOLIO_ALERT_S:
         found["portfolio"] = (
