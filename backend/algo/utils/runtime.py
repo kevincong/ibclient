@@ -4,6 +4,7 @@ flatten signals, and the console + per-run file logger."""
 import asyncio
 import contextlib
 import signal
+import sys
 from collections.abc import Callable
 
 from utils import run_logger
@@ -60,7 +61,10 @@ def run_algo(algo, log: Callable[[str], None]) -> None:
 
 
 def make_logger(name: str, time_fmt: str = "%H:%M:%S") -> Callable[[str], None]:
-    """Logger that prints and appends to this run's ``backend/algo/logs`` file."""
+    """Logger that prints and appends to this run's ``backend/algo/logs`` file. The file (and
+    the pid marker) only when the caller is the script this process runs; a module imported
+    by another process prints only (``run_logger.register``)."""
+    run_logger.register(name, sys._getframe(1).f_globals.get("__name__"))
 
     def log(msg: str) -> None:
         line = f"[{now_ny().strftime(time_fmt)}] {msg}"
