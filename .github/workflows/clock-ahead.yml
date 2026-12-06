@@ -1,0 +1,30 @@
+name: Clock ahead
+
+# The backend tests with the process clock moved ahead (TEST_CLOCK_SHIFT_DAYS, backend/tests/conftest.py):
+# a dated switch in the code or a test that only holds before some date fails here weeks before it
+# turns every CI run red (on 2026-12-06 two tests that assumed the old overnight venue did).
+on:
+  schedule:
+    - cron: "0 10 * * 1"  # Mondays 10:00 UTC
+  workflow_dispatch:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        days: [45]  # six weeks' notice (also of a year the market calendar doesn't list yet)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pytest
+        env:
+          TEST_CLOCK_SHIFT_DAYS: ${{ matrix.days }}
