@@ -3,6 +3,7 @@ import logging
 import time
 from datetime import UTC, datetime
 
+from app.core import ssr as ssr_rule
 from app.core.contracts import contracts
 from app.core.errors import (
     BadRequestError,
@@ -12,7 +13,7 @@ from app.core.errors import (
 )
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.ib_numbers import bar_time, has, num
-from app.core.market_calendar import NY
+from app.core.market_calendar import NY, RTH_OPEN, now_ny
 from app.core.market_data import market_data, market_depth
 from app.core.order_book import book_imbalance, microprice
 from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
@@ -44,6 +45,8 @@ RVOL_CACHE_SECONDS = 60.0
 # seconds, and IB refuses identical history requests within 15 s (pacing,
 # error 162), so the fallback is cached per contract, a "no bars" answer too.
 LAST_CLOSE_CACHE_SECONDS = 60.0
+# The SSR state reads daily bars; an algo may ask before each short entry.
+SSR_CACHE_SECONDS = 60.0
 
 
 def valid_price(value) -> bool:
@@ -86,6 +89,7 @@ class MarketService:
         self._info_cache: dict[str, dict] = {}
         self._flow_cache: dict[tuple, tuple[float, dict]] = {}
         self._rvol_cache: dict[tuple, tuple[float, dict]] = {}
+        self._ssr_cache: dict[str, tuple[float, dict]] = {}
         self._last_close: dict[object, tuple[float, asyncio.Future]] = {}
 
     async def get_order_flow(self, symbol: str, seconds: float = 60.0, anchor: str = "now") -> dict:
@@ -156,6 +160,50 @@ class MarketService:
             raise MarketDataError(f"Not enough intraday history for {symbol} relative volume")
         result = {"symbol": symbol, "use_rth": use_rth, **result}
         self._rvol_cache[key] = (time.monotonic(), result)
+        return result
+
+    async def get_ssr(self, symbol: str) -> dict:
+        """SEC Rule 201 state of ``symbol`` (``app/core/ssr.py``) for ``day``: today on a trading
+        day, else the next trading day (whose restriction can only come from the last session).
+        From IB's regular-session daily bars: the previous two sessions, and today's bar so far
+        once the regular session has opened (``today_low``). ``restricted`` is None (unknown) when
+        those bars are missing, today's included after the open. ``triggered_today``: the
+        restriction also covers the next trading day. Cached SSR_CACHE_SECONDS per symbol."""
+        cached = self._ssr_cache.get(symbol)
+        if cached and time.monotonic() - cached[0] < SSR_CACHE_SECONDS:
+            return cached[1]
+        now = now_ny()
+        day = ssr_rule.next_trading_day(now.date())
+        prev = ssr_rule.previous_trading_day(day)
+        before = ssr_rule.previous_trading_day(prev)
+        contract = await contracts.stock(symbol)
+        bars = await self.get_contract_history(contract, "1 day", "10 D", True)
+        by_day = {str(b["date"])[:10]: b for b in bars}
+        p, b0 = by_day.get(prev.isoformat()), by_day.get(before.isoformat())
+        opened = day == now.date() and now.time() >= RTH_OPEN
+        today = by_day.get(day.isoformat()) if opened else None
+        prev_low, prev_close = (p["low"], p["close"]) if p else (None, None)
+        today_low = today["low"] if today else None
+        state = ssr_rule.restricted(prev_low, b0["close"] if b0 else None, prev_close, today_low)
+        carried = None if state is None else ssr_rule.triggered(prev_low, b0["close"])
+        triggered_today = (
+            None
+            if prev_close is None or (opened and today is None)
+            else today_low is not None and ssr_rule.triggered(today_low, prev_close)
+        )
+        if state is False and triggered_today is None:
+            state = None  # open, but today's bar is missing: a trigger today can't be ruled out
+        result = {
+            "symbol": symbol,
+            "day": day.isoformat(),
+            "restricted": state,
+            "carried_over": carried,
+            "triggered_today": triggered_today,
+            "prev_close": prev_close,
+            "trigger_price": None if prev_close is None else ssr_rule.trigger_price(prev_close),
+            "today_low": today_low,
+        }
+        self._ssr_cache[symbol] = (time.monotonic(), result)
         return result
 
     async def get_contract_info(self, symbol: str) -> dict:

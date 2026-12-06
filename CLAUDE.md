@@ -406,6 +406,13 @@ contents (PR #88 wiped the backtest data this way).
 - Relative volume: `GET /market/rvol/{symbol}` — today's volume so far vs the
   average up to the same time of day over the prior sessions of the last week
   (1-min RTH bars; `use_rth=false` includes extended hours); cached 60 s
+- Short sale restriction: `GET /market/ssr/{symbol}` — SEC Rule 201 state (`app/core/ssr.py`)
+  today, or on the next trading day while the market is shut (`day`): `restricted` (null =
+  unknown: a missing daily bar, today's included once the regular session opened),
+  `carried_over` (the last session fell to <= 90% of the close before it), `triggered_today`
+  (also restricts the next trading day), `prev_close`, `trigger_price`, `today_low`; from IB's
+  regular-session daily bars (consolidated: the listing market's trigger can differ by cents);
+  cached 60 s. `backtest.execq.SsrBook` applies the same rule to saved bars (a test pins it)
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)

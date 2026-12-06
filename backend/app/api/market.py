@@ -47,6 +47,14 @@ async def get_ticks(
     return ok(await market_service.get_ticks(symbol, since, limit))
 
 
+@router.get("/ssr/{symbol}")
+async def get_ssr(symbol: Symbol):
+    """SEC Rule 201 (short sale restriction) state today, or on the next trading day when the
+    market is shut: ``restricted`` (null = unknown), whether it carried over from the last
+    session or triggered today, the previous close and the trigger price (90% of it)."""
+    return ok(await market_service.get_ssr(symbol))
+
+
 @router.get("/rvol/{symbol}")
 async def get_relative_volume(symbol: Symbol, use_rth: bool = True):
     """Today's volume so far vs the average up to the same time of day over
