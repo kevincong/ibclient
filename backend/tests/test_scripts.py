@@ -574,6 +574,19 @@ def test_after_close_reconciles_ttr_on_its_recorded_books_after_fetching_its_bar
     assert text.index("--data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt") < i  # its bars first
 
 
+def test_after_close_saves_the_markout_quotes_after_ttrs_windows_then_reports():
+    """IB's 5-second bars are fetched per saved order; after `exits fetch`, so ttr's windows come from ttr_5s."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    i, line, _ = _step(text, "markout fetch --days $DAY")
+    assert "SKIP_FETCH" in line and "> $OUT/fetch_markout_5s.txt" in line
+    assert (
+        text.index("exits fetch --days $DAY")
+        < i
+        < text.index("backtest markout --days $DAY > $OUT/markout.txt")
+    )
+    assert text.index("backtest markout --days $DAY") < text.index("> $OUT/DONE.txt")
+
+
 def test_preflight_fails_while_the_portfolio_misses_held_positions():
     good = {
         "mode": "paper_trading",

@@ -189,6 +189,7 @@ python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest reconcile orb --data backtest/data/orbtoday --fetch   # today's sim vs real ORB fills
 python -m backtest exits fetch --days 2026-11-27                          # 5-s bars of top trade rate's trade windows
+python -m backtest markout --days 2026-12-01,2026-12-02                   # each order vs the mid 5 s .. 15 min after its fill (after_close.sh fetches the quotes daily)
 python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5
 python -m backtest fetch --scans 2026-11-27 --ext --quotes --data backtest/data/scans_bars
 python -m backtest fetch --news AAPL,NVDA,TSLA     # IB keeps ~6 months of headlines: run at least monthly

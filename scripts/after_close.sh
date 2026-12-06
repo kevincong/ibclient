@@ -49,6 +49,10 @@ fi
   --executions-dir backtest/data/executions > $OUT/reconcile_ttr.txt 2>&1
 # 5) 5-second bars of every top_trade_rate trade window (exit replays / X5 S5 judge; PR #144). ~11 s per request.
 [ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest exits fetch --days $DAY > $OUT/fetch_exits_5s.txt 2>&1
+# 5a) 5-second BID_ASK bars around every other saved order of the day (after 5: ttr's windows are read from ttr_5s, not
+# fetched twice; ~50 requests, ~9 min), then the day's markouts (where the mid went 5 s .. 15 min after each fill; PR #364).
+[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest markout fetch --days $DAY > $OUT/fetch_markout_5s.txt 2>&1
+$PY -m backtest markout --days $DAY > $OUT/markout.txt 2>&1
 # 6) bars of every name the Book Recorder saved today into l2calib (L2 simulator fit / judge: 11-25 + 11-27 + 11-30).
 if [ -d backtest/data/book/$DAY ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
   BOOKNAMES=$(ls backtest/data/book/$DAY | sed -n 's/\.csv$//p' | paste -sd, -)
