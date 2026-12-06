@@ -22,7 +22,7 @@ import os
 from datetime import date
 from typing import NamedTuple
 
-from . import DATA_DIR
+from . import DATA_DIR, columnar
 from .data import ny_date
 
 BOOK_DIR = os.path.join(DATA_DIR, "book")
@@ -137,9 +137,8 @@ def recorded(root: str = BOOK_DIR) -> list[tuple[date, str]]:
             day = date.fromisoformat(name)
         except ValueError:
             continue
-        for file in sorted(os.listdir(os.path.join(root, name))):
-            if file.endswith(".csv"):
-                out.append((day, file[:-4]))
+        for file in columnar.names(os.path.join(root, name)):
+            out.append((day, file[:-4]))
     return out
 
 
@@ -148,24 +147,23 @@ def read(day: date, symbol: str, root: str = BOOK_DIR) -> list[BookRow]:
     have no two-sided, uncrossed touch are dropped."""
     rows = []
     try:
-        with open(os.path.join(root, str(day), f"{symbol}.csv"), newline="") as f:
-            for raw in csv.DictReader(f):
-                try:
-                    bid, ask = float(raw["bid"]), float(raw["ask"])
-                    if bid <= 0 or ask <= bid:
-                        continue
-                    rows.append(
-                        BookRow(
-                            float(raw["ts"]),
-                            bid,
-                            ask,
-                            float(raw["imbalance"]) if raw.get("imbalance") else None,
-                            unpack(raw.get("bids") or ""),
-                            unpack(raw.get("asks") or ""),
-                        )
+        for raw in columnar.dict_rows(os.path.join(root, str(day), f"{symbol}.csv")):
+            try:
+                bid, ask = float(raw["bid"]), float(raw["ask"])
+                if bid <= 0 or ask <= bid:
+                    continue
+                rows.append(
+                    BookRow(
+                        float(raw["ts"]),
+                        bid,
+                        ask,
+                        float(raw["imbalance"]) if raw.get("imbalance") else None,
+                        unpack(raw.get("bids") or ""),
+                        unpack(raw.get("asks") or ""),
                     )
-                except KeyError, TypeError, ValueError:
-                    continue  # a line cut short by a crash
+                )
+            except KeyError, TypeError, ValueError:
+                continue  # a line cut short by a crash
     except OSError:
         return []
     rows.sort(key=lambda r: r.ts)

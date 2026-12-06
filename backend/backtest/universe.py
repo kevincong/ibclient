@@ -15,8 +15,9 @@ Dotted share classes (``BRK.B``) are stored the IB way (``BRK B``).
 """
 
 import bisect
-import csv
 from datetime import date
+
+from . import columnar
 
 
 def ib_symbol(ticker: str) -> str:
@@ -31,14 +32,13 @@ class Membership:
 
     @classmethod
     def load(cls, path: str) -> Membership:
-        with open(path, newline="") as f:
-            rows = [
-                (
-                    date.fromisoformat(r["date"]),
-                    frozenset(ib_symbol(t) for t in r["tickers"].split(",") if t.strip()),
-                )
-                for r in csv.DictReader(f)
-            ]
+        rows = [
+            (
+                date.fromisoformat(r["date"]),
+                frozenset(ib_symbol(t) for t in r["tickers"].split(",") if t.strip()),
+            )
+            for r in columnar.dict_rows(path)
+        ]
         if not rows:
             raise ValueError(f"{path}: no membership rows")
         return cls(rows)

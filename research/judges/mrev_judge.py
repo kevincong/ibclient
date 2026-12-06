@@ -7,7 +7,6 @@ Usage (repo root):
 """
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -18,6 +17,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DATA = os.path.join(ROOT, "backend", "backtest", "data")
 OUT = os.path.join(ROOT, "backend", "backtest", "results", "h1mrev")
 TUNE = ["2026-11-25", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+sys.path.insert(0, os.path.join(ROOT, "backend"))
+from backtest import columnar  # noqa: E402  (a data file reads the same as CSV or Parquet)
+
 VARIANTS = [(k, h) for k in (3.0, 4.0) for h in (1, 3)]
 SIZE, SHARE, LOOK, MIN_PRIOR, MIN_PRICE = 1500.0, 0.31, 30, 25, 5.0
 
@@ -31,21 +33,19 @@ def load(sym: str, day: str):
     for folder in ("scans_bars", "l2calib"):
         t_path = os.path.join(DATA, folder, "1min", f"{sym}.csv")
         q_path = os.path.join(DATA, folder, "1min_bidask", f"{sym}.csv")
-        if not (os.path.exists(t_path) and os.path.exists(q_path)):
+        if not (columnar.exists(t_path) and columnar.exists(q_path)):
             continue
-        with open(t_path) as f:
-            t = {r["date"][11:16]: r for r in csv.DictReader(f) if r["date"][:10] == day}
+        t = {r["date"][11:16]: r for r in columnar.dict_rows(t_path) if r["date"][:10] == day}
         if len(t) < 60:
             continue
-        with open(q_path) as f:
-            q = {r["date"][11:16]: float(r["close"]) - float(r["open"]) for r in csv.DictReader(f) if r["date"][:10] == day}
+        q = {r["date"][11:16]: float(r["close"]) - float(r["open"]) for r in columnar.dict_rows(q_path) if r["date"][:10] == day}
         return t, {m: s for m, s in q.items() if s > 0}
     return None, None
 
 
 def universe(day: str) -> list[str]:
-    with open(os.path.join(DATA, "scans", day, "TOP_TRADE_RATE.csv")) as f:
-        return sorted({r["symbol"] for r in csv.DictReader(f) if r["rank"] != "-1" and "09:30" <= r["slot"] < "16:00"})
+    rows = columnar.dict_rows(os.path.join(DATA, "scans", day, "TOP_TRADE_RATE.csv"))
+    return sorted({r["symbol"] for r in rows if r["rank"] != "-1" and "09:30" <= r["slot"] < "16:00"})
 
 
 def minutes() -> list[str]:

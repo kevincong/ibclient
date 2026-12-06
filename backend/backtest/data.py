@@ -20,7 +20,6 @@ if it has none): one constant factor for all its bars. A split inside the data
 stays adjusted, so prices never jump under an open position.
 """
 
-import csv
 import json
 import math
 import os
@@ -29,6 +28,8 @@ from datetime import date, datetime
 from typing import NamedTuple
 
 from app.core.market_calendar import NY
+
+from . import columnar
 
 FIELDS = ["date", "open", "high", "low", "close", "volume"]
 
@@ -102,15 +103,14 @@ class DataStore:
         folder = os.path.join(self.root, kind)
         if not os.path.isdir(folder):
             return []
-        return sorted(f[:-4] for f in os.listdir(folder) if f.endswith(".csv"))
+        return [f[:-4] for f in columnar.names(folder)]
 
     def _raw_bars(self, symbol: str, kind: str) -> list[Bar]:
         """The file's bars as IB sent them: what ``save`` merges into."""
         key = (symbol, kind)
         if key not in self._raw:
             try:
-                with open(self._path(kind, symbol), newline="") as f:
-                    self._raw[key] = parse_bars(list(csv.DictReader(f)))
+                self._raw[key] = parse_bars(list(columnar.dict_rows(self._path(kind, symbol))))
             except OSError:
                 self._raw[key] = []
         return self._raw[key]
@@ -172,11 +172,7 @@ class DataStore:
         bars = [merged[ts] for ts in sorted(merged)]
         path = self._path(kind, symbol)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(f"{path}.tmp", "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=FIELDS)
-            writer.writeheader()
-            writer.writerows(bar_row(b, daily) for b in bars)
-        os.replace(f"{path}.tmp", path)
+        columnar.write_rows(path, FIELDS, (bar_row(b, daily) for b in bars))
         self._raw[(symbol, kind)] = bars
         for k in ("1min", "1day", "1min_bidask"):  # the scale may follow from the new last bar
             self._bars.pop((symbol, k), None)

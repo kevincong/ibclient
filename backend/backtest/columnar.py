@@ -175,3 +175,189 @@ def convert(src: str, dst: str | None = None) -> dict:
             }
     os.remove(tmp)
     raise ValueError(f"{src}: Parquet doesn't read back the CSV's values, even as text")
+
+
+# --- reading and writing the data files -------------------------------------------------------------------
+# A data file is named by its CSV path (``<dir>/<name>.csv``); it is stored as ``<name>.parquet`` once
+# converted. Only a recorder's open day (still being appended to) is a CSV.
+
+
+def parquet_path(path: str) -> str:
+    """``<name>.parquet`` for ``<name>.csv``."""
+    return path[: -len(".csv")] + ".parquet" if path.endswith(".csv") else path
+
+
+def stored(path: str) -> str | None:
+    """The file holding ``<name>.csv``'s rows: its Parquet when there is one, else the CSV, else None."""
+    pq_path = parquet_path(path)
+    if os.path.exists(pq_path):
+        return pq_path
+    return path if os.path.exists(path) else None
+
+
+def exists(path: str) -> bool:
+    return stored(path) is not None
+
+
+def names(folder: str) -> list[str]:
+    """The data files in ``folder`` as CSV names (``<name>.csv``), whichever way each is stored, sorted."""
+    try:
+        files = os.listdir(folder)
+    except FileNotFoundError:
+        return []
+    out = {f for f in files if f.endswith(".csv")}
+    out |= {
+        f[: -len(".parquet")] + ".csv"
+        for f in files
+        if f.endswith(".parquet") and not f.endswith(".tmp.parquet")
+    }
+    return sorted(out)
+
+
+def _text(v) -> str:
+    """A Parquet value as the CSV reader gives a cell: "" for null, the text, the integer, the float's repr."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    return str(v) if isinstance(v, int) else repr(float(v))
+
+
+def dict_rows(path: str) -> Iterator[dict[str, str]]:
+    """The rows of ``<name>.csv`` as ``csv.DictReader`` gives them (every value text, empty = ""), read from
+    its Parquet when there is one. A number reads back in its canonical spelling (``102`` may come back as
+    ``102.0``): the same value. Raises FileNotFoundError when neither file exists, as ``open`` does."""
+    src = stored(path)
+    if src is None:
+        raise FileNotFoundError(path)
+    if src.endswith(".parquet"):
+        import pyarrow.parquet as pq
+
+        f = pq.ParquetFile(src)
+        header = f.schema_arrow.names
+        for batch in f.iter_batches(batch_size=BLOCK_ROWS):
+            cols = [batch.column(j).to_pylist() for j in range(batch.num_columns)]
+            for i in range(batch.num_rows):
+                yield {h: _text(c[i]) for h, c in zip(header, cols, strict=True)}
+        return
+    with open(src, newline="") as f:
+        yield from csv.DictReader(f)
+
+
+def write_rows(path: str, fieldnames: list[str], rows) -> str:
+    """Write rows (dicts) as ``<name>.parquet`` through ``convert`` (so typed and checked like a converted
+    CSV), replacing the file's earlier form; returns the Parquet path."""
+    tmp_csv = path[: -len(".csv")] + ".writing.csv"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    try:
+        with open(tmp_csv, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        out = convert(tmp_csv, parquet_path(path))["dst"]
+    finally:
+        if os.path.exists(tmp_csv):
+            os.remove(tmp_csv)
+    if os.path.exists(path):
+        os.remove(path)  # the CSV it replaces
+    return out
+
+
+def convert_in_place(path: str) -> str:
+    """Convert ``<name>.csv`` to ``<name>.parquet`` and remove the CSV once the Parquet is checked."""
+    out = convert(path)["dst"]
+    os.remove(path)
+    return out
+
+
+# --- converting the finished files ----------------------------------------------------------------------
+IDLE_SECONDS = 600  # a file written to in the last 10 minutes may still be growing
+SKIP_TOP = ("ticks",)  # tick days have their own converter (backtest/ticks.py)
+WAIT_BELOW_FREE_PCT = (
+    40  # memory: pause while free memory is under this (the Mac also runs TWS and the algos)
+)
+STOP_BELOW_FREE_PCT = 25
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def finished(rel: str, mtime: float, today: str, now: float) -> bool:
+    """A data CSV that nothing writes to any more: no folder of its path is today's (or a later) date, and
+    it was idle for IDLE_SECONDS."""
+    parts = rel.split(os.sep)
+    if parts[0] in SKIP_TOP or any(_DAY.match(p) and p >= today for p in parts[:-1]):
+        return False
+    return now - mtime >= IDLE_SECONDS
+
+
+def pending(root: str, today: str, now: float) -> list[str]:
+    """The finished CSVs under ``root`` (relative paths), sorted."""
+    out = []
+    for d, _, files in os.walk(root):
+        for f in files:
+            if f.endswith(".csv") and not f.endswith(".writing.csv"):
+                rel = os.path.relpath(os.path.join(d, f), root)
+                if finished(rel, os.path.getmtime(os.path.join(d, f)), today, now):
+                    out.append(rel)
+    return sorted(out)
+
+
+def free_memory_pct() -> int | None:
+    """macOS ``memory_pressure``'s free percentage; None where it isn't available."""
+    import subprocess
+
+    try:
+        text = subprocess.run(
+            ["memory_pressure"], capture_output=True, text=True, timeout=10
+        ).stdout
+    except OSError, subprocess.SubprocessError:
+        return None
+    m = re.search(r"free percentage: (\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def convert_finished(
+    root: str, today: str, dry_run: bool = False, say=print, free=free_memory_pct, sleep=None
+) -> dict:
+    """Convert every finished CSV under ``root`` in place (CSV removed once its Parquet is checked), one at a
+    time; waits while free memory is under WAIT_BELOW_FREE_PCT and stops under STOP_BELOW_FREE_PCT.
+    A refused file (ragged) or a failed one is reported and left as it is. Returns the counts."""
+    import time
+
+    sleep = sleep or time.sleep
+    todo = pending(root, today, time.time())
+    done = {
+        "converted": 0,
+        "rows": 0,
+        "refused": [],
+        "failed": [],
+        "pending": len(todo),
+        "stopped": None,
+    }
+    last_check = 0.0
+    for rel in todo:
+        if dry_run:
+            say(f"would convert {rel}")
+            continue
+        if time.monotonic() - last_check >= 10:
+            pct = free()
+            while pct is not None and pct < WAIT_BELOW_FREE_PCT:
+                if pct < STOP_BELOW_FREE_PCT:
+                    done["stopped"] = f"free memory {pct}% < {STOP_BELOW_FREE_PCT}% at {rel}"
+                    say(f"STOPPED: {done['stopped']}")
+                    return done
+                sleep(30)
+                pct = free()
+            last_check = time.monotonic()
+        path = os.path.join(root, rel)
+        try:
+            out = convert(path)
+            os.remove(path)
+            done["converted"] += 1
+            done["rows"] += out["rows"]
+        except RaggedCSV as e:
+            done["refused"].append(rel)
+            say(f"left as CSV (not a table): {e}")
+        except Exception as e:
+            done["failed"].append(rel)
+            say(f"FAILED {rel}: {type(e).__name__}: {e}")
+    return done
