@@ -13,6 +13,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/market/ticks/{symbol}?since=` | Tick-by-tick quotes and trades after sequence `since`; the first call starts the stream (2 symbols at most, 60 s linger) |
 | GET  | `/market/flow/{symbol}` | Buy- vs sell-initiated volume (Lee-Ready) |
 | GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
+| GET  | `/market/ssr/{symbol}` | SEC Rule 201 short sale restriction state (today, or the next trading day) |
 | GET  | `/market/contract/{symbol}` | Stock type, industry, listing |
 | POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick` | Place orders (tag with `X-Order-Ref`) |
 | GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills (with `commission`, `realizedPNL` and `liquidity`: `add` / `remove` / `routed` from IB's `lastLiquidity`, null when IB sent none; `arrivalBid` / `arrivalAsk` / `arrivalAgeS`: the quote streaming when this backend sent the order, stock market / limit orders only, null when unknown; on a stock stop fill `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS`: the stop's type and level at the fill (a trail's ratcheted `trailStopPrice`) and the quote streaming then, null otherwise), one order (with its arrival quote) |
