@@ -782,6 +782,32 @@ before the order had a low <= 0.9 x the previous close (the trigger is set in re
 [SEC Rule 201 FAQ](https://www.sec.gov/divisions/marketreg/rule201faq.htm) 1.2). Missing bars
 give unknown, and IB's bar lows can differ by cents from the listing market's trigger price.
 
+## Markouts after the fill (`markout.py`)
+
+`python -m backtest markout [--days DAY,...] [--data DIR]` puts each saved stock order (fills merged,
+the first fill's time) against the mid 5, 15, 30, 60, 300 and 900 seconds after it filled, signed by
+its side, in bp, per owner x leg (open / close: IB booked realized P&L on a fill):
+
+- **markout** = side x (mid(t+h) - fill) / fill: what the fill was worth h later, the spread paid
+  included. Positive = the price went the order's way.
+- **drift** = side x (mid(t+h) - mid0) / mid0: the move after the fill without its spread.
+  Steadily negative on entries = adverse selection (the order traded with better-informed flow);
+  negative on exits = the price came back after the close. `mid0` is a quote known at the fill, never
+  the fill's own 5-s bar (a stop fires inside a fast move, and that bar's average still holds the
+  quotes from before it): the arrival quote (market / limit orders), else the quote when a stop filled
+  (`stopBid` / `stopAsk`, recorded from 2026-12-07), else the bar before the fill's. For a stop exit
+  the bar before is the quote before the move that fired it, so its "paid" includes that move.
+- **paid** = side x (fill - mid0) / mid0, per `mid0` source: what the fill cost against it.
+
+Cells read mean (t of the mean) [orders measured]; an order without a bar at a horizon isn't
+counted there (never as 0), and owners with no quotes at all are listed at the end. The mid is the
+average bid / ask of IB's 5-second BID_ASK bar holding the moment, from `data/markout_5s/` (written by
+`python -m backtest markout fetch --days ...`: each order's fill - 30 s .. + 15 min, all sessions,
+1-hour requests 11 s apart for IB's pacing, only for orders not covered yet; `--dry` counts them),
+else `data/ttr_5s/` (`exits fetch`). The e2e / probe fills in `executions/excluded.json` are left out.
+Limits: the 5-s bar is an average over its 5 seconds, so the 5 s horizon is coarse; IB stamps
+fills to the second; an order with several fills uses its first fill's time and average price.
+
 ## What to back up: the data catalogue
 
 `backtest/datasets.py` puts everything the platform writes in one of four tiers, so

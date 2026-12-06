@@ -121,6 +121,11 @@ CATALOG: list[Dataset] = [
     _mkt(
         "ttr_5s", "5-s bars of each ttr trade window", "python -m backtest exits fetch --days DAY"
     ),
+    _mkt(
+        "markout_5s",
+        "5-s BID_ASK bars around every saved order's fill",
+        "python -m backtest markout fetch --days DAY",
+    ),
     _mkt("l2calib", "bars of the recorded book names", "scripts/after_close.sh step 6"),
     _mkt(
         "sp500px",
