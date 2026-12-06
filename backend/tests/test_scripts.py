@@ -589,3 +589,34 @@ def test_preflight_fails_while_the_portfolio_misses_held_positions():
     }
     row = next(r for r in preflight.check_health(gap) if "portfolio" in r[1])
     assert row[0] == "FAIL" and "EFA" in row[1] and "120.0 s" in row[1]
+
+
+def test_tick_close_converts_finished_data_to_parquet_before_the_upload(tmp_path):
+    """The recorders' finished days must be Parquet before `data --sync`, or S3 gets them as CSV."""
+    import shutil
+
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    (root / "backend" / "backtest" / "results").mkdir(parents=True)
+    (root / ".venv" / "bin").mkdir(parents=True)
+    shutil.copy(SCRIPTS / "tick_close.sh", root / "scripts" / "tick_close.sh")
+    calls = tmp_path / "calls.txt"
+    py = root / ".venv" / "bin" / "python"
+    py.write_text(f'#!/bin/sh\necho "$*" >> {calls}\n')
+    py.chmod(py.stat().st_mode | stat.S_IEXEC)
+    shell = (
+        shutil.which("zsh") or "bash"
+    )  # the script is zsh; CI's runner has bash only and the script runs in both
+    r = subprocess.run(
+        [shell, str(root / "scripts" / "tick_close.sh")], capture_output=True, text=True
+    )
+    assert r.returncode == 0, r.stderr
+    lines = calls.read_text().splitlines()
+    parquet = [i for i, c in enumerate(lines) if c == "-m backtest data --parquet"]
+    sync = [i for i, c in enumerate(lines) if c == "-m backtest data --sync"]
+    assert parquet and sync and parquet[0] < sync[0], lines
+    out = (
+        next((root / "backend" / "backtest" / "results" / "after_close").iterdir())
+        / "ticks_close.txt"
+    )
+    assert "data --parquet exit 0" in out.read_text()

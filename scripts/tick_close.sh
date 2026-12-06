@@ -1,6 +1,7 @@
 #!/bin/zsh
-# Close the finished tick days: convert them (Parquet when pyarrow is installed, else gzip), then copy
-# everything backed up to S3. READ-ONLY on the account (no orders, no backend calls).
+# Close the finished tick days: convert them (Parquet when pyarrow is installed, else gzip), convert the other
+# finished data CSVs to Parquet (`backtest data --parquet`: the recorders' finished days), then copy everything backed
+# up to S3. READ-ONLY on the account (no orders, no backend calls).
 # A tick day is closed once its New York date is over and its files were idle for 5 minutes (backtest/ticks.py
 # is_closed), so run it after midnight New York, e.g. 00:30, once a day. Idempotent: a closed day is converted
 # once and uploaded once (a failed upload is retried next run). Output: backend/backtest/results/after_close/<today>/.
@@ -23,4 +24,8 @@ if [ -d backtest/data/ticks/$PREV ]; then
   $PY -m backtest tickcheck $PREV > $FULL/tickcheck_full.txt 2>&1
   echo "exit $?" >> $FULL/tickcheck_full.txt
 fi
+# the recorders' finished days (book, quotes, scans, sysmem ...) become Parquet BEFORE the upload, so S3 gets them as
+# Parquet; each CSV is removed only once its Parquet reads back the same (files that aren't tables stay CSV)
+$PY -m backtest data --parquet >> $OUT/ticks_close.txt 2>&1
+echo "data --parquet exit $?" >> $OUT/ticks_close.txt
 $PY -m backtest data --sync >> $OUT/ticks_close.txt 2>&1
