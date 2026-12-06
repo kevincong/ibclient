@@ -194,6 +194,25 @@ def test_preflight_checks_tiered_charges_against_the_fee_model():
     assert len(preflight.check_pricing(fixed, "fixed")) == 2
 
 
+def test_preflight_fails_on_a_tws_too_old_for_include_early(monkeypatch):
+    """ib_async refuses an order with includeEarly on a TWS below 10.53 (server version 228)
+    before sending it: every overnight order 20:00-21:00 ET would fail."""
+    good = {"mode": "paper_trading", "accounts": ["DU1"], "ib_connected": True}
+
+    def row(version):
+        return next(
+            r
+            for r in preflight.check_health({**good, "server_version": version})
+            if "server version" in r[1]
+        )
+
+    assert row(228)[0] == "OK" and row(229)[0] == "OK"
+    assert row(227)[0] == "FAIL" and "IB_INCLUDE_EARLY=0" in row(227)[1]
+    monkeypatch.setattr(preflight, "EARLY_ENABLED", False)
+    assert row(227)[0] == "WARN"  # the flag is off: nothing sends it
+    assert not any("server version" in r[1] for r in preflight.check_health(good))  # disconnected
+
+
 def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():
     good = {
         "mode": "paper_trading",

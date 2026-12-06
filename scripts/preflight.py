@@ -28,6 +28,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 from backtest.redact import mask  # noqa: E402
 
+from app.core.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION  # noqa: E402
+
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 
 
@@ -52,6 +54,19 @@ def check_health(h: dict) -> list[tuple[str, str]]:
     out.append(
         (OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}{why}")
     )
+    sv = h.get("server_version")
+    if sv is not None:
+        ok = sv >= EARLY_SESSION_SERVER_VERSION
+        out.append(
+            (OK, f"TWS API server version {sv}")
+            if ok
+            else (
+                FAIL if EARLY_ENABLED else WARN,
+                f"TWS API server version {sv} < {EARLY_SESSION_SERVER_VERSION} (TWS 10.53): overnight "
+                "orders placed 20:00-21:00 ET carry includeEarly and are refused before they are sent; "
+                "update TWS, or set IB_INCLUDE_EARLY=0 and restart the backend and the algos",
+            )
+        )
     pf = h.get("portfolio")
     if pf is not None:
         out.append(
