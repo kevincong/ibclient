@@ -16,6 +16,7 @@ checkout it runs in, so run them in the main checkout where the data is.
 | `lead_lag.py` | **H-LEAD**: does one liquid name's 5-second move lead another's? | `data/quotes` | `lead_lag.py` |
 | `pass_entry.py`, `pass_sweep.py` | **H-PASS / H-PASS2**: after the ttr book signal, does resting at the touch beat crossing the spread (and tuned, net of costs)? | `data/book` | `pass_entry.py`, `pass_sweep.py` |
 | `cost_frontier.py` | **H-COST**: round-trip cost (spread plus IBKR fixed commission) by order size, taker vs maker entry | `data/quotes` | `cost_frontier.py` |
+| `giveback.py` | **H-GIVEBACK**: after top trade rate's stop / trail closes a give-back trade, does price recover (Kaminski & Lo's stopping premium)? | journal, `data/ttr_5s` | `giveback.py --dry`, `--peek`, `--judge` (once) |
 | `explore_signals.py` | the book-signal detector the book judges share | | imported |
 | `tick_synth.py` | a synthetic tick generator, to smoke-test tick judges (the numbers mean nothing) | | `tick_synth.py OUT_DIR K` |
 
