@@ -1015,7 +1015,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   every 2s, computes depth-weighted bid/ask imbalance plus the Stoikov
   microprice, and scalps long when the book is persistently buy-imbalanced.
   Small target/stop, imbalance-flip and time exits, resting broker disaster
-  stop, daily trade/loss caps, flat 10 min before the close. Requires an IBKR
+  stop, daily trade/loss caps (realized before fees, as the running total counts it; read from today's own
+  fills at startup, so a restart keeps both), flat 10 min before the close. Requires an IBKR
   Level 2 depth subscription (ArcaBook/TotalView). `OFI_RECORD_BOOKS=1` (pinned
   in its `run_env`) saves every book it reads to `backtest/data/book_ofi/` in the
   recorder's format (off in backtests), so new signals can be replayed on the

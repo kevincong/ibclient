@@ -110,6 +110,40 @@ class Scalp:
     realized: float = 0.0  # P&L of shares already sold (stop or partial exit fills)
 
 
+ORDER_REF = "algo:order_flow_imbalance"
+
+
+def day_from_fills(execs: list[dict], now: datetime) -> tuple[float, int]:
+    """(realized P&L before fees, scalps opened) of today (New York) from this algo's own fills:
+    each symbol's sells matched FIFO against its buys of the day; an entry = one buy order. Before
+    fees on purpose, as the running total counts it (the loss limit's meaning since it was set);
+    what fees cost is in the scorecard. Read at startup so a restart keeps both limits."""
+    buys: dict[str, deque] = {}
+    pnl, orders = 0.0, set()
+    mine = [
+        e
+        for e in execs
+        if e.get("orderRef") == ORDER_REF
+        and e.get("time")
+        and datetime.fromisoformat(e["time"]).astimezone(now.tzinfo).date() == now.date()
+    ]
+    for e in sorted(mine, key=lambda e: e["time"]):
+        qty, price = abs(float(e["shares"])), float(e["price"])
+        lots = buys.setdefault(e["symbol"], deque())
+        if e.get("side") == "BOT":
+            lots.append([qty, price])
+            orders.add(e.get("permId") or e.get("orderId"))
+            continue
+        while qty > 1e-9 and lots:  # a sell with no buy left today (an older lot): not counted
+            take = min(qty, lots[0][0])
+            pnl += (price - lots[0][1]) * take
+            qty -= take
+            lots[0][0] -= take
+            if lots[0][0] <= 1e-9:
+                lots.popleft()
+    return pnl, len(orders)
+
+
 class OrderFlowImbalanceAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="order_flow_imbalance")
@@ -405,7 +439,19 @@ class OrderFlowImbalanceAlgo:
         for scalp in list(self.active.values()):
             await self._exit(scalp, None, "flatten")
 
+    async def _load_day(self) -> None:
+        """Today's realized P&L (before fees) and scalp count from the fills, so a restart doesn't
+        reset the daily loss limit or the trade cap; on a failed read both start from 0, as before."""
+        execs = await self.backend.executions()
+        self._day = now_ny().date()
+        if execs is None:
+            log("today's fills unreadable: daily P&L and trade count start at 0")
+            return
+        self.daily_pnl, self.trades_today = day_from_fills(execs, now_ny())
+        log(f"today from fills: P&L {self.daily_pnl:+.2f} before fees, {self.trades_today} scalps")
+
     async def run(self) -> None:
+        await self._load_day()
         await self._reconcile()
         self._running = True
         log(
