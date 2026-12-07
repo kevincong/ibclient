@@ -914,7 +914,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   signals changed, which lost more in both halves of a year's replay, so at night the
   regime is unknown and only the stop acts. Outside RTH it uses
   session-configured marketable limit orders (overnight routes by `app/core/routing.py`
-  and requires overnight permission).
+  and requires overnight permission). Each exit, a disaster stop's included, logs `pnl=` = IB's
+  realized P&L of its closing fills after both commissions (`fills.exit_realized`, read by
+  `scripts/pnl_check.py`; an `est.` from the position's average cost until IB reports it).
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
   high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
   first volume-confirmed breakout above the range high, sizes off fixed dollar

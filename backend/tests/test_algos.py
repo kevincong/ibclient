@@ -324,6 +324,90 @@ def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_soxl_logs_its_exit_net_from_the_fills(broker, monkeypatch):
+    """12-07: SOXS bought 18 @ 52.77 (commission 1.00), sold @ 53.11 (1.02): IB's realized P&L on the
+    closing fill is +4.10. The old line, from the position's average cost (52.8256: IB books the entry
+    commission into it), read +5.12, $1 under gross. A disaster stop's exit is logged too."""
+    import soxl_soxs_momentum_algo as sx
+
+    monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW.replace(hour=11))
+    monkeypatch.setattr(sx, "EXIT_PNL_READS", 1)
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo.backend.http = broker.client()
+    algo._entry_time = FAKE_NOW.replace(hour=9, minute=30)
+    lines = []
+    monkeypatch.setattr(sx, "log", lines.append)
+    held = sx.Holding("SOXS", 18, 52.77 + 1.000054 / 18)
+    sold = {"symbol": "SOXS", "side": "SLD", "shares": 18.0, "price": 53.11, "orderRef": "algo:soxl_soxs", "time": _utc(FAKE_NOW.replace(hour=10, minute=1))}  # fmt: skip
+
+    async def run():
+        broker.executions = [sold | {"realizedPNL": 4.100199}]
+        await algo._log_exit(held, 53.11, "regime-flip")
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (regime-flip)"
+        await algo._log_exit(held, None, "disaster stop")  # no price of its own: the fill's
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (disaster stop)"
+        broker.executions = [sold]  # the commission report (and realizedPNL) not in yet
+        await algo._log_exit(held, 53.11, "regime-flip")
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+5.12 est. (regime-flip)"
+        broker.executions = [sold | {"realizedPNL": 4.100199}]
+        lines.clear()
+
+        async def stop_filled():
+            return "filled"
+
+        async def flat():
+            return None
+
+        monkeypatch.setattr(algo, "_cancel_disaster_stop", stop_filled)
+        monkeypatch.setattr(algo, "_current_holding", flat)
+        assert await algo._exit(held, "regime-flip", "RTH") is True
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (disaster stop)"
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_waits_briefly_for_a_closing_fills_report(broker, monkeypatch):
+    import soxl_soxs_momentum_algo as sx
+
+    monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW.replace(hour=11))
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo._entry_time = FAKE_NOW.replace(hour=9, minute=30)
+    lines, reads = [], []
+    monkeypatch.setattr(sx, "log", lines.append)
+    sold = {"symbol": "SOXS", "side": "SLD", "shares": 18.0, "price": 53.11, "orderRef": "algo:soxl_soxs", "time": _utc(FAKE_NOW.replace(hour=10, minute=1))}  # fmt: skip
+
+    async def executions():
+        reads.append(1)  # the commission report lands after the first read
+        return [sold] if len(reads) == 1 else [sold | {"realizedPNL": 4.100199}]
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(algo.backend, "executions", executions)
+    monkeypatch.setattr(sx.asyncio, "sleep", no_wait)
+    asyncio.run(algo._log_exit(sx.Holding("SOXS", 18, 52.8256), 53.11, "regime-flip"))
+    assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (regime-flip)" and len(reads) == 2
+
+
+def test_exit_realized_needs_every_closing_fills_report():
+    from utils import fills
+
+    since = FAKE_NOW
+    t = _utc(FAKE_NOW.replace(hour=11))
+    execs = [
+        {"symbol": "SOXL", "side": "SLD", "shares": 10.0, "price": 33.0, "orderRef": "algo:soxl_soxs", "time": t, "realizedPNL": 2.5},
+        {"symbol": "SOXL", "side": "SLD", "shares": 20.0, "price": 33.0, "orderRef": "algo:soxl_soxs", "time": t, "realizedPNL": 5.0},
+        {"symbol": "SOXL", "side": "SLD", "shares": 5.0, "price": 33.0, "orderRef": "algo:other", "time": t, "realizedPNL": 99.0},
+    ]  # fmt: skip
+    assert fills.exit_realized(execs, "SOXL", "algo:soxl_soxs", "SLD", 30, since) == pytest.approx(
+        7.5
+    )
+    assert fills.exit_realized(execs[:1], "SOXL", "algo:soxl_soxs", "SLD", 30, since) is None
+    execs[1] = {k: v for k, v in execs[1].items() if k != "realizedPNL"}
+    assert fills.exit_realized(execs, "SOXL", "algo:soxl_soxs", "SLD", 30, since) is None
+
+
 def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     """Hysteresis (strong ROC to enter, weaker to stay), the entry spread gate,
     ask-priced buys, and the minimum-hold deferral of regime flips."""

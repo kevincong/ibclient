@@ -12,6 +12,36 @@ from datetime import datetime
 from app.core.order_tags import algo_key
 
 
+def _closing(execs, symbol, order_ref, exit_side, since):
+    rows = [
+        e
+        for e in execs
+        if e.get("symbol") == symbol
+        and e.get("side") == exit_side
+        and e.get("time")
+        and datetime.fromisoformat(e["time"]) >= since
+        and ((e.get("orderRef") or "") == order_ref or algo_key(e.get("orderRef") or "") is None)
+    ]
+    return sorted(rows, key=lambda e: datetime.fromisoformat(e["time"]))
+
+
+def exit_realized(
+    execs: list[dict], symbol: str, order_ref: str, exit_side: str, shares: float, since: datetime
+) -> float | None:
+    """IB's realized P&L, after both commissions, of the fills that closed a ``shares``-share
+    position (the same fills as ``exit_fill``). None until fills for every share are there and
+    each carries its ``realizedPNL`` (it comes with the commission report, just after the fill)."""
+    got, total = 0.0, 0.0
+    for e in _closing(execs, symbol, order_ref, exit_side, since):
+        if got >= shares:
+            break
+        if e.get("realizedPNL") is None:
+            return None
+        got += float(e["shares"])
+        total += float(e["realizedPNL"])
+    return total if got >= shares else None
+
+
 def realized_today(execs: list[dict], order_ref: str, now: datetime) -> float:
     """Today's realized P&L (after fees) on the symbols the algo tagged
     ``order_ref`` traded, including manual closes of them; other algos' fills
@@ -39,16 +69,7 @@ def exit_fill(
     after ``since``, the algo's own (``order_ref``) or untagged ones (a close by hand), never
     another algo's. None until fills for every share are there."""
     got, value = 0.0, 0.0
-    rows = [
-        e
-        for e in execs
-        if e.get("symbol") == symbol
-        and e.get("side") == exit_side
-        and e.get("time")
-        and datetime.fromisoformat(e["time"]) >= since
-        and ((e.get("orderRef") or "") == order_ref or algo_key(e.get("orderRef") or "") is None)
-    ]
-    for e in sorted(rows, key=lambda e: datetime.fromisoformat(e["time"])):
+    for e in _closing(execs, symbol, order_ref, exit_side, since):
         take = min(float(e["shares"]), shares - got)
         if take <= 0:
             break
