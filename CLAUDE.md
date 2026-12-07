@@ -932,7 +932,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
 - `vwap_reversion_algo.py` — mean reversion on deep-liquidity index ETFs
   (`VWAP_SYMBOLS`, default SPY/QQQ): buys closes stretched ≥2σ below the
   running session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker
-  stop 2.5σ below entry, 60-min time stop. Entries from 10:00 until an hour
+  stop 2.5σ below entry, 60-min time stop (a broker-stop exit logs `realized=` at the stop's fills,
+  `fills.exit_fill`, read by `scripts/pnl_check.py`; the last price seen, `est.`, only before they
+  arrive). Entries from 10:00 until an hour
   before the close; flat 5 min before the close.
 - `gap_continuation_algo.py` — overnight-gap continuation. At 10:00 it ranks
   the TOP_TRADE_RATE scanner names (or `GAP_SYMBOLS`) by overnight gap (open

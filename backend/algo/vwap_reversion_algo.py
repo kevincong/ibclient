@@ -35,7 +35,9 @@ from datetime import date, datetime, time, timedelta
 from utils import (
     BACKEND_URL,
     BackendClient,
+    algo_ref,
     close_shifted,
+    fills,
     is_rth,
     make_logger,
     now_ny,
@@ -69,6 +71,10 @@ RSI_PERIOD = 5  # fast RSI over 1-min closes
 RSI_OVERSOLD = 25.0  # dip must be washed out, not just drifting
 MIN_SIGMA_PCT = 0.0005  # sigma must be >= 0.05% of price or the round-trip
 # cost eats the whole reversion
+
+ORDER_REF = algo_ref(
+    "vwap_reversion"
+)  # BackendClient(owner="vwap_reversion") tags our orders with this
 
 # Sizing / risk
 TARGET_NOTIONAL = 1000.0
@@ -286,12 +292,19 @@ class VwapReversionAlgo:
                 # Broker says flat: the stop (or a manual close) took us out.
                 if (now_ny() - pos.entry_time).total_seconds() < ENTRY_SETTLE_SECONDS:
                     continue
-                exit_price = pos.last_market_price or pos.entry_price
+                # The stop's fills when they are there; else the last position price seen, which
+                # 12-07's three stop fills missed by $0.37-0.52 a share (DIA 506.54 vs 506.91 seen).
+                execs = await self.backend.executions()
+                filled = fills.exit_fill(
+                    execs or [], symbol, ORDER_REF, "SLD", pos.shares, pos.entry_time
+                )
+                exit_price = filled or pos.last_market_price or pos.entry_price
                 realized = (exit_price - pos.entry_price) * pos.shares
                 self.daily_pnl += realized
                 self.cooldowns[symbol] = now_ny()
+                how = f"@ {exit_price:.2f} (fills)" if filled else f"~@ {exit_price:.2f} est."
                 log(
-                    f"[{symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} (stop) "
+                    f"[{symbol}] exited {how} realized={realized:+.2f} (stop) "
                     f"| dailyPnL={self.daily_pnl:+.2f}"
                 )
                 await self.backend.cancel(pos.hard_stop_id)
