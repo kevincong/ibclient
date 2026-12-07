@@ -3,7 +3,7 @@
 A stop's fill price alone doesn't say what it cost: the slippage is the distance from the
 stop level that triggered it, and saved executions carry no order type and no stop price.
 So on each live fill of a stock stop-family order this backend placed (STP, STP LMT,
-TRAIL, TRAIL LIMIT, or an IB adjustable stop in any type it was converted to), the order's
+TRAIL, TRAIL LIMIT, or an IB adjustable stop: STP until IB converts it to a trail, FIX PEGGED after), the order's
 stop state is kept as TWS last reported it: ib_async refreshes ``orderType``, ``auxPrice``,
 ``trailStopPrice`` (IB ratchets a trail's stop and sends each move) and the adjustable-stop
 fields on ``trade.order`` from every open-order update. With it, the bid / ask the backend
@@ -33,6 +33,9 @@ from app.core.market_calendar import NY
 log = logging.getLogger(__name__)
 
 STOP_TYPES = ("STP", "STP LMT", "TRAIL", "TRAIL LIMIT")
+# An IB adjustable stop IB converted to a trail: TWS then reports it as FIX PEGGED (12-07); before the
+# conversion it is a STP (its adjustedOrderType the target type).
+CONVERTED_TYPES = ("FIX PEGGED",)
 MAX_KEPT = 20_000
 DIR = Path(__file__).resolve().parents[2] / "backtest" / "data" / "stopfills"
 
@@ -40,8 +43,15 @@ _fills: OrderedDict[str, dict] = OrderedDict()
 _read: dict[str, float] = {}  # file -> mtime when last read
 
 
+def is_stop_type(order_type) -> bool:
+    """A stop-family order, by the type TWS reports. Not by adjustedOrderType: TWS echoes it as the
+    text 'None' on limit and market orders too (and fills in their trailStopPrice: a limit's = its
+    limit + $1), so testing its truth read every fill as a stop fill until 12-07."""
+    return order_type in STOP_TYPES + CONVERTED_TYPES
+
+
 def _is_stop(order) -> bool:
-    return order.orderType in STOP_TYPES or bool(getattr(order, "adjustedOrderType", None))
+    return is_stop_type(order.orderType)
 
 
 def stop_level(order_type: str | None, aux: float | None, trail_stop: float | None):
@@ -157,6 +167,8 @@ def fields(exec_id) -> dict:
     """The execution-row fields: the stop order's type and level at the fill and the bid / ask
     streaming then (all None for a fill that isn't a recorded stop fill)."""
     r = lookup(exec_id) or {}
+    if r and not is_stop_type(r.get("orderType")):
+        r = {}  # recorded before 12-07's fix, when any fill passed for a stop fill
     return {
         "stopOrderType": r.get("orderType"),
         "stopPrice": r.get("stop"),

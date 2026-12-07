@@ -34,6 +34,7 @@ import os
 import re
 from datetime import date, datetime, time
 
+from app.core import stop_fills
 from app.core.market_calendar import (
     EARLY_CLOSES,
     EARLY_EXT_POST_CLOSE,
@@ -102,6 +103,13 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
                 ):
                     e = e | {k: old.get(k) for k in STOP_FIELDS}  # the same for a stop fill
                 kept[e["execId"]] = e
+        for k, e in kept.items():
+            if e.get("stopOrderType") is not None and not stop_fills.is_stop_type(
+                e["stopOrderType"]
+            ):
+                kept[k] = e | dict.fromkeys(
+                    STOP_FIELDS
+                )  # saved before 12-07's fix: a limit or market fill
         rows = sorted(kept.values(), key=lambda e: (_when(e["time"]), e["execId"]))
         os.makedirs(folder, exist_ok=True)
         tmp = _path(folder, day) + ".tmp"
