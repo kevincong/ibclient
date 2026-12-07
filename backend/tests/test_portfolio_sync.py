@@ -141,3 +141,46 @@ def test_health_answers_when_the_portfolio_read_fails(monkeypatch, clock_at):
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
     monkeypatch.setattr(ib_connection, "get_ib", lambda: SimpleNamespace())  # no positions()
     assert ps.portfolio_status() is None
+
+
+class LateRowIB(PortfolioIB):
+    """A fresh fill: the position is there, its portfolio row arrives after a few reads (12-07 10:49: ~1 s)."""
+
+    def __init__(self, held, shown, row_after):
+        super().__init__(held, shown)
+        self.reads, self.row_after = 0, row_after
+
+    def portfolio(self):
+        self.reads += 1
+        if self.reads > self.row_after:
+            self.shown = dict(self.held)
+        return super().portfolio()
+
+
+def test_a_fresh_fill_whose_row_is_on_its_way_is_waited_for_not_refused(monkeypatch, clock_at):
+    monkeypatch.setattr(ps, "FILL_SETTLE_POLL_S", 0.0)
+    ib = _install(
+        monkeypatch, LateRowIB({EFA: 19, KO: 1}, {EFA: 19}, row_after=3)
+    )  # KO just bought
+    r = api_request("GET", "/positions/")
+    assert r.status_code == 200 and sorted(p["symbol"] for p in r.json()["data"]) == ["EFA", "KO"]
+    assert ib.reads > 3  # it waited for the row
+    ib2 = _install(monkeypatch, LateRowIB({KO: 1}, {}, row_after=2))
+    assert api_request("GET", "/account/portfolio").status_code == 200 and ib2.reads > 2
+
+
+def test_an_old_gap_still_refuses_at_once(monkeypatch, clock_at):
+    ib = _install(monkeypatch, LateRowIB({EFA: 19}, {}, row_after=10**6))
+    ps._missing_since[EFA.conId] = (
+        clock_at[0] - ps.FILL_SETTLE_S
+    )  # missing for 2 s already (a TWS restart)
+    r = api_request("GET", "/positions/")
+    assert r.status_code == 503 and "EFA" in r.json()["detail"]
+    assert ib.reads == 1  # no waiting
+
+
+def test_a_fresh_gap_that_never_heals_refuses_after_the_wait(monkeypatch, clock_at):
+    monkeypatch.setattr(ps, "FILL_SETTLE_POLL_S", 0.0)
+    ib = _install(monkeypatch, LateRowIB({EFA: 19}, {}, row_after=10**6))
+    assert api_request("GET", "/positions/").status_code == 503
+    assert ib.reads == ps.FILL_SETTLE_POLLS + 1  # the polls, then the final read

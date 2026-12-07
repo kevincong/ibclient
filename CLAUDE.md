@@ -359,7 +359,8 @@ contents (PR #88 wiped the backtest data this way).
 - Positions with single and bulk exit. `/positions/` and `/account/portfolio` answer 503 while
   TWS's position list holds something its portfolio stream hasn't reported (after TWS restarted
   itself on 12-04 the reconnected session got positions but no portfolio rows: `[]` read as flat,
-  and a restarted algo's ledger shrank to it); after 10 s the backend re-requests the account
+  and a restarted algo's ledger shrank to it). A gap younger than 2 s is a fresh fill whose row is on its
+  way (12-07: ~1 s): the read waits for it (polled) instead of refusing; after 10 s the backend re-requests the account
   updates (at most once a minute). `/health` `portfolio` reports it (`synced`, `missing`, `missing_s`,
   `resyncs`; reading it also starts a due re-request), the Discord notifier alerts after 30 s and
   `scripts/preflight.py` fails while it lasts
