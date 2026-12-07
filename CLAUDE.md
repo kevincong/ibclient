@@ -148,7 +148,7 @@ python -m backtest fetch --symbols SPY,QQQ --ext --quotes   # plus IB's real bid
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings (+ median / trimmed / without the top-3 symbol-days)
-python -m backtest calibrate                       # simulated vs recorded books, side by side
+python -m backtest calibrate                       # simulated vs recorded books, side by side (+ how many symbol-days the read floor left out; `--book backtest/data/book_ttr --min-reads 60` for ttr's own ~1-min watches)
 python -m backtest spreads --data backtest/data/ext  # simulated vs recorded quoted spreads, by session window
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
 python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
