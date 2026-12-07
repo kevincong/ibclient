@@ -206,7 +206,8 @@ contents (PR #88 wiped the backtest data this way).
   market `session` and `ny_time`, `market_data`, and while
   disconnected `connect_error` (the IB error that refused the last attempt with a
   hint, e.g. 10141 = accept the paper-trading disclaimer in TWS; 502 = TWS not
-  running / API off; 326 = every client id in use; `scripts/preflight.py` prints it,
+  running / API off; 326 = every client id in use; a refused socket, which has no IB code,
+  = not running, waiting for a login after its restart, or API off; `scripts/preflight.py` prints it,
   the dashboard's not-connected banner shows it, and MCP `get_status` reports the MCP
   server's own as `connection.connect_error`), and `ib_runtime` (MCP `get_status` reports
   the MCP server's own session's): ib_async's own counts

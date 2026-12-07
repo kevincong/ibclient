@@ -50,7 +50,8 @@ def check_health(h: dict) -> list[tuple[str, str]]:
         )
     )
     err = h.get("connect_error") or {}
-    why = f" : IB error {err.get('code')}: {err.get('hint') or err.get('message')}" if err else ""
+    code, reason = err.get("code"), err.get("hint") or err.get("message")
+    why = (f" : IB error {code}: {reason}" if code is not None else f" : {reason}") if err else ""
     out.append(
         (OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}{why}")
     )

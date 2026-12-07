@@ -170,7 +170,12 @@ export default function TopBar() {
           backend reconnects on its own once TWS is back.
           {health.connect_error && (
             <div className="mt-0.5">
-              TWS refused the connection: <b>IB error {health.connect_error.code ?? '?'}</b>
+              TWS refused the connection
+              {health.connect_error.code != null && (
+                <>
+                  : <b>IB error {health.connect_error.code}</b>
+                </>
+              )}
               {' — '}
               {health.connect_error.hint ?? health.connect_error.message}
             </div>
