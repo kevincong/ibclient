@@ -87,6 +87,11 @@ ROC_LOOKBACK = 6  # bars (~6 min on 1-min bars)
 ENTER_ROC_THRESHOLD = 0.015  # 1.5% directional move to open a regime
 EXIT_ROC_THRESHOLD = 0.002  # held regime survives until momentum < 0.2% against it
 SIGNAL_MAX_AGE_MINUTES = 5  # older bars are no signal (extended-hours bars have no gaps > 1 min)
+# The regime reads 04:00-20:00 bars only. Since 2026-12-06 IB also serves the exchanges' night session (21:00-04:00);
+# with those bars in its window the algo traded the night and its day signals changed, and over a year of night bars
+# (H-SOXLNIGHT, Nov 2025-Nov 2026, fees counted) that lost more in both halves (-$187, -$4,899 per ~$1k). Without them the
+# last bar is old at night, so the regime is unknown there: no entries or regime exits, the stop still acts.
+SIGNAL_NIGHT_BARS = os.environ.get("SOXL_NIGHT_BARS", "0") == "1"
 SIGNAL_CONFIRM_CYCLES = 2  # regime must persist 2 cycles (~30s) before acting
 MIN_HOLD_MINUTES = 30  # no regime-flip exit before this age (stop-loss exempt)
 
@@ -204,6 +209,14 @@ class SoxlSoxsMomentumAlgo:
             start = start.replace(tzinfo=NY)
         return (now_ny() - start).total_seconds() / 60.0
 
+    @staticmethod
+    def _day_bar(bar: dict) -> bool:
+        """A 04:00-20:00 New York bar (not the exchanges' night session)."""
+        start = datetime.fromisoformat(str(bar["date"]))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=NY)
+        return 4 <= start.astimezone(NY).hour < 20
+
     async def _signal(self, current: str | None) -> str | None:
         """Compute regime from SOXL: BULL | BEAR | NEUTRAL, or None = unknown
         (bars missing, too few or old), which must never open or close anything.
@@ -214,6 +227,8 @@ class SoxlSoxsMomentumAlgo:
         held through snapshot jitter instead of flipping on every 0.4% wiggle.
         """
         bars = await self.backend.history(LONG_SYMBOL, BAR_SIZE, BAR_DURATION, use_rth=False)
+        if not SIGNAL_NIGHT_BARS:
+            bars = [b for b in bars if self._day_bar(b)]
         closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + ROC_LOOKBACK + 1:
             return self._unknown(f"{len(closes)} usable bars")

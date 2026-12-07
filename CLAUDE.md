@@ -905,10 +905,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00,
   so a backend / algo outage isn't uncovered; cancelled and confirmed before
   every software exit, replaced after a restart. Missing, too few or old bars (> 5 min) are
-  an unknown regime: no entry and no regime exit, only the stop (so no new
-  trades overnight: IB has no overnight 1-min bars). Outside RTH it uses
-  session-configured marketable limit orders (overnight routes to the
-  `OVERNIGHT` venue and requires overnight permission).
+  an unknown regime: no entry and no regime exit, only the stop. The regime reads
+  04:00-20:00 bars only (`SOXL_NIGHT_BARS=1` adds the exchanges' night session, served
+  by IB since 2026-12-06): with the night in its window it traded the night and its day
+  signals changed, which lost more in both halves of a year's replay, so at night the
+  regime is unknown and only the stop acts. Outside RTH it uses
+  session-configured marketable limit orders (overnight routes by `app/core/routing.py`
+  and requires overnight permission).
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
   high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
   first volume-confirmed breakout above the range high, sizes off fixed dollar
