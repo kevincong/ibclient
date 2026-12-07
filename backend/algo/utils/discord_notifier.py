@@ -165,7 +165,8 @@ def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
         if err:
             code = err.get("code")
             what = err.get("hint") or err.get("message") or ""
-            found["tws"] += f" — IB error {code if code is not None else '?'}: {what}"
+            # no IB code (a refused socket, a timeout): no "IB error ?" before the reason
+            found["tws"] += f" — IB error {code}: {what}" if code is not None else f" — {what}"
     elif health.get("ib_server_connected") is False:
         found["ib_server"] = "🔴 TWS cut off from IB's servers"
     version = health.get("server_version")

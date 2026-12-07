@@ -112,7 +112,7 @@ def test_the_tws_alert_says_why_tws_refused_the_connection():
     )
     no_hint = {"code": None, "message": "ConnectionRefusedError: refused", "hint": None}
     found = mod.health_alerts({"ib_connected": False, "connect_error": no_hint}, NOW)
-    assert found["tws"].endswith("IB error ?: ConnectionRefusedError: refused")
+    assert found["tws"] == "🔴 TWS / IB Gateway disconnected — ConnectionRefusedError: refused"
     # no reason known (an older backend, or none recorded yet): the plain alert, same key
     assert mod.health_alerts({"ib_connected": False}, NOW) == {
         "tws": "🔴 TWS / IB Gateway disconnected"

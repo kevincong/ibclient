@@ -136,6 +136,14 @@ def test_preflight_names_why_ib_refused_the_connection():
     }
     row = next(r for r in preflight.check_health(h) if "IB connected" in r[1])
     assert row[0] == "FAIL" and "10141" in row[1] and "disclaimer" in row[1]
+    # a refused socket has no IB code: its reason without an "IB error None"
+    h["connect_error"] = {
+        "code": None,
+        "message": "ConnectionRefusedError",
+        "hint": "waiting for a login",
+    }
+    row = next(r for r in preflight.check_health(h) if "IB connected" in r[1])
+    assert row[1] == "IB connected: False : waiting for a login"
 
 
 def test_preflight_reports_the_maker_taker_mix_once_fills_carry_it():
