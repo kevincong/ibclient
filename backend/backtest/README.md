@@ -523,7 +523,13 @@ the mean was seen inside +-0.25 in the same watch; a gap over 3 s starts a new
 watch) and pooled over the group (all signals / all hours: most symbol-days
 have none, so a median would read 0); the other statistics are medians.
 On 2026-11-25..12-01 the real books fire 2-3x more of them than the
-simulator's (Book Recorder, other names: 11.2 vs 5.5 an hour). Symbols are split into
+simulator's (Book Recorder, other names: 11.2 vs 5.5 an hour). Top trade rate's own
+books (`--book backtest/data/book_ttr --min-reads 60`: its watches last about a minute,
+so the default floor of 200 reads leaves out 1,097 of their 1,191 symbol-days) agree:
+on 580 symbol-days of 2026-11-25..12-04, other names fire 10.0 real vs 5.5 simulated
+an hour, and the simulated imbalance persists longer (after 5 s 0.41 vs 0.27 real;
+tick-constrained 0.51 vs 0.35). The report names how many symbol-days the floor left
+out. Symbols are split into
 tick-constrained (a tick of 4 bps of the price or more) and the rest. It
 needs 1-minute bars for the recorded days (`fetch --symbols ... --days 5`,
 `--data` for another folder); `--set sim.NAME=value` tries a parameter. The

@@ -535,6 +535,7 @@ def cmd_calibrate(args) -> None:
         date.fromisoformat(args.start) if args.start else date.min,
         date.fromisoformat(args.end) if args.end else date.max,
         fixed,
+        args.min_reads,
     )
     print(calibrate.format_report(result))
     if args.json:
@@ -889,6 +890,12 @@ def main() -> None:
     p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD")
     p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
     p.add_argument("--set", action="append", metavar="sim.NAME=VALUE", help="try a sim parameter")
+    p.add_argument(
+        "--min-reads",
+        type=int,
+        default=calibrate.MIN_READS,
+        help="smallest symbol-day compared (default 200; ~60 for top trade rate's own books, book_ttr)",
+    )
     p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
     p.set_defaults(func=cmd_calibrate)
 
