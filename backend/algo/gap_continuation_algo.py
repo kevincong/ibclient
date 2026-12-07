@@ -47,12 +47,16 @@ from datetime import date, datetime, time
 from utils import (
     BACKEND_URL,
     BackendClient,
+    algo_ref,
     close_shifted,
+    fills,
     is_rth,
     make_logger,
     now_ny,
     run_algo,
 )
+
+ORDER_REF = algo_ref("gap_continuation")  # BackendClient(owner="gap_continuation") tags our orders
 
 # Fixed universe instead of the scanner (comma-separated), e.g. for testing.
 SYMBOLS = [s.strip().upper() for s in os.environ.get("GAP_SYMBOLS", "").split(",") if s.strip()]
@@ -335,12 +339,20 @@ class GapContinuationAlgo:
                 pos.last_market_price = market_price
 
     async def _handle_exit(self, pos: ActivePosition, reason: str) -> None:
-        exit_price = pos.stop_price if reason == "stop" else pos.last_market_price
-        exit_price = exit_price or pos.entry_price
+        # The closing fills when they are there (a SLD closes a long, a BOT a short); else an
+        # estimate: the stop level for a stop, the last position price seen for a close.
+        execs = await self.backend.executions()
+        exit_side = "SLD" if pos.side > 0 else "BOT"
+        filled = fills.exit_fill(
+            execs or [], pos.symbol, ORDER_REF, exit_side, pos.shares, pos.entry_time
+        )
+        estimate = pos.stop_price if reason == "stop" else pos.last_market_price
+        exit_price = filled or estimate or pos.entry_price
         realized = pos.side * (exit_price - pos.entry_price) * pos.shares
         self.daily_pnl += realized
+        how = f"@ {exit_price:.2f} (fills)" if filled else f"~@ {exit_price:.2f} est."
         log(
-            f"[{pos.symbol}] exited ~@ {exit_price:.2f} realized={realized:+.2f} "
+            f"[{pos.symbol}] exited {how} realized={realized:+.2f} "
             f"({reason}) | dailyPnL={self.daily_pnl:+.2f}"
         )
         await self.backend.cancel(pos.stop_id)

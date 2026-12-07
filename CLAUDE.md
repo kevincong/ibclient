@@ -946,7 +946,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   edge in backtests), flat 5 min before the close (a quote read before each close
   so its arrival quote is stamped for `execq`), one entry pass a day (none
   if started after 10:30). On restart it adopts its positions with the stop
-  already working. Backtest evidence is 17 days only (see the runbook).
+  already working. An exit (stop or close) logs `realized=` at its closing fills (`fills.exit_fill`,
+  SLD for a long, BOT for a short; read by `scripts/pnl_check.py`), the stop level or the last price
+  seen (`~@ ... est.`) only before they arrive. Backtest evidence is 17 days only (see the runbook).
   Research option `GAP_UNIVERSE_SCANS` (off by default, e.g.
   `HIGH_OPEN_GAP,LOW_OPEN_GAP`): the universe is the top `GAP_UNIVERSE_TOP`
   (20) of each IB scan, filtered like the Scan Recorder, so backtests on the
