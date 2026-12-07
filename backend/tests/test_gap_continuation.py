@@ -190,3 +190,35 @@ def test_runs_in_the_backtester(tmp_path):
 
 def _t(hour: int, minute: int):
     return datetime.min.time().replace(hour=hour, minute=minute)
+
+
+def test_an_exit_is_logged_at_its_fills_by_side(broker, monkeypatch):
+    """A stop's fill, not its level, and a short's BOT fill, not the last price seen (the exit line is
+    what pnl_check reads); another algo's fill in the symbol never counts, the estimate only without fills."""
+    algo = make_algo(broker, monkeypatch, [], now=NOW.replace(hour=13))
+    lines = []
+    monkeypatch.setattr(gap, "log", lines.append)
+    entry = NOW.replace(hour=10, minute=0)
+
+    def at(hour, minute):
+        return NOW.replace(hour=hour, minute=minute).astimezone(ZoneInfo("UTC")).isoformat()
+
+    long_ = gap.ActivePosition("MOD", 1, 7, 198.90, 194.0, entry, last_market_price=196.0)
+    short = gap.ActivePosition("TSLL", -1, 178, 8.43, 8.80, entry, last_market_price=8.30)
+    broker.executions = [
+        {"symbol": "MOD", "side": "SLD", "shares": 7.0, "price": 193.62, "orderRef": "algo:gap_continuation", "time": at(12, 1)},
+        {"symbol": "TSLL", "side": "BOT", "shares": 178.0, "price": 8.31, "orderRef": "algo:top_trade_rate", "time": at(12, 5)},
+        {"symbol": "TSLL", "side": "BOT", "shares": 178.0, "price": 8.35, "orderRef": "algo:gap_continuation", "time": at(12, 6)},
+    ]  # fmt: skip
+
+    async def run():
+        await algo._handle_exit(long_, "stop")
+        assert lines[-1].startswith("[MOD] exited @ 193.62 (fills) realized=-36.96 (stop)")
+        await algo._handle_exit(short, "eod-flatten")
+        assert lines[-1].startswith("[TSLL] exited @ 8.35 (fills) realized=+14.24 (eod-flatten)")
+        broker.executions = []
+        await algo._handle_exit(long_, "stop")
+        assert lines[-1].startswith("[MOD] exited ~@ 194.00 est. realized=-34.30 (stop)")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
