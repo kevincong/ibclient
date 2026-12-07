@@ -389,6 +389,8 @@ contents (PR #88 wiped the backtest data this way).
   bar's average bid / ask), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
   subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant;
+  `age_s` = seconds since IB last changed one of the book's rows (`market_depth.book_age`: only updates
+  carrying depth ticks count, the ticker being shared with the quote line), so a frozen feed shows;
   `GET /market/depth/active` lists the books streaming now with each reader's `X-Order-Ref` and
   seconds since its last read, and `?peek=true` returns a streaming book only (404 otherwise)
   with each level's exchange, spread, imbalance and microprice: it never subscribes nor counts as
@@ -1016,7 +1018,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   microprice, and scalps long when the book is persistently buy-imbalanced.
   Small target/stop, imbalance-flip and time exits, resting broker disaster
   stop, daily trade/loss caps (realized before fees, as the running total counts it; read from today's own
-  fills at startup, so a restart keeps both), flat 10 min before the close. Requires an IBKR
+  fills at startup, so a restart keeps both), flat 10 min before the close; a book unchanged for
+  `OFI_MAX_BOOK_AGE` (10 s, from `age_s`) is no read: no entry, the scalp's checks use the quote. Requires an IBKR
   Level 2 depth subscription (ArcaBook/TotalView). `OFI_RECORD_BOOKS=1` (pinned
   in its `run_env`) saves every book it reads to `backtest/data/book_ofi/` in the
   recorder's format (off in backtests), so new signals can be replayed on the

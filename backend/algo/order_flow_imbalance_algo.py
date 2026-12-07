@@ -88,6 +88,11 @@ MAX_SPREAD_PCT = 0.0004  # >0.04% spread eats the whole target; skip
 # so new signals can be replayed on the real books of the symbol it trades (off in backtests).
 RECORD_BOOKS = os.environ.get("OFI_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_HINT_EVERY = 150  # remind about the L2 subscription every ~5 min of failures
+# A book IB hasn't changed for this long is a frozen feed, not a quiet one (the paper SOXX books it read
+# 12-01..04 never stayed unchanged for more than 4 s): no entry and no imbalance read on it; an open
+# scalp's checks fall back to the quote.
+MAX_BOOK_AGE_S = float(os.environ.get("OFI_MAX_BOOK_AGE", "10"))
+STALE_HINT_EVERY = 150  # log a run of stale books every ~5 min
 
 log = make_logger("order_flow_imbalance")
 
@@ -154,6 +159,7 @@ class OrderFlowImbalanceAlgo:
         self.trades_today = 0
         self._day: date | None = None
         self._depth_failures = 0
+        self._stale_books = 0
         self._book_writer = None  # backtest.book.BookWriter, opened on the first recorded read
         self._record_failed = False
         self._running = False
@@ -174,6 +180,13 @@ class OrderFlowImbalanceAlgo:
                 )
             return None
         self._depth_failures = 0
+        age = book.get("age_s")  # None: a backend (or the simulator) that doesn't report it
+        if age is not None and age > MAX_BOOK_AGE_S:
+            self._stale_books += 1
+            if self._stale_books % STALE_HINT_EVERY == 1:
+                log(f"[{symbol}] book unchanged for {age:.0f}s (frozen feed?): not trading on it")
+            return None
+        self._stale_books = 0
 
         bids, asks = book["bids"], book["asks"]
         bid_depth = sum(l["size"] * LEVEL_DECAY**i for i, l in enumerate(bids))

@@ -335,12 +335,21 @@ class _DepthPool(_Pool):
     def __init__(self, budget: _LineBudget | None = None) -> None:
         super().__init__(budget)
         self._started: dict[int, float] = {}
+        # conId -> when IB last sent a row change of its book (monotonic), and the handler that notes it
+        self._changed: dict[int, float] = {}
+        self._watchers: dict[int, tuple[object, object]] = {}
         # conId -> {reader tag (the request's X-Order-Ref, e.g. algo:top_trade_rate): last read}
         self._readers: dict[int, dict[str, float]] = {}
 
     def age(self, contract) -> float:
         """Seconds since this contract's current subscription started."""
         return time.monotonic() - self._started.get(contract.conId, -math.inf)
+
+    def book_age(self, contract) -> float | None:
+        """Seconds since IB last changed a row of this book (None: no change yet). The depth
+        ticker is shared with the quote line, so only updates carrying depth ticks count."""
+        t = self._changed.get(contract.conId)
+        return None if t is None else time.monotonic() - t
 
     def note_reader(self, contract, reader: str | None) -> None:
         """Who read this book (``None``: a client that sends no tag)."""
@@ -363,6 +372,7 @@ class _DepthPool(_Pool):
                     "rows": sub.params[1],
                     "smart": sub.params[2],
                     "age_s": now - self._started.get(key, now),
+                    "changed_s": now - self._changed[key] if key in self._changed else None,
                     "readers": {r: now - t for r, t in readers.items()},
                 }
             )
@@ -372,10 +382,27 @@ class _DepthPool(_Pool):
         _, num_rows, smart = params
         self._started[contract.conId] = time.monotonic()
         self._readers.pop(contract.conId, None)  # a new subscription: no reads yet
+        self._changed.pop(contract.conId, None)
         # reqMktDepth clears the ticker's DOM itself.
-        return ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart)
+        ticker = ib.reqMktDepth(contract, numRows=num_rows, isSmartDepth=smart)
+        key = contract.conId
+
+        def changed(t) -> None:
+            if t.domTicks:
+                self._changed[key] = time.monotonic()
+
+        event = getattr(ticker, "updateEvent", None)  # None: a test's stand-in ticker
+        if event is not None:
+            event += changed
+            self._watchers[key] = (event, changed)
+        return ticker
 
     def _forget(self, contract) -> None:
+        watcher = self._watchers.pop(contract.conId, None)
+        if watcher is not None:
+            event, handler = watcher
+            event -= handler
+        self._changed.pop(contract.conId, None)
         self._started.pop(contract.conId, None)
         self._readers.pop(contract.conId, None)
 
