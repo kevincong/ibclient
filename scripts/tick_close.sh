@@ -13,8 +13,8 @@ OUT=$B/backtest/results/after_close/$(TZ=America/New_York date +%F)
 mkdir -p $OUT
 export PYTHONDONTWRITEBYTECODE=1
 cd $B
-# the gzip -6 size of each CSV is measured before it is converted (PR #195 rule: Parquet only if >= 25% smaller)
-$PY -c "from backtest import ticks; s = []; n = ticks.compress(sizes=s); print(n, 'tick files converted'); print(ticks.size_report(s))" >> $OUT/ticks_close.txt 2>&1
+# analytics data is Parquet only (docs/data.md), so no gzip size comparison any more
+$PY -c "from backtest import ticks; print(ticks.compress(), 'tick files converted')" >> $OUT/ticks_close.txt 2>&1
 # the whole day just closed, after-hours included: after_close.sh's tickcheck (16:37) sees the after-hours
 # session only up to its own run (ext_max_silence_s: what the Tick Recorder's staleness alert sees)
 PREV=$(TZ=America/New_York date -v-1d +%F)
