@@ -382,7 +382,14 @@ class MarketService:
                 f"No market depth for {symbol} — check that the account has a "
                 "Level 2 depth subscription (e.g. NYSE ArcaBook / Nasdaq TotalView)"
             )
-        return {"symbol": symbol, "bids": bids, "asks": asks}
+        age = market_depth.book_age(contract)
+        # age_s: seconds since IB last changed a row of this book (a frozen feed keeps old rows)
+        return {
+            "symbol": symbol,
+            "bids": bids,
+            "asks": asks,
+            "age_s": None if age is None else round(age, 2),
+        }
 
     def depth_streaming(self) -> list[dict]:
         """The books already streaming (IBKR allows 3 at once), with who reads each:
@@ -397,6 +404,7 @@ class MarketService:
                     "rows": book["rows"],
                     "smart_depth": book["smart"],
                     "age_s": round(book["age_s"], 1),
+                    "changed_s": None if book["changed_s"] is None else round(book["changed_s"], 1),
                     "readers": {r: round(age, 1) for r, age in sorted(book["readers"].items())},
                 }
             )
