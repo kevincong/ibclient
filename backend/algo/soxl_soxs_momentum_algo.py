@@ -56,14 +56,19 @@ from utils import (
     BACKEND_URL,
     NY,
     BackendClient,
+    algo_ref,
     clock,
     ema,
+    fills,
     make_logger,
     now_ny,
     order_flags,
     run_algo,
 )
 from utils import session as market_session
+
+ORDER_REF = algo_ref("soxl_soxs")  # BackendClient(owner="soxl_soxs") tags our orders with this
+EXIT_PNL_READS = 3  # executions reads (1 s apart) for the closing fills' realized P&L (it comes with the commission report)
 
 LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
@@ -459,6 +464,7 @@ class SoxlSoxsMomentumAlgo:
             return False
         if state == "filled":
             self._start_cooldown()
+            await self._log_exit(holding, None, "disaster stop")
             return await self._current_holding() is None
         result = await self._trade(holding.symbol, "SELL", holding.shares, session)
         filled = int(result.get("filled", 0)) if result else 0
@@ -466,9 +472,30 @@ class SoxlSoxsMomentumAlgo:
             log(f"[{holding.symbol}] exit partial/unfilled {filled}/{holding.shares} ({reason})")
             return False
         exit_price = float(result.get("avgFillPrice") or holding.entry_price)
-        pnl = (exit_price - holding.entry_price) * holding.shares
-        log(f"[{holding.symbol}] exited @ {exit_price:.2f} pnl={pnl:+.2f} ({reason})")
+        await self._log_exit(holding, exit_price, reason)
         return True
+
+    async def _log_exit(self, holding: Holding, exit_price: float | None, reason: str) -> None:
+        """The exit line: price and ``pnl=`` (read by pnl_check) from the closing fills, ``pnl``
+        = IB's realized P&L after both commissions. Until they report it, an estimate (``est.``)
+        from the position's average cost, which IB books with the entry commission in it: neither
+        gross nor net (until 12-07 every exit line read $1 under gross). A disaster stop's exit
+        (``exit_price`` None) was not logged at all before."""
+        since = self._entry_time or now_ny() - timedelta(days=1)
+        net = price = None
+        for attempt in range(EXIT_PNL_READS):
+            execs = await self.backend.executions() or []
+            args = (execs, holding.symbol, ORDER_REF, "SLD", holding.shares, since)
+            net, price = fills.exit_realized(*args), fills.exit_fill(*args)
+            if net is not None or price is None or attempt == EXIT_PNL_READS - 1:
+                break  # waits only while a closing fill is in and its commission report isn't
+            await asyncio.sleep(1.0)
+        exit_price = price or exit_price or holding.entry_price
+        if net is not None:
+            how = f"pnl={net:+.2f} net"
+        else:
+            how = f"pnl={(exit_price - holding.entry_price) * holding.shares:+.2f} est."
+        log(f"[{holding.symbol}] exited @ {exit_price:.2f} {how} ({reason})")
 
     async def _stop_breached(self, holding: Holding) -> bool:
         if not await self.backend.market_data_live():
