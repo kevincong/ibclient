@@ -29,6 +29,12 @@ log = logging.getLogger(__name__)
 
 RESYNC_AFTER = 10.0  # s a held position may be missing from the portfolio before it is re-requested
 RESYNC_EVERY = 60.0  # s between two re-requests of the account updates
+# A fresh fill: TWS sends the position, then the portfolio row. 12-07 10:49:25 a new DIA position's row came ~1 s
+# later and two algos' /positions reads in between got a 503 (error lines + Discord alerts). A gap younger than this
+# is waited out (polled) before the read refuses; an older one (12-04: rows missing for minutes) refuses at once.
+FILL_SETTLE_S = 2.0
+FILL_SETTLE_POLLS = 20
+FILL_SETTLE_POLL_S = FILL_SETTLE_S / FILL_SETTLE_POLLS
 _missing_since: dict[
     int, float
 ] = {}  # conId -> when ib.positions() first held it without a portfolio row
@@ -149,9 +155,25 @@ def portfolio_items() -> list[dict]:
     return rows
 
 
+async def settled_portfolio_items() -> list[dict]:
+    """``portfolio_items`` that first waits out a gap younger than FILL_SETTLE_S (a fill whose portfolio row is on
+    its way), polling, so a read between the two messages doesn't answer 503; an older gap refuses as before."""
+    for _ in range(FILL_SETTLE_POLLS):
+        try:
+            return portfolio_items()
+        except PortfolioNotSyncedError:
+            if (
+                not _missing_since
+                or clock.monotonic() - min(_missing_since.values()) >= FILL_SETTLE_S
+            ):
+                raise
+        await asyncio.sleep(FILL_SETTLE_POLL_S)
+    return portfolio_items()
+
+
 class PositionService:
     async def get_positions(self):
-        return portfolio_items()
+        return await settled_portfolio_items()
 
     @staticmethod
     def _stock_positions():
