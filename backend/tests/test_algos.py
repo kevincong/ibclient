@@ -224,6 +224,41 @@ def test_orb_logs_its_exit_at_the_fills(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_vwap_reversion_logs_a_stop_exit_at_the_fills(broker, monkeypatch):
+    """12-07: DIA's broker stop filled at 506.54 while the last position price seen was 506.91; the exit
+    line (read by pnl_check) carries the fill, the estimate only without fills."""
+    import vwap_reversion_algo as vr
+
+    monkeypatch.setattr(vr, "now_ny", lambda: FAKE_NOW.replace(hour=13, minute=40))
+    algo = vr.VwapReversionAlgo()
+    algo.backend.http = broker.client()
+    lines = []
+    monkeypatch.setattr(vr, "log", lines.append)
+    entry = FAKE_NOW.replace(hour=13, minute=0)
+
+    def held():
+        algo.active["DIA"] = vr.ActivePosition(
+            symbol="DIA", shares=1, entry_price=507.39, target_price=510.0, stop_price=506.58,
+            entry_time=entry, last_market_price=506.91,
+        )  # fmt: skip
+
+    broker.executions = [
+        {"symbol": "DIA", "side": "SLD", "shares": 1.0, "price": 506.54, "orderRef": "algo:vwap_reversion", "time": _utc(FAKE_NOW.replace(hour=13, minute=15))}
+    ]  # fmt: skip
+
+    async def run():
+        held()
+        await algo._monitor({})  # the broker says flat: the stop took it out
+        assert "[DIA] exited @ 506.54 (fills) realized=-0.85 (stop)" in lines[-1]
+        broker.executions = []
+        held()
+        await algo._monitor({})
+        assert "[DIA] exited ~@ 506.91 est. realized=-0.48 (stop)" in lines[-1]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
     """Deep stretch below VWAP with washed-out RSI enters; snap-back to the
     target exits at a bid-crossing limit and starts the cooldown."""
