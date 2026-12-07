@@ -45,6 +45,16 @@ HOLIDAYS = frozenset(
         date(2027, 9, 6),
         date(2027, 11, 25),
         date(2027, 12, 24),
+        # 2028 (NYSE's published list; New Year's Day falls on a Saturday and isn't observed)
+        date(2028, 1, 17),
+        date(2028, 2, 21),
+        date(2028, 4, 14),
+        date(2028, 5, 29),
+        date(2028, 6, 19),
+        date(2028, 7, 4),
+        date(2028, 9, 4),
+        date(2028, 11, 23),
+        date(2028, 12, 25),
     }
 )
 
@@ -54,6 +64,9 @@ EARLY_CLOSES = frozenset(
         date(2026, 11, 27),
         date(2026, 12, 24),
         date(2027, 11, 26),
+        date(2028, 7, 3),
+        date(2028, 11, 24),
+        # no 2028 Christmas Eve early close: Dec 24 is a Sunday
     }
 )
 
