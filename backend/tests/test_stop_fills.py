@@ -80,10 +80,76 @@ def test_a_stop_limit_reads_its_stop_and_keeps_its_limit(streaming):
 def test_an_adjustable_stop_after_its_conversion_is_still_recorded(streaming):
     # top trade rate's native exit: a stop IB converts to a trail at its trigger; the type IB
     # then reports is not one of the plain stop types, the adjustable-stop fields say what it is
+    # IB then reports it as FIX PEGGED with adjustedOrderType echoed as the text 'None' (12-07)
     o = _trail(101.0, order_type="FIX PEGGED")
-    o.adjustedOrderType, o.triggerPrice = "TRAIL", 100.5
+    o.adjustedOrderType = "None"
     row = stop_fills.record(_trade(o), _fill(price=100.95))
-    assert row["stop"] == 101.0 and row["adjustedOrderType"] == "TRAIL"
+    assert row["stop"] == 101.0 and row["orderType"] == "FIX PEGGED"
+
+
+def test_an_adjustable_stop_before_its_conversion_is_recorded(streaming):
+    o = StopOrder("BUY", 4, 115.5)
+    o.adjustedOrderType, o.triggerPrice = "TRAIL", 114.0
+    row = stop_fills.record(_trade(o), _fill(side="BOT", price=115.6))
+    assert row["stop"] == 115.5 and row["adjustedOrderType"] == "TRAIL"
+
+
+def _as_tws_echoes(order, trail_stop):
+    """A limit / market order as TWS echoes it back (12-07): adjustedOrderType the text 'None', a trailStopPrice
+    filled in (a limit's = its limit + $1)."""
+    order.adjustedOrderType, order.trailStopPrice = "None", trail_stop
+    return order
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        _as_tws_echoes(LimitOrder("BUY", 5, 89.71), 90.71),  # an entry
+        _as_tws_echoes(Order(action="BUY", totalQuantity=14, orderType="MKT"), 34.24),  # a close
+    ],
+)
+def test_limit_and_market_fills_as_tws_echoes_them_are_not_stop_fills(streaming, order):
+    assert stop_fills.record(_trade(order), _fill(side="BOT")) is None
+    assert stop_fills.fields("E1")["stopOrderType"] is None
+
+
+def test_rows_recorded_before_the_fix_are_not_served_as_stops(streaming):
+    stop_fills.DIR.mkdir(parents=True, exist_ok=True)
+    day = datetime.now(stop_fills.NY).date()
+    rows = [
+        {
+            "execId": "L1",
+            "orderType": "LMT",
+            "adjustedOrderType": "None",
+            "stop": 53.77,
+            "bid": 1,
+            "ask": 2,
+        },
+        {
+            "execId": "S1",
+            "orderType": "STP",
+            "adjustedOrderType": "None",
+            "stop": 30.68,
+            "bid": 1,
+            "ask": 2,
+        },
+    ]
+    (stop_fills.DIR / f"{day}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    stop_fills.clear()
+    assert stop_fills.fields("L1") == dict.fromkeys(stop_fills.FIELDS)
+    assert stop_fills.fields("S1")["stopPrice"] == 30.68
+
+
+def test_a_save_drops_stop_fields_saved_on_a_limit_fill(tmp_path):
+    t = "2026-12-07T14:30:32+00:00"
+    junk = {"execId": "L1", "time": t, "commission": 1.0, "stopOrderType": "LMT", "stopPrice": 53.77,
+            "stopBid": 52.8, "stopAsk": 52.85, "stopQuoteAgeS": 0.2}  # fmt: skip
+    stop = {"execId": "S1", "time": t, "commission": 1.0, "stopOrderType": "STP", "stopPrice": 30.68,
+            "stopBid": 30.62, "stopAsk": 30.65, "stopQuoteAgeS": 0.04}  # fmt: skip
+    scorecard.save(str(tmp_path), [junk, stop])
+    rows = {e["execId"]: e for e in scorecard.load(str(tmp_path), "2026-12-07")}
+    assert all(rows["L1"][k] is None for k in scorecard.STOP_FIELDS)
+    assert rows["S1"]["stopPrice"] == 30.68
 
 
 @pytest.mark.parametrize(

@@ -343,7 +343,8 @@ contents (PR #88 wiped the backtest data this way).
   `backtest/data/arrivals/<day>.jsonl` (a recording), so a backend reload or restart doesn't
   lose them; also on `GET /orders/{id}`;
   saved with the day's fills, and a later save without it keeps it), and on a stock stop fill
-  (STP / STP LMT / TRAIL / TRAIL LIMIT, an adjustable stop in whatever type IB converted it to)
+  (STP / STP LMT / TRAIL / TRAIL LIMIT, and FIX PEGGED = an adjustable stop IB converted to a trail; by the
+  order type TWS reports: it echoes `adjustedOrderType` as the text 'None' on every order)
   `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS` (`app/core/stop_fills.py`:
   the stop level TWS last reported before the fill, a trail's ratcheted `trailStopPrice`, and the
   bid / ask already streaming then, never requested; kept per execution, appended to
