@@ -981,3 +981,93 @@ def test_env_ib_pricing_reaches_the_algos_cost_logic_and_is_restored(generated, 
     seen.clear()
     runner.run_window(day_task(generated))
     assert seen and set(seen) == {shipped_plan}
+
+
+def test_a_run_and_a_sweep_record_the_settings_they_ran_under(generated, monkeypatch, tmp_path):
+    """summary.json / sweep.json carry every simulation parameter as it ran (defaults included),
+    the plan billed and the one the algo assumed, and where spreads, books and scans came from:
+    a later change of a default (say sim.edge) must not make an old result read differently."""
+    import json
+
+    import backtest.__main__ as cli
+    from backtest.synth import SimParams
+
+    def fake_run_many(tasks, jobs, progress):
+        out = []
+        for task in tasks:
+            r = {"combo": task["combo"], "label": task["label"], "trades": [], "open": []}
+            out.append(r | {"journal": [], "error": None})
+            progress(out[-1])
+        return out
+
+    monkeypatch.setattr(cli.runner, "run_many", fake_run_many)
+    bars = generated.bars("AAA")[:3]
+    generated.save(
+        "AAA",
+        [
+            {
+                "ts": b.ts,
+                "open": b.open,
+                "high": b.high,
+                "low": b.low,
+                "close": b.close,
+                "volume": 0,
+            }
+            for b in bars
+        ],
+        kind="1min_bidask",
+    )
+    base = ["backtest", "--data", generated.root, "--from", str(DAY), "--to", str(DAY)]
+
+    run_out = tmp_path / "run"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            base[0],
+            "run",
+            "top_trade_rate",
+            *base[1:],
+            "--out",
+            str(run_out),
+            "--set",
+            "sim.edge=0.25",
+            "--set",
+            "env.IB_PRICING=tiered",
+            "--set",
+            "sim.fee_plan=fixed",
+        ],
+    )
+    cli.main()
+    s = json.loads((run_out / "summary.json").read_text())["settings"]
+    assert s["sim"]["edge"] == 0.25
+    assert s["sim"]["latency"] == SimParams().latency  # a default, written out
+    assert set(s["sim"]) == SimParams.names()
+    assert s["fees"] == {"billed": "fixed", "algo_assumes": "tiered", "liquidity": "n/a (fixed)"}
+    assert s["spreads"]["symbols"] == 4 and s["spreads"]["with_real_quotes"] == 1
+    assert s["books"].startswith("synthetic") and s["data"] == generated.root
+
+    sweep_out = tmp_path / "sweep"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            base[0],
+            "sweep",
+            "top_trade_rate",
+            *base[1:],
+            "--out",
+            str(sweep_out),
+            "--grid",
+            "sim.edge=0,0.2",
+            "--set",
+            "sim.fee_plan=tiered",
+            "--books-dir",
+            str(tmp_path),
+        ],
+    )
+    cli.main()
+    s = json.loads((sweep_out / "sweep.json").read_text())["settings"]
+    assert s["grid"] == ["sim.edge"] and s["fees"]["billed"] == "tiered"
+    assert s["fees"]["liquidity"] == "every fill taking"
+    assert s["books"] == str(tmp_path)
