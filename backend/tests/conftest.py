@@ -56,6 +56,7 @@ class MockBroker:
             True  # False: a close is accepted but rests (after hours) and the position stays
         )
         self.positions_fail = False  # /positions/ answers 500
+        self.ssr = {}  # symbol -> /market/ssr restricted (True / False / None); absent: 404
         self.on_close_status = {}  # symbol -> status /orders/on-close answers (PreSubmitted)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -68,6 +69,11 @@ class MockBroker:
         if path.startswith("/market/quote/"):
             quote = self.quotes.get(path.rsplit("/", 1)[1])
             return ok(quote) if quote else httpx.Response(500)
+        if path.startswith("/market/ssr/"):
+            sym = path.rsplit("/", 1)[1]
+            if sym not in self.ssr:
+                return httpx.Response(404)
+            return ok({"symbol": sym, "restricted": self.ssr[sym]})
         if path.startswith("/market/price/"):
             sym = path.rsplit("/", 1)[1]
             return ok({"symbol": sym, "price": self.quotes.get(sym, {}).get("last")})

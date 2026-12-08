@@ -385,6 +385,42 @@ def test_restart_adopts_a_working_moc_and_the_stops_group(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_ssr_skip_tries_the_next_candidate_and_leaves_longs_alone(broker, monkeypatch):
+    """GAP_SKIP_SSR_SHORTS: a restricted gap-down (and one whose state is unknown) is skipped for
+    the next candidate; an unrestricted short and every long are entered as before. Off by
+    default: the restricted short is entered and /market/ssr is never asked."""
+    monkeypatch.setattr(gap, "TOP_N", 3)
+    monkeypatch.setattr(gap, "MAX_ATTEMPTS", 6)
+    gaps = {"BIGDN": 85.0, "UNK": 88.0, "UP": 108.0, "OKDN": 94.0, "NEXT": 103.0}
+    for symbol, opened in gaps.items():
+        broker.history[symbol] = daily(100.0, opened)
+        broker.quotes[symbol] = quote(symbol, opened)
+    broker.ssr = {"BIGDN": True, "OKDN": False}  # UNK: the route answers 404 -> None
+
+    async def run():
+        monkeypatch.setattr(gap, "SKIP_SSR_SHORTS", True)
+        algo = make_algo(broker, monkeypatch, list(gaps))
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "OKDN", "NEXT"}  # BIGDN restricted, UNK unknown: skipped
+        asked = {
+            r.url.path.rsplit("/", 1)[1] for r in broker.requests if "/market/ssr/" in r.url.path
+        }
+        assert asked == {"BIGDN", "UNK", "OKDN"}  # shorts only
+        await algo.backend.aclose()
+
+        broker.orders.clear()
+        broker.positions.clear()
+        broker.requests.clear()
+        monkeypatch.setattr(gap, "SKIP_SSR_SHORTS", False)
+        shipped = make_algo(broker, monkeypatch, list(gaps))
+        await shipped._cycle()
+        assert set(shipped.active) == {"BIGDN", "UNK", "UP"}  # the three largest gaps, as shipped
+        assert not any("/market/ssr/" in r.url.path for r in broker.requests)
+        await shipped.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_runs_in_the_backtester(tmp_path):
     day = date(2026, 11, 13)
     store = DataStore(str(tmp_path / "gen"))

@@ -968,7 +968,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   `HIGH_OPEN_GAP,LOW_OPEN_GAP`): the universe is the top `GAP_UNIVERSE_TOP`
   (20) of each IB scan, filtered like the Scan Recorder, so backtests on the
   recorded scans see what the live algo would; no universe if any scan
-  failed / wasn't recorded. Research option `GAP_EXIT_MOC=1` (off by default):
+  failed / wasn't recorded. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
+  short under SEC Rule 201 (`client.ssr()` True, or None = unknown) is skipped for the next
+  candidate. Research option `GAP_EXIT_MOC=1` (off by default):
   at 15:45 (close-shifted) a market-on-close order per position joins its stop's
   OCA group (the entry bracket then carries `oca_type` 1), so the closing
   auction takes the exit; a refused / cancelled MOC or a position without a
