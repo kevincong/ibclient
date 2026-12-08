@@ -19,8 +19,13 @@ counted per group, with what the fill paid against it.
 Mid = the average bid / ask of IB's 5-second BID_ASK bar holding ``t + h`` (open = average bid,
 close = average ask): ``backtest/data/markout_5s`` (``markout fetch``), else ``ttr_5s`` (``exits
 fetch``, top trade rate's trade windows). One row per order (fills merged, first fill's time; IB
-stamps fills to the second), split by owner (``orderRef``) and leg (open / close: IB booked realized
-P&L on a fill). No bar = not measured: each horizon reports its coverage.
+stamps fills to the second), split by owner (``orderRef``), leg (open / close: IB booked realized
+P&L on a fill) and session at the first fill (RTH / EXT / OVERNIGHT: spreads and moves differ by
+session, so they are never pooled). No bar = not measured: each horizon reports its coverage.
+
+A cell's t is over days, not orders: the orders of one day share its market, so their markouts move
+together and a t over orders overstates the evidence. t = the mean of the daily means over its
+standard error across days, shown with at least MIN_DAYS days; a cell needs MIN_N orders.
 """
 
 from __future__ import annotations
@@ -39,6 +44,8 @@ from .fees import load_day
 from .scorecard import EXECUTIONS_DIR, load_excluded
 
 HORIZONS = (5, 15, 30, 60, 300, 900)
+MIN_N = 10  # orders a cell needs before it shows a mean
+MIN_DAYS = 3  # days a cell needs before it shows a t
 BAR_S = 5
 LEAD_S = 30  # fetched before the first fill (the mid at the fill itself)
 
@@ -105,18 +112,27 @@ def measure(rows: list[dict], book: MidBook, horizons=HORIZONS) -> list[dict]:
     return rows
 
 
-def _stats(values: list[float]) -> tuple[float, float, float | None]:
-    """(mean, median, t of the mean)."""
-    mean = statistics.fmean(values)
+def _day(r: dict) -> str:
+    return datetime.fromtimestamp(r["t"], NY).date().isoformat()
+
+
+def _stats(pairs: list[tuple[str, float]]) -> tuple[float, float | None, int]:
+    """(mean over orders, t over days, days) of (day, value) pairs; t is None under MIN_DAYS days
+    or when the daily means don't vary."""
+    mean = statistics.fmean(v for _, v in pairs)
+    by_day: dict[str, list[float]] = {}
+    for d, v in pairs:
+        by_day.setdefault(d, []).append(v)
+    means = [statistics.fmean(v) for v in by_day.values()]
     t = None
-    if len(values) > 1:
-        sd = statistics.stdev(values)
-        t = mean / (sd / math.sqrt(len(values))) if sd > 0 else None
-    return mean, statistics.median(values), t
+    if len(means) >= MIN_DAYS:
+        sd = statistics.stdev(means)
+        t = statistics.fmean(means) / (sd / math.sqrt(len(means))) if sd > 0 else None
+    return mean, t, len(means)
 
 
 def _group(r: dict) -> str:
-    return f"{r['owner'].removeprefix('algo:')} {r['leg']}"
+    return f"{r['owner'].removeprefix('algo:')} {r['leg']} {r.get('session') or '?'}"
 
 
 TITLES = {
@@ -125,9 +141,9 @@ TITLES = {
 }
 
 
-def report(rows: list[dict], horizons=HORIZONS, min_n: int = 5) -> str:
-    """Per owner x leg and horizon: mean bp (t of the mean) [orders measured], for the markout and
-    for the drift; owners with nothing measured are counted at the end."""
+def report(rows: list[dict], horizons=HORIZONS, min_n: int = MIN_N) -> str:
+    """Per owner x leg x session and horizon: mean bp (t over days) [orders / days measured], for
+    the markout and for the drift; owners with nothing measured are counted at the end."""
     groups: dict[str, list[dict]] = {}
     for r in rows:
         if r.get("side") is not None:
@@ -137,19 +153,19 @@ def report(rows: list[dict], horizons=HORIZONS, min_n: int = 5) -> str:
         for g, rs in groups.items()
         if any(v is not None for r in rs for v in r["mk"].values())
     }
-    head = "".join(f"{f'{h}s':>16}" for h in horizons)
+    head = "".join(f"{f'{h}s':>20}" for h in horizons)
     out = []
     for key, title in TITLES.items():
         out += [
             title,
-            "  bp per order; cell = mean (t) [orders measured]",
-            f"{'owner leg':30}{'orders':>7}{head}",
+            "  bp per order; cell = mean (t over days) [orders/days measured]",
+            f"{'owner leg session':34}{'orders':>7}{head}",
         ]
         out += _table(measured, key, horizons, min_n)
         out.append("")
     out += [
         "paid at the fill = side x (fill - mid0) / mid0, bp, by where mid0 came from",
-        f"{'owner leg':30}{'arrival':>18}{'stop':>18}{'bar_before':>18}",
+        f"{'owner leg session':34}{'arrival':>18}{'stop':>18}{'bar_before':>18}",
     ]
     for name in sorted(measured, key=lambda g: (-len(measured[g]), g)):
         cells = []
@@ -160,7 +176,7 @@ def report(rows: list[dict], horizons=HORIZONS, min_n: int = 5) -> str:
                 if r["mid0_source"] == src and r["paid"] is not None
             ]
             cells.append((f"{statistics.fmean(v):+7.1f} [{len(v)}]" if v else "- [0]").rjust(18))
-        out.append(f"{name[:30]:30}{''.join(cells)}")
+        out.append(f"{name[:34]:34}{''.join(cells)}")
     out.append("")
     rest = {g: len(rs) for g, rs in groups.items() if g not in measured}
     if rest:
@@ -169,7 +185,12 @@ def report(rows: list[dict], horizons=HORIZONS, min_n: int = 5) -> str:
             + ", ".join(f"{g} {n}" for g, n in sorted(rest.items()))
         )
     out.append(
-        f"orders with a side: {sum(len(v) for v in groups.values())}; '-' = fewer than {min_n} measured"
+        f"orders with a side: {sum(len(v) for v in groups.values())}; '-' = fewer than {min_n} measured;"
+        f" t over days, n/a under {MIN_DAYS} days"
+    )
+    out.append(
+        "a t over d days has d - 1 degrees of freedom: |t| >= 4.30 (3 days), 3.18 (4), 2.78 (5),"
+        " 2.26 (10) for 5% two-sided"
     )
     return "\n".join(out)
 
@@ -180,14 +201,14 @@ def _table(groups: dict[str, list[dict]], key: str, horizons, min_n: int) -> lis
         rs = groups[name]
         cells = []
         for h in horizons:
-            v = [r[key][h] for r in rs if r[key][h] is not None]
+            v = [(_day(r), r[key][h]) for r in rs if r[key][h] is not None]
             if len(v) < min_n:
-                cells.append(f"{'-':>12}[{len(v)}]".rjust(16))
+                cells.append(f"{'-':>12}[{len(v)}]".rjust(20))
                 continue
-            mean, _, t = _stats(v)
+            mean, t, days = _stats(v)
             tt = f"{t:+.1f}" if t is not None else "n/a"
-            cells.append(f"{mean:+7.1f}({tt})[{len(v)}]".rjust(16))
-        out.append(f"{name[:30]:30}{len(rs):>7}{''.join(cells)}")
+            cells.append(f"{mean:+7.1f}({tt})[{len(v)}/{days}d]".rjust(20))
+        out.append(f"{name[:34]:34}{len(rs):>7}{''.join(cells)}")
     return out
 
 
