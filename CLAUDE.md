@@ -972,8 +972,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   at 15:45 (close-shifted) a market-on-close order per position joins its stop's
   OCA group (the entry bracket then carries `oca_type` 1), so the closing
   auction takes the exit; a refused / cancelled MOC or a position without a
-  known group closes at 15:55, and one still held 2 min after the close is closed
-  after hours.
+  known group closes at 15:55, and one the auction left is closed after hours from
+  2 min after the close. Any position held after the close (a failed 15:55 close
+  included) has its close resent every cycle, overnight too, until a positions read
+  that answered shows it flat (booked only then); nothing is sent while CLOSED.
 - `news_sentiment_algo.py` — trades fresh, materially bullish news
   (`NEWS_SYMBOLS`, default AAPL/MSFT/NVDA/AMZN/META/TSLA/GOOGL/AMD) off the IBKR
   news feed. Polls `/news/headlines`, scores each with an earnings-aware
