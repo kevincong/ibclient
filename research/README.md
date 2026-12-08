@@ -18,6 +18,7 @@ checkout it runs in, so run them in the main checkout where the data is.
 | `cost_frontier.py` | **H-COST**: round-trip cost (spread plus IBKR fixed commission) by order size, taker vs maker entry | `data/quotes` | `cost_frontier.py` |
 | `explore_signals.py` | the book-signal detector the book judges share | | imported |
 | `tick_synth.py` | a synthetic tick generator, to smoke-test tick judges (the numbers mean nothing) | | `tick_synth.py OUT_DIR K` |
+| `multiplicity.py` | the t a PASS needs after the variants its dataset has seen (REGISTRY's variants table, Bonferroni, Student t for few units; floor 2.0) | `REGISTRY.md` | `multiplicity.py ["DATASET" OWN DF]`; imported by judges (`bar`, `evidence`) |
 
 Days are `YYYY-MM-DD`. The tune days pick one (signal, horizon) per symbol; the judge days decide.
 
@@ -45,6 +46,10 @@ personal paths: `backend/backtest/redact.py` masks them in output, and the tests
   before any real data is read. Each script's docstring carries its own rule.
 - **Judge once.** A judge run on the real days is the verdict. Re-running it with a tweak is a new
   variant and counts against the discount the log keeps per dataset.
+- **Pay for every variant.** A judge's t bar comes from `judges/multiplicity.py` for its dataset
+  (every variant the registry's table counts on it, its own included, and df = independent units - 1
+  for a t on few days or clusters), never a fixed 2.0; `check_registry.py` fails a PASS row whose
+  t is under the bar its own Evidence names, or whose N is under the dataset's count.
 - **Do not mix regimes.** Trading hours are planned to extend from December 2026: a test
   pre-registered on the days before that change is judged on them alone, and later days are a
   separate sample with its own pre-registration.

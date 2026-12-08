@@ -114,6 +114,110 @@ def test_the_registry_checker_catches_each_kind_of_mistake(tmp_path):
     assert reg.check(str(path), str(judges)) == []
 
 
+def _multiplicity():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("multiplicity", JUDGES / "multiplicity.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_t_quantile_matches_the_tables():
+    m = _multiplicity()
+    assert m.t_quantile(0.975, 5) == pytest.approx(2.5706, abs=1e-3)
+    assert m.t_quantile(0.95, 10) == pytest.approx(1.8125, abs=1e-3)
+    assert m.t_quantile(0.995, 30) == pytest.approx(2.7500, abs=1e-3)
+    assert m.t_quantile(0.975, None) == pytest.approx(1.9600, abs=1e-3)
+    assert m.t_cdf(0.0, 7) == pytest.approx(0.5) and m.t_cdf(-1.5, 7) == pytest.approx(
+        1 - m.t_cdf(1.5, 7)
+    )
+
+
+def test_the_bar_rises_with_the_variants_spent_and_with_few_units():
+    """One variant keeps the 2.0 every judge used; 20 need about 2.8; ~2,000 (the 60-day set) about
+    4.1; and a t on 5 daily means (df 4) needs far more than the normal's."""
+    m = _multiplicity()
+    assert m.t_bar(1) == 2.0
+    assert m.t_bar(20) == pytest.approx(2.807, abs=1e-3)
+    assert m.t_bar(2000) == pytest.approx(4.056, abs=1e-3)
+    assert m.t_bar(20, df=4) == pytest.approx(5.598, abs=1e-2)
+    assert m.t_bar(0) == m.t_bar(1)
+
+
+def _variants_md(rows: str) -> str:
+    return (
+        "<!-- variants:start -->\n| Dataset | Variants so far | Count |\n|---|---|---|\n"
+        + rows
+        + "<!-- variants:end -->\n"
+    )
+
+
+def test_variants_add_the_local_table_to_the_public_one(tmp_path):
+    m = _multiplicity()
+    pub, priv = tmp_path / "pub.md", tmp_path / "priv.md"
+    pub.write_text(_variants_md("| dset | about 20 | 20 |\n| other | 3 | 3 |\n"))
+    priv.write_text(_variants_md("| dset | private looks | 15 |\n| mine | 4 | 4 |\n"))
+    assert m.variants("dset", str(pub), str(priv)) == 35
+    assert m.variants("mine", str(pub), str(priv)) == 4
+    assert m.variants("dset", str(pub), str(tmp_path / "none.md")) == 20  # a clone: public only
+    with pytest.raises(KeyError):
+        m.variants("unknown", str(pub), str(priv))
+    bad = tmp_path / "bad.md"
+    bad.write_text(_variants_md("| dset | many | many |\n| dset | 2 | 2 |\n"))
+    problems = m.table_problems(str(bad))
+    assert any("not a whole number" in p for p in problems)
+    assert any("listed twice" in p for p in problems)
+
+
+def test_a_pass_must_clear_the_bar_for_every_variant_its_dataset_has_seen(tmp_path):
+    reg, m = _registry(), _multiplicity()
+    judges = tmp_path / "judges"
+    judges.mkdir()
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    table = _variants_md("| judgeset | 19 seen | 19 |\n")
+
+    def problems(evidence: str) -> list[str]:
+        path = tmp_path / "REGISTRY.md"
+        row = f"| R1 | 2026-12-08 | q | judgeset | 1 | yes | PASS | {evidence} | none |\n"
+        path.write_text(head + row + "<!-- registry:end -->\n\n" + table)
+        return reg.check(str(path), str(judges))
+
+    bar20 = m.t_bar(20)
+    assert problems(f"t 3.10 >= bar {bar20:.2f} (20 variants on judgeset)") == []
+    assert any("needs 't <t> >= bar" in p for p in problems("t 3.1, looks good"))
+    assert any(
+        "under the bar" in p
+        for p in problems(f"t 2.50 >= bar {bar20:.2f} (20 variants on judgeset)")
+    )
+    assert any("should be" in p for p in problems("t 3.10 >= bar 2.00 (20 variants on judgeset)"))
+    assert any("has seen 19" in p for p in problems("t 2.10 >= bar 2.00 (1 variants on judgeset)"))
+    assert any(
+        "not in the variants table" in p
+        for p in problems(f"t 3.10 >= bar {bar20:.2f} (20 variants on elsewhere)")
+    )
+    bar_df = m.t_bar(20, df=4)
+    assert problems(f"t 6.00 >= bar {bar_df:.2f} (20 variants on judgeset, df 4)") == []
+    table = _variants_md(
+        "| judgeset | 19 seen | nineteen |\n"
+    )  # the checker validates the table too
+    assert any("not a whole number" in p for p in problems("t 9.00 >= bar 2.00 (1 variants on x)"))
+    assert any(
+        "under the bar" in p
+        for p in problems(f"t 3.10 >= bar {bar_df:.2f} (20 variants on judgeset, df 4)")
+    )
+
+
+def test_the_bar_cli_prints_the_evidence_a_pass_needs():
+    out = run(JUDGES / "multiplicity.py", "top trade rate journal 11-24..12-04", "2", "6").stdout
+    assert (
+        "a PASS needs t >=" in out
+        and "variants on top trade rate journal 11-24..12-04, df 6)" in out
+    )
+    listing = run(JUDGES / "multiplicity.py").stdout
+    assert "60-day 1-min set" in listing and "next bar t" in listing
+
+
 def test_local_rows_are_matched_by_public_stubs(tmp_path):
     reg = _registry()
     head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
