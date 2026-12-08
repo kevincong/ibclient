@@ -54,6 +54,9 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Phone trading: `./start.sh remote` runs `claude --remote-control` in the
   project under `caffeinate`, so the Claude phone app drives a session on this
   Mac (nothing exposed to the internet)
+- Dashboard on the phone: the Vite dev server proxies `/api` to the backend (`frontend/vite.config.js`;
+  `src/lib/api.js` calls `/api` unless `VITE_API_BASE_URL` is set) and accepts `*.ts.net` hosts, so
+  `tailscale serve --bg 5173` serves it to the tailnet's devices (docs/setup.md); never `tailscale funnel`
 
 ## Project Structure
 

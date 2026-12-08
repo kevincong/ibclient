@@ -3,6 +3,15 @@
 import { expect, test } from '@playwright/test'
 
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:8000'
+
+/** The backend path (+ query) a page request asks for, or null for any other request. The page
+ * calls the backend through the dev server's /api proxy (vite.config.js), or BACKEND directly
+ * when VITE_API_BASE_URL says so: both count, so the read-only check can't miss either. */
+function apiPath(url) {
+  const u = new URL(url)
+  if (url.startsWith(BACKEND)) return u.pathname + u.search
+  return u.pathname.startsWith('/api/') ? u.pathname.slice(4) + u.search : null
+}
 // Console messages that are not the dashboard's fault (third-party widgets, React dev hints).
 const IGNORED_CONSOLE = [/Download the React DevTools/i, /tradingview/i]
 // POSTs that change nothing (previews price an order without placing it).
@@ -16,18 +25,21 @@ function watch(page) {
   })
   page.on('pageerror', (e) => seen.console.push(String(e)))
   page.on('response', (r) => {
-    if (r.url().startsWith(BACKEND) && r.status() >= 400) seen.failed.push(`${r.status()} ${r.request().method()} ${r.url()}`)
+    if (apiPath(r.url()) !== null && r.status() >= 400) seen.failed.push(`${r.status()} ${r.request().method()} ${r.url()}`)
   })
   page.on('request', (r) => {
-    const path = new URL(r.url()).pathname
-    if (r.url().startsWith(BACKEND) && r.method() !== 'GET' && !READ_ONLY_POSTS.includes(path)) seen.posts.push(`${r.method()} ${path}`)
+    const path = apiPath(r.url())?.split('?')[0]
+    if (path != null && r.method() !== 'GET' && !READ_ONLY_POSTS.includes(path)) seen.posts.push(`${r.method()} ${path}`)
   })
   return seen
 }
 
 /** Wait for the next backend answer whose path matches ``rx``; returns it. */
 function answer(page, rx) {
-  return page.waitForResponse((r) => r.url().startsWith(BACKEND) && rx.test(new URL(r.url()).pathname + new URL(r.url()).search))
+  return page.waitForResponse((r) => {
+    const path = apiPath(r.url())
+    return path !== null && rx.test(path)
+  })
 }
 
 async function open(page) {
@@ -101,7 +113,7 @@ test('every chart interval loads bars', async ({ page }) => {
       i === INTERVALS[0]
         ? null
         : page.waitForResponse(
-            (r) => r.url().startsWith(BACKEND) && r.url().includes('/market/history/') && new URL(r.url()).searchParams.get('bar_size') === i.barSize,
+            (r) => apiPath(r.url())?.startsWith('/market/history/') && new URL(r.url()).searchParams.get('bar_size') === i.barSize,
           )
     const button = group.getByRole('button', { name: i.label, exact: true })
     await button.click()
