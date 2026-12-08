@@ -37,7 +37,12 @@ made-up bars so the commands above can be tried (not for tuning anything).
 Results go to `backtest/results/<run>/`: `summary.json`, `trades.csv` (the
 broker's round trips), `journal.csv` (the algo's own trade journal — for top
 trade rate: R multiple, MFE/MAE, entry imbalance) and each day's `algo.log`.
-A sweep writes `sweep.csv` / `sweep.json`. Data lives in `backtest/data/`.
+A sweep writes `sweep.csv` / `sweep.json`. Both json files carry `settings`: every
+simulation parameter as it ran (defaults included, e.g. `sim.edge`, `sim.latency`), the
+commission plan billed and the one the algo's cost logic assumed (`fees`; on Tiered every
+fill is billed as taking liquidity), how many symbols had real quotes (`1min_bidask/`) vs
+modelled spreads, the books (recorded folder or synthetic) and the scans folder; a sweep's
+`grid` names the parameters its rows vary. Data lives in `backtest/data/`.
 Both folders are git-ignored.
 
 The dashboard's **Backtests** panel shows these folders (stats, equity curve,

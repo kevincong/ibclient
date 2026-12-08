@@ -113,6 +113,15 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
     return tasks, spans
 
 
+def _settings(args, overrides: dict) -> dict:
+    return runner.settings(
+        overrides,
+        args.data,
+        getattr(args, "books_dir", None),
+        getattr(args, "scans_dir", scans.SCAN_DIR),
+    )
+
+
 def _combine(results: list[dict]) -> dict:
     trades = [t for r in results for t in r["trades"]]
     open_rows = [t for r in results for t in r["open"]]
@@ -175,7 +184,16 @@ def cmd_run(args) -> None:
     _write_csv(os.path.join(out, "trades.csv"), combined["trades"] + combined["open"])
     _write_csv(os.path.join(out, "journal.csv"), combined["journal"])
     with open(os.path.join(out, "summary.json"), "w") as f:
-        json.dump({"algo": args.algo, "overrides": overrides, **combined["summary"]}, f, indent=1)
+        json.dump(
+            {
+                "algo": args.algo,
+                "overrides": overrides,
+                **combined["summary"],
+                "settings": _settings(args, overrides),
+            },
+            f,
+            indent=1,
+        )
     print(f"{wall.monotonic() - started:.1f}s | results in {out}")
     if combined["errors"]:
         sys.exit(1)
@@ -228,7 +246,12 @@ def cmd_sweep(args) -> None:
     ]
     _write_csv(os.path.join(out, "sweep.csv"), flat)
     with open(os.path.join(out, "sweep.json"), "w") as f:
-        json.dump({"algo": args.algo, "fixed": fixed, "rows": rows}, f, indent=1)
+        settings = _settings(args, fixed) | {
+            "grid": names
+        }  # the grid's names vary per row (params)
+        json.dump(
+            {"algo": args.algo, "fixed": fixed, "settings": settings, "rows": rows}, f, indent=1
+        )
     print(f"{wall.monotonic() - started:.1f}s | results in {out}")
     if errors:
         sys.exit(1)

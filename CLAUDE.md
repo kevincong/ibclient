@@ -687,6 +687,8 @@ time (about a second per trading day). `SimHTTP` replaces
   real one, `mode` = `sim.mode` (default `paper_trading`: live-only rules such as ttr's loss limit off);
   DAY expiry; IBKR Pro commissions; lagging `/positions/` prices; with
   `sim.ssr=1` SEC Rule 201 (a short under the restriction rests a tick above the bid).
+- Results record their `settings` (`runner.settings`: every `sim.*` value as it ran, the plan
+  billed vs the algo's, real-quote coverage, books / scans source) in `summary.json` / `sweep.json`.
 - `runner.py`: one window per trading day in parallel worker processes
   (continuous for the multi-day algos); `--jobs` (default one per CPU) is only the most at
   once: `backtest/workers.py` starts 2, measures each finished worker's peak memory and adds
