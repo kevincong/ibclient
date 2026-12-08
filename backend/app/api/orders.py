@@ -5,6 +5,7 @@ from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
     MarketOrderRequest,
+    OnCloseOrderRequest,
     QuickOrderRequest,
     StopOrderRequest,
     TrailingStopOrderRequest,
@@ -31,6 +32,20 @@ async def place_limit_order(req: LimitOrderRequest):
             tif=req.tif,
             exchange=req.exchange,
             wait_fill=req.wait_fill,
+            oca_group=req.oca_group,
+            oca_type=req.oca_type,
+        )
+    )
+
+
+@router.post("/on-close")
+async def place_on_close_order(req: OnCloseOrderRequest):
+    return ok(
+        await order_service.place_on_close_order(
+            req.symbol,
+            req.action,
+            req.quantity,
+            limit_price=req.limit_price,
             oca_group=req.oca_group,
             oca_type=req.oca_type,
         )

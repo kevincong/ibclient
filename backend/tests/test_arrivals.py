@@ -7,7 +7,16 @@ from types import SimpleNamespace
 
 import pytest
 from backtest import scorecard
-from ib_async import CommissionReport, Execution, Fill, LimitOrder, MarketOrder, Stock, StopOrder
+from ib_async import (
+    CommissionReport,
+    Execution,
+    Fill,
+    LimitOrder,
+    MarketOrder,
+    Order,
+    Stock,
+    StopOrder,
+)
 
 from app.core import arrivals
 from app.core import market_data as md
@@ -70,7 +79,8 @@ def test_no_arrival_for_stops_bracket_children_or_unstreamed_names(streaming):
     stop = arrivals.place(ib, spy, StopOrder("SELL", 1, 490))
     child = arrivals.place(ib, spy, LimitOrder("SELL", 1, 510, parentId=7))
     cold = arrivals.place(ib, qqq, MarketOrder("BUY", 1))  # no line: nothing requested
-    assert all(arrivals.lookup(1, t.order.orderId) is None for t in (stop, child, cold))
+    moc = arrivals.place(ib, spy, Order(action="SELL", totalQuantity=1, orderType="MOC"))
+    assert all(arrivals.lookup(1, t.order.orderId) is None for t in (stop, child, cold, moc))
 
 
 @pytest.mark.parametrize("bid,ask", [(float("nan"), 500.0), (500.0, -1.0), (501.0, 500.0)])
