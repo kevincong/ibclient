@@ -94,6 +94,28 @@ def order_realized(execs: list[dict], order_id, shares: float) -> float | None:
     return sum(float(e["realizedPNL"]) for e in rows)
 
 
+# How long a caller that has just sent a close waits for its fills: IB reports them about a second
+# after the order (12-08: gap's 15:55 close of SAIL was sent 15:55:14, filled 15:55:15).
+EXIT_FILL_READS = 6
+EXIT_FILL_PAUSE = 1.0
+
+
+async def read_exit_fill(
+    executions, symbol: str, order_ref: str, exit_side: str, shares: float, since: datetime
+) -> float | None:
+    """``exit_fill`` from ``await executions()`` (the client's), read again every
+    ``EXIT_FILL_PAUSE`` seconds, at most ``EXIT_FILL_READS`` times, until fills for every share
+    are in: for a caller that has just sent the close, whose fills IB reports a moment later.
+    An unreachable backend (None) is not waited for."""
+    for attempt in range(EXIT_FILL_READS):
+        execs = await executions()
+        price = exit_fill(execs or [], symbol, order_ref, exit_side, shares, since)
+        if price is not None or execs is None or attempt == EXIT_FILL_READS - 1:
+            return price
+        await asyncio.sleep(EXIT_FILL_PAUSE)
+    return None
+
+
 async def read_order_realized(
     executions, order_id, shares: float, reads: int = 3, pause: float = 1.0
 ) -> float | None:

@@ -383,11 +383,12 @@ class GapContinuationAlgo:
 
     async def _handle_exit(self, pos: ActivePosition, reason: str) -> None:
         # The closing fills when they are there (a SLD closes a long, a BOT a short); else an
-        # estimate: the stop level for a stop, the last position price seen for a close.
-        execs = await self.backend.executions()
+        # estimate: the stop level for a stop, the last position price seen for a close. A close
+        # just sent fills a moment later: the fills are waited for a few seconds (12-08: both
+        # 15:55 lines were booked before their fills: $1.92 and $3.42 off).
         exit_side = "SLD" if pos.side > 0 else "BOT"
-        filled = fills.exit_fill(
-            execs or [], pos.symbol, ORDER_REF, exit_side, pos.shares, pos.entry_time
+        filled = await fills.read_exit_fill(
+            self.backend.executions, pos.symbol, ORDER_REF, exit_side, pos.shares, pos.entry_time
         )
         estimate = pos.stop_price if reason == "stop" else pos.last_market_price
         exit_price = filled or estimate or pos.entry_price

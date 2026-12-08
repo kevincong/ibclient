@@ -58,6 +58,10 @@ class MockBroker:
         self.positions_fail = False  # /positions/ answers 500
         self.ssr = {}  # symbol -> /market/ssr restricted (True / False / None); absent: 404
         self.on_close_status = {}  # symbol -> status /orders/on-close answers (PreSubmitted)
+        # symbol -> execution rows a close of it produces; like IB's they arrive late: the first
+        # /orders/executions read after the close doesn't have them yet, the next one does
+        self.close_execs = {}
+        self._late_execs = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -100,7 +104,10 @@ class MockBroker:
             sym = path.rsplit("/", 1)[1]
             return ok(self.contracts.get(sym, {"symbol": sym, "stockType": "COMMON"}))
         if path == "/orders/executions":
-            return ok(self.executions)
+            answer = list(self.executions)
+            self.executions += self._late_execs
+            self._late_execs = []
+            return ok(answer)
         if path.startswith("/market/history/"):
             return ok(self.history.get(path.rsplit("/", 1)[1], []))
         if path.startswith("/news/headlines/"):
@@ -115,6 +122,7 @@ class MockBroker:
                 return httpx.Response(self.close_status[sym], json={"detail": "refused"})
             if self.close_fills:
                 self.positions.pop(sym, None)
+            self._late_execs += self.close_execs.pop(sym, [])
             return ok({"closed": sym})
         if path == "/positions/close-all":
             self.positions.clear()
@@ -341,6 +349,9 @@ def no_fill_wait(monkeypatch):
     import top_trade_rate_algo as tt
 
     monkeypatch.setattr(tt, "FILL_WAIT_SECONDS", 0.0)
+    from utils import fills
+
+    monkeypatch.setattr(fills, "EXIT_FILL_PAUSE", 0.0)  # the reads still happen, without the sleep
 
 
 @pytest.fixture(autouse=True)

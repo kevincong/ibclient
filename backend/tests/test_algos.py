@@ -187,6 +187,29 @@ def test_exit_fill_is_the_closing_fills_average():
     assert fills.exit_fill(execs[:4], "AMD", "algo:orb", "SLD", 3, since) is None  # 1 share short
 
 
+def test_read_exit_fill_waits_for_late_fills_but_not_for_an_unreachable_backend():
+    from utils import fills
+
+    since = datetime(2026, 12, 8, 10, 0, tzinfo=NY)
+    row = {"symbol": "AMD", "side": "SLD", "shares": 3.0, "price": 101.0, "orderRef": "algo:orb", "time": "2026-12-08T20:55:01+00:00"}  # fmt: skip
+
+    def reader(answers):
+        calls = []
+
+        async def executions():
+            calls.append(1)
+            return answers[min(len(calls), len(answers)) - 1]
+
+        return executions, calls
+
+    late, late_calls = reader([[], [], [row]])
+    assert asyncio.run(fills.read_exit_fill(late, "AMD", "algo:orb", "SLD", 3, since)) == 101.0
+    assert len(late_calls) == 3
+    down, down_calls = reader([None])
+    assert asyncio.run(fills.read_exit_fill(down, "AMD", "algo:orb", "SLD", 3, since)) is None
+    assert len(down_calls) == 1  # unreachable: no waiting
+
+
 def test_orb_logs_its_exit_at_the_fills(broker, monkeypatch):
     """12-03: a break-even stop filled at 482.61 while the last position price seen was 484.36;
     the exit line (read by pnl_check) carries the fill, the estimate only without fills."""
@@ -219,6 +242,52 @@ def test_orb_logs_its_exit_at_the_fills(broker, monkeypatch):
         broker.executions = []
         await algo._handle_exit("AMD", pos())
         assert "exited ~@ 484.36 est. realized=+3.92" in lines[-1]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_orb_logs_a_1555_close_at_its_fills_reported_after_the_close(broker, monkeypatch):
+    """12-08: ADBE's 15:55 close was logged at 219.83, the last price seen, while it filled at
+    220.30; the line now waits for the fills IB reports a moment after the close."""
+    import opening_range_breakout_algo as orb
+
+    from utils import fills
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=15, minute=55))
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    lines = []
+    monkeypatch.setattr(orb, "log", lines.append)
+    algo.active["ADBE"] = orb.ActivePosition(
+        symbol="ADBE",
+        shares=2,
+        entry_price=221.0,
+        stop_price=215.0,
+        entry_time=FAKE_NOW.replace(hour=10, minute=0),
+        last_market_price=219.83,
+    )
+    broker.positions["ADBE"] = {"symbol": "ADBE", "position": 2, "avgCost": 221.0}
+    broker.close_execs["ADBE"] = [
+        {"symbol": "ADBE", "side": "SLD", "shares": 2.0, "price": 219.70, "orderRef": "algo:orb", "time": _utc(FAKE_NOW.replace(hour=15, minute=55, second=1))}
+    ]  # fmt: skip
+
+    async def run():
+        await algo._flatten_all()
+        assert "[ADBE] exited @ 219.70 (fills) realized=-2.60" in lines[-1]
+        # No fills at all (e.g. a close IB hasn't filled): the estimate after the last read.
+        reads = sum(r.url.path == "/orders/executions" for r in broker.requests)
+        broker.executions = []
+        broker.requests.clear()
+        price = await fills.read_exit_fill(
+            algo.backend.executions, "ADBE", "algo:orb", "SLD", 2, FAKE_NOW
+        )
+        assert price is None
+        assert (
+            sum(r.url.path == "/orders/executions" for r in broker.requests)
+            == fills.EXIT_FILL_READS
+        )
+        assert reads >= 2  # the first read after the close didn't have the fill yet
         await algo.backend.aclose()
 
     asyncio.run(run())
