@@ -2471,6 +2471,25 @@ def test_top_trade_rate_scales_out_only_when_it_pays(broker, monkeypatch):
     assert tp_qty == 5
 
 
+def test_top_trade_rate_shorts_convert_at_the_all_cost_line(monkeypatch):
+    """XS1: a short's adjustable stop converts to the trail a tick past the all-cost break-even
+    line, not at +0.5 R; its take-profit price stays at +0.5 R; longs are unchanged, and
+    TTR_SHORT_BE_AT_COST=0 gives shorts the long rule back."""
+    import top_trade_rate_algo as tt
+
+    # short 100 shares at 50.00, stop 50.50 (R = 0.50): the +0.5 R arm is 49.75
+    exits, tp_price, _, trigger = tt.TopTradeRateAlgo._native_exits(100, 50.0, 50.5, side=-1)
+    start = exits["stop_adjust_stop_price"]
+    assert 49.75 < start < 50.0 and _covers_costs(start, 50.0, -1, 100)
+    assert trigger == exits["stop_adjust_trigger_price"] == round(start - 0.01, 2)
+    assert tp_price == 49.75
+    long_exits, _, _, long_trigger = tt.TopTradeRateAlgo._native_exits(100, 50.0, 49.5)
+    assert long_trigger == long_exits["stop_adjust_trigger_price"] == 50.25
+    monkeypatch.setattr(tt, "SHORT_BE_AT_COST", False)
+    _, _, _, shipped = tt.TopTradeRateAlgo._native_exits(100, 50.0, 50.5, side=-1)
+    assert shipped == 49.75
+
+
 def test_top_trade_rate_no_entries_just_before_a_session_change(broker, monkeypatch):
     """Inside an RTH+EXT block the 16:00 change still blocks entries near it."""
     tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=15, minute=54))
@@ -2568,8 +2587,11 @@ def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     assert stop["stop_price"] == round(entry["limit_price"] * (1 + pos.stop_pct), 2)
     assert stop["stop_adjust_trigger_price"] < entry["limit_price"]
     assert _covers_costs(stop["stop_adjust_stop_price"], entry["limit_price"], -1, pos.shares)
+    # XS1: the short converts a tick past the all-cost line; the take-profit stays at +0.5 R
+    assert stop["stop_adjust_trigger_price"] == round(stop["stop_adjust_stop_price"] - 0.01, 2)
+    r = stop["stop_price"] - entry["limit_price"]
     tp = broker.orders_of("limit", "BUY")[-1]
-    assert tp["limit_price"] == stop["stop_adjust_trigger_price"]
+    assert tp["limit_price"] == round(entry["limit_price"] - tt.BREAKEVEN_FRACTION * r, 2)
     assert (tp["quantity"], tp["oca_group"]) == (pos.shares // 2, stop["_oca_group"])
     assert algo.backend.ledger.shares("AAA") == -pos.shares
 
