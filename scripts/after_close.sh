@@ -3,7 +3,8 @@
 # Run once per trading day after the close (16:05+, or 13:05+ on an early close). Usage: scripts/after_close.sh [YYYY-MM-DD]
 # What it saves (and why it can't wait): 1) today's fills via the scorecard (IB keeps TODAY's executions only);
 # 2) ORB's reconcile row; 3) ttr_dyn 1-min + BID_ASK bars of every name top_trade_rate ranked today (T15, #75 judge set);
-# 3a) top_trade_rate's reconcile row on its recorded books; 4) the recorded scans' bars (#82 / orb_scan / gap tests).
+# 3a) top_trade_rate's reconcile row on its recorded books; 4) the recorded scans' bars (#82 / orb_scan / gap tests);
+# 6a) gap_continuation's reconcile row on them.
 # 3-4 can be re-fetched later; 1 cannot.
 # Runs once per day: exits if <day>/DONE.txt exists (FORCE=1 overrides). Test switches: SKIP_RECONCILE=1 (don't add a tally row), SKIP_FETCH=1.
 # Output goes to backend/backtest/results/after_close/<day>/ (git-ignored). Never writes backend/algo/logs (only reads the rank file).
@@ -59,6 +60,12 @@ if [ -d backtest/data/book/$DAY ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
   [ -n "$BOOKNAMES" ] && $PY -m backtest fetch --data backtest/data/l2calib --symbols "$BOOKNAMES" --days 1 --quotes > $OUT/fetch_l2calib.txt 2>&1
 fi
 [ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
+# 6a) gap_continuation's reconcile row: today's sim vs real fills on the recorded scans' bars above (its pinned universe
+# is the recorded gap scans, GAP_UNIVERSE_SCANS; the daily bars give the previous close). Its expectation check and a tally
+# row per day, as ORB's and ttr's: tells the market from the simulator or a bug when it leaves its band (12-07)
+[ "${SKIP_RECONCILE:-0}" = 1 ] || $PY -m backtest reconcile gap_continuation --date $DAY --data backtest/data/scans_bars \
+  --scans-dir backtest/data/scans --executions backtest/data/executions/$DAY.json \
+  --executions-dir backtest/data/executions > $OUT/reconcile_gap.txt 2>&1
 # 7) the scorecard vs each algo's own logged exit P&L (catches mis-paired fills or mis-booked exits; CHECK lines need a look)
 [ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
 # 7a) each trading algo's day from its run logs (orders, fills, skips with their top reasons, errors); IDLE = no fill in

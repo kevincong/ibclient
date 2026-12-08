@@ -562,7 +562,7 @@ def test_after_close_reconciles_from_the_saved_fills():
     """Each reconcile reads the fills the scorecard saved: from the backend, a past day (``after_close.sh
     DAY``) would reconcile 0 real trades, since IB keeps only today's (12-04: ttr's 12-02 / 12-03 rows)."""
     text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
-    for algo in ("orb", "top_trade_rate"):
+    for algo in ("orb", "top_trade_rate", "gap_continuation"):
         _, _, step = _step(text, f"reconcile {algo} ")
         assert "--executions backtest/data/executions/$DAY.json" in step, algo
     assert text.index("backtest scorecard") < text.index(
@@ -580,6 +580,19 @@ def test_after_close_reconciles_ttr_on_its_recorded_books_after_fetching_its_bar
     )
     assert "--data backtest/data/ttr_dyn" in step and "SKIP_RECONCILE" in line
     assert text.index("--data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt") < i  # its bars first
+
+
+def test_after_close_reconciles_gap_on_the_recorded_scans_bars_after_fetching_them():
+    """gap_continuation's universe is the recorded gap scans: its daily reconcile replays them on the bars
+    fetched for every scanned name (12-07: 5 of 5 real trades matched, sim -281.05 vs real -258.76)."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    i, line, step = _step(text, "reconcile gap_continuation ")
+    assert "--data backtest/data/scans_bars" in step and "--scans-dir backtest/data/scans" in step
+    assert "SKIP_RECONCILE" in line and "> $OUT/reconcile_gap.txt" in step
+    assert (
+        text.index("--data backtest/data/scans_bars > $OUT/fetch_scans.txt") < i
+    )  # its bars first
+    assert i < text.index("> $OUT/DONE.txt")
 
 
 def test_after_close_saves_the_markout_quotes_after_ttrs_windows_then_reports():
