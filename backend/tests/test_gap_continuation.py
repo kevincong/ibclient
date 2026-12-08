@@ -167,6 +167,147 @@ def test_restart_keeps_the_working_stop(broker, monkeypatch):
     asyncio.run(run())
 
 
+def moc_day(broker, monkeypatch, symbols=("UP",)):
+    """GAP_EXIT_MOC on: the 10:00 entries, then a clock the test moves (``at(h, m, s)``)."""
+    monkeypatch.setattr(gap, "EXIT_MOC", True)
+    for symbol in symbols:
+        broker.history[symbol] = daily(100.0, 104.0)
+        broker.quotes[symbol] = quote(symbol, 104.0)
+    algo = make_algo(broker, monkeypatch, list(symbols))
+    clock = [NOW]
+    monkeypatch.setattr(gap, "now_ny", lambda: clock[0])
+
+    def at(h, m, s=0):
+        clock[0] = NOW.replace(hour=h, minute=m, second=s)
+
+    return algo, at
+
+
+def test_moc_exit_joins_the_stops_oca_group_and_leaves_the_close_to_the_auction(
+    broker, monkeypatch
+):
+    algo, at = moc_day(broker, monkeypatch)
+
+    async def run():
+        await algo._cycle()
+        pos = algo.active["UP"]
+        assert broker.orders_of("limit")[0]["oca_type"] == 1  # the stop gets an OCA group
+        assert pos.oca_group == f"TWS{broker.orders_of('limit')[0]['orderId']}"  # TWS's name
+        at(15, 44, 59)
+        await algo._cycle()
+        assert not broker.orders_of("on-close")  # not before MOC_AT
+        at(15, 45, 10)
+        broker.requests.clear()
+        await algo._cycle()
+        (moc,) = broker.orders_of("on-close")
+        assert (moc["symbol"], moc["action"], moc["quantity"]) == ("UP", "SELL", pos.shares)
+        assert moc["oca_group"] == pos.oca_group and pos.moc_id == moc["orderId"]
+        paths = [r.url.path for r in broker.requests]
+        assert paths.index("/market/quote/UP") < paths.index("/orders/on-close")  # arrival quote
+        await algo._cycle()
+        assert len(broker.orders_of("on-close")) == 1  # sent once
+        at(15, 56)
+        await algo._cycle()
+        # 15:55: the MOC still works, so neither the stop is cancelled nor the position closed.
+        assert "UP" in algo.active and not broker.cancelled
+        assert "/positions/close/UP" not in [r.url.path for r in broker.requests]
+        # The auction fills it: booked after the close as a "moc" exit.
+        broker.positions.pop("UP")
+        at(16, 0, 30)
+        await algo._cycle()
+        assert not algo.active and pos.moc_id is not None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_refused_or_cancelled_mocs_close_at_1555_and_leftovers_after_hours(broker, monkeypatch):
+    algo, at = moc_day(broker, monkeypatch, ("UP", "DOWNX", "LEFT"))
+    broker.history["DOWNX"] = daily(100.0, 95.0)
+    broker.quotes["DOWNX"] = quote("DOWNX", 95.0)
+
+    async def run():
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "DOWNX", "LEFT"}
+        at(15, 45, 10)
+        broker.on_close_status["UP"] = "Inactive"  # UP's MOC refused (e.g. past the cutoff)
+        await algo._cycle()
+        up, down, left = (algo.active[s] for s in ("UP", "DOWNX", "LEFT"))
+        assert up.moc_id is None and up.oca_group is None
+        await algo._cycle()
+        assert len(broker.orders_of("on-close")) == 3 and up.moc_id is None  # no retry for UP
+        assert down.moc_id is not None
+        assert {o["symbol"]: o["action"] for o in broker.orders_of("on-close")}["DOWNX"] == "BUY"
+        broker.status[down.moc_id] = "Cancelled"  # DOWNX's MOC cancelled before 15:55
+        at(15, 56)
+        await algo._cycle()
+        # UP and DOWNX close at 15:55, stops cancelled first; LEFT waits for the auction.
+        assert set(algo.active) == {"LEFT"}
+        assert "UP" not in broker.positions and "DOWNX" not in broker.positions
+        assert up.stop_id is None and down.stop_id is None and left.stop_id not in broker.cancelled
+        # The auction leaves LEFT held: after MOC_SETTLE it is closed after hours, MOC cancelled.
+        at(16, 1)
+        await algo._cycle()
+        assert "LEFT" in algo.active
+        moc_id = left.moc_id
+        at(16, 2, 5)
+        await algo._cycle()
+        assert not algo.active and "LEFT" not in broker.positions
+        assert moc_id in broker.cancelled
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_moc_exit_is_off_by_default_and_flatten_owned_cancels_it(broker, monkeypatch):
+    broker.history["UP"] = daily(100.0, 104.0)
+    broker.quotes["UP"] = quote("UP", 104.0)
+    algo = make_algo(broker, monkeypatch, ["UP"])
+
+    async def run():
+        await algo._cycle()
+        assert "oca_type" not in broker.orders_of("limit")[0]
+        monkeypatch.setattr(gap, "now_ny", lambda: NOW.replace(hour=15, minute=46))
+        await algo._cycle()
+        assert not broker.orders_of("on-close")
+        # On, a stop/flatten signal closes a position whose MOC works, MOC cancelled first.
+        monkeypatch.setattr(gap, "EXIT_MOC", True)
+        algo.active["UP"].oca_group = "G"
+        await algo._cycle()
+        moc_id = algo.active["UP"].moc_id
+        await algo.flatten_owned()
+        assert not algo.active and moc_id in broker.cancelled
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_restart_adopts_a_working_moc_and_the_stops_group(broker, monkeypatch):
+    monkeypatch.setattr(gap, "EXIT_MOC", True)
+    algo = make_algo(broker, monkeypatch, ["UP"])
+    algo.backend.ledger.add("UP", 14)
+    broker.positions["UP"] = {"symbol": "UP", "position": 14, "avgCost": 104.0, "marketPrice": 105}
+    broker.open_orders = [
+        {
+            "orderId": 7,
+            "symbol": "UP",
+            "action": "SELL",
+            "orderType": "STP",
+            "auxPrice": 102.0,
+            "ocaGroup": "G7",
+        },
+        {"orderId": 8, "symbol": "UP", "action": "SELL", "orderType": "MOC"},
+    ]
+
+    async def run():
+        await algo._reconcile()
+        pos = algo.active["UP"]
+        assert (pos.stop_id, pos.oca_group, pos.moc_id) == (7, "G7", 8)
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_runs_in_the_backtester(tmp_path):
     day = date(2026, 11, 13)
     store = DataStore(str(tmp_path / "gen"))
