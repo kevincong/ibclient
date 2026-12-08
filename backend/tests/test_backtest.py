@@ -1071,3 +1071,104 @@ def test_a_run_and_a_sweep_record_the_settings_they_ran_under(generated, monkeyp
     assert s["grid"] == ["sim.edge"] and s["fees"]["billed"] == "tiered"
     assert s["fees"]["liquidity"] == "every fill taking"
     assert s["books"] == str(tmp_path)
+
+
+# --- closing auction (POST /orders/on-close) ---
+
+CLOSE_MIN = 389  # 15:59
+
+
+def _day_to_close(last=101.0, volume=60000):
+    return flat(CLOSE_MIN, 100.0, volume=volume) + flat(1, last, start=CLOSE_MIN, volume=volume)
+
+
+def test_market_on_close_fills_whole_at_the_last_price_without_the_spread(tmp_path):
+    market, broker = make_broker(tmp_path, _day_to_close(volume=300))  # thin: a wide spread
+    broker.place(OPEN + 5, type="MKT", **order())
+    moc = broker.place(OPEN + 330 * 60, type="MOC", **order(action="SELL"))  # 15:00
+    assert moc.status == "PreSubmitted"
+    broker.advance(OPEN + CLOSE_MIN * 60 + 58)  # 15:59:58: the auction hasn't run
+    assert moc.filled == 0 and moc.working
+    broker.advance(OPEN + 390 * 60 + 60)
+    last = OPEN + 390 * 60 - 1
+    s = market.series("XYZ", last)
+    assert moc.status == "Filled" and moc.avg == s.px[s.index(last)]  # the last price, not the bid
+    assert s.bid[s.index(last)] < moc.avg  # not the bid a market sell would take
+    assert broker.trips[-1].exit_type == "MOC"
+
+
+def test_limit_on_close_fills_only_if_the_close_reaches_its_limit(tmp_path):
+    _market, broker = make_broker(tmp_path, _day_to_close(101.0))
+    broker.place(OPEN + 5, type="MKT", **order(quantity=200))
+    miss = broker.place(OPEN + 300 * 60, type="LOC", limit=102.0, **order(action="SELL"))
+    hit = broker.place(OPEN + 300 * 60, type="LOC", limit=100.5, **order(action="SELL"))
+    broker.advance(OPEN + 390 * 60 + 60)
+    assert miss.status == "Cancelled" and miss.filled == 0
+    assert hit.status == "Filled" and hit.avg >= 100.5
+
+
+def test_on_close_orders_after_the_cutoff_are_refused(tmp_path):
+    _market, broker = make_broker(tmp_path, _day_to_close())
+    late = broker.place(OPEN + 381 * 60, type="MOC", **order(action="SELL"))  # 15:51
+    assert late.status == "Inactive" and late.id not in broker.live
+    broker.advance(OPEN + 390 * 60 + 60)
+    assert late.filled == 0
+    ok = broker.place(OPEN + 380 * 60, type="MOC", **order())  # 15:50: in time
+    assert ok.status == "PreSubmitted"
+    early = datetime(2026, 11, 27, 12, 51, tzinfo=NY).timestamp()  # 13:00 close: cutoff 12:50
+    assert not SimBroker._before_cutoff(early)
+    assert SimBroker._before_cutoff(early - 120)
+    assert not SimBroker._before_cutoff(datetime(2026, 11, 14, 10, 0, tzinfo=NY).timestamp())
+    assert SimBroker._auction_second(int(datetime(2026, 11, 27, 13, 0, tzinfo=NY).timestamp()) - 1)
+
+
+def test_a_stop_in_the_mocs_oca_group_cancels_it_when_it_fills_first(tmp_path):
+    bars = (
+        flat(200, 100.0) + flat(CLOSE_MIN - 200, 95.0, start=200) + flat(1, 96.0, start=CLOSE_MIN)
+    )
+    _market, broker = make_broker(tmp_path, bars)
+    broker.place(OPEN + 5, type="MKT", **order())
+    stop = broker.place(
+        OPEN + 6, type="STP", stop=98.0, oca_group="g", oca_type=1, **order(action="SELL")
+    )
+    moc = broker.place(OPEN + 7, type="MOC", oca_group="g", oca_type=1, **order(action="SELL"))
+    broker.advance(OPEN + 390 * 60 + 60)
+    assert stop.status == "Filled" and moc.status == "Cancelled" and moc.filled == 0
+    assert "XYZ" not in broker.positions  # sold once, not twice
+
+
+def test_the_on_close_route_through_the_client(tmp_path):
+    async def body(client, broker):
+        moc = await client.place_on_close("XYZ", "SELL", 5)
+        loc = await client.place_on_close("XYZ", "BUY", 5, 99.004, oca_group="g")
+        return moc, loc, broker.orders[loc["orderId"]]
+
+    (moc, loc, placed), _logs = simulate(tmp_path, flat(5, 100.0), body, OPEN + 5)
+    assert moc["orderType"] == "MARKET_ON_CLOSE" and moc["status"] == "PreSubmitted"
+    assert loc["orderType"] == "LIMIT_ON_CLOSE" and loc["limitPrice"] == 99.0
+    assert (placed.type, placed.limit, placed.oca_group, placed.oca_type) == ("LOC", 99.0, "g", 1)
+
+
+def test_the_auction_fills_at_the_days_official_close_when_a_daily_bar_has_it(tmp_path):
+    """The last minute's close missed IB's official close by a median 3.2 bp, p90 29 bp
+    (12-01..07): with a daily bar the auction fills at its close."""
+    market, broker = make_broker(tmp_path, _day_to_close(101.0))
+    market.store.save(
+        "XYZ",
+        [
+            {
+                "date": str(DAY),
+                "open": 100.0,
+                "high": 101.5,
+                "low": 99.5,
+                "close": 101.37,
+                "volume": 1,
+            }
+        ],
+        kind="1day",
+    )
+    broker.place(OPEN + 5, type="MKT", **order())
+    moc = broker.place(OPEN + 330 * 60, type="MOC", **order(action="SELL"))
+    broker.advance(OPEN + 390 * 60 + 60)
+    assert moc.status == "Filled" and moc.avg == 101.37
+    assert market.auction_price("XYZ", OPEN + 60 * 60 * 24 * 3) is None  # no bar that day

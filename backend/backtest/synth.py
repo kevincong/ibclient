@@ -439,6 +439,15 @@ class MarketSim:
         start = self.ssr_from(symbol, t)
         return start is not None and t >= start
 
+    def auction_price(self, symbol: str, t: float) -> float | None:
+        """The official close of the day of ``t`` (IB's daily bar: the closing auction's price),
+        None without a daily bar for that day. The last regular-session minute's close missed it
+        by a median 3.2 bp, mean 13 bp, p90 29 bp (3206 symbol-days, 12-01..12-07)."""
+        today = ny_date(t)
+        midnight = datetime.combine(today, datetime.min.time(), NY).timestamp()
+        bars = self.store.between(symbol, midnight, midnight + 86400, "1day")
+        return bars[0].close if bars and bars[0].close > 0 else None
+
     def daily_bars(self, symbol: str, t: float) -> list[Bar]:
         """Daily bars up to and including the day of ``t`` (today's so far)."""
         today = ny_date(t)
