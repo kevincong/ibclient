@@ -391,6 +391,17 @@ streaming line to stamp the order's arrival quote from (`python -m backtest
 execq` then measures the exit's cost; without it 16 of the 17 closes of
 11-30..12-03 had none). The close goes out whatever the read returns.
 
+Closing-auction exit (research option, off by default): `GAP_EXIT_MOC=1` puts
+each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
+a market-on-close order for the position into that group (`POST
+/orders/on-close`): the auction fills it at the official close without paying
+the spread, or the stop fills first and cancels it. A position whose MOC was
+refused or cancelled (or that has no known OCA group, e.g. after a partial
+entry fill) still closes at 15:55; one still held 2 minutes after the close is
+closed in the after-hours session. A restart adopts a working MOC and the stop's
+group. The backtester fills MOCs in its simulated auction; the forward test's
+paper auction fills are IB's simulation.
+
 Scan universe (research option, off by default; the algo has no edge in its backtests):
 `GAP_UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP` (any IB scan codes) replaces
 the scanner names with the top `GAP_UNIVERSE_TOP` (20) of each scan,
@@ -718,6 +729,7 @@ If you start/stop them manually:
 | `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
+| `GAP_EXIT_MOC`        | `0` (`1`: exit in the closing auction) | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |

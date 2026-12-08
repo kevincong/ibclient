@@ -966,7 +966,12 @@ stop is live the instant the entry fills; the stop is priced off the limit
   `HIGH_OPEN_GAP,LOW_OPEN_GAP`): the universe is the top `GAP_UNIVERSE_TOP`
   (20) of each IB scan, filtered like the Scan Recorder, so backtests on the
   recorded scans see what the live algo would; no universe if any scan
-  failed / wasn't recorded.
+  failed / wasn't recorded. Research option `GAP_EXIT_MOC=1` (off by default):
+  at 15:45 (close-shifted) a market-on-close order per position joins its stop's
+  OCA group (the entry bracket then carries `oca_type` 1), so the closing
+  auction takes the exit; a refused / cancelled MOC or a position without a
+  known group closes at 15:55, and one still held 2 min after the close is closed
+  after hours.
 - `news_sentiment_algo.py` — trades fresh, materially bullish news
   (`NEWS_SYMBOLS`, default AAPL/MSFT/NVDA/AMZN/META/TSLA/GOOGL/AMD) off the IBKR
   news feed. Polls `/news/headlines`, scores each with an earnings-aware

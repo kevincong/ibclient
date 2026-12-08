@@ -30,6 +30,11 @@ Rules:
     stop, not a trade-management tool: tighter stops lost money in testing,
     because a gap name's noise is wide and the edge is in holding to the close.
   * Exit: flatten 5 minutes before the (real) close. Nothing is held overnight.
+    With ``GAP_EXIT_MOC=1`` (off by default; under test) each position instead
+    gets a market-on-close order at MOC_AT (15:45, close-shifted) in its stop's
+    OCA group, so it exits in the closing auction without paying the spread;
+    a position whose MOC wasn't accepted still closes at FLATTEN_AT, and one
+    still held after the close is closed in the after-hours session.
 
 This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP.
@@ -46,6 +51,7 @@ from datetime import date, datetime, time
 
 from utils import (
     BACKEND_URL,
+    DEAD_ORDER_STATES,
     BackendClient,
     algo_ref,
     close_shifted,
@@ -81,6 +87,12 @@ RTH_CLOSE = time(16, 0)
 DECISION_TIME = time(10, 0)  # the open's noise is over; the gap's drift is not
 ENTRY_END = time(10, 30)  # started later than this: no trades today
 FLATTEN_AT = time(15, 55)
+# Exit in the closing auction instead (research switch, off by default): an MOC at MOC_AT,
+# before the exchanges' cutoffs (NYSE 15:50, Nasdaq 15:55), joining the stop's OCA group.
+EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "0") == "1"
+MOC_AT = time(15, 45)
+MOC_SETTLE = 120  # seconds after the close before a position the MOC left is closed by hand
+MOC_WATCH = 900  # seconds after the close the algo keeps checking its MOC positions
 
 # Signal
 MIN_GAP_PCT = 0.01  # |open / previous close - 1| must be at least this
@@ -127,6 +139,8 @@ class ActivePosition:
     entry_time: datetime
     last_market_price: float = 0.0
     stop_id: int | None = None
+    oca_group: str | None = None  # the stop's OCA group as TWS named it (GAP_EXIT_MOC)
+    moc_id: int | None = None  # the accepted market-on-close order
 
 
 def scan_codes(value: str | list[str]) -> list[str]:
@@ -181,6 +195,18 @@ class GapContinuationAlgo:
 
     def _entry_window(self) -> bool:
         return DECISION_TIME <= now_ny().time() < ENTRY_END
+
+    def _time_for_moc(self) -> bool:
+        now = now_ny()
+        return EXIT_MOC and close_shifted(MOC_AT, now) <= now.time() < close_shifted(
+            FLATTEN_AT, now
+        )
+
+    def _seconds_after_close(self) -> float | None:
+        """Seconds since today's (real) close, None before it."""
+        now = now_ny()
+        close = datetime.combine(now.date(), close_shifted(RTH_CLOSE, now), now.tzinfo)
+        return (now - close).total_seconds() if now >= close else None
 
     def _time_to_flatten(self) -> bool:
         # Anchored to today's real close: 12:55 on a 13:00 early-close day.
@@ -301,7 +327,11 @@ class GapContinuationAlgo:
         )
         # Entry and disaster stop go out as one bracket: the stop is live at
         # IB the instant the entry fills.
-        result = await self.backend.enter_with_stop(symbol, action, shares, limit_price, stop_price)
+        # With the auction exit the stop goes out in an explicit OCA group for the MOC to join.
+        exits = {"oca_type": 1} if EXIT_MOC else None
+        result = await self.backend.enter_with_stop(
+            symbol, action, shares, limit_price, stop_price, exits
+        )
         if result is None:
             return False
         filled = result["filled"]
@@ -320,6 +350,7 @@ class GapContinuationAlgo:
             entry_time=now_ny(),
             last_market_price=fill_price,
             stop_id=result["stopOrderId"],
+            oca_group=result.get("stopOcaGroup"),
         )
         return True
 
@@ -358,26 +389,85 @@ class GapContinuationAlgo:
         await self.backend.cancel(pos.stop_id)
         self.active.pop(pos.symbol, None)
 
-    async def _flatten_all(self) -> None:
-        if not self.active:
-            return
-        log(f"end-of-day flatten: closing {len(self.active)} position(s)")
+    async def _send_mocs(self) -> None:
+        """An MOC for each position that has none yet, in its stop's OCA group: the stop
+        fills first and cancels it, or the auction fills it and cancels the stop. A position
+        without a known group gets none (an MOC next to an unlinked stop could exit twice)
+        and closes at FLATTEN_AT."""
         for symbol, pos in list(self.active.items()):
-            # Cancel-then-close: a live stop next to the closing order could
-            # trade twice and flip the position.
-            await self.backend.cancel(pos.stop_id)
-            pos.stop_id = None
-            # Read the quote first: the backend stamps an order's arrival quote only from a
-            # line already streaming (app/core/arrivals.py, 30 s linger), and at 15:55 none
-            # is, so 16 of the 17 closes of 11-30..12-03 went out unmeasured by `execq`. The
-            # read only measures: the close goes out whatever it returns.
-            await self.backend.quote(symbol)
-            if await self.backend.close_symbol(symbol):
-                await self._handle_exit(pos, "eod-flatten")
+            if pos.moc_id is not None or not pos.oca_group:
+                continue
+            action = "SELL" if pos.side > 0 else "BUY"
+            await self.backend.quote(symbol)  # an arrival quote for execq (see _flatten_all)
+            result = await self.backend.place_on_close(
+                symbol, action, pos.shares, oca_group=pos.oca_group
+            )
+            status = (result or {}).get("status")
+            if result and result.get("orderId") and status not in DEAD_ORDER_STATES:
+                pos.moc_id = result["orderId"]
+                log(f"[{symbol}] MOC {action} {pos.shares} sent (OCA {pos.oca_group}, {status})")
             else:
-                log(
-                    f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick"
-                )
+                pos.oca_group = None  # no second try: it closes at FLATTEN_AT
+                log(f"[{symbol}] MOC refused ({status}); closing at {FLATTEN_AT:%H:%M}")
+
+    async def _moc_working(self, pos: ActivePosition) -> bool:
+        if pos.moc_id is None:
+            return False
+        status = (await self.backend.order_status(pos.moc_id) or {}).get("status")
+        if status in DEAD_ORDER_STATES:
+            log(f"[{pos.symbol}] MOC {pos.moc_id} {status}; closing now")
+            pos.moc_id = None
+            return False
+        return True
+
+    async def _after_close(self) -> None:
+        """Book the positions the auction closed; close what it left (after MOC_SETTLE)."""
+        since = self._seconds_after_close()
+        if since is None or since > MOC_WATCH:
+            return
+        if not any(p.moc_id is not None for p in self.active.values()):
+            return
+        positions = await self.backend.positions()
+        for symbol, pos in list(self.active.items()):
+            if pos.moc_id is None:
+                continue
+            port = positions.get(symbol)
+            if port is None or (port.get("position") or 0) == 0:
+                await self._handle_exit(pos, "moc")
+            elif since >= MOC_SETTLE:
+                log(f"[{symbol}] still held {since:.0f}s after the close; closing after hours")
+                await self.backend.cancel(pos.moc_id)
+                pos.moc_id = None
+                await self._close(pos, "moc-leftover")
+
+    async def _flatten_all(self, keep_moc: bool = False) -> None:
+        # With keep_moc a position whose MOC still works is left to the closing auction.
+        to_close = [
+            p for p in self.active.values() if not (keep_moc and await self._moc_working(p))
+        ]
+        if not to_close:
+            return
+        log(f"end-of-day flatten: closing {len(to_close)} position(s)")
+        for pos in to_close:
+            await self.backend.cancel(pos.moc_id)
+            pos.moc_id = None
+            await self._close(pos, "eod-flatten")
+
+    async def _close(self, pos: ActivePosition, reason: str) -> None:
+        symbol = pos.symbol
+        # Cancel-then-close: a live stop next to the closing order could
+        # trade twice and flip the position.
+        await self.backend.cancel(pos.stop_id)
+        pos.stop_id = None
+        # Read the quote first: the backend stamps an order's arrival quote only from a
+        # line already streaming (app/core/arrivals.py, 30 s linger), and at 15:55 none
+        # is, so 16 of the 17 closes of 11-30..12-03 went out unmeasured by `execq`. The
+        # read only measures: the close goes out whatever it returns.
+        await self.backend.quote(symbol)
+        if await self.backend.close_symbol(symbol):
+            await self._handle_exit(pos, reason)
+        else:
+            log(f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick")
 
     # --- startup reconciliation ---
 
@@ -406,9 +496,21 @@ class GapContinuationAlgo:
                 ),
                 None,
             )
+            moc = next(
+                (
+                    o
+                    for o in orders
+                    if o.get("symbol") == symbol
+                    and str(o.get("action", "")).upper() == exit_action
+                    and str(o.get("orderType", "")).upper() == "MOC"
+                ),
+                None,
+            )
+            oca_group = None
             if stop:
                 stop_id = stop.get("orderId")
                 stop_price = float(stop.get("auxPrice") or stop.get("stopPrice") or 0.0)
+                oca_group = stop.get("ocaGroup") if EXIT_MOC else None
             else:
                 daily = await self.backend.history(symbol, "1 day", DAILY_BARS, use_rth=True)
                 read = gap_and_atr(daily, now_ny().strftime("%Y%m%d"))
@@ -424,18 +526,26 @@ class GapContinuationAlgo:
                 entry_time=now_ny(),
                 last_market_price=float(item.get("marketPrice") or entry),
                 stop_id=stop_id,
+                oca_group=oca_group,
+                moc_id=moc.get("orderId") if moc else None,
             )
-            log(f"[{symbol}] adopted {size:+d} @ {entry:.2f}; stop @ {stop_price:.2f}")
+            log(
+                f"[{symbol}] adopted {size:+d} @ {entry:.2f}; stop @ {stop_price:.2f}"
+                + (" + MOC" if moc else "")
+            )
 
     # --- main loop ---
 
     async def _cycle(self) -> None:
         self._reset_day_if_needed()
         if not is_rth(now_ny()):
+            await self._after_close()
             return
         if self._time_to_flatten():
-            await self._flatten_all()
+            await self._flatten_all(keep_moc=True)
             return
+        if self._time_for_moc():
+            await self._send_mocs()
 
         enter = self._entry_window() and not self.entered_today
         positions = await self.backend.positions() if self.active or enter else {}
@@ -461,6 +571,7 @@ class GapContinuationAlgo:
             + f"top {TOP_N} gaps >= {MIN_GAP_PCT * 100:.1f}% at {DECISION_TIME:%H:%M} "
             f"notional=${NOTIONAL:.0f} stop={STOP_ATR_MULT:g} ATR "
             f"shorts={'on' if ALLOW_SHORT else 'off'}"
+            + (f" exit=MOC at {MOC_AT:%H:%M}" if EXIT_MOC else "")
         )
         while self._running:
             try:

@@ -52,6 +52,7 @@ class MockBroker:
         self.mode = None  # /health mode (paper_trading | live_trading); None: not reported
         self.requests = []  # every request received (headers, paths)
         self.close_status = {}  # symbol -> HTTP status /positions/close/{symbol} answers instead
+        self.on_close_status = {}  # symbol -> status /orders/on-close answers (PreSubmitted)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -189,6 +190,15 @@ class MockBroker:
                     "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
                 }
             )
+        if path == "/orders/on-close":
+            # MOC / LOC: rests until the closing auction (tests empty ``positions`` to fill it).
+            payload = json.loads(request.content or b"{}")
+            self.next_id += 1
+            payload |= {"_kind": "on-close", "orderId": self.next_id}
+            self.orders.append(payload)
+            status = self.on_close_status.get(payload["symbol"], "PreSubmitted")
+            self.status[self.next_id] = status
+            return ok({"orderId": self.next_id, "status": status, "filled": 0})
         if path in ("/orders/limit", "/orders/stop", "/orders/trailing-stop"):
             payload = json.loads(request.content or b"{}")
             self.next_id += 1
