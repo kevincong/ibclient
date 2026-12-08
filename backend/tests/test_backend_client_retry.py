@@ -149,3 +149,30 @@ def test_closing_a_symbol_already_flat_is_not_logged_as_a_failure():
         "close SPCX: the account holds no SPCX position (already flat?)",
         "POST /positions/close/BAD failed: HTTPStatusError: 503 Service Unavailable: IB not connected",
     ]
+
+
+def test_place_on_close_posts_moc_or_loc_with_the_stops_oca_group():
+    import json
+
+    sent = []
+
+    def handler(request):
+        sent.append((request.url.path, json.loads(request.content)))
+        if len(sent) == 3:
+            return httpx.Response(400, json={"success": False, "detail": "refused"})
+        return httpx.Response(200, json={"success": True, "data": {"orderId": len(sent)}})
+
+    client, _ = _client(handler)
+    assert asyncio.run(client.place_on_close("AAA", "SELL", 5)) == {"orderId": 1}
+    assert asyncio.run(client.place_on_close("AAA", "SELL", 5, 9.5, oca_group="g")) == {
+        "orderId": 2
+    }
+    assert asyncio.run(client.place_on_close("AAA", "SELL", 5)) is None  # refused
+    assert sent[0] == ("/orders/on-close", {"symbol": "AAA", "action": "SELL", "quantity": 5})
+    assert sent[1][1] == {
+        "symbol": "AAA",
+        "action": "SELL",
+        "quantity": 5,
+        "limit_price": 9.5,
+        "oca_group": "g",
+    }

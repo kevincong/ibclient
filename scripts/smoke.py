@@ -72,6 +72,7 @@ NOT_CALLED = {
     "POST /orders/bracket": "an order: by hand (dashboard ticket)",
     "POST /orders/cancel-all": "kill switch: cancels the algos' stops too",
     "POST /orders/market": "an order: --orders uses limits",
+    "POST /orders/on-close": "an order for the closing auction: paper-tested by hand (MOC / LOC, cancelled)",
     "POST /orders/quick": "an order: market, sent without a dialog on paper",
     "POST /orders/trailing-stop": "an order: by hand",
     "POST /positions/close-all": "kill switch: closes the algos' positions too",

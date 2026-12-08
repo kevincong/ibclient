@@ -143,6 +143,37 @@ class OrderService:
         trade = arrivals.place(ib, contract, tagged(MarketOrder(action, quantity)))
         return self._order_result(trade, orderType="MARKET")
 
+    async def place_on_close_order(
+        self,
+        symbol: str,
+        action: str,
+        quantity: int,
+        limit_price: float | None = None,
+        oca_group: str | None = None,
+        oca_type: int | None = None,
+    ):
+        """A market-on-close (MOC), or with ``limit_price`` a limit-on-close (LOC): it trades in the
+        listing exchange's closing auction at the official close, paying no spread. The exchanges
+        stop taking them before the close (NYSE 15:50, Nasdaq 15:55; earlier on an early close):
+        IB refuses a late one, reported in the order's status. Never stamped with an arrival quote
+        (``arrivals`` stamps MKT / LMT only): its benchmark is the closing price."""
+        ib = ib_connection.order_ib()
+        contract = await contracts.stock(symbol)
+        order = Order(action=action, totalQuantity=quantity, orderType="MOC")
+        if limit_price is not None:
+            order.orderType = "LOC"
+            order.lmtPrice = round_to_tick(limit_price)
+        if oca_group:
+            order.ocaGroup = oca_group
+            order.ocaType = oca_type or 1
+        trade = arrivals.place(ib, contract, tagged(order))
+        extra = {"limitPrice": order.lmtPrice} if limit_price is not None else {}
+        return self._order_result(
+            trade,
+            orderType="LIMIT_ON_CLOSE" if limit_price is not None else "MARKET_ON_CLOSE",
+            **extra,
+        )
+
     async def place_limit_order(
         self,
         symbol: str,

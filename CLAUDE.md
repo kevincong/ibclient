@@ -317,6 +317,12 @@ contents (PR #88 wiped the backtest data this way).
   - Stop / trailing-stop orders accept `tif` (e.g. `GTC`) and `outside_rth`;
     a stop with `limit_price` is a stop-limit (STP LMT), the only stop IB works
     in extended hours (it ignores `outside_rth` on a plain stop, warning 2109)
+  - On-close orders (`POST /orders/on-close`, `BackendClient.place_on_close`): market-on-close
+    (MOC), or limit-on-close (LOC) with `limit_price`: the closing auction, no spread paid; the
+    exchanges stop taking them before the close (NYSE 15:50, Nasdaq 15:55), IB refuses a late one;
+    `oca_group` / `oca_type` join the position's protective stop (the first to fill cancels the
+    other); no arrival quote (benchmark = the close). Paper-tested 12-08: IB holds one placed outside
+    RTH for the session (warning 399). Not served by the backtester yet
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. Optional broker-side

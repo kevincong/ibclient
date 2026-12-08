@@ -28,6 +28,22 @@ class MarketOrderRequest(SizedOrderRequest):
     pass
 
 
+class OnCloseOrderRequest(SizedOrderRequest):
+    limit_price: float | None = Field(
+        None, gt=0, description="Limit price: a limit-on-close (LOC); none = market-on-close (MOC)"
+    )
+    oca_group: str | None = Field(
+        None,
+        min_length=1,
+        max_length=64,
+        description="Join this OCA group, e.g. the position's protective stop (its ocaGroup from"
+        " GET /orders/{id}): whichever fills first cancels or reduces the other",
+    )
+    oca_type: OcaType | None = Field(
+        None, description="1 cancel others, 2 reduce others with block, 3 reduce without block"
+    )
+
+
 class LimitOrderRequest(SizedOrderRequest):
     limit_price: float = Field(..., gt=0, description="Limit price")
     outside_rth: bool = Field(False, description="Allow execution outside regular trading hours")
