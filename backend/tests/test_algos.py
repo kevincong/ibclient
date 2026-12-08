@@ -763,15 +763,94 @@ def test_dual_momentum_rotation_logs_realized_at_the_fills(broker, monkeypatch):
         assert await algo._sell_holding(await algo.backend.owned_positions())
         fill = broker.orders_of("limit", action="SELL")[-1]["limit_price"]
         want = (fill - 27.62) * 72
-        assert f"(fills @ {fill:.2f}) realized={want:+.2f}" in lines[-1]
+        assert f"(fills @ {fill:.2f}) realized={want:+.2f} est." in lines[-1]
         assert [float(v) for v in pnl_check.PNL.findall(lines[-1])] == [round(want, 2)]
         await algo.backend.aclose()
 
     asyncio.run(run())
 
-    assert dm._realized({"avgCost": 10.0}, 3, 9.5).endswith("realized=-1.50")
+    assert dm._realized({"avgCost": 10.0}, 3, 9.5).endswith("realized=-1.50 est.")
     assert dm._realized({"avgCost": 10.0}, 0, 9.5) == ""  # nothing filled
+    assert dm._realized({}, 3, 9.5, -2.52).endswith("realized=-2.52 net")  # IB's, no cost needed
     assert dm._realized({}, 3, 9.5) == ""  # no cost: no guessed P&L
+
+
+def test_dual_momentum_rotation_logs_its_net_from_the_sells_fills(broker, monkeypatch):
+    """The rotation sell's line carries IB's realized P&L of its own fills (after both
+    commissions, the scorecard's net), not the estimate against IB's average cost."""
+    import etf_dual_momentum_algo as dm
+
+    lines = []
+    monkeypatch.setattr(dm, "log", lines.append)
+    broker.quotes["SCHX"] = {"symbol": "SCHX", "bid": 28.68, "ask": 28.69, "last": 28.68, "spread_pct": 0.0003}  # fmt: skip
+    broker.positions["SCHX"] = {"symbol": "SCHX", "position": 72, "avgCost": 27.62}
+    algo = dm.EtfDualMomentumAlgo()
+    algo.backend.http = broker.client()
+    algo.holding = "SCHX"
+
+    async def executions():
+        oid = broker.orders[-1]["orderId"]
+        return [
+            {"symbol": "SCHX", "side": "SLD", "shares": 72.0, "orderId": oid, "realizedPNL": 72.5}
+        ]
+
+    monkeypatch.setattr(algo.backend, "executions", executions)
+
+    async def run():
+        algo.backend.ledger.add("SCHX", 72)
+        assert await algo._sell_holding(await algo.backend.owned_positions())
+        assert lines[-1].endswith("realized=+72.50 net"), lines
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_order_realized_sums_only_a_closing_orders_reported_fills():
+    from utils import fills
+
+    rows = [
+        {"orderId": 7, "shares": 3.0, "realizedPNL": 1.5},
+        {"orderId": 7, "shares": 2.0, "realizedPNL": -0.25},
+        {"orderId": 8, "shares": 5.0, "realizedPNL": 99.0},
+    ]
+    assert fills.order_realized(rows, 7, 5) == 1.25
+    assert fills.order_realized(rows, "7", 5) == 1.25  # ids compared as text
+    assert fills.order_realized(rows, 7, 6) is None  # not every share's fill is in
+    assert fills.order_realized(rows, None, 5) is None
+    rows[1] = {"orderId": 7, "shares": 2.0, "realizedPNL": None}  # its report not in yet / opening
+    assert fills.order_realized(rows, 7, 5) is None
+
+
+def test_read_order_realized_waits_only_for_a_pending_report(monkeypatch):
+    from utils import fills
+
+    reads = []
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(fills.asyncio, "sleep", no_wait)
+    fill = {"orderId": 7, "shares": 5.0}
+
+    async def late():
+        reads.append(1)
+        return [fill] if len(reads) == 1 else [fill | {"realizedPNL": 3.0}]
+
+    assert asyncio.run(fills.read_order_realized(late, 7, 5)) == 3.0 and len(reads) == 2
+    reads.clear()
+
+    async def none():
+        reads.append(1)
+        return []
+
+    assert asyncio.run(fills.read_order_realized(none, 7, 5)) is None and len(reads) == 1
+    reads.clear()
+
+    async def never():
+        reads.append(1)
+        return [fill]
+
+    assert asyncio.run(fills.read_order_realized(never, 7, 5, reads=3)) is None and len(reads) == 3
 
 
 def test_dual_momentum_defaults_are_the_best_tested_configuration():
@@ -3808,8 +3887,52 @@ def test_pairs_exits_log_their_realized_pnl(broker, monkeypatch):
     asyncio.run(run())
     realized = [x for x in lines if "realized=" in x]
     buy = round(50.02 * (1 + ps.QUOTE_BUFFER_PCT), 2)
-    assert len(realized) == 1 and realized[0].endswith(f"realized={(51.0 - buy) * 4:+.2f}")
+    assert len(realized) == 1 and realized[0].endswith(f"realized={(51.0 - buy) * 4:+.2f} est.")
     assert realized[0].startswith("[XLF] closed 4 of 10")
+
+
+def test_pairs_logs_a_close_net_from_the_orders_fills(broker, monkeypatch):
+    """12-07: pairs' 4 exits logged 4.07 under the scorecard's gross: IB's average cost carries the
+    entry commission. A closing order logs IB's realized P&L of its own fills (after both
+    commissions, as the scorecard's net); an order that also opened shares keeps the estimate."""
+    import pairs_stat_arb_algo as ps
+
+    lines = []
+    monkeypatch.setattr(ps, "log", lines.append)
+    broker.quotes["XLF"] = {"symbol": "XLF", "bid": 50.0, "ask": 50.02, "last": 50.01, "spread_pct": 0.0004}  # fmt: skip
+    broker.positions["XLF"] = {"symbol": "XLF", "position": -10, "avgCost": 51.0}
+    rows = []
+
+    async def executions():
+        oid = broker.orders[-1]["orderId"]
+        return [r | {"orderId": oid} for r in rows]
+
+    async def run():
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        algo.backend.ledger.add("XLF", -10)
+        monkeypatch.setattr(algo.backend, "executions", executions)
+        rows[:] = [{"symbol": "XLF", "side": "BOT", "shares": 4.0, "realizedPNL": 2.91}]
+        await algo._marketable_leg("XLF", "BUY", 4, gate_spread=False)  # cuts the short to 6
+        assert lines[-1].endswith("realized=+2.91 net"), lines
+        rows[:] = [  # another order's fill never counts
+            {"symbol": "XLF", "side": "BOT", "shares": 4.0, "realizedPNL": 2.91, "orderId": -1}
+        ]
+        monkeypatch.setattr(algo.backend, "executions", lambda: _rows(rows))
+        await algo._marketable_leg("XLF", "BUY", 4, gate_spread=False)
+        assert lines[-1].endswith(" est."), lines
+        monkeypatch.setattr(algo.backend, "executions", executions)
+        rows[:] = [{"symbol": "XLF", "side": "BOT", "shares": 12.0, "realizedPNL": 9.0}]
+        broker.positions["XLF"]["position"] = -2
+        await algo._marketable_leg("XLF", "BUY", 12, gate_spread=False)  # closes 2, opens 10
+        assert lines[-1].startswith("[XLF] closed 2 of 2") and lines[-1].endswith(" est."), lines
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+async def _rows(rows):
+    return rows
 
 
 def _ttr_close_refused(broker, monkeypatch, status, held):

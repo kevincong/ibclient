@@ -7,6 +7,7 @@ on each closing fill (``realizedPNL``), and the backtester's broker does the
 same, so a daily loss limit read from fills is the same number in both.
 """
 
+import asyncio
 from datetime import datetime
 
 from app.core.order_tags import algo_key
@@ -76,3 +77,34 @@ def exit_fill(
         got += take
         value += take * float(e["price"])
     return value / got if got >= shares else None
+
+
+def order_realized(execs: list[dict], order_id, shares: float) -> float | None:
+    """IB's realized P&L, after both commissions, of order ``order_id``'s fills when the
+    order only closed shares (``shares`` = all it filled). None until fills for every share
+    are there and each carries its ``realizedPNL``: it comes with the commission report, just
+    after the fill, and an opening fill has none, so an order that also opened shares is None."""
+    if order_id is None:
+        return None
+    rows = [e for e in execs if str(e.get("orderId")) == str(order_id)]
+    if not rows or sum(float(e.get("shares") or 0) for e in rows) < shares:
+        return None
+    if any(e.get("realizedPNL") is None for e in rows):
+        return None
+    return sum(float(e["realizedPNL"]) for e in rows)
+
+
+async def read_order_realized(
+    executions, order_id, shares: float, reads: int = 3, pause: float = 1.0
+) -> float | None:
+    """``order_realized`` from ``await executions()`` (the client's), read again ``pause``
+    seconds later, at most ``reads`` times, only while a fill of the order is in without its
+    realized P&L (no fill at all, e.g. an unreachable backend, is not waited for)."""
+    for attempt in range(reads):
+        execs = await executions() or []
+        net = order_realized(execs, order_id, shares)
+        mine = any(str(e.get("orderId")) == str(order_id) for e in execs)
+        if net is not None or not mine or attempt == reads - 1:
+            return net
+        await asyncio.sleep(pause)
+    return None

@@ -441,8 +441,9 @@ fund beats them in nearly every pair**.
 **No stop by design** — the absolute-momentum filter is the risk control, and
 holds span months. This algo holds through sessions; do not flatten it at the
 close.
-A rotation sell logs `realized=` (before fees, at the fills' average against IB's
-average cost), which `scripts/pnl_check.py` sums against the paper scorecard.
+A rotation sell logs `realized=`: IB's realized P&L of the sell's fills, after both
+commissions (`net`; an `est.` at the fills' average against IB's average cost until IB
+reports it), which `scripts/pnl_check.py` sums against the paper scorecard.
 
 ### `rsi_pullback_algo.py` — RSI(2) dip buying on index ETFs (multi-day)
 

@@ -60,6 +60,7 @@ from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,
+    fills,
     is_rth,
     make_logger,
     now_ny,
@@ -94,6 +95,7 @@ MAX_HOLD_DAYS = 15
 
 # Sizing / risk
 LEG_NOTIONAL = float(os.environ.get("PAIR_NOTIONAL", "1000"))  # per leg, per pair
+EXIT_PNL_READS = 3  # executions reads (1 s apart) for a closing order's realized P&L (it comes with the commission report)
 PAIR_STOP_DOLLARS = -60.0  # combined-leg unrealized stop (~3% of pair notional)
 COOLDOWN_HOURS = 12  # after any exit, let the spread establish a new regime
 
@@ -319,23 +321,35 @@ class PairsStatArbAlgo:
         held = (await self.backend.owned_positions()).get(symbol, {})
         result = await self.backend.fill_limit(symbol, action, shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
-        self._log_realized(symbol, held, sign, filled, (result or {}).get("avgFillPrice"))
+        await self._log_realized(symbol, held, sign, filled, result or {})
         return filled
 
-    @staticmethod
-    def _log_realized(symbol: str, held: dict, sign: int, filled: int, price) -> None:
-        """A fill that shrinks the algo's own position logs its P&L before fees against the
-        position's average cost (``realized=``), so the run-log summary and pnl_check can
-        check the scorecard: pair closes, trims, residual closes and hedge cuts alike."""
+    async def _log_realized(
+        self, symbol: str, held: dict, sign: int, filled: int, result: dict
+    ) -> None:
+        """A fill that shrinks the algo's own position logs its P&L (``realized=``), so the
+        run-log summary and pnl_check can check the scorecard: pair closes, trims, residual
+        closes and hedge cuts alike. ``net`` = IB's realized P&L of the order's fills, after
+        both commissions; until IB reports it (or for an order that also opened shares) an
+        estimate (``est.``) against IB's average cost, which carries the entry commission:
+        neither gross nor net (12-07: $1 a trade under gross)."""
         position = float(held.get("position") or 0)
-        cost = held.get("avgCost")
+        cost, price = held.get("avgCost"), result.get("avgFillPrice")
         closed = min(filled, abs(position)) if position * sign < 0 else 0
-        if not closed or not price or not cost:
+        if not closed or not price:
             return
-        pnl = (float(price) - float(cost)) * closed * (1 if position > 0 else -1)
-        log(
-            f"[{symbol}] closed {closed} of {abs(position):g} @ {float(price):.2f} realized={pnl:+.2f}"
-        )
+        net = None
+        if closed == filled:
+            net = await fills.read_order_realized(
+                self.backend.executions, result.get("orderId"), filled, EXIT_PNL_READS
+            )
+        if net is not None:
+            how = f"realized={net:+.2f} net"
+        elif cost:
+            how = f"realized={(float(price) - float(cost)) * closed * (1 if position > 0 else -1):+.2f} est."
+        else:
+            return
+        log(f"[{symbol}] closed {closed:g} of {abs(position):g} @ {float(price):.2f} {how}")
 
     async def _balance_legs(
         self, leg_a: tuple[str, str, int, float], leg_b: tuple[str, str, int, float]
