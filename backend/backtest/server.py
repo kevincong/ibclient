@@ -22,6 +22,7 @@ from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
     MarketOrderRequest,
+    OnCloseOrderRequest,
     StopOrderRequest,
     TrailingStopOrderRequest,
 )
@@ -266,6 +267,7 @@ class SimBackend:
             "trailing-stop": TrailingStopOrderRequest,
             "bracket": BracketOrderRequest,
             "market": MarketOrderRequest,
+            "on-close": OnCloseOrderRequest,
         }
         if kind not in models:
             raise ApiError(404, f"POST /orders/{kind} is not simulated")
@@ -280,6 +282,22 @@ class SimBackend:
 
         if kind == "market":
             return self._result(place(now, type="MKT", **base), orderType="MARKET")
+        if kind == "on-close":
+            limit = round_to_tick(req.limit_price) if req.limit_price is not None else None
+            order = place(
+                now,
+                type="LOC" if limit is not None else "MOC",
+                limit=limit,
+                oca_group=req.oca_group,
+                oca_type=(req.oca_type or 1) if req.oca_group else None,
+                **base,
+            )
+            extra = {"limitPrice": limit} if limit is not None else {}
+            return self._result(
+                order,
+                orderType="LIMIT_ON_CLOSE" if limit is not None else "MARKET_ON_CLOSE",
+                **extra,
+            )
         if kind == "limit":
             limit = round_to_tick(req.limit_price)
             order = place(

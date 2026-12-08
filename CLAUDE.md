@@ -322,7 +322,7 @@ contents (PR #88 wiped the backtest data this way).
     exchanges stop taking them before the close (NYSE 15:50, Nasdaq 15:55), IB refuses a late one;
     `oca_group` / `oca_type` join the position's protective stop (the first to fill cancels the
     other); no arrival quote (benchmark = the close). Paper-tested 12-08: IB holds one placed outside
-    RTH for the session (warning 399). Not served by the backtester yet
+    RTH for the session (warning 399). The backtester fills them in the auction (Backtesting, Broker)
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. Optional broker-side
@@ -689,7 +689,9 @@ time (about a second per trading day). `SimHTTP` replaces
   CSVs keep IB's prices); run summaries show gross vs fees in bp and warn when
   the median trade is under 5 shares.
 - Broker (`broker.py`): limits take the book then rest; stops / trails /
-  IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating; `/health` served flat like the
+  IB adjustable stops; bracket children; OCA cancel / reduce; on-close orders (MOC / LOC: the whole order at the
+  day's official close from its daily bar, else the session's last price, no spread; an LOC the price doesn't reach is cancelled; refused after 15:50,
+  close-shifted); RTH gating; `/health` served flat like the
   real one, `mode` = `sim.mode` (default `paper_trading`: live-only rules such as ttr's loss limit off);
   DAY expiry; IBKR Pro commissions; lagging `/positions/` prices; with
   `sim.ssr=1` SEC Rule 201 (a short under the restriction rests a tick above the bid).
