@@ -50,10 +50,8 @@ TABLE = ("<!-- variants:start -->", "<!-- variants:end -->")
 COLUMNS = ["Dataset", "Variants so far", "Count"]
 MIN_ROWS = 10  # fewer units than this: the raw variant count stands
 NULL_DRAWS = 21  # independent-noise draws for the small-sample correction
-PASS_TEXT = re.compile(
-    r"t (-?\d+(?:\.\d+)?) >= bar (\d+(?:\.\d+)?) \((\d+) variants on ([^)]+?)"
-    r"(?:, df (\d+))?(?:, own (\d+) effective of (\d+))?\)"
-)
+PASS_HEAD = re.compile(r"t (-?\d+(?:\.\d+)?) >= bar (\d+(?:\.\d+)?) \((\d+) variants on ")
+PASS_TAIL = re.compile(r"(?:, df (\d+))?(?:, own (\d+) effective of (\d+))?\)")
 
 
 def effective_variants(results) -> int:
@@ -233,18 +231,33 @@ def evidence(
     return f"t {t:.2f} >= bar {b:.2f} ({n} variants on {dataset}{tail})"
 
 
+def _dataset_and_tail(rest: str, counts: dict[str, int]):
+    """(dataset, tail match) from the Evidence text after 'variants on ': a known dataset name
+    (longest first: names may hold parentheses), else the text up to the tail as an unknown name."""
+    for name in sorted(counts, key=len, reverse=True):
+        if rest.startswith(name):
+            tail = PASS_TAIL.match(rest, len(name))
+            if tail:
+                return name, tail
+    m = re.match(r"([^,]+?\)?)" + PASS_TAIL.pattern, rest)  # an unknown name: to its last ')' before the tail
+    return (m[1].strip(), PASS_TAIL.match(rest, m.end(1))) if m else None
+
+
 def pass_problems(rid: str, evidence_text: str, counts: dict[str, int]) -> list[str]:
     """A PASS row's Evidence must show a t at or above the bar for the variants it names."""
-    m = PASS_TEXT.search(evidence_text)
-    if not m:
+    head = PASS_HEAD.search(evidence_text)
+    parsed = head and _dataset_and_tail(evidence_text[head.end() :], counts)
+    if not head or not parsed:
         return [
             f"{rid}: a PASS needs 't <t> >= bar <bar> (<N> variants on <dataset>)' in Evidence "
             "(research/judges/multiplicity.py evidence())"
         ]
-    t, stated, n, dataset, df = float(m[1]), float(m[2]), int(m[3]), m[4].strip(), m[5]
+    t, stated, n = float(head[1]), float(head[2]), int(head[3])
+    dataset, tail = parsed
+    df, own, raw = tail[1], tail[2], tail[3]
     problems = []
-    if m[6] and not 1 <= int(m[6]) <= int(m[7]):
-        problems.append(f"{rid}: own {m[6]} effective of {m[7]}: must be between 1 and the variants tried")
+    if own and not 1 <= int(own) <= int(raw):
+        problems.append(f"{rid}: own {own} effective of {raw}: must be between 1 and the variants tried")
     if dataset not in counts:
         problems.append(f"{rid}: dataset {dataset!r} is not in the variants table")
     elif n < counts[dataset]:

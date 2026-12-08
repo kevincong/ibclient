@@ -299,3 +299,26 @@ def test_local_rows_are_matched_by_public_stubs(tmp_path):
     assert any("needs a public stub" in p for p in reg.check_private(str(pub), str(loc)))
     pub.write_text(head + full.replace("judges/x_judge.py", "none") + end)
     assert any("in both registries in full" in p for p in reg.check_private(str(pub), str(loc)))
+
+
+def test_a_dataset_name_with_parentheses_is_read_whole():
+    """Five datasets' names hold parentheses (e.g. 'sp500px (point-in-time S&P 500)'): the PASS text
+    must name them whole, or a valid PASS reads as an unknown dataset."""
+    m = _multiplicity()
+    name = "Scan Recorder days (1-min bars of the recorded names)"
+    counts = {name: 4, "Scan Recorder days": 1}
+    b = m.t_bar(5, df=11)
+    text = f"t 3.10 >= bar {b:.2f} (5 variants on {name}, df 11)"
+    assert m.pass_problems("R1", text, counts) == []
+    plain = f"t 3.10 >= bar {m.t_bar(5):.2f} (5 variants on {name})"
+    assert m.pass_problems("R1", plain, counts) == []
+    eff = f"t 3.10 >= bar {m.t_bar(6):.2f} (6 variants on {name}, own 2 effective of 9)"
+    assert m.pass_problems("R1", eff, counts) == []
+    low = f"t 2.00 >= bar {b:.2f} (5 variants on {name}, df 11)"
+    assert any("under the bar" in p for p in m.pass_problems("R1", low, counts))
+    other = f"t 3.10 >= bar {b:.2f} (5 variants on Elsewhere (x), df 11)"
+    assert any("'Elsewhere (x)' is not in" in p for p in m.pass_problems("R1", other, counts))
+    for real in m.counts():  # every dataset in the registry's tables round-trips
+        n = m.counts()[real] + 1
+        text = f"t 99.00 >= bar {m.t_bar(n):.2f} ({n} variants on {real})"
+        assert m.pass_problems("R1", text, m.counts()) == [], real
