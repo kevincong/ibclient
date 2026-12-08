@@ -114,3 +114,13 @@ def test_the_route_answers_with_the_state(monkeypatch):
     assert (
         body["success"] and body["data"]["symbol"] == "ABC" and body["data"]["restricted"] is False
     )
+
+
+def test_the_trigger_price_is_reported_without_float_noise(monkeypatch):
+    """0.9 x 12.94 is 11.645999999999999 in floats; the route reports 11.646."""
+    service, _ = _service(
+        monkeypatch, "2026-12-05T23:00", {"2026-12-03": (12.5, 12.6), "2026-12-04": (12.8, 12.94)}
+    )
+    got = asyncio.run(service.get_ssr("ABC"))
+    assert 0.9 * 12.94 != 11.646 and got["trigger_price"] == 11.646
+    assert repr(got["trigger_price"]) == "11.646"

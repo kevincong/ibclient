@@ -200,7 +200,11 @@ class MarketService:
             "carried_over": carried,
             "triggered_today": triggered_today,
             "prev_close": prev_close,
-            "trigger_price": None if prev_close is None else ssr_rule.trigger_price(prev_close),
+            # 0.9 x a close in cents prints float noise (12.94 -> 11.645999999999999): 4 dp holds it
+            # exactly; the rule itself compares the unrounded value
+            "trigger_price": None
+            if prev_close is None
+            else round(ssr_rule.trigger_price(prev_close), 4),
             "today_low": today_low,
         }
         self._ssr_cache[symbol] = (time.monotonic(), result)
