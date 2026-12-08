@@ -302,7 +302,7 @@ def test_local_rows_are_matched_by_public_stubs(tmp_path):
 
 
 def test_a_dataset_name_with_parentheses_is_read_whole():
-    """Five datasets' names hold parentheses (e.g. 'sp500px (point-in-time S&P 500)'): the PASS text
+    """Seven datasets' names hold parentheses (e.g. 'sp500px (point-in-time S&P 500)'): the PASS text
     must name them whole, or a valid PASS reads as an unknown dataset."""
     m = _multiplicity()
     name = "Scan Recorder days (1-min bars of the recorded names)"
