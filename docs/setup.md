@@ -260,6 +260,23 @@ Add a direction after the command name to steer it, for example
 `/loop 1h /ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
 Results land in `backend/backtest/results/` and as PRs to review.
 
+## The dashboard on your phone (Tailscale, optional)
+
+The dashboard's dev server forwards `/api` to the backend (`frontend/vite.config.js`), so the page
+needs only one address and the backend stays on `127.0.0.1`. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+gives that address to your own devices over HTTPS, and to nobody else:
+
+1. Install Tailscale on the Mac and on the phone, and sign in to **the same account** on both.
+2. In the admin console's DNS page, turn on **MagicDNS** and **HTTPS Certificates**.
+3. On the Mac, with `./start.sh start` running: `tailscale serve --bg 5173`. It prints the address,
+   `https://<machine>.<tailnet>.ts.net`; open it on the phone (Tailscale on).
+   `tailscale serve status` shows it, `tailscale serve reset` stops it; `--bg` keeps it across restarts.
+
+The dashboard has no login and can place orders and flatten everything: every device on your
+tailnet can use it. Never `tailscale funnel` it (that is public on the internet). The Mac must stay
+awake (`caffeinate`, as `./start.sh remote` does). The dev server accepts `*.ts.net` host names
+(`server.allowedHosts`) and refuses others.
+
 ## Docker
 
 The image runs **only the backend API** (the dashboard, the algos and the MCP
