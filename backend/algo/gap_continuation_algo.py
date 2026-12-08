@@ -33,8 +33,10 @@ Rules:
     With ``GAP_EXIT_MOC=1`` (off by default; under test) each position instead
     gets a market-on-close order at MOC_AT (15:45, close-shifted) in its stop's
     OCA group, so it exits in the closing auction without paying the spread;
-    a position whose MOC wasn't accepted still closes at FLATTEN_AT, and one
-    still held after the close is closed in the after-hours session.
+    a position whose MOC wasn't accepted still closes at FLATTEN_AT.
+  * After the close: any position still held (a failed 15:55 close, one the
+    auction left) has its close resent every cycle until a positions read shows
+    it flat, overnight included; booked only then.
 
 This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP.
@@ -60,6 +62,7 @@ from utils import (
     make_logger,
     now_ny,
     run_algo,
+    session,
 )
 
 ORDER_REF = algo_ref("gap_continuation")  # BackendClient(owner="gap_continuation") tags our orders
@@ -92,7 +95,6 @@ FLATTEN_AT = time(15, 55)
 EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "0") == "1"
 MOC_AT = time(15, 45)
 MOC_SETTLE = 120  # seconds after the close before a position the MOC left is closed by hand
-MOC_WATCH = 900  # seconds after the close the algo keeps checking its MOC positions
 
 # Signal
 MIN_GAP_PCT = 0.01  # |open / previous close - 1| must be at least this
@@ -421,24 +423,47 @@ class GapContinuationAlgo:
         return True
 
     async def _after_close(self) -> None:
-        """Book the positions the auction closed; close what it left (after MOC_SETTLE)."""
+        """Outside RTH: book what has gone flat, close whatever is still held. A position held
+        after the close is one the auction left (MOC_SETTLE after the close), one whose MOC was
+        cancelled, or one whose 15:55 close failed (its stop already cancelled; a DAY stop has
+        expired anyway): its close is resent every cycle until a positions read shows it flat,
+        overnight included, so nothing stays held unprotected. Only a read that answered counts:
+        an unknown one (None) books and closes nothing."""
+        if not self.active:
+            return
         since = self._seconds_after_close()
-        if since is None or since > MOC_WATCH:
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            log("after-close positions read failed; retrying next cycle")
             return
-        if not any(p.moc_id is not None for p in self.active.values()):
-            return
-        positions = await self.backend.positions()
         for symbol, pos in list(self.active.items()):
-            if pos.moc_id is None:
-                continue
             port = positions.get(symbol)
             if port is None or (port.get("position") or 0) == 0:
-                await self._handle_exit(pos, "moc")
-            elif since >= MOC_SETTLE:
-                log(f"[{symbol}] still held {since:.0f}s after the close; closing after hours")
+                await self._handle_exit(pos, "moc" if pos.moc_id is not None else "close")
+                continue
+            if pos.moc_id is not None:
+                if since is not None and since < MOC_SETTLE:
+                    continue  # the auction's fill may not have reached the positions yet
+                log(f"[{symbol}] still held after the close; MOC {pos.moc_id} cancelled")
                 await self.backend.cancel(pos.moc_id)
                 pos.moc_id = None
-                await self._close(pos, "moc-leftover")
+            await self._close_after_hours(pos)
+
+    async def _close_after_hours(self, pos: ActivePosition) -> None:
+        """One close attempt outside RTH: a marketable limit (the backend's close) that may rest
+        unfilled, so the position is booked only by a later read showing it flat. Nothing is sent
+        while the market is CLOSED (weekend, holiday): the next session's first cycle resends."""
+        if session(now_ny()) == "CLOSED":
+            return
+        await self.backend.cancel(pos.stop_id)
+        pos.stop_id = None
+        await self.backend.quote(pos.symbol)
+        sent = await self.backend.close_symbol(pos.symbol)
+        log(
+            f"[{pos.symbol}] after-hours close "
+            + ("sent; booked once flat" if sent else self.backend.close_outcome(pos.symbol))
+            + "; resent next cycle while held"
+        )
 
     async def _flatten_all(self, keep_moc: bool = False) -> None:
         # With keep_moc a position whose MOC still works is left to the closing auction.

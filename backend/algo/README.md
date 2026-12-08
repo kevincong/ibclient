@@ -386,6 +386,14 @@ fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
 and everything is closed at 15:55. One entry pass a day: started after 10:30
 it does nothing until tomorrow.
 
+Any position still held after the close (a 15:55 close that failed, or one the
+auction left) has its close resent every cycle, overnight included, until a
+positions read shows it flat; it is booked only then, since an after-hours
+close is a marketable limit that can rest unfilled. A positions read that
+failed books and sends nothing, and nothing is sent while the market is
+closed (weekends, holidays). A position adopted on a restart outside RTH is
+closed the same way.
+
 Each 15:55 close reads the symbol's quote first, only so the backend has a
 streaming line to stamp the order's arrival quote from (`python -m backtest
 execq` then measures the exit's cost; without it 16 of the 17 closes of
@@ -397,8 +405,8 @@ a market-on-close order for the position into that group (`POST
 /orders/on-close`): the auction fills it at the official close without paying
 the spread, or the stop fills first and cancels it. A position whose MOC was
 refused or cancelled (or that has no known OCA group, e.g. after a partial
-entry fill) still closes at 15:55; one still held 2 minutes after the close is
-closed in the after-hours session. A restart adopts a working MOC and the stop's
+entry fill) still closes at 15:55; one the auction left is closed in the
+after-hours session from 2 minutes after the close. A restart adopts a working MOC and the stop's
 group. The backtester fills MOCs in its simulated auction; the forward test's
 paper auction fills are IB's simulation.
 

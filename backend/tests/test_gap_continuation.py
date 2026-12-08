@@ -252,8 +252,85 @@ def test_refused_or_cancelled_mocs_close_at_1555_and_leftovers_after_hours(broke
         moc_id = left.moc_id
         at(16, 2, 5)
         await algo._cycle()
-        assert not algo.active and "LEFT" not in broker.positions
-        assert moc_id in broker.cancelled
+        assert "LEFT" not in broker.positions and moc_id in broker.cancelled
+        await algo._cycle()  # booked once a read shows it flat
+        assert not algo.active
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def close_calls(broker, symbol):
+    return sum(r.url.path == f"/positions/close/{symbol}" for r in broker.requests)
+
+
+def test_an_after_hours_close_is_resent_until_a_read_shows_the_position_flat(broker, monkeypatch):
+    """The auction leaves LEFT held: its close is refused, then accepted but resting (after hours a
+    marketable limit may not fill), and it is resent every cycle until the position is gone; a
+    failed positions read books and closes nothing."""
+    algo, at = moc_day(broker, monkeypatch, ("LEFT",))
+
+    async def run():
+        await algo._cycle()
+        at(15, 45, 10)
+        await algo._cycle()
+        assert algo.active["LEFT"].moc_id is not None
+        at(16, 2, 5)
+        broker.close_status["LEFT"] = 500
+        broker.requests.clear()
+        stop_id = algo.active["LEFT"].stop_id
+        await algo._cycle()
+        assert stop_id in broker.cancelled  # cancel-then-close: never a live stop beside the close
+        await algo._cycle()
+        assert close_calls(broker, "LEFT") == 2 and "LEFT" in algo.active  # refused: retried
+        broker.close_status.clear()
+        broker.close_fills = False  # accepted, rests unfilled
+        await algo._cycle()
+        await algo._cycle()
+        assert close_calls(broker, "LEFT") == 4 and "LEFT" in algo.active  # sent is not flat
+        broker.positions_fail = True  # an unknown read: nothing booked, nothing sent
+        await algo._cycle()
+        assert close_calls(broker, "LEFT") == 4 and "LEFT" in algo.active
+        broker.positions_fail = False
+        # NOW's night and July 3 are a holiday's CLOSED session; the week after is open.
+        for when, calls in (
+            (datetime(2026, 7, 4, 12, 0, tzinfo=NY), 4),  # Saturday, CLOSED: nothing sent
+            (datetime(2026, 7, 6, 23, 30, tzinfo=NY), 5),  # Monday night (overnight): resent
+            (datetime(2026, 7, 7, 0, 30, tzinfo=NY), 6),  # past midnight: still resent
+        ):
+            monkeypatch.setattr(gap, "now_ny", lambda when=when: when)
+            await algo._cycle()
+            assert close_calls(broker, "LEFT") == calls and "LEFT" in algo.active, when
+        broker.positions.pop("LEFT")  # the limit filled
+        await algo._cycle()
+        assert not algo.active and close_calls(broker, "LEFT") == 6
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_a_1555_close_that_fails_is_retried_after_the_close(broker, monkeypatch):
+    """Shipped exit (no MOC): a 15:55 close still failing at 16:00 kept its stop cancelled and,
+    before this, was never sent again."""
+    broker.history["UP"] = daily(100.0, 104.0)
+    broker.quotes["UP"] = quote("UP", 104.0)
+    clock = [NOW]
+    algo = make_algo(broker, monkeypatch, ["UP"])
+    monkeypatch.setattr(gap, "now_ny", lambda: clock[0])
+
+    async def run():
+        await algo._cycle()
+        broker.close_status["UP"] = 500
+        clock[0] = NOW.replace(hour=15, minute=59, second=50)
+        await algo._cycle()
+        assert "UP" in algo.active and algo.active["UP"].stop_id is None
+        broker.close_status.clear()
+        clock[0] = NOW.replace(hour=16, minute=0, second=5)
+        broker.requests.clear()
+        await algo._cycle()
+        assert close_calls(broker, "UP") == 1 and "UP" not in broker.positions
+        await algo._cycle()
+        assert not algo.active
         await algo.backend.aclose()
 
     asyncio.run(run())

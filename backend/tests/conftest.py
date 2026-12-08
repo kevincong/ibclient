@@ -52,6 +52,10 @@ class MockBroker:
         self.mode = None  # /health mode (paper_trading | live_trading); None: not reported
         self.requests = []  # every request received (headers, paths)
         self.close_status = {}  # symbol -> HTTP status /positions/close/{symbol} answers instead
+        self.close_fills = (
+            True  # False: a close is accepted but rests (after hours) and the position stays
+        )
+        self.positions_fail = False  # /positions/ answers 500
         self.on_close_status = {}  # symbol -> status /orders/on-close answers (PreSubmitted)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -95,13 +99,16 @@ class MockBroker:
             return ok(self.history.get(path.rsplit("/", 1)[1], []))
         if path.startswith("/news/headlines/"):
             return ok(self.news.get(path.rsplit("/", 1)[1], []))
+        if path == "/positions/" and self.positions_fail:
+            return httpx.Response(500, json={"detail": "down"})
         if path == "/positions/":
             return ok(list(self.positions.values()))
         if path.startswith("/positions/close/"):
             sym = path.rsplit("/", 1)[1]
             if sym in self.close_status:
                 return httpx.Response(self.close_status[sym], json={"detail": "refused"})
-            self.positions.pop(sym, None)
+            if self.close_fills:
+                self.positions.pop(sym, None)
             return ok({"closed": sym})
         if path == "/positions/close-all":
             self.positions.clear()
