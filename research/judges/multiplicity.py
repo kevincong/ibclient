@@ -2,7 +2,8 @@
 """The t a PASS must reach, given how many variants its dataset has already seen.
 
 Every variant tried on a dataset is another chance for noise to look like an edge: the best of 20
-null variants clears t 2 about two times in three. So a judge's bar rises with the dataset's
+independent null variants clears t 2 about one time in three (1 - 0.977^20 = 0.37). So a judge's
+bar rises with the dataset's
 variant count, from the registry's "Variants tried per dataset" table (its `Count` column; a
 local registry's table, when it exists, adds its own variants to a dataset of the same name):
 
