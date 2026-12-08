@@ -204,3 +204,16 @@ def test_sessions_are_never_pooled_and_small_cells_show_no_mean():
     assert "+1.0(n/a)[12/1d]" in lines["RTH"]  # one day: a mean, no t
     assert "[9]" in lines["EXT"] and "-40.0" not in lines["EXT"]  # under MIN_N: no mean
     assert markout.MIN_N == 10
+
+
+def test_the_cell_mean_is_the_mean_of_daily_means_like_its_t():
+    """A busy losing day and two quiet winning days: the order-weighted mean is negative while the
+    day-level t is positive. The cell shows the mean of the daily means (+3.3), the quantity its t
+    tests, so the two never disagree in sign."""
+    pairs = [("2026-12-01", -10.0 + 0.1 * i) for i in range(20)]
+    pairs += [("2026-12-02", 10.0), ("2026-12-02", 10.2), ("2026-12-03", 9.9), ("2026-12-03", 10.1)]
+    mean, t, days = markout._stats(pairs)
+    assert days == 3
+    order_mean = sum(v for _, v in pairs) / len(pairs)
+    assert order_mean < 0 < mean and t > 0
+    assert round(mean, 2) == round((-9.05 + 10.1 + 10.0) / 3, 2)

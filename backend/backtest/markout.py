@@ -26,6 +26,7 @@ session, so they are never pooled). No bar = not measured: each horizon reports 
 A cell's t is over days, not orders: the orders of one day share its market, so their markouts move
 together and a t over orders overstates the evidence. t = the mean of the daily means over its
 standard error across days, shown with at least MIN_DAYS days; a cell needs MIN_N orders.
+Its mean is that same mean of the daily means, so the mean and its t never disagree in sign.
 """
 
 from __future__ import annotations
@@ -117,13 +118,14 @@ def _day(r: dict) -> str:
 
 
 def _stats(pairs: list[tuple[str, float]]) -> tuple[float, float | None, int]:
-    """(mean over orders, t over days, days) of (day, value) pairs; t is None under MIN_DAYS days
-    or when the daily means don't vary."""
-    mean = statistics.fmean(v for _, v in pairs)
+    """(mean of the daily means, t over days, days) of (day, value) pairs; t is None under MIN_DAYS
+    days or when the daily means don't vary. The mean is the one the t tests: a mean over orders
+    weights a busy day more, so on uneven days it could take the other sign from its t."""
     by_day: dict[str, list[float]] = {}
     for d, v in pairs:
         by_day.setdefault(d, []).append(v)
     means = [statistics.fmean(v) for v in by_day.values()]
+    mean = statistics.fmean(means)
     t = None
     if len(means) >= MIN_DAYS:
         sd = statistics.stdev(means)
@@ -158,7 +160,7 @@ def report(rows: list[dict], horizons=HORIZONS, min_n: int = MIN_N) -> str:
     for key, title in TITLES.items():
         out += [
             title,
-            "  bp per order; cell = mean (t over days) [orders/days measured]",
+            "  bp per order; cell = mean of the daily means (its t over days) [orders/days measured]",
             f"{'owner leg session':34}{'orders':>7}{head}",
         ]
         out += _table(measured, key, horizons, min_n)
