@@ -161,3 +161,46 @@ def test_fetch_asks_only_for_orders_not_yet_covered_in_one_hour_requests(tmp_pat
         markout.fetch([DAY], "http://unused", ex, str(tmp_path), dry=True, say=lambda s: None) == 2
     )
     assert datetime.fromtimestamp(ts("10:00:00"), NY).hour == 10
+
+
+def _row(day, value, session="RTH", leg="open", owner="algo:x"):
+    t = datetime.fromisoformat(f"{day}T10:00:00-05:00").timestamp()
+    mk = dict.fromkeys(markout.HORIZONS) | {5: value}
+    return {
+        "owner": owner,
+        "leg": leg,
+        "session": session,
+        "side": 1,
+        "t": t,
+        "mk": mk,
+        "drift": dict(mk),
+        "mid0_source": "arrival",
+        "paid": 1.0,
+    }
+
+
+def test_the_t_is_over_days_not_orders():
+    """30 orders on 3 days whose day means are +10, +10, -5 (each day's orders nearly equal): a t
+    over the 30 orders would read ~4; over the 3 days it is 1.0, since the days are the evidence."""
+    pairs = []
+    for day, base in (("2026-12-01", 10.0), ("2026-12-02", 10.0), ("2026-12-03", -5.0)):
+        pairs += [(day, base + 0.01 * i) for i in range(10)]
+    mean, t, days = markout._stats(pairs)
+    assert days == 3 and round(mean, 3) == round(5.045, 3)
+    assert abs(t - 1.0) < 0.02  # (+5.0) / (8.66 / sqrt 3), orders' small spread aside
+    assert markout._stats(pairs[:10] + pairs[20:])[1] is None  # 2 days (+10, -5): no t
+    rows = [_row(d, v) for d, v in pairs]
+    text = markout.report(rows)
+    assert "+5.0(+1.0)[30/3d]" in text
+
+
+def test_sessions_are_never_pooled_and_small_cells_show_no_mean():
+    rows = [_row("2026-12-01", 1.0) for _ in range(12)]
+    rows += [_row("2026-12-01", -40.0, session="EXT") for _ in range(9)]
+    text = markout.report(rows)
+    markout_table = text.split("\n\n")[0].splitlines()  # the first table: markouts
+    lines = {line.split()[2]: line for line in markout_table if line.startswith("x open ")}
+    assert set(lines) == {"RTH", "EXT"}
+    assert "+1.0(n/a)[12/1d]" in lines["RTH"]  # one day: a mean, no t
+    assert "[9]" in lines["EXT"] and "-40.0" not in lines["EXT"]  # under MIN_N: no mean
+    assert markout.MIN_N == 10
