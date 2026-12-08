@@ -91,7 +91,9 @@ The more variants a dataset has seen, the less a pass on it means, so the bar ri
 it) and gives the t a PASS on that dataset needs, max(2.0, the one-sided 1 - 0.05 / N quantile;
 Bonferroni over N = these variants plus the new test's own). A local registry's table of the same
 form adds its variants to a dataset of the same name. Raise `Count` when a test or an exploration
-reads the dataset, before its verdict goes in. A PASS names N at least the dataset's count; a
+reads the dataset, before its verdict goes in: by the test's variants, or by their effective
+number when they were measured (`multiplicity.py effective RESULTS.csv`; the text column keeps the
+raw number). A PASS names N at least the dataset's count; a
 dataset read again after a PASS is listed under a new name (`<dataset> after R<n>`), so that PASS
 keeps its N.
 

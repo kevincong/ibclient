@@ -48,7 +48,9 @@ personal paths: `backend/backtest/redact.py` masks them in output, and the tests
   variant and counts against the discount the log keeps per dataset.
 - **Pay for every variant.** A judge's t bar comes from `judges/multiplicity.py` for its dataset
   (every variant the registry's table counts on it, its own included, and df = independent units - 1
-  for a t on few days or clusters), never a fixed 2.0; `check_registry.py` fails a PASS row whose
+  for a t on few days or clusters), never a fixed 2.0. Correlated variants (neighbouring parameter
+  values) may count as their effective number, measured from their daily results
+  (`multiplicity.effective_variants`, `multiplicity.py effective RESULTS.csv`); `check_registry.py` fails a PASS row whose
   t is under the bar its own Evidence names, or whose N is under the dataset's count.
 - **Do not mix regimes.** Trading hours are planned to extend from December 2026: a test
   pre-registered on the days before that change is judged on them alone, and later days are a

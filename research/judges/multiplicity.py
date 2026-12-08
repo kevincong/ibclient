@@ -13,10 +13,23 @@ of Student's t with the test's degrees of freedom (``df`` = its independent unit
 t on daily means, clusters for a clustered t), or of the normal when ``df`` is None (many units).
 2.0 is the floor every judge here already used. N counts the test's own variants too.
 
+Correlated variants are fewer chances: 20 neighbouring parameter values that rise and fall together
+are closer to a few independent tries than to 20. ``effective_variants`` measures that from the
+variants' results on the same units (one column per variant, one row per day; Li & Ji 2005: the
+eigenvalues of their correlation matrix, each counting 1 if >= 1 plus its fractional part), and a
+judge may count its own variants that way: ``bar(dataset, own=effective, ...)`` and
+``evidence(..., raw=<variants tried>)``, which adds `, own <E> effective of <R>` to the text. With
+fewer than MIN_ROWS rows the correlations are too noisy to trust and the raw count stands. A
+dataset's `Count` may likewise be raised by a test's effective variants (the text column keeps the
+raw number). Few rows make independent variants look correlated by chance, which would read as
+fewer variants: the estimate is scaled up by raw / what independent noise of the same shape gives.
+
 Usage:
     python research/judges/multiplicity.py                      # every dataset: count and bar
     python research/judges/multiplicity.py "DATASET" [OWN] [DF] # the bar for a new test on it,
                                                                 # and the Evidence text a PASS row needs
+    python research/judges/multiplicity.py effective RESULTS.csv  # raw and effective variants of a
+                                                                # CSV: a column per variant, a row per day
 In a judge:  from multiplicity import bar, evidence   (research/judges on sys.path)
 A PASS row's Evidence must contain `t <t> >= bar <bar> (<N> variants on <dataset>)`, as
 `evidence()` writes it; research/check_registry.py checks the arithmetic and the dataset.
@@ -35,9 +48,47 @@ ALPHA = 0.05
 FLOOR = 2.0
 TABLE = ("<!-- variants:start -->", "<!-- variants:end -->")
 COLUMNS = ["Dataset", "Variants so far", "Count"]
+MIN_ROWS = 10  # fewer units than this: the raw variant count stands
+NULL_DRAWS = 21  # independent-noise draws for the small-sample correction
 PASS_TEXT = re.compile(
-    r"t (-?\d+(?:\.\d+)?) >= bar (\d+(?:\.\d+)?) \((\d+) variants on ([^)]+?)(?:, df (\d+))?\)"
+    r"t (-?\d+(?:\.\d+)?) >= bar (\d+(?:\.\d+)?) \((\d+) variants on ([^)]+?)"
+    r"(?:, df (\d+))?(?:, own (\d+) effective of (\d+))?\)"
 )
+
+
+def effective_variants(results) -> int:
+    """Independent tries among the variants whose results are the columns of ``results`` (rows =
+    the same days or units for every variant; a row with a missing value is dropped). A column that
+    never changes counts 1 on its own. Never above the raw count, never under 1."""
+    import numpy as np
+
+    x = np.asarray(results, dtype=float)
+    if x.ndim != 2 or x.shape[1] == 0:
+        raise ValueError("results: a row per unit, a column per variant")
+    raw = x.shape[1]
+    x = x[~np.isnan(x).any(axis=1)]
+    if len(x) < MIN_ROWS:
+        return raw
+    moving = x.std(axis=0) > 0
+    flat = int(raw - moving.sum())
+    if moving.sum() <= 1:
+        return max(1, min(raw, flat + int(moving.sum())))
+    k = int(moving.sum())
+    m = _li_ji(np.corrcoef(x[:, moving], rowvar=False))
+    # Few rows make independent columns look correlated (a large eigenvalue by chance), which reads
+    # as fewer variants: scale by what independent noise of the same shape gives (fixed seed)
+    rng = np.random.default_rng(0)
+    null = [_li_ji(np.corrcoef(rng.standard_normal((len(x), k)), rowvar=False)) for _ in range(NULL_DRAWS)]
+    m *= k / min(k, float(np.median(null)))
+    return max(1, min(raw, math.ceil(m - 1e-6) + flat))
+
+
+def _li_ji(corr) -> float:
+    """Li & Ji's effective number of tests of a correlation matrix."""
+    import numpy as np
+
+    eig = np.round(np.abs(np.linalg.eigvalsh(corr)), 6)
+    return float(np.sum((eig >= 1) + (eig - np.floor(eig))))
 
 
 def _betacf(a: float, b: float, x: float) -> float:
@@ -170,10 +221,15 @@ def bar(dataset: str, own: int = 1, df: int | None = None) -> tuple[int, float]:
     return n, t_bar(n, df)
 
 
-def evidence(t: float, dataset: str, own: int = 1, df: int | None = None) -> str:
-    """The text a PASS row's Evidence carries (check_registry.py re-checks it)."""
+def evidence(
+    t: float, dataset: str, own: int = 1, df: int | None = None, raw: int | None = None
+) -> str:
+    """The text a PASS row's Evidence carries (check_registry.py re-checks it). ``raw`` = the
+    variants the test tried when ``own`` is their effective number (``effective_variants``)."""
     n, b = bar(dataset, own, df)
     tail = f", df {df}" if df is not None else ""
+    if raw is not None:
+        tail += f", own {max(1, own)} effective of {raw}"
     return f"t {t:.2f} >= bar {b:.2f} ({n} variants on {dataset}{tail})"
 
 
@@ -187,6 +243,8 @@ def pass_problems(rid: str, evidence_text: str, counts: dict[str, int]) -> list[
         ]
     t, stated, n, dataset, df = float(m[1]), float(m[2]), int(m[3]), m[4].strip(), m[5]
     problems = []
+    if m[6] and not 1 <= int(m[6]) <= int(m[7]):
+        problems.append(f"{rid}: own {m[6]} effective of {m[7]}: must be between 1 and the variants tried")
     if dataset not in counts:
         problems.append(f"{rid}: dataset {dataset!r} is not in the variants table")
     elif n < counts[dataset]:
@@ -206,6 +264,15 @@ def main() -> int:
     if len(sys.argv) == 1:
         for name, n in sorted(counts().items()):
             print(f"{n:6d}  next bar t {t_bar(n + 1):.2f}  {name}")
+        return 0
+    if sys.argv[1] == "effective":
+        import csv
+
+        with open(sys.argv[2], newline="") as f:
+            rows = list(csv.reader(f))
+        values = [[float(c) if c.strip() else math.nan for c in r] for r in rows[1:]]
+        e = effective_variants(values)
+        print(f"{len(rows[0])} variants, {e} effective ({len(values)} rows)")
         return 0
     dataset = sys.argv[1]
     own = int(sys.argv[2]) if len(sys.argv) > 2 else 1

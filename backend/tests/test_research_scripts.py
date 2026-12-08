@@ -208,6 +208,68 @@ def test_a_pass_must_clear_the_bar_for_every_variant_its_dataset_has_seen(tmp_pa
     )
 
 
+def test_correlated_variants_count_as_fewer_independent_tries():
+    """20 copies of one signal are 1 try, 20 independent signals 20 (also on 12 days, where chance
+    correlation alone would undercount them), two blocks of 10 copies about 2, 20 neighbours (one
+    signal + small noise) a few; too few days or never-changing variants keep their raw count."""
+    import numpy as np
+
+    m = _multiplicity()
+    rng = np.random.default_rng(1)
+    z = rng.normal(size=(250, 1))
+    assert m.effective_variants(np.repeat(z, 20, axis=1)) == 1
+    for rows in (12, 60, 250):
+        assert m.effective_variants(rng.normal(size=(rows, 20))) >= 19, rows
+    blocks = np.hstack([np.repeat(rng.normal(size=(250, 1)), 10, axis=1) for _ in range(2)])
+    assert 2 <= m.effective_variants(blocks) <= 3
+    assert m.effective_variants(z + 0.1 * rng.normal(size=(250, 20))) <= 4
+    few = np.repeat(rng.normal(size=(m.MIN_ROWS - 1, 1)), 20, axis=1)
+    assert m.effective_variants(few) == 20  # copies, but too few days to tell
+    flat = np.hstack([np.zeros((250, 3)), np.repeat(z, 5, axis=1)])
+    assert m.effective_variants(flat) == 4  # 3 alone + 1 for the 5 copies
+    gappy = np.repeat(z, 6, axis=1)
+    gappy[::7, 2] = np.nan  # rows with a gap are dropped, not the variant
+    assert m.effective_variants(gappy) == 1
+
+
+def test_a_pass_may_count_its_own_variants_effectively(tmp_path, monkeypatch):
+    reg, m = _registry(), _multiplicity()
+    judges = tmp_path / "judges"
+    judges.mkdir()
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    table = _variants_md("| judgeset | 19 seen | 19 |\n")
+
+    def problems(evidence: str) -> list[str]:
+        path = tmp_path / "REGISTRY.md"
+        row = f"| R1 | 2026-12-08 | q | judgeset | 1 | yes | PASS | {evidence} | none |\n"
+        path.write_text(head + row + "<!-- registry:end -->\n\n" + table)
+        return reg.check(str(path), str(judges))
+
+    b = m.t_bar(22)  # 19 seen + 3 effective of the test's 20
+    assert problems(f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 3 effective of 20)") == []
+    assert any(
+        "must be between" in p
+        for p in problems(
+            f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 30 effective of 20)"
+        )
+    )
+    assert any(
+        "must be between" in p
+        for p in problems(f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 0 effective of 20)")
+    )
+    monkeypatch.setattr(m, "variants", lambda dataset: {"judgeset": 19}[dataset])
+    text = m.evidence(3.0, "judgeset", own=3, df=None, raw=20)
+    assert text == f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 3 effective of 20)"
+    assert m.pass_problems("R1", text, {"judgeset": 19}) == []
+
+
+def test_the_effective_cli_reads_a_results_csv(tmp_path):
+    rows = ["a,b,c"] + [f"{i % 5},{i % 5},{(i * 7) % 11}" for i in range(40)]
+    (tmp_path / "res.csv").write_text("\n".join(rows) + "\n")
+    out = run(JUDGES / "multiplicity.py", "effective", tmp_path / "res.csv").stdout
+    assert "3 variants, 2 effective (40 rows)" in out
+
+
 def test_the_bar_cli_prints_the_evidence_a_pass_needs():
     out = run(JUDGES / "multiplicity.py", "top trade rate journal 11-24..12-04", "2", "6").stdout
     assert (
