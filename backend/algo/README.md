@@ -399,6 +399,12 @@ streaming line to stamp the order's arrival quote from (`python -m backtest
 execq` then measures the exit's cost; without it 16 of the 17 closes of
 11-30..12-03 had none). The close goes out whatever the read returns.
 
+Rule 201 skip (research option, off by default): `GAP_SKIP_SSR_SHORTS=1` skips a
+gap-down short whose symbol is under SEC Rule 201 at the 10:00 pass, or whose state is
+unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread. Most of
+the largest gap-downs open more than 10% down and trigger the restriction at once; IB
+then works the short above the bid. Longs are never asked about.
+
 Closing-auction exit (research option, off by default): `GAP_EXIT_MOC=1` puts
 each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
 a market-on-close order for the position into that group (`POST
@@ -738,6 +744,7 @@ If you start/stop them manually:
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
 | `GAP_EXIT_MOC`        | `0` (`1`: exit in the closing auction) | gap continuation |
+| `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |

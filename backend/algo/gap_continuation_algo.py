@@ -103,6 +103,10 @@ MIN_PRICE = 5.0
 TOP_N = int(os.environ.get("GAP_TOP_N", "5"))  # positions opened per day
 MAX_ATTEMPTS = 2 * TOP_N  # ranked candidates tried before giving up
 ALLOW_SHORT = os.environ.get("GAP_SHORTS", "1") != "0"  # gap-downs are shorted
+# Research switch (off by default; under test): skip a gap-down short whose symbol is under SEC
+# Rule 201 (or whose state is unknown) and try the next candidate. Most big gap-downs trigger
+# the restriction at the open, and IB then works the short above the bid.
+SKIP_SSR_SHORTS = os.environ.get("GAP_SKIP_SSR_SHORTS", "0") == "1"
 
 # Sizing / risk
 NOTIONAL = float(os.environ.get("GAP_NOTIONAL", "1500"))  # $ per position
@@ -297,6 +301,12 @@ class GapContinuationAlgo:
 
     async def _open_position(self, cand: GapCandidate) -> bool:
         symbol, side = cand.symbol, cand.side
+        if SKIP_SSR_SHORTS and side < 0:
+            restricted = await self.backend.ssr(symbol)
+            if restricted is not False:
+                state = "restricted" if restricted else "unknown"
+                log(f"[{symbol}] short skipped: Rule 201 {state}")
+                return False
         quote = await self.backend.quote(symbol)
         bid = quote.get("bid") if quote else None
         ask = quote.get("ask") if quote else None
@@ -596,6 +606,7 @@ class GapContinuationAlgo:
             + f"top {TOP_N} gaps >= {MIN_GAP_PCT * 100:.1f}% at {DECISION_TIME:%H:%M} "
             f"notional=${NOTIONAL:.0f} stop={STOP_ATR_MULT:g} ATR "
             f"shorts={'on' if ALLOW_SHORT else 'off'}"
+            + (" (not under Rule 201)" if SKIP_SSR_SHORTS and ALLOW_SHORT else "")
             + (f" exit=MOC at {MOC_AT:%H:%M}" if EXIT_MOC else "")
         )
         while self._running:
