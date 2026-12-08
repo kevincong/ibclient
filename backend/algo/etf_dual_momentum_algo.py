@@ -41,6 +41,7 @@ from utils import (
     BACKEND_URL,
     BackendClient,
     close_shifted,
+    fills,
     is_rth,
     make_logger,
     now_ny,
@@ -58,6 +59,7 @@ CASH_PROXY = os.environ.get("DM_CASH_PROXY", "BIL").upper()  # signal only, neve
 
 # Cadence / session
 CYCLE_SECONDS = 60
+EXIT_PNL_READS = 3  # executions reads (1 s apart) for a sell's realized P&L (it comes with the commission report)
 DECIDE_START = time(15, 40)  # decide near the close, on nearly-final daily bars
 DECIDE_END = time(15, 55)
 
@@ -103,15 +105,21 @@ def decide_window_label(now=None) -> str:
     return f"{start:%H:%M}-{end:%H:%M}"
 
 
-def _realized(held: dict, filled: int, price) -> str:
-    """` @ <fill> realized=<P&L>` for a sell of ``filled`` of the long ``held``: before fees,
-    at the fills' average against IB's average cost, so the run-log summary and
-    scripts/pnl_check.py can check the scorecard. Empty when either price is missing."""
+def _realized(held: dict, filled: int, price, net: float | None = None) -> str:
+    """` (fills @ <fill>) realized=<P&L>` for a sell of ``filled`` of the long ``held``, so the
+    run-log summary and scripts/pnl_check.py can check the scorecard: ``net`` = IB's realized
+    P&L of the sell's fills, after both commissions; without it an estimate (``est.``) at the
+    fills' average against IB's average cost, which carries the entry commission: neither
+    gross nor net. Empty when nothing filled or a price is missing."""
+    if not filled or not price:
+        return ""
+    if net is not None:
+        return f" (fills @ {float(price):.2f}) realized={net:+.2f} net"
     cost = held.get("avgCost")
-    if not filled or not price or not cost:
+    if not cost:
         return ""
     pnl = (float(price) - float(cost)) * filled
-    return f" (fills @ {float(price):.2f}) realized={pnl:+.2f}"
+    return f" (fills @ {float(price):.2f}) realized={pnl:+.2f} est."
 
 
 class EtfDualMomentumAlgo:
@@ -213,7 +221,12 @@ class EtfDualMomentumAlgo:
             return False
         result = await self.backend.fill_limit(symbol, "SELL", shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
-        realized = _realized(held, filled, (result or {}).get("avgFillPrice"))
+        net = None
+        if 0 < filled <= shares:  # a sell of the long only closes shares
+            net = await fills.read_order_realized(
+                self.backend.executions, (result or {}).get("orderId"), filled, EXIT_PNL_READS
+            )
+        realized = _realized(held, filled, (result or {}).get("avgFillPrice"), net)
         if filled < shares:
             log(
                 f"[{symbol}] rotation sell partial/unfilled {filled}/{shares}{realized};"

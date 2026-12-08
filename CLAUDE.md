@@ -985,7 +985,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ~$2k position decided daily in the last 20 minutes before the close with a
   hysteresis margin; a handful of trades a year, no stop by design (the
   absolute-momentum filter is the risk control). Holds across sessions. A rotation
-  sell logs `realized=` at its fills vs IB's average cost (read by `scripts/pnl_check.py`).
+  sell logs `realized=` = IB's realized P&L of its fills after both commissions (`fills.read_order_realized`,
+  read by `scripts/pnl_check.py`; an `est.` against IB's average cost until IB reports it).
   `DM_LOOKBACKS` ranks on the mean of several returns (sessions) and
   `DM_MARGIN` sets the switching margin; the defaults are the best tested so
   far, `42,126,252` (2 / 6 / 12 months) and 1% (`backtest/results/dm_cadence`:
@@ -1006,7 +1007,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (|z| ≤ 0.5), a structural-break z-stop (3.5), a combined-leg dollar stop, or
   a 15-day time stop; a missed second leg is unwound immediately. Every fill that
   shrinks one of its positions (pair closes, trims, residual closes, hedge cuts) logs
-  `realized=` before fees against IB's average cost, which `scripts/pnl_check.py` reads.
+  `realized=` = IB's realized P&L of that order's fills after both commissions (`fills.read_order_realized`),
+  which `scripts/pnl_check.py` reads; an `est.` against IB's average cost until IB reports it, or when the
+  order also opened shares.
   Market-neutral, holds multi-day, needs a margin account that can short the
   ETFs.
   Residual book (on by default, `PAIR_RESIDUAL=0` off): Avellaneda & Lee's
