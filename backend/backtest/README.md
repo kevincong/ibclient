@@ -250,6 +250,12 @@ rest BIL. On 2011-12..2026-11 they reproduce the 2026-11-20 scratch test
 (term 1.00/1 day Sharpe 0.78 / 0.54 vs SPY 1.06 / 0.65 before / after
 2019-07; vol-managed 15: 0.97 / 0.63).
 
+A held symbol without a price that day (or the day before) earns 0 that day: bars that start
+later than the run, a missing bar, a bar `--drop-suspect` blanked. The run prints a warning per
+strategy and symbol with the day count and span (`warning: dual_momentum: held IEF on 408 day(s)
+without a price (2008-07-03..2016-06-28)`; `--json` gets them as `unpriced`), so a flat stretch
+never passes for the asset's return. Fetch the bars, or start the run where they start.
+
 ### Factor exposure (`--factors`)
 
 Is a daily strategy's return more than known factor exposure? `--factors` regresses each strategy's

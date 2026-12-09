@@ -413,6 +413,13 @@ def cmd_daily(args) -> None:
         )
         results[spec] = result
         out[spec] = {name: result.stats(a, b) for name, a, b in periods}
+        for line in result.unpriced_warnings():
+            print(f"warning: {spec}: {line}")
+        if result.unpriced:
+            out[spec]["unpriced"] = {
+                s: {"days": n, "first": str(a), "last": str(b)}
+                for s, (n, a, b) in result.unpriced.items()
+            }
         if members is not None and spec == args.strategy and (cov := result.coverage_stats()):
             out[spec]["coverage"] = cov
             print(
