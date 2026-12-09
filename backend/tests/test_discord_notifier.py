@@ -422,3 +422,73 @@ def test_a_portfolio_gap_alerts_once_it_outlasts_a_fills_lag():
     ok = {"synced": True, "missing": [], "missing_s": 0.0, "resyncs": 1}
     assert "portfolio" not in mod.health_alerts({**up, "portfolio": ok}, NOW)
     assert "portfolio" not in mod.health_alerts(up, NOW)  # an older backend without the field
+
+
+def test_an_account_daily_loss_past_the_line_alerts_once_and_clears_with_hysteresis(
+    dn, monkeypatch
+):
+    from utils import discord_notifier as mod
+
+    _, n = dn
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
+    health = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+
+    def pnl(v):
+        return [
+            {
+                "account": "DU0000000",
+                "dailyPnL": v,
+                "unrealizedPnL": -100.0,
+                "realizedPnL": v + 100.0,
+            }
+        ]
+
+    assert run(n.check_alerts(health, [], pnl(-749.0))) == []  # inside the line
+    lines = run(n.check_alerts(health, [], pnl(-750.0)))
+    assert len(lines) == 1 and "-750.00" in lines[0] and "realized -650.00" in lines[0]
+    assert "DU0000000" not in lines[0]  # never the account number
+    assert (
+        run(n.check_alerts(health, [], pnl(-900.0))) == []
+    )  # still open: no repeat before the re-alert time
+    t["now"] += mod.REALERT_MINUTES * 60 + 1
+    run(n.check_alerts(health, [], pnl(-900.0)))  # due again: re-posted
+    t["now"] += mod.REALERT_MINUTES * 60 + 1
+    # above the line but not back under 80% of it: still alerting (a fresh due post, nothing left queued)
+    assert run(n.check_alerts(health, [], pnl(-650.0)))
+    assert run(n.check_alerts(health, [], pnl(-590.0))) == []  # under 80% of the line: cleared
+    assert (
+        run(n.check_alerts(health, [], pnl(-749.0))) == []
+    )  # cleared: the full line applies again
+    assert run(n.check_alerts(health, [], pnl(-760.0)))  # a new occurrence alerts at once
+
+
+def test_the_daily_loss_alert_skips_missing_values_and_can_be_off():
+    from utils import discord_notifier as mod
+
+    assert mod.pnl_alerts([{"dailyPnL": float("nan")}, {"dailyPnL": None}, {}]) == {}
+    assert mod.pnl_alerts(None) == {} and mod.pnl_alerts([{"dailyPnL": -5000.0}], limit=0) == {}
+    two = mod.pnl_alerts([{"dailyPnL": -10.0}, {"dailyPnL": -800.0}], limit=750)
+    assert (
+        list(two) == ["dailyloss:1"] and "realized" not in two["dailyloss:1"]
+    )  # no parts when IB sent none
+
+
+def test_each_poll_reads_the_accounts_daily_pnl(dn, monkeypatch):
+    _, n = dn
+    real_get = n.backend.get
+    seen = {}
+
+    async def get(path, **kw):
+        if path == "/account/pnl":
+            return {"success": True, "data": [{"dailyPnL": -800.0}]}
+        return await real_get(path, **kw)
+
+    async def check_alerts(health, algos, pnl=None):
+        seen["pnl"] = pnl
+        return []
+
+    monkeypatch.setattr(n.backend, "get", get)
+    monkeypatch.setattr(n, "check_alerts", check_alerts)
+    run(n.tick())
+    assert seen["pnl"] == [{"dailyPnL": -800.0}]

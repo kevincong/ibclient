@@ -37,6 +37,7 @@ Run (backend must be up):
 
 import asyncio
 import json
+import math
 import os
 import sys
 from collections.abc import Awaitable, Callable
@@ -75,6 +76,12 @@ GRACE_KEYS = ("backend", "tws", "ib_server", "stopped:")
 # being closed). A stop alert waits until the gap has lasted this long.
 PROT_GRACE_SECONDS = float(os.environ.get("DN_PROT_GRACE_SECONDS", "20"))
 LIMIT = 1900  # Discord allows 2000 characters per message
+# Account daily P&L (IB's dailyPnL: realized + unrealized, base currency) at or below minus this alerts; 0 = off.
+# Alert only: nothing is stopped. 750 = worse than every saved paper day so far (scorecard nets 11-24..12-08:
+# +30 to -730, typically -150..-370). Once alerting, it stays until the loss is back under 80% of the line, so a
+# P&L hovering at the line doesn't alert on every crossing.
+DAILY_LOSS_ALERT = float(os.environ.get("DN_DAILY_LOSS_ALERT", "750"))
+DAILY_LOSS_CLEAR = 0.8
 
 log = make_logger("discord_notifier")
 
@@ -188,6 +195,35 @@ def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
     if md.get("live") is False and market_session(now) != "CLOSED":
         blocked = ", ".join(md.get("blocked") or []) or "competing login?"
         found["data"] = f"🟠 Market data not live ({blocked}): algos pause entries"
+    return found
+
+
+def pnl_alerts(
+    rows: list[dict] | None, limit: float = DAILY_LOSS_ALERT, active: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """Alert key -> text for an account whose daily P&L (GET /account/pnl) is at or below
+    ``-limit``; a key in ``active`` (alerting already) stays until the loss is back under
+    ``DAILY_LOSS_CLEAR`` of the line. Keyed by row, never by account number."""
+    if not limit or not rows:
+        return {}
+    found = {}
+    for i, r in enumerate(rows):
+        v = r.get("dailyPnL")
+        if not isinstance(v, (int, float)) or not math.isfinite(v):
+            continue  # IB sends nothing (NaN) until it has the day's first value
+        key = f"dailyloss:{i}"
+        line = -limit * (DAILY_LOSS_CLEAR if key in active else 1.0)
+        if v <= line:
+            parts = [
+                f"{name} {r[k]:+,.2f}"
+                for name, k in (("realized", "realizedPnL"), ("unrealized", "unrealizedPnL"))
+                if isinstance(r.get(k), (int, float)) and math.isfinite(r[k])
+            ]
+            found[key] = (
+                f"🟠 Account daily P&L {v:+,.2f}"
+                + (f" ({', '.join(parts)})" if parts else "")
+                + f" is past the -{limit:,.0f} alert line (DN_DAILY_LOSS_ALERT): alert only, nothing is stopped"
+            )
     return found
 
 
@@ -358,9 +394,12 @@ class DiscordNotifier:
         last = self.alerts.get(key)
         return last is None or clock.monotonic() - last >= REALERT_MINUTES * 60
 
-    async def check_alerts(self, health: dict | None, algos: list[dict] | None) -> list[str]:
+    async def check_alerts(
+        self, health: dict | None, algos: list[dict] | None, pnl: list[dict] | None = None
+    ) -> list[str]:
         """Post the alerts that are new, or due again; returns what was posted."""
         found = health_alerts(health, now_ny())
+        found |= pnl_alerts(pnl, active=frozenset(self.since))
         for a in algos or []:
             found |= protection_alerts(a)
         # new log errors while the backend or TWS is down are its 503s: the health alert covers them
@@ -511,7 +550,10 @@ class DiscordNotifier:
         health = await self.backend.get("/health", quiet=True)
         data = await self.backend.get("/algos/", quiet=True)
         algos = data.get("data") if data and data.get("success") else None
-        await self.check_alerts(health, algos)
+        pnl = await self.backend.get("/account/pnl", quiet=True)
+        await self.check_alerts(
+            health, algos, pnl.get("data") if pnl and pnl.get("success") else None
+        )
         slot = self._highlight_due()
         if slot:
             await self.highlight(health, algos)
