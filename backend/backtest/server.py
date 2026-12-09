@@ -5,7 +5,9 @@ so every ``BackendClient`` method — and with it the algo — runs unchanged.
 Request bodies are validated with the backend's own pydantic models and the
 responses have the backend's shapes. News headlines come from the archive
 (``backtest/news.py``: ``fetch --news``), each one ``sim.news_delay`` after its
-stamp. Not simulated: article bodies, options, order flow and RVOL (404).
+stamp. SSR state (``/market/ssr``) is ``execq.SsrBook`` on the simulation's bars at sim time: the
+previous sessions and today's completed minutes; only ``restricted`` (and ``day``) carry values. Not
+simulated: article bodies, options, order flow and RVOL (404).
 """
 
 import asyncio
@@ -20,6 +22,7 @@ from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
     MarketOrderRequest,
+    OnCloseOrderRequest,
     StopOrderRequest,
     TrailingStopOrderRequest,
 )
@@ -97,6 +100,7 @@ class SimBackend:
         self.news = news or SimNews(delay=market.params.news_delay)
         self.scans = scans or SimScans()
         self.requests = 0
+        self._ssr_book = None
         # Top-trade-rate lists served: from the recording (of which empty for a
         # gap in it, and names listed / with bars), or the day's fixed names.
         self.screener = {"recorded": 0, "gaps": 0, "listed": 0, "priced": 0, "fixed": 0}
@@ -225,6 +229,8 @@ class SimBackend:
             }
         if what == "contract":
             return self.market.store.contract(symbol)
+        if what == "ssr":
+            return self._ssr(symbol, now)
         if what == "history":
             return self.market.history(
                 symbol,
@@ -235,6 +241,23 @@ class SimBackend:
             )
         raise ApiError(404, f"/market/{what} is not simulated")
 
+    def _ssr(self, symbol: str, now: float) -> dict:
+        """The live route's shape (``market_service.get_ssr``); the rest of its fields are null here."""
+        if self._ssr_book is None:
+            from .execq import SsrBook  # lazy: execq pulls in the scorecard / fee modules
+
+            self._ssr_book = SsrBook.of([self.market.store])
+        return {
+            "symbol": symbol,
+            "day": datetime.fromtimestamp(now, NY).date().isoformat(),
+            "restricted": self._ssr_book.restricted(symbol, now),
+            "carried_over": None,
+            "triggered_today": None,
+            "prev_close": None,
+            "trigger_price": None,
+            "today_low": None,
+        }
+
     # --- orders ---
 
     async def _order(self, kind: str, body: dict, ref: str | None) -> dict:
@@ -244,6 +267,7 @@ class SimBackend:
             "trailing-stop": TrailingStopOrderRequest,
             "bracket": BracketOrderRequest,
             "market": MarketOrderRequest,
+            "on-close": OnCloseOrderRequest,
         }
         if kind not in models:
             raise ApiError(404, f"POST /orders/{kind} is not simulated")
@@ -258,6 +282,22 @@ class SimBackend:
 
         if kind == "market":
             return self._result(place(now, type="MKT", **base), orderType="MARKET")
+        if kind == "on-close":
+            limit = round_to_tick(req.limit_price) if req.limit_price is not None else None
+            order = place(
+                now,
+                type="LOC" if limit is not None else "MOC",
+                limit=limit,
+                oca_group=req.oca_group,
+                oca_type=(req.oca_type or 1) if req.oca_group else None,
+                **base,
+            )
+            extra = {"limitPrice": limit} if limit is not None else {}
+            return self._result(
+                order,
+                orderType="LIMIT_ON_CLOSE" if limit is not None else "MARKET_ON_CLOSE",
+                **extra,
+            )
         if kind == "limit":
             limit = round_to_tick(req.limit_price)
             order = place(

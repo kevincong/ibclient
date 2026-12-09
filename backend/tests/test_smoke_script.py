@@ -285,3 +285,44 @@ def test_session_probe_fails_when_the_venue_refuses(tmp_path, monkeypatch):
     b.session_probe("T")
     assert b.placed[0]["exchange"] == "OVERNIGHT"
     assert any("accepted (Inactive)" in r[1] and r[3] for r in b.results)
+
+
+def _paths_in_smoke() -> set[tuple[str, str]]:
+    """(method, path) of every call written in smoke.py: c("GET", "/x"), s.check("POST", f"/y/{z}")
+    ...; an f-string's values become "X"."""
+    import ast
+
+    out = set()
+    for node in ast.walk(ast.parse(SCRIPT.read_text())):
+        if not isinstance(node, ast.Call) or len(node.args) < 2:
+            continue
+        m, p = node.args[0], node.args[1]
+        if not (isinstance(m, ast.Constant) and m.value in ("GET", "POST", "DELETE", "PUT")):
+            continue
+        if isinstance(p, ast.Constant) and isinstance(p.value, str):
+            out.add((m.value, p.value))
+        elif isinstance(p, ast.JoinedStr):
+            out.add(
+                (
+                    m.value,
+                    "".join(v.value if isinstance(v, ast.Constant) else "X" for v in p.values),
+                )
+            )
+        elif isinstance(p, ast.Name):  # a loop over literal paths: c("GET", p)
+            for loop in ast.walk(ast.parse(SCRIPT.read_text())):
+                if isinstance(loop, ast.For) and getattr(loop.target, "id", None) == p.id:
+                    for e in getattr(loop.iter, "elts", []):
+                        if isinstance(e, ast.Constant) and isinstance(e.value, str):
+                            out.add((m.value, e.value))
+    return out
+
+
+def test_every_backend_route_is_called_by_smoke_or_listed_with_its_reason():
+    """The live run fails on a route nobody calls; this catches it in CI (GET /market/ssr/{symbol},
+    PR #351, was found only by the 12-06 overnight probe)."""
+    from main import app
+
+    routes = [f"{m.upper()} {p}" for p, ops in app.openapi()["paths"].items() for m in ops]
+    called = {sm.route_of(m, p, routes) for m, p in _paths_in_smoke()} - {None}
+    missing = sm.uncovered(routes, called, orders=True)
+    assert missing == [], f"call these in read_sweep or list them in NOT_CALLED: {missing}"

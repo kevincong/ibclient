@@ -25,15 +25,18 @@ availability, margin, rejections.
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from app.core import costs
+from app.core.market_calendar import NY, close_shifted, is_trading_day, rth_close
 from app.core.ticks import round_to_tick
 
 from .data import ny_date
 from .synth import MarketSim, SimParams
 
 WORKING = ("PreSubmitted", "Submitted")
+ON_CLOSE = ("MOC", "LOC")  # closing-auction orders
+ON_CLOSE_CUTOFF = time(15, 50)  # the earliest exchange cutoff (NYSE; Nasdaq 15:55), close-shifted
 
 
 @dataclass
@@ -42,7 +45,7 @@ class Order:
     symbol: str
     action: str  # BUY / SELL
     quantity: int
-    type: str  # LMT / STP / TRAIL / MKT
+    type: str  # LMT / STP / TRAIL / MKT / MOC / LOC
     created: float
     limit: float | None = None
     stop: float | None = None
@@ -146,7 +149,11 @@ class SimBroker:
         self.advance(now)
         self._next_id += 1
         order = Order(id=self._next_id, created=now, **fields)
-        if order.type in ("STP", "TRAIL") or not order.active:
+        if order.type in ON_CLOSE and not self._before_cutoff(now):
+            order.status = "Inactive"  # too late for today's auction: the exchange refuses it
+            self.orders[order.id] = order
+            return order
+        if order.type in ("STP", "TRAIL", *ON_CLOSE) or not order.active:
             order.status = "PreSubmitted"
         self.orders[order.id] = self.live[order.id] = order
         if order.active:
@@ -178,11 +185,37 @@ class SimBroker:
                 if child.parent_id == order.id:
                     self._cancel(child)
 
+    @staticmethod
+    def _before_cutoff(now: float) -> bool:
+        """Whether an on-close order sent at ``now`` makes today's closing auction: a trading day,
+        before the cutoff (15:50, moved earlier on an early close)."""
+        t = datetime.fromtimestamp(now, NY)
+        return is_trading_day(t.date()) and t.time() <= close_shifted(ON_CLOSE_CUTOFF, t)
+
+    @staticmethod
+    def _auction_second(sec: int) -> bool:
+        """The regular session's last second, where the closing auction is filled."""
+        d = ny_date(sec)
+        return sec == int(datetime.combine(d, rth_close(d), NY).timestamp()) - 1
+
     def _evaluate(self, order: Order, sec: int) -> None:
         s = self.market.series(order.symbol, sec)
         if s is None:
             return
         i = s.index(sec)
+        if order.type in ON_CLOSE:
+            # The closing auction: the whole order at the official close (the day's daily bar; the
+            # session's last price without one), no spread, no book; a limit-on-close the auction
+            # price doesn't reach goes unfilled (cancelled)
+            if not self._auction_second(sec):
+                return
+            price = self.market.auction_price(order.symbol, sec) or s.px[i]
+            buy = order.action == "BUY"
+            if order.type == "LOC" and (price > order.limit if buy else price < order.limit):
+                self._cancel(order)
+                return
+            self._fill(order, order.remaining, price, sec)
+            return
         if not (s.is_rth(sec) or order.outside_rth or order.exchange == "OVERNIGHT"):
             return
         bid, ask, last = s.bid[i], s.ask[i], s.px[i]

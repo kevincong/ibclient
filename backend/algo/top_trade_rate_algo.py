@@ -84,6 +84,7 @@ import random
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from utils import (
     BACKEND_URL,
@@ -113,6 +114,7 @@ POLL_INTERVAL_SECONDS = 60  # scanner refresh (and the depth turn when ranking i
 # scanner names are sampled every RANK_QUOTE_SECONDS for the ranking's spread and
 # mid momentum.
 RANK_DEPTH = os.environ.get("TTR_RANK", "1") != "0"
+NY = ZoneInfo("America/New_York")
 RANK_TOP = int(os.environ.get("TTR_RANK_TOP", "6"))
 RANK_QUOTE_SECONDS = 10
 RANK_QUOTE_MAX = 25  # scanner names whose quotes are sampled
@@ -223,6 +225,12 @@ BREAKEVEN_FRACTION = 0.5  # mini-profit trigger = 0.5 x stop width: bank half,
 # with a much larger RISK_PER_TRADE.
 SCALE_OUT_FRACTION = 0.0
 TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop width
+# Shorts arm break-even at the all-cost line itself (TTR_SHORT_BE_AT_COST, default on; "0" = the
+# +BREAKEVEN_FRACTION x stop arm of longs): IB turns a short's stop into the trail from
+# break-even after all costs as soon as price is a tick past that line. Pre-registered XS1,
+# judged once on the ttr shorts of 12-02..12-08 replayed on 5-s bars: +0.159 R per short vs
+# the +0.5 R arm (t 3.38, n 120; +0.151 R without the largest; tune days 11-24..12-01 +0.190 R).
+SHORT_BE_AT_COST = os.environ.get("TTR_SHORT_BE_AT_COST", "1") != "0"
 # Dynamic trail tiers, in stop-width multiples: the further the runner goes,
 # the wider the (widen-only) trail. Thresholds/widths scale with the position's
 # stop width so quiet and wild symbols get equivalent treatment.
@@ -730,6 +738,7 @@ class TopTradeRateAlgo:
         self._open_turns: set[str] = set()  # turns logged as started, not yet as ended
         self._arm_rng = random.Random(now_ny().date().isoformat())
         self.ranked: list[RankCandidate] = []
+        self._rank_time: float | None = None  # this scan's ranking, logged after the depth lines
 
     async def close(self) -> None:
         if self._book_writer:
@@ -1037,6 +1046,9 @@ class TopTradeRateAlgo:
                 refused.add(symbol)
         self._end_turns(set(watching), held, set(symbols), refused)
         self.watching = watching
+        if self._rank_time is not None:
+            self._log_rank(self._rank_time)
+            self._rank_time = None
         self._bars.clear()  # only this scan's bars may stand in for a fresh read
         log(
             f"scanner {len(symbols)}, eligible {len(eligible)} | watching depth: "
@@ -1073,6 +1085,15 @@ class TopTradeRateAlgo:
                 why = "outranked"
             self._log_turn(symbol, self._turn_arm.get(symbol, "-"), f"end: {why}")
             self._open_turns.discard(symbol)
+
+    def _end_session_turns(self) -> None:
+        """Outside the enabled sessions nothing is watched: log an "end" row for the watches the
+        session's end cut off (12-02..12-03: they had none, so a span read from the turns file
+        ran on to the name's next turn, often the next day)."""
+        for symbol in sorted(self._open_turns):
+            self._log_turn(symbol, self._turn_arm.get(symbol, "-"), "end: session end")
+        self._open_turns.clear()
+        self.watching = {}
 
     def _log_turn(self, symbol: str, arm: str, event: str, mean: float | None = None) -> None:
         try:
@@ -1146,19 +1167,23 @@ class TopTradeRateAlgo:
                 )
             )
         self.ranked = rank_score(candidates)
-        self._log_rank(now)
+        self._rank_time = now  # logged once refresh_watch has given out the depth lines
         return self.ranked
 
     def _log_rank(self, now: float) -> None:
         """One row per ranked name and scan (logs/top_trade_rate_rank.csv), so
-        whether high-ranked names really moved, and rose, can be measured."""
-        stamp = datetime.fromtimestamp(now, UTC).isoformat()
+        whether high-ranked names really moved, and rose, can be measured.
+        ``watched`` = among the top RANK_TOP; ``depth`` = given a depth line this scan
+        (with one line, at most one name: 12-04, a study of watched time read the top 6
+        as watched); ``ny`` = ``time`` in New York, as the turns file and journal stamp."""
+        stamp = datetime.fromtimestamp(now, UTC)
         for position, c in enumerate(self.ranked):
             quote = self._quotes.get(c.symbol)
             run_logger.append_csv(
                 "top_trade_rate_rank",
                 {
-                    "time": stamp,
+                    "time": stamp.isoformat(),
+                    "ny": stamp.astimezone(NY).isoformat(timespec="seconds"),
                     "symbol": c.symbol,
                     "position": position,
                     "score": round(c.score, 4),
@@ -1173,6 +1198,7 @@ class TopTradeRateAlgo:
                     "mid_move_bps": _round(c.mid_move_bps, 2),
                     "mid": round((quote[0] + quote[1]) / 2, 4) if quote else "",
                     "watched": int(position < RANK_TOP),
+                    "depth": int(c.symbol in self.watching),
                 },
             )
 
@@ -1292,18 +1318,42 @@ class TopTradeRateAlgo:
     async def _close_now(self, pos: ActivePosition, reason: str) -> None:
         """Close a position at once (caller holds the manage lock): cancel its
         broker exits, then close the symbol; if the close fails, put the
-        protective stop back."""
+        protective stop back for the shares still held."""
         symbol = pos.symbol
         await self._cancel_exits(pos)
         pos.native = False  # broker exits are gone; software manages what's left
         if not await self.backend.close_symbol(symbol):
-            log(f"[{symbol}] {reason} close failed; re-placing protective stop")
+            shares = pos.shares
+            if self.backend.close_found_flat(symbol):
+                # The account held none: a broker exit filled a moment earlier (ABNB 11-27,
+                # SPCX 12-01). A full-size stop now would open the reverse position if it
+                # filled. Size it from a fresh read; the next tick records the exit.
+                shares = await self._held_shares(pos)
+                if shares == 0:
+                    log(
+                        f"[{symbol}] {reason} close found no position (already flat?); "
+                        "no stop re-placed, the next positions read records the exit"
+                    )
+                    return
+            log(
+                f"[{symbol}] {reason} close {self.backend.close_outcome(symbol)}; "
+                f"re-placing protective stop for {shares} share(s)"
+            )
             pos.hard_stop_id = await self.backend.place_stop(
-                symbol, pos.shares, self._protective_stop_price(pos), pos.exit_action
+                symbol, shares, self._protective_stop_price(pos), pos.exit_action
             )
             return
         self.guarding.pop(symbol, None)
         await self._handle_exit(symbol, pos, reason, wait_for_fills=True)
+
+    async def _held_shares(self, pos: ActivePosition) -> int:
+        """Shares of ``pos``'s side the account holds now, at most ``pos.shares``; ``pos.shares``
+        when positions can't be read (unknown isn't flat)."""
+        held = await self.backend.positions_or_none()
+        if held is None:
+            return pos.shares
+        signed = int((held.get(pos.symbol) or {}).get("position") or 0)
+        return max(0, min(pos.shares, pos.side * signed))
 
     def _short_time_up(self, pos: ActivePosition) -> bool:
         """ST10: a short past SHORT_TIME_STOP that never reached the break-even
@@ -1411,8 +1461,9 @@ class TopTradeRateAlgo:
         (the worst-case fill): take profit on half at +BREAKEVEN_FRACTION R,
         and at that same price IB turns the stop into a trail that starts at
         break-even after all costs (never the raw entry) and trails
-        TRAIL_TIERS[0] R behind the high. Returns
-        (exits | None, take-profit price, take-profit shares, trigger)."""
+        TRAIL_TIERS[0] R behind the high. A short (SHORT_BE_AT_COST) converts a tick
+        past the all-cost line instead; its take-profit stays at +BREAKEVEN_FRACTION R.
+        Returns (exits | None, take-profit price, take-profit shares, trigger)."""
         if not NATIVE_EXITS:
             return None, 0.0, 0, 0.0
         r = abs(limit_price - stop_price)
@@ -1435,6 +1486,9 @@ class TopTradeRateAlgo:
             return None, 0.0, 0, 0.0
         if side * (trigger - start) <= 0:  # the costs reach past it: convert later
             trigger = round(start + side * 0.01, 2)
+        take_profit = trigger
+        if side < 0 and SHORT_BE_AT_COST:  # XS1: convert a tick past the all-cost line
+            trigger = round(start + side * 0.01, 2)
         exits = {
             "oca_type": 2,  # a take-profit fill shrinks the stop instead of cancelling it
             "stop_adjust_trigger_price": trigger,
@@ -1442,8 +1496,8 @@ class TopTradeRateAlgo:
             "stop_adjust_trailing_amount": trail,
         }
         # A position too small to scale out of just rides the adjustable stop.
-        tp_qty = scale_out_qty(shares, abs(trigger - limit_price))
-        return exits, trigger, tp_qty, trigger
+        tp_qty = scale_out_qty(shares, abs(take_profit - limit_price))
+        return exits, take_profit, tp_qty, trigger
 
     async def _place_take_profit(
         self, symbol: str, qty: int, price: float, oca_group: str | None, action: str = "SELL"
@@ -1690,7 +1744,10 @@ class TopTradeRateAlgo:
                     )
                 continue
             if not await self.backend.close_symbol(symbol):
-                log(f"[{symbol}] end-of-day close failed; will retry next tick")
+                log(
+                    f"[{symbol}] end-of-day close {self.backend.close_outcome(symbol)}; "
+                    "will retry next tick"
+                )
                 continue
             await self._handle_exit(symbol, pos, reason or "eod", wait_for_fills=True)
 
@@ -2452,7 +2509,7 @@ class TopTradeRateAlgo:
                     self.scan_symbols = await self.fetch_top_trade_rate()
                     await self.refresh_watch(self.scan_symbols)
                 else:
-                    self.watching = {}
+                    self._end_session_turns()
             except Exception as e:
                 log(f"scan loop error: {e}")
             await asyncio.sleep(POLL_INTERVAL_SECONDS)

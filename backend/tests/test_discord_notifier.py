@@ -112,7 +112,7 @@ def test_the_tws_alert_says_why_tws_refused_the_connection():
     )
     no_hint = {"code": None, "message": "ConnectionRefusedError: refused", "hint": None}
     found = mod.health_alerts({"ib_connected": False, "connect_error": no_hint}, NOW)
-    assert found["tws"].endswith("IB error ?: ConnectionRefusedError: refused")
+    assert found["tws"] == "🔴 TWS / IB Gateway disconnected — ConnectionRefusedError: refused"
     # no reason known (an older backend, or none recorded yet): the plain alert, same key
     assert mod.health_alerts({"ib_connected": False}, NOW) == {
         "tws": "🔴 TWS / IB Gateway disconnected"
@@ -381,3 +381,44 @@ def test_the_notifier_never_alerts_on_its_own_log(dn):
         and "(last line: [WMB] session-end flatten failed)" in x
         for x in lines
     )
+
+
+def test_a_pending_fresh_fill_is_not_a_stop_alert(dn):
+    """Paper 2026-12-03: top trade rate's ARM short was bought back 33 s after its entry; its
+    ledger kept the fresh fill while the account was flat, and /algos/ read "none" until the
+    fresh-fill window ended, so #alerts said "ARM -2 sh has NO stop" for a closed trade.
+    /algos/ now reports such a symbol as pending."""
+    from utils import discord_notifier as mod
+
+    algo = {"key": "top_trade_rate", "trades": True,
+            "protection": {"ARM": {"shares": -2, "status": "pending", "expected": True},
+                           "NBIS": {"shares": -5, "status": "none", "expected": True}}}  # fmt: skip
+    assert list(mod.protection_alerts(algo)) == ["prot:top_trade_rate:NBIS"]
+
+
+def test_a_tws_too_old_for_include_early_alerts(monkeypatch):
+    from utils import discord_notifier as mod
+
+    up = {"ib_connected": True, "ib_server_connected": True}
+    text = mod.health_alerts({**up, "server_version": 227}, NOW)["tws_version"]
+    assert "227 < 228" in text and "IB_INCLUDE_EARLY=0" in text
+    for ok in (228, 229, None):  # current; newer; an older backend without the field
+        assert "tws_version" not in mod.health_alerts({**up, "server_version": ok}, NOW), ok
+    monkeypatch.setattr(mod, "EARLY_ENABLED", False)  # nothing sends includeEarly
+    assert "tws_version" not in mod.health_alerts({**up, "server_version": 227}, NOW)
+
+
+def test_a_portfolio_gap_alerts_once_it_outlasts_a_fills_lag():
+    from utils import discord_notifier as mod
+
+    up = {"ib_connected": True, "ib_server_connected": True}
+    gap = {"synced": False, "missing": ["EFA", "KO"], "missing_s": 1.0, "resyncs": 0}
+    assert "portfolio" not in mod.health_alerts(
+        {**up, "portfolio": gap}, NOW
+    )  # a fill's ~0.1 s lag
+    gap["missing_s"], gap["resyncs"] = 45.0, 1
+    text = mod.health_alerts({**up, "portfolio": gap}, NOW)["portfolio"]
+    assert "EFA, KO" in text and "45 s" in text and "503" in text
+    ok = {"synced": True, "missing": [], "missing_s": 0.0, "resyncs": 1}
+    assert "portfolio" not in mod.health_alerts({**up, "portfolio": ok}, NOW)
+    assert "portfolio" not in mod.health_alerts(up, NOW)  # an older backend without the field

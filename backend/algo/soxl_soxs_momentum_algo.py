@@ -56,14 +56,19 @@ from utils import (
     BACKEND_URL,
     NY,
     BackendClient,
+    algo_ref,
     clock,
     ema,
+    fills,
     make_logger,
     now_ny,
     order_flags,
     run_algo,
 )
 from utils import session as market_session
+
+ORDER_REF = algo_ref("soxl_soxs")  # BackendClient(owner="soxl_soxs") tags our orders with this
+EXIT_PNL_READS = 3  # executions reads (1 s apart) for the closing fills' realized P&L (it comes with the commission report)
 
 LONG_SYMBOL = "SOXL"  # 3x semiconductor bull
 SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
@@ -87,6 +92,11 @@ ROC_LOOKBACK = 6  # bars (~6 min on 1-min bars)
 ENTER_ROC_THRESHOLD = 0.015  # 1.5% directional move to open a regime
 EXIT_ROC_THRESHOLD = 0.002  # held regime survives until momentum < 0.2% against it
 SIGNAL_MAX_AGE_MINUTES = 5  # older bars are no signal (extended-hours bars have no gaps > 1 min)
+# The regime reads 04:00-20:00 bars only. Since 2026-12-06 IB also serves the exchanges' night session (21:00-04:00);
+# with those bars in its window the algo traded the night and its day signals changed, and over a year of night bars
+# (H-SOXLNIGHT, Nov 2025-Nov 2026, fees counted) that lost more in both halves (-$187, -$4,899 per ~$1k). Without them the
+# last bar is old at night, so the regime is unknown there: no entries or regime exits, the stop still acts.
+SIGNAL_NIGHT_BARS = os.environ.get("SOXL_NIGHT_BARS", "0") == "1"
 SIGNAL_CONFIRM_CYCLES = 2  # regime must persist 2 cycles (~30s) before acting
 MIN_HOLD_MINUTES = 30  # no regime-flip exit before this age (stop-loss exempt)
 
@@ -204,6 +214,14 @@ class SoxlSoxsMomentumAlgo:
             start = start.replace(tzinfo=NY)
         return (now_ny() - start).total_seconds() / 60.0
 
+    @staticmethod
+    def _day_bar(bar: dict) -> bool:
+        """A 04:00-20:00 New York bar (not the exchanges' night session)."""
+        start = datetime.fromisoformat(str(bar["date"]))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=NY)
+        return 4 <= start.astimezone(NY).hour < 20
+
     async def _signal(self, current: str | None) -> str | None:
         """Compute regime from SOXL: BULL | BEAR | NEUTRAL, or None = unknown
         (bars missing, too few or old), which must never open or close anything.
@@ -214,6 +232,8 @@ class SoxlSoxsMomentumAlgo:
         held through snapshot jitter instead of flipping on every 0.4% wiggle.
         """
         bars = await self.backend.history(LONG_SYMBOL, BAR_SIZE, BAR_DURATION, use_rth=False)
+        if not SIGNAL_NIGHT_BARS:
+            bars = [b for b in bars if self._day_bar(b)]
         closes = [b["close"] for b in bars if b.get("close")]
         if len(closes) < EMA_SLOW + ROC_LOOKBACK + 1:
             return self._unknown(f"{len(closes)} usable bars")
@@ -444,6 +464,7 @@ class SoxlSoxsMomentumAlgo:
             return False
         if state == "filled":
             self._start_cooldown()
+            await self._log_exit(holding, None, "disaster stop")
             return await self._current_holding() is None
         result = await self._trade(holding.symbol, "SELL", holding.shares, session)
         filled = int(result.get("filled", 0)) if result else 0
@@ -451,9 +472,30 @@ class SoxlSoxsMomentumAlgo:
             log(f"[{holding.symbol}] exit partial/unfilled {filled}/{holding.shares} ({reason})")
             return False
         exit_price = float(result.get("avgFillPrice") or holding.entry_price)
-        pnl = (exit_price - holding.entry_price) * holding.shares
-        log(f"[{holding.symbol}] exited @ {exit_price:.2f} pnl={pnl:+.2f} ({reason})")
+        await self._log_exit(holding, exit_price, reason)
         return True
+
+    async def _log_exit(self, holding: Holding, exit_price: float | None, reason: str) -> None:
+        """The exit line: price and ``pnl=`` (read by pnl_check) from the closing fills, ``pnl``
+        = IB's realized P&L after both commissions. Until they report it, an estimate (``est.``)
+        from the position's average cost, which IB books with the entry commission in it: neither
+        gross nor net (until 12-07 every exit line read $1 under gross). A disaster stop's exit
+        (``exit_price`` None) was not logged at all before."""
+        since = self._entry_time or now_ny() - timedelta(days=1)
+        net = price = None
+        for attempt in range(EXIT_PNL_READS):
+            execs = await self.backend.executions() or []
+            args = (execs, holding.symbol, ORDER_REF, "SLD", holding.shares, since)
+            net, price = fills.exit_realized(*args), fills.exit_fill(*args)
+            if net is not None or price is None or attempt == EXIT_PNL_READS - 1:
+                break  # waits only while a closing fill is in and its commission report isn't
+            await asyncio.sleep(1.0)
+        exit_price = price or exit_price or holding.entry_price
+        if net is not None:
+            how = f"pnl={net:+.2f} net"
+        else:
+            how = f"pnl={(exit_price - holding.entry_price) * holding.shares:+.2f} est."
+        log(f"[{holding.symbol}] exited @ {exit_price:.2f} {how} ({reason})")
 
     async def _stop_breached(self, holding: Holding) -> bool:
         if not await self.backend.market_data_live():

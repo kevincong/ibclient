@@ -23,7 +23,7 @@ from datetime import date, datetime, time, timedelta
 
 from app.core.market_calendar import NY, close_shifted, is_trading_day
 
-from . import DATA_DIR
+from . import DATA_DIR, columnar
 
 SCAN_DIR = os.path.join(DATA_DIR, "scans")
 FIELDS = ["ts", "ny", "slot", "rank", "symbol"]
@@ -105,8 +105,7 @@ def path(folder: str, day: date | str, code: str) -> str:
 def recorded_slots(folder: str, day: date | str, code: str) -> set[str]:
     """Slots already in the file (a restarted recorder doesn't repeat them)."""
     try:
-        with open(path(folder, day, code), newline="") as f:
-            return {row["slot"] for row in csv.DictReader(f)}
+        return {row["slot"] for row in columnar.dict_rows(path(folder, day, code), recording=True)}
     except FileNotFoundError:
         return set()
 
@@ -126,11 +125,10 @@ def read(folder: str, day: date | str, code: str) -> dict[str, list[str]]:
     """``{slot: [symbols in rank order]}`` for one recorded scan and day."""
     out: dict[str, list[tuple[int, str]]] = defaultdict(list)
     try:
-        with open(path(folder, day, code), newline="") as f:
-            for row in csv.DictReader(f):
-                out[row["slot"]]
-                if row["symbol"]:
-                    out[row["slot"]].append((int(row["rank"]), row["symbol"]))
+        for row in columnar.dict_rows(path(folder, day, code), recording=True):
+            out[row["slot"]]
+            if row["symbol"]:
+                out[row["slot"]].append((int(row["rank"]), row["symbol"]))
     except FileNotFoundError:
         return {}
     return {slot: [s for _, s in sorted(rows)] for slot, rows in sorted(out.items())}
@@ -143,8 +141,8 @@ def symbols_on(folder: str, day: date | str, codes: list[str] | None = None) -> 
     folder_day = os.path.join(folder, str(day))
     if not os.path.isdir(folder_day):
         return []
-    for name in sorted(os.listdir(folder_day)):
-        if name.endswith(".csv") and (not codes or name[:-4] in codes):
+    for name in columnar.names(folder_day, recording=True):
+        if not codes or name[:-4] in codes:
             for symbols in read(folder, day, name[:-4]).values():
                 seen.update(dict.fromkeys(symbols))
     return list(seen)
@@ -177,9 +175,8 @@ class SimScans:
         if key not in self._cache:
             stamps: dict[str, float] = {}
             try:
-                with open(path(self.folder, day, code), newline="") as f:
-                    for row in csv.DictReader(f):
-                        stamps.setdefault(row["slot"], float(row["ts"]))
+                for row in columnar.dict_rows(path(self.folder, day, code), recording=True):
+                    stamps.setdefault(row["slot"], float(row["ts"]))
             except FileNotFoundError:
                 pass
             ranked = read(self.folder, day, code)

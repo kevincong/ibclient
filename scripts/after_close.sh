@@ -3,7 +3,9 @@
 # Run once per trading day after the close (16:05+, or 13:05+ on an early close). Usage: scripts/after_close.sh [YYYY-MM-DD]
 # What it saves (and why it can't wait): 1) today's fills via the scorecard (IB keeps TODAY's executions only);
 # 2) ORB's reconcile row; 3) ttr_dyn 1-min + BID_ASK bars of every name top_trade_rate ranked today (T15, #75 judge set);
-# 4) the recorded scans' bars (#82 / orb_scan / gap tests). 3-4 can be re-fetched later; 1 cannot.
+# 3a) top_trade_rate's reconcile row on its recorded books; 4) the recorded scans' bars (#82 / orb_scan / gap tests);
+# 6a) gap_continuation's reconcile row on them.
+# 3-4 can be re-fetched later; 1 cannot.
 # Runs once per day: exits if <day>/DONE.txt exists (FORCE=1 overrides). Test switches: SKIP_RECONCILE=1 (don't add a tally row), SKIP_FETCH=1.
 # Output goes to backend/backtest/results/after_close/<day>/ (git-ignored). Never writes backend/algo/logs (only reads the rank file).
 set -u
@@ -24,7 +26,8 @@ if [ "$DAY" = "$(TZ=America/New_York date +%F)" ]; then
 else
   $PY -m backtest scorecard --date $DAY --json $OUT/scorecard.json > $OUT/scorecard.txt 2>&1
 fi
-[ "${SKIP_RECONCILE:-0}" = 1 ] || $PY -m backtest reconcile orb --date $DAY --data backtest/data/orbtoday --fetch > $OUT/reconcile_orb.txt 2>&1
+[ "${SKIP_RECONCILE:-0}" = 1 ] || $PY -m backtest reconcile orb --date $DAY --data backtest/data/orbtoday --fetch \
+  --executions backtest/data/executions/$DAY.json --executions-dir backtest/data/executions > $OUT/reconcile_orb.txt 2>&1
 
 $PY - "$DAY" > $OUT/ttr_names.txt <<'E'
 import csv, sys
@@ -39,14 +42,30 @@ if [ -s $OUT/ttr_names.txt ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
   # SPY too: the R5 / R5b filters read its 15-min move (r456_judge.py.txt)
   $PY -m backtest fetch --symbols "$(cat $OUT/ttr_names.txt),SPY" --days 5 --ext --quotes --data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt 2>&1
 fi
+# 3a) top_trade_rate's reconcile row: today's sim vs real fills on the books it read itself (book_ttr, served where fresh,
+# else the synthetic book) and the recorded scans; needs the ttr_dyn bars above and the fills the scorecard saved in 1)
+# (from the backend, a past day would have none: IB keeps today's). A tally row per day (sim - real by day).
+[ "${SKIP_RECONCILE:-0}" = 1 ] || $PY -m backtest reconcile top_trade_rate --date $DAY --data backtest/data/ttr_dyn \
+  --scans-dir backtest/data/scans --books-dir backtest/data/book_ttr --executions backtest/data/executions/$DAY.json \
+  --executions-dir backtest/data/executions > $OUT/reconcile_ttr.txt 2>&1
 # 5) 5-second bars of every top_trade_rate trade window (exit replays / X5 S5 judge; PR #144). ~11 s per request.
 [ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest exits fetch --days $DAY > $OUT/fetch_exits_5s.txt 2>&1
+# 5a) 5-second BID_ASK bars around every other saved order of the day (after 5: ttr's windows are read from ttr_5s, not
+# fetched twice; ~50 requests, ~9 min), then the day's markouts (where the mid went 5 s .. 15 min after each fill; PR #364).
+[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest markout fetch --days $DAY > $OUT/fetch_markout_5s.txt 2>&1
+$PY -m backtest markout --days $DAY > $OUT/markout.txt 2>&1
 # 6) bars of every name the Book Recorder saved today into l2calib (L2 simulator fit / judge: 11-25 + 11-27 + 11-30).
 if [ -d backtest/data/book/$DAY ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
   BOOKNAMES=$(ls backtest/data/book/$DAY | sed -n 's/\.csv$//p' | paste -sd, -)
   [ -n "$BOOKNAMES" ] && $PY -m backtest fetch --data backtest/data/l2calib --symbols "$BOOKNAMES" --days 1 --quotes > $OUT/fetch_l2calib.txt 2>&1
 fi
 [ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
+# 6a) gap_continuation's reconcile row: today's sim vs real fills on the recorded scans' bars above (its pinned universe
+# is the recorded gap scans, GAP_UNIVERSE_SCANS; the daily bars give the previous close). Its expectation check and a tally
+# row per day, as ORB's and ttr's: tells the market from the simulator or a bug when it leaves its band (12-07)
+[ "${SKIP_RECONCILE:-0}" = 1 ] || $PY -m backtest reconcile gap_continuation --date $DAY --data backtest/data/scans_bars \
+  --scans-dir backtest/data/scans --executions backtest/data/executions/$DAY.json \
+  --executions-dir backtest/data/executions > $OUT/reconcile_gap.txt 2>&1
 # 7) the scorecard vs each algo's own logged exit P&L (catches mis-paired fills or mis-booked exits; CHECK lines need a look)
 [ -s $OUT/scorecard.json ] && $PY $ROOT/scripts/pnl_check.py $DAY $OUT/scorecard.json algo/logs > $OUT/pnl_check.txt 2>&1
 # 7a) each trading algo's day from its run logs (orders, fills, skips with their top reasons, errors); IDLE = no fill in

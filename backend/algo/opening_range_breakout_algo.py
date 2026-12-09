@@ -411,14 +411,22 @@ class OpeningRangeBreakoutAlgo:
         self._pnl_stale = False
 
     async def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
-        # An estimate (last position price seen, no fees) until the fills are read.
-        exit_price = pos.last_market_price or pos.entry_price
+        # The exit fills' price when they are there; else an estimate (the last position
+        # price seen), which a stop filling through it can miss by dollars (12-03: AMD's
+        # break-even stop filled 1.75 under the 484.36 seen). A 15:55 close just sent fills a
+        # moment later: its fills are waited for a few seconds (12-08: ADBE's was booked at
+        # 219.83, the last price seen, while it filled at 220.30).
+        filled = await fills.read_exit_fill(
+            self.backend.executions, symbol, ORDER_REF, "SLD", pos.shares, pos.entry_time
+        )
+        exit_price = filled or pos.last_market_price or pos.entry_price
         realized = (exit_price - pos.entry_price) * pos.shares
         self._estimated_pnl += realized
         self.daily_pnl = min(self.daily_pnl + realized, self._estimated_pnl)
         self._pnl_stale = True
+        how = f"@ {exit_price:.2f} (fills)" if filled else f"~@ {exit_price:.2f} est."
         log(
-            f"[{symbol}] exited ~@ {exit_price:.2f} est. realized={realized:+.2f} before fees"
+            f"[{symbol}] exited {how} realized={realized:+.2f} before fees"
             f" | dailyPnL~{self.daily_pnl:+.2f}"
         )
         await self.backend.cancel(pos.hard_stop_id)
@@ -434,10 +442,17 @@ class OpeningRangeBreakoutAlgo:
             await self.backend.cancel(pos.trailing_id)
             pos.hard_stop_id = None
             pos.trailing_id = None
+            # Read the quote first: the backend stamps an order's arrival quote only from a
+            # line already streaming (app/core/arrivals.py), and at 15:55 most of these names
+            # have none, so 4 of the 5 end-of-day closes of 11-30..12-04 went out unmeasured by
+            # `execq` (the fifth, NVDA, is one the Quote Recorder streams). The read only measures: the close goes out whatever it returns.
+            await self.backend.quote(symbol)
             if await self.backend.close_symbol(symbol):
                 await self._handle_exit(symbol, pos)
             else:
-                log(f"[{symbol}] EOD close failed; will retry next tick")
+                log(
+                    f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick"
+                )
 
     # --- startup reconciliation ---
 

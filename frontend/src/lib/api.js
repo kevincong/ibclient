@@ -1,4 +1,6 @@
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+// Default: the dev server's /api proxy (vite.config.js), so the page works from any address
+// that reaches it (localhost, or a phone over Tailscale). VITE_API_BASE_URL calls a backend directly.
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
 
 /** Calls the backend and unwraps its `{success, data | detail}` envelope. */
 export async function api(path, { method = 'GET', body } = {}) {

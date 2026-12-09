@@ -195,3 +195,20 @@ def test_resume_starts_them_and_keeps_only_the_failures(project):
 def test_no_algos_running_writes_nothing(project):
     run(project, Backend(ALGOS, {}), "stop")
     assert not (project[0] / "logs" / "stopped_algos.txt").exists()
+
+
+def test_restart_waits_for_the_backend_and_prints_its_health(project):
+    """``restart`` returns once /health answers, and prints it, as ``deploy`` does: a check run
+    right after it (12-05 07:52) found the port still closed."""
+    tmp = project[0]
+    bin_dir = tmp / "bin"
+    for tool in ("uvicorn", "npm"):  # the servers' launchers: exit at once, start nothing
+        (bin_dir / tool).write_text("#!/bin/bash\nexit 0\n")
+        (bin_dir / tool).chmod(0o755)
+    (tmp / ".venv" / "bin").mkdir(parents=True)
+    (tmp / ".venv" / "bin" / "activate").write_text("")
+    (tmp / "frontend").mkdir()
+    backend = Backend([], {})
+    out = run(project, backend, "restart")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "health: mode=paper_trading ib_connected=True" in out.stdout

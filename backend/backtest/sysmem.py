@@ -24,13 +24,14 @@ finished day to Discord, marks the day reported (``reported.txt`` in its folder)
 the next morning can still be looked at minute by minute. Never backed up (``state`` tier).
 """
 
-import csv
 import os
 import re
 import shutil
 import statistics
 from datetime import date
 from pathlib import Path
+
+from . import columnar
 
 DIR = Path(__file__).resolve().parent / "data" / "sysmem"
 
@@ -137,11 +138,10 @@ def lineage(pid: int, by_pid: dict[int, dict], depth: int = 8) -> str:
 
 
 def read(day: str, name: str, root: Path = DIR) -> list[dict]:
-    path = Path(root) / day / name
-    if not path.exists():
+    path = str(Path(root) / day / name)
+    if not columnar.exists(path, recording=True):
         return []
-    with open(path, newline="") as f:
-        return list(csv.DictReader(f))
+    return list(columnar.dict_rows(path, recording=True))
 
 
 def days(root: Path = DIR) -> list[str]:

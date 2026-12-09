@@ -26,6 +26,7 @@ from itertools import pairwise
 
 from app.core.market_calendar import NY, RTH_OPEN, is_trading_day, rth_close
 
+from .book import RecordedBooks
 from .data import Bar, DataStore, bar_row, ny_date
 
 LEVEL_SHAPE = (1.0, 1.4, 1.7, 1.9, 2.0)  # depth grows away from the touch
@@ -292,8 +293,11 @@ def parse_bar_size(text: str) -> int | None:
 
 
 class MarketSim:
-    def __init__(self, store: DataStore, params: SimParams) -> None:
+    def __init__(
+        self, store: DataStore, params: SimParams, books: RecordedBooks | None = None
+    ) -> None:
         self.store, self.params = store, params
+        self.books = books  # recorded books served instead of the synthetic ones, where fresh
         self._series: dict[tuple[str, date], DaySeries | None] = {}
         self._current: dict[str, DaySeries] = {}  # the series last used per symbol
         self._rth: dict[date, tuple[float, float] | None] = {}
@@ -340,10 +344,16 @@ class MarketSim:
         return bar.close if bar else None
 
     def book(self, symbol: str, t: float, rows: int = 5) -> tuple[list, list] | None:
-        """(bids, asks) as [(price, size)], best first; None outside the bars."""
+        """(bids, asks) as [(price, size)], best first; None outside the bars. With
+        ``books``, a recorded book at most its ``max_age`` old is served as recorded (its own
+        touch, which may differ from the simulated quote that prices the fills)."""
         s = self.series(symbol, t)
         if s is None:
             return None
+        if self.books is not None:
+            row = self.books.at(symbol, t)
+            if row is not None:
+                return row.bids[:rows], row.asks[:rows]
         i = s.index(t)
         rng = random.Random(s.seed + i)
         lean, noise, tick = s.imb[i], s.level_noise, s.tick
@@ -428,6 +438,15 @@ class MarketSim:
         """Whether Rule 201 restricts short sales of ``symbol`` at ``t``."""
         start = self.ssr_from(symbol, t)
         return start is not None and t >= start
+
+    def auction_price(self, symbol: str, t: float) -> float | None:
+        """The official close of the day of ``t`` (IB's daily bar: the closing auction's price),
+        None without a daily bar for that day. The last regular-session minute's close missed it
+        by a median 3.2 bp, mean 13 bp, p90 29 bp (3206 symbol-days, 12-01..12-07)."""
+        today = ny_date(t)
+        midnight = datetime.combine(today, datetime.min.time(), NY).timestamp()
+        bars = self.store.between(symbol, midnight, midnight + 86400, "1day")
+        return bars[0].close if bars and bars[0].close > 0 else None
 
     def daily_bars(self, symbol: str, t: float) -> list[Bar]:
         """Daily bars up to and including the day of ``t`` (today's so far)."""

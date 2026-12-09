@@ -7,6 +7,14 @@ creates no file.
 
 Opening the sink also writes ``logs/<prefix>.pid`` (removed on exit) so the
 backend's ``/algos`` endpoint can tell which algos are currently running.
+
+Only the algo's own run opens them: the process that runs its module as the
+script (``__main__``; the backend, the dashboard and a hand run all start it
+so). Any other process that imports the module and logs (a check, an analysis,
+a one-off command) prints to its console only: a log line there used to open a
+second run log and take over the running algo's pid marker, then delete it on
+exit, so ``/algos`` showed a running recorder as stopped (12-05; a failed
+Discord note did the same before 12-01). See ``register``.
 """
 
 import atexit
@@ -18,6 +26,22 @@ from datetime import datetime
 LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
 
 _sinks: dict[str, object] = {}
+_registered: set[str] = set()  # prefixes with a logger (make_logger)
+_main: set[str] = set()  # ... made by the script this process runs
+
+
+def register(prefix: str, module: str | None) -> None:
+    """Record which module made ``prefix``'s logger (``runtime.make_logger``): a prefix whose
+    logger was made only by imported modules never opens a run log or a pid marker here."""
+    _registered.add(prefix)
+    if module == "__main__":
+        _main.add(prefix)
+
+
+def owns_run_log(prefix: str) -> bool:
+    """Whether this process may open ``prefix``'s run log and pid marker: it runs the algo's
+    script, or no logger registered the prefix (a direct ``write_line`` caller)."""
+    return prefix in _main or prefix not in _registered
 
 
 def pid_path(prefix: str) -> str:
@@ -79,6 +103,8 @@ def write_line(prefix: str, line: str) -> None:
     """Append ``line`` to this run's log file for ``prefix`` (e.g. the algo name)."""
     sink = _sinks.get(prefix)
     if sink is None:
+        if not owns_run_log(prefix):
+            return  # imported, not run: the console line (make_logger) is all
         os.makedirs(LOG_DIR, exist_ok=True)
         path = os.path.join(LOG_DIR, f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}.log")
         sink = open(path, "a", buffering=1)  # noqa: SIM115 - line-buffered, kept open for the run

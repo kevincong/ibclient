@@ -53,6 +53,14 @@ Restart an algo (stop, wait ~10 s, start) after a PR that changes it or its
 `run_env`, ideally while it holds nothing (`owned` = `{}`); a restart adopts
 open positions, and after any restart with positions check its `protection`.
 
+`scripts/restart_algos.py --stale` does that for every running algo whose code or
+`run_env` is stale (`/algos/` `code_stale` / `run_env_stale`), one at a time: stop, wait,
+start with its sessions, then check it runs current code, still owns its symbols and has
+its broker stops `ok` again; it stops at the first algo that fails a check. It prints the
+plan only until `--yes`, refuses unless paper (DU) and connected, and during the regular
+session unless `--during-rth`. `--first soxl_soxs,news_sentiment` restarts those first
+(the algos that trade overnight, e.g. before a routing change such as 2026-12-06's).
+
 `./start.sh stop` stops every algo too (SIGINT, as above) and saves which were
 running, with their sessions, to `logs/stopped_algos.txt`. `start`, `restart`
 and `deploy` never start algos; they print `NOT RUNNING: ... algo(s) stopped by
@@ -82,8 +90,10 @@ cd backend && PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python -m backtest scorecar
 
 `after_close.sh` checks paper first (writes `ABORT.txt` otherwise), then saves
 today's fills (IB keeps today's only), ORB's reconcile row, the bars of every
-name top trade rate ranked, the 5-second bars of its trade windows, the book
-recorder's names and the recorded scans, runs `scripts/pnl_check.py` (the scorecard vs each algo's own logged P&L; `CHECK` lines need a look) and
+name top trade rate ranked and its own reconcile row on the books it read (`reconcile_ttr.txt`,
+`--books-dir backtest/data/book_ttr`), the 5-second bars of its trade windows, the book
+recorder's names and the recorded scans, gap continuation's reconcile row on those scans' bars
+(`reconcile_gap.txt`), runs `scripts/pnl_check.py` (the scorecard vs each algo's own logged P&L; `CHECK` lines need a look) and
 `scripts/algo_activity.py` (`activity.txt`: per algo the day's orders / fills / skips / errors, its top skips on a
 day without a fill, and an IDLE line for an algo without a fill in 3 / 10 / 20 / 65 trading days by horizon) and, on a tick day,
 `python -m backtest tickcheck <day>` (`tickcheck.txt`, ending with its exit status; a FAIL also
@@ -101,10 +111,10 @@ curl -s 'localhost:8000/backtests/scorecard?day=2026-11-27' | jq '.data.rows[] |
 ```
 
 Step 9 copies everything worth keeping to S3 (skipped until the bucket settings are in `.env`;
-see [docs/data.md](data.md)), and `scripts/tick_close.sh` converts the closed tick days, runs
+see [docs/data.md](data.md)), and `scripts/tick_close.sh` converts the closed tick days, converts the recorders' other finished days to
+Parquet (`backtest data --parquet`, its line `data --parquet exit N`), runs
 tickcheck again on the whole day just closed, after-hours included (`after_close/<day>/tickcheck_full.txt`), and syncs
-once a day after midnight New York time (`ticks_close.txt` also lists each converted file's CSV,
-gzip -6 and kept size, and the PR #195 verdict: Parquet stays only if >= 25% smaller than gzip). Check `after_close/<day>/s3_sync.txt` and `ticks_close.txt`:
+once a day after midnight New York time (`ticks_close.txt` also counts the tick files converted). Check `after_close/<day>/s3_sync.txt` and `ticks_close.txt`:
 a `FAILED` line is retried by the next run.
 
 End-to-end tests on paper trade under the algo's tag: list their fills'
@@ -136,7 +146,8 @@ scripts/rotate_logs.sh --dry-run               # logs/*.log over 50 MB (MAX_MB) 
 ```
 
 `preflight.py` prints `OK` / `WARN` / `FAIL` lines and exits 1 on a FAIL (not a paper account, IB
-down, disk nearly full). A WARN needs a look: an algo not running, a recorder quiet for too long,
+down, the portfolio missing held positions: restart the backend for a fresh IB session, disk
+nearly full). A WARN needs a look: an algo not running, a recorder quiet for too long,
 settings that need a restart, a missing S3 setting, a default AWS profile that is the root user, a
 sync with `FAILED` lines. `verify_backup.py` lists the bucket with the upload profile and exits 1
 if a finished file or an archive is missing; a growing journal may differ in size (expected).
@@ -178,6 +189,7 @@ python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest reconcile orb --data backtest/data/orbtoday --fetch   # today's sim vs real ORB fills
 python -m backtest exits fetch --days 2026-11-27                          # 5-s bars of top trade rate's trade windows
+python -m backtest markout --days 2026-12-01,2026-12-02                   # each order vs the mid 5 s .. 15 min after its fill (after_close.sh fetches the quotes daily)
 python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5
 python -m backtest fetch --scans 2026-11-27 --ext --quotes --data backtest/data/scans_bars
 python -m backtest fetch --news AAPL,NVDA,TSLA     # IB keeps ~6 months of headlines: run at least monthly
@@ -229,7 +241,7 @@ Laptop setup, once:
 1. Install TWS or Gateway, log in to the **paper** account and apply the API
    settings from [step 3 of the setup guide](setup.md#3-tws--ib-gateway-settings).
 2. Clone the repo (same path as on the main machine if you can), then
-   `python3.14 -m venv .venv && source .venv/bin/activate`, `pip install -r
+   `python3.15 -m venv .venv && source .venv/bin/activate`, `pip install -r
    requirements.txt -r requirements-dev.txt`, `cd frontend && npm install`.
 3. Copy `.env` and, if you use them, `private/` and the data folders above.
 4. Run `pytest` to confirm the checkout works; run `./start.sh start` only if

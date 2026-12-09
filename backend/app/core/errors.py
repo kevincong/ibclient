@@ -18,6 +18,13 @@ class NotConnectedError(AppError):
     status_code = 503
 
 
+class PortfolioNotSyncedError(AppError):
+    """TWS holds positions its portfolio stream hasn't reported (12-04 23:45: after TWS restarted itself
+    it re-sent the positions but no portfolio rows): a positions read that would leave them out."""
+
+    status_code = 503
+
+
 class MarketDataError(AppError):
     """IBKR returned no usable data (no subscription, no quote, scanner failure)."""
 

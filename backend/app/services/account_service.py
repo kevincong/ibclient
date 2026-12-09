@@ -1,7 +1,7 @@
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import has, num
 from app.core.polling import poll_until
-from app.services.position_service import portfolio_items
+from app.services.position_service import settled_portfolio_items
 
 SUMMARY_TAGS = (
     "NetLiquidation",
@@ -35,7 +35,7 @@ class AccountService:
         ]
 
     async def get_portfolio(self):
-        return portfolio_items()
+        return await settled_portfolio_items()
 
     async def get_pnl(self):
         """Daily / unrealized / realized P&L per managed account.

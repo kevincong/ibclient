@@ -178,3 +178,61 @@ def test_short_sales_follow_the_account_position_and_get_their_ssr_line(tmp_path
     text = execq.report(fills, {}, prior, _ssr_book(tmp_path))
     assert "short sales, SSR restricted: 1 of 1 measured" in text
     assert "short sales, SSR not restricted: 1 of 1 measured" in text
+
+
+def test_coverage_by_owner_and_leg_shows_an_unmeasured_leg():
+    """A close (IB booked realized P&L on a fill: 0 / null on opens, the 11-24..12-01 and the
+    ib_async 3 days' forms) without an arrival shows as its own leg: on 11-30..12-03 gap
+    continuation's 15:55 closes were 1 of 17 measured and the overall line hid it."""
+    opened = [
+        _fill("o1", 1, "BOT", 10, 10.02, 10.00, 10.02),
+        _fill("o2", 2, "BOT", 10, 10.02, 10.00, 10.02),
+    ]
+    opened[0]["realizedPNL"] = 0.0  # older saves: 0 on an opening fill
+    opened[1]["realizedPNL"] = None  # ib_async 3 saves: unset
+    closes = [_fill("c1", 3, "SLD", 10, 10.10), _fill("c2", 4, "SLD", 10, 10.10)]  # no arrival
+    for f in closes:
+        f["realizedPNL"] = 0.75
+    rows = _by_order(opened + closes)
+    assert [rows[k]["leg"] for k in (1, 2, 3, 4)] == ["open", "open", "close", "close"]
+    text = execq.report(opened + closes)
+    assert "owner, leg algo:x open: 2 of 2 measured" in text
+    assert "owner, leg algo:x close: 2 orders, none measured" in text
+
+
+def test_the_simulator_serves_the_same_ssr_state_at_sim_time(tmp_path, monkeypatch):
+    """``/market/ssr`` in a backtest: SsrBook on the simulation's own bars, no look-ahead."""
+    import asyncio
+
+    from backtest.broker import SimBroker
+    from backtest.data import DataStore
+    from backtest.server import SimBackend
+    from backtest.synth import MarketSim, SimParams
+
+    from app.core import clock
+
+    _ssr_book(tmp_path)  # writes the bars
+    params = SimParams()
+    market = MarketSim(DataStore(str(tmp_path)), params)
+    http = SimBackend(market, SimBroker(market, params)).client()
+
+    def ssr(symbol, hms):
+        now = datetime.fromisoformat(f"2026-11-30T{hms}-05:00").timestamp()
+        monkeypatch.setattr(clock, "time", lambda: now)
+        r = asyncio.run(http.get(f"/market/ssr/{symbol}"))
+        assert r.status_code == 200 and r.json()["success"]
+        return r.json()["data"]
+
+    assert ssr("DROP", "09:31:30")["restricted"] is False  # the 89.9 minute isn't finished
+    assert ssr("DROP", "09:32:30") == {
+        "symbol": "DROP",
+        "day": "2026-11-30",
+        "restricted": True,
+        "carried_over": None,
+        "triggered_today": None,
+        "prev_close": None,
+        "trigger_price": None,
+        "today_low": None,
+    }
+    assert ssr("CARRY", "07:00:00")["restricted"] is True
+    assert ssr("GAP", "09:31:00")["restricted"] is None

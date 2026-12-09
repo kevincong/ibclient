@@ -1,6 +1,7 @@
 ib_async>=3.0.0,<4
-fastapi[standard]>=0.165
-uvicorn[standard]>=0.30  # start.sh runs it directly (scoped reload)
+fastapi[standard]>=0.165.2
+uvicorn[standard]>=0.55.0  # start.sh runs it directly (scoped reload)
 mcp>=2.3,<3
 httpx>=0.29
 python-dotenv>=1.2.4
+pyarrow>=26.0.1  # Parquet: the analytics data (backtest/columnar.py, backtest/ticks.py)

@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
-from backtest import report
+from backtest import columnar, report
 from backtest.data import FIELDS, DataStore
 
 from app.core.market_calendar import NY
@@ -18,6 +18,7 @@ def _write(root, kind, symbol, rows):
         w = csv.writer(f)
         w.writerow(FIELDS)
         w.writerows(rows)
+    columnar.convert_in_place(str(root / kind / f"{symbol}.csv"))  # bars are read from Parquet only
 
 
 def _minute(day, price, volume=10):
@@ -93,7 +94,7 @@ def test_saving_more_bars_never_writes_rescaled_prices(tmp_path):
     assert store.bars("SOXS")[0].close == 4  # read first, as fetch does
     row = dict(zip(FIELDS, _minute("2025-11-18", 872), strict=True))
     assert store.save("SOXS", [row]) == 2
-    with open(tmp_path / "1min" / "SOXS.csv", newline="") as f:
-        assert [float(r["close"]) for r in csv.DictReader(f)] == [800, 872]
+    saved = columnar.dict_rows(str(tmp_path / "1min" / "SOXS.csv"))  # stored as SOXS.parquet
+    assert [float(r["close"]) for r in saved] == [800, 872]
     assert [b.close for b in store.bars("SOXS")] == [4, 4.36]
     assert len(store.between("SOXS", 0, 9e12)) == 2

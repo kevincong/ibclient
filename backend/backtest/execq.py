@@ -20,7 +20,12 @@ medians and the dollar total by owner (``orderRef``), liquidity (``add`` / ``rem
 ``routed`` / ``mixed`` from IB's ``lastLiquidity``), session (at the first fill) and arrival
 source (``quote``: the NBBO line; ``depth``: the top of an open Level 2 book, which covers only
 some venues and can be wider; rows saved before the source existed read as ``quote``), and,
-for short sales, whether SEC Rule 201 (the short sale restriction, SSR) was in force.
+for short sales, whether SEC Rule 201 (the short sale restriction, SSR) was in force; and
+coverage by owner and leg (``open`` / ``close``), so a leg that is never measured shows: an
+order is a close when IB booked realized P&L on one of its fills (``realizedPNL``: 0 or null
+on an opening fill, a number on a closing one; account-level, so a sell that reduces another
+owner's long counts as a close). On 11-30..12-03 gap continuation's 15:55 closes were 1 of
+17 measured: nothing streamed their quote when they were sent.
 Arrivals older than ``STALE_S`` seconds are counted, not measured: the line may have
 moved since. The fills in ``excluded.json`` (e2e tests, fee probes) are reported on
 their own.
@@ -91,6 +96,13 @@ class SsrBook:
 
     def __init__(self, dirs: list[str]) -> None:
         self.stores = [DataStore(d) for d in dirs if os.path.isdir(d)]
+
+    @classmethod
+    def of(cls, stores: list[DataStore]) -> SsrBook:
+        """A book over stores already open (the simulator's own)."""
+        book = cls([])
+        book.stores = list(stores)
+        return book
 
     def _minutes(self, symbol: str, d: date) -> list:
         start = datetime.combine(d, datetime.min.time(), NY).timestamp()
@@ -187,6 +199,7 @@ def order_rows(fills: list[dict]) -> list[dict]:
             "t": _first_time(fs),
             "short": False,
             "ssr": None,
+            "leg": "close" if any(_num(f.get("realizedPNL")) for f in fs) else "open",
         }
         if bid is None or ask is None or ask < bid or not sh or side is None:
             row["status"] = "no arrival" if bid is None else "unusable"
@@ -256,6 +269,7 @@ def report(
     lines += _grouped(day, lambda r: r["liquidity"], "liquidity")
     lines += _grouped(day, lambda r: r["session"], "session")
     lines += _grouped(day, lambda r: r["source"], "arrival source")
+    lines += _grouped(day, lambda r: f"{r['owner']} {r['leg']}", "owner, leg")
     shorts = [r for r in day if r["short"]]
     if shorts:
         label = {True: "restricted", False: "not restricted", None: "unknown (no bars)"}

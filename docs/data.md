@@ -89,8 +89,7 @@ flowchart LR
   the CSV text gives. The converter writes in 64 MB chunks (bounded memory), then re-reads the
   written file against the CSV; a day that does not match exactly (a price with more than 4
   decimals, a NaN, an unparseable file) is gzipped instead. A simulated day of 3.5 million ticks
-  went from 137.5 MB of CSV to 16.8 MB. `pip install -r requirements-research.txt` adds pyarrow;
-  without it days are gzipped.
+  went from 137.5 MB of CSV to 16.8 MB. pyarrow is in `requirements.txt`; without it days are gzipped.
 - **Reading it.** `backtest.ticks.read(day, symbol, "quotes" | "trades")` opens a day in any form
   and returns the same rows. In pandas or DuckDB the columns are the stored integers:
 
@@ -100,6 +99,37 @@ q = pd.read_parquet("SPY_quotes.parquet")
 q["ts"] = pd.to_datetime(q.ts_ms, unit="ms", utc=True).dt.tz_convert("America/New_York")
 q["bid"], q["ask"] = q.bid_c / 1e4, q.ask_c / 1e4
 ```
+
+### Other analytics data: Parquet
+
+Data that may be analysed (recordings, market bars) is being moved from CSV to Parquet; backup-only data
+(saved fills, journal backups, result archives) keeps its form. `backtest/columnar.py` converts one CSV:
+
+- column types follow the cells: integer, number or text (a number written with leading zeros, such as a
+  `0930` time slot, stays text); an empty cell is null;
+- the written file must read back with the CSV's values, every cell and the header, before it is kept;
+  a typed file that doesn't is written again as all text, and a file that can't be a table (rows with
+  more or fewer cells than the header, e.g. a vendor download with a preamble) is refused;
+- it streams in blocks of 100,000 rows (bounded memory); zstd level 9, text dictionary-encoded.
+
+On the data folders of 2026-12-06 (16,185 CSVs, 80.3 M rows, 4.54 GB) it wrote 738 MB of Parquet in 11
+minutes on one core, every file matching its CSV; two raw Fama-French downloads were refused.
+
+Reading and writing: a data file keeps its CSV name in the code (`<dir>/<name>.csv`) and is read from
+`<name>.parquet` by `columnar.dict_rows`, as `csv.DictReader` rows (every value text, a number in its
+canonical spelling: `102` may read back as `102.0`). Data is read from Parquet only, with one exception:
+the recordings (books, quotes, scans, memory samples; `recording=True`), whose recorders append a CSV for
+the day they record until the nightly conversion. Anywhere else a CSV is refused (`columnar.UnconvertedCSV`,
+naming the convert command) rather than skipped, so its rows are never silently missed or overwritten: a
+downloaded file such as the S&P 500 membership list is stored with
+`python -c 'from backtest import columnar; columnar.convert_in_place("PATH.csv")'` first. `fetch` /
+`exits fetch` write Parquet. The 2 raw Fama-French downloads (not tables) stay CSV; nothing reads them.
+
+`python -m backtest data --parquet` converts every finished data CSV in place (`--dry-run` lists them; `tick_close.sh`
+runs it every night before the S3 sync, so the recorders' finished days are stored and uploaded as Parquet):
+not under a folder dated today or later, not written to for 10 minutes, not a tick day (those have
+`ticks.py`); each CSV is removed only after its Parquet reads back the same. One file at a time; it waits
+while free memory is under 40% and stops under 25%. A file that can't be a table stays a CSV.
 
 ```sql
 select count(*), avg(ask_c - bid_c) / 100 as avg_spread_cents from read_parquet('SPY_quotes.parquet');
@@ -154,7 +184,7 @@ is missing; output is masked) and `scripts/preflight.py` (also reports the last 
 
 When it runs: `scripts/after_close.sh` runs the sync last (step 9, after `DONE.txt`, so a slow
 upload never holds the day's data steps), and `scripts/tick_close.sh` (convert the closed tick
-days, then sync) runs once a day after midnight New York time. Output lands in
+days and the other finished data CSVs, then sync) runs once a day after midnight New York time. Output lands in
 `backend/backtest/results/after_close/<day>/` (`s3_sync.txt`, `ticks_close.txt`).
 
 ## Set up the bucket

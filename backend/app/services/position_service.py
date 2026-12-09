@@ -1,9 +1,11 @@
+import asyncio
+import logging
 import math
 
 from ib_async import OrderStatus
 
-from app.core import arrivals, market_calendar
-from app.core.errors import BadRequestError, NotFoundError
+from app.core import arrivals, clock, market_calendar
+from app.core.errors import BadRequestError, NotFoundError, PortfolioNotSyncedError
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
@@ -23,10 +25,109 @@ def _current_session() -> str:
     return market_calendar.session(market_calendar.now_ny())
 
 
+log = logging.getLogger(__name__)
+
+RESYNC_AFTER = 10.0  # s a held position may be missing from the portfolio before it is re-requested
+RESYNC_EVERY = 60.0  # s between two re-requests of the account updates
+# A fresh fill: TWS sends the position, then the portfolio row. 12-07 10:49:25 a new DIA position's row came ~1 s
+# later and two algos' /positions reads in between got a 503 (error lines + Discord alerts). A gap younger than this
+# is waited out (polled) before the read refuses; an older one (12-04: rows missing for minutes) refuses at once.
+FILL_SETTLE_S = 2.0
+FILL_SETTLE_POLLS = 20
+FILL_SETTLE_POLL_S = FILL_SETTLE_S / FILL_SETTLE_POLLS
+_missing_since: dict[
+    int, float
+] = {}  # conId -> when ib.positions() first held it without a portfolio row
+_resync_at = -RESYNC_EVERY
+_resync_tasks: set = set()
+_resync_count = 0  # account-update re-requests on this backend's life
+
+
+def _unreported(ib) -> list[str]:
+    """Symbols TWS reports as held (``ib.positions()``) that its portfolio stream doesn't
+    (``ib.portfolio()``). The two arrive ~0.1 s apart; after TWS restarted itself on 12-04 the
+    positions came back and the portfolio never did, so /positions answered an empty list and an
+    algo that read it shrank its ownership ledger to nothing."""
+    held = {p.contract.conId: p.contract.symbol for p in ib.positions() if qty(p.position)}
+    shown = {i.contract.conId for i in ib.portfolio() if qty(i.position)}
+    now = clock.monotonic()
+    for con_id in [c for c in _missing_since if c not in held or c in shown]:
+        del _missing_since[con_id]
+    missing = sorted(held[c] for c in held if c not in shown)
+    for con_id in held:
+        if con_id not in shown:
+            _missing_since.setdefault(con_id, now)
+    return missing
+
+
+def _resync(ib) -> None:
+    """Re-request the account updates (which carry the portfolio rows) once the gap has lasted
+    RESYNC_AFTER, at most every RESYNC_EVERY; in the background, never awaited by the read."""
+    global _resync_at, _resync_count
+    now = clock.monotonic()
+    if not _missing_since or now - min(_missing_since.values()) < RESYNC_AFTER:
+        return
+    if now - _resync_at < RESYNC_EVERY:
+        return
+    _resync_at = now
+    _resync_count += 1
+    accounts = sorted({p.account for p in ib.positions() if qty(p.position)})
+    for account in accounts:
+        log.warning(
+            "portfolio misses held positions for %ss: re-requesting account updates", RESYNC_AFTER
+        )
+        try:
+            task = asyncio.get_running_loop().create_task(_request_updates(ib, account))
+        except RuntimeError:  # no running loop (a sync caller): the next read retries
+            return
+        _resync_tasks.add(task)
+        task.add_done_callback(_resync_tasks.discard)
+
+
+async def _request_updates(ib, account: str) -> None:
+    try:
+        await asyncio.wait_for(ib.reqAccountUpdatesAsync(account), 30)
+    except Exception as e:  # the next read tries again after RESYNC_EVERY
+        log.warning("account updates re-request failed: %s: %s", type(e).__name__, e)
+
+
+def portfolio_status() -> dict | None:
+    """/health's view of the gap /positions refuses: ``synced`` false while TWS holds a position its
+    portfolio hasn't reported, the symbols, how long the oldest has been missing (s) and the
+    account-update re-requests so far. Reading it also starts a due re-request, so the gap heals
+    even while no algo reads positions. None while IB is disconnected."""
+    if not ib_connection.connected:
+        return None
+    try:  # /health must answer whatever this read meets
+        ib = ib_connection.get_ib()
+        missing = _unreported(ib)
+        if missing:
+            _resync(ib)
+    except Exception as e:
+        log.warning("portfolio status unavailable: %s: %s", type(e).__name__, e)
+        return None
+    since = min(_missing_since.values()) if _missing_since else None
+    return {
+        "synced": not missing,
+        "missing": missing,
+        "missing_s": round(clock.monotonic() - since, 1) if since is not None else 0.0,
+        "resyncs": _resync_count,
+    }
+
+
 def portfolio_items() -> list[dict]:
     """Portfolio rows with market value and P&L (shared by /positions and
-    /account/portfolio)."""
+    /account/portfolio). A 503 while TWS holds a position its portfolio hasn't reported:
+    a partial list would read as "flat" there (an algo's ownership ledger shrinks to what a
+    positions read shows; a failed read leaves it alone)."""
     ib = ib_connection.get_ib()
+    missing = _unreported(ib)
+    if missing:
+        _resync(ib)
+        raise PortfolioNotSyncedError(
+            f"portfolio not synced: TWS holds {', '.join(missing)} without a portfolio row "
+            "(e.g. just after TWS restarted); the account updates are re-requested"
+        )
     rows = []
     for item in ib.portfolio():
         c = item.contract
@@ -54,9 +155,25 @@ def portfolio_items() -> list[dict]:
     return rows
 
 
+async def settled_portfolio_items() -> list[dict]:
+    """``portfolio_items`` that first waits out a gap younger than FILL_SETTLE_S (a fill whose portfolio row is on
+    its way), polling, so a read between the two messages doesn't answer 503; an older gap refuses as before."""
+    for _ in range(FILL_SETTLE_POLLS):
+        try:
+            return portfolio_items()
+        except PortfolioNotSyncedError:
+            if (
+                not _missing_since
+                or clock.monotonic() - min(_missing_since.values()) >= FILL_SETTLE_S
+            ):
+                raise
+        await asyncio.sleep(FILL_SETTLE_POLL_S)
+    return portfolio_items()
+
+
 class PositionService:
     async def get_positions(self):
-        return portfolio_items()
+        return await settled_portfolio_items()
 
     @staticmethod
     def _stock_positions():

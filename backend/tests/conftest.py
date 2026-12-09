@@ -51,6 +51,17 @@ class MockBroker:
         self.data_live = True  # /health market_data.live
         self.mode = None  # /health mode (paper_trading | live_trading); None: not reported
         self.requests = []  # every request received (headers, paths)
+        self.close_status = {}  # symbol -> HTTP status /positions/close/{symbol} answers instead
+        self.close_fills = (
+            True  # False: a close is accepted but rests (after hours) and the position stays
+        )
+        self.positions_fail = False  # /positions/ answers 500
+        self.ssr = {}  # symbol -> /market/ssr restricted (True / False / None); absent: 404
+        self.on_close_status = {}  # symbol -> status /orders/on-close answers (PreSubmitted)
+        # symbol -> execution rows a close of it produces; like IB's they arrive late: the first
+        # /orders/executions read after the close doesn't have them yet, the next one does
+        self.close_execs = {}
+        self._late_execs = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -62,6 +73,11 @@ class MockBroker:
         if path.startswith("/market/quote/"):
             quote = self.quotes.get(path.rsplit("/", 1)[1])
             return ok(quote) if quote else httpx.Response(500)
+        if path.startswith("/market/ssr/"):
+            sym = path.rsplit("/", 1)[1]
+            if sym not in self.ssr:
+                return httpx.Response(404)
+            return ok({"symbol": sym, "restricted": self.ssr[sym]})
         if path.startswith("/market/price/"):
             sym = path.rsplit("/", 1)[1]
             return ok({"symbol": sym, "price": self.quotes.get(sym, {}).get("last")})
@@ -88,16 +104,25 @@ class MockBroker:
             sym = path.rsplit("/", 1)[1]
             return ok(self.contracts.get(sym, {"symbol": sym, "stockType": "COMMON"}))
         if path == "/orders/executions":
-            return ok(self.executions)
+            answer = list(self.executions)
+            self.executions += self._late_execs
+            self._late_execs = []
+            return ok(answer)
         if path.startswith("/market/history/"):
             return ok(self.history.get(path.rsplit("/", 1)[1], []))
         if path.startswith("/news/headlines/"):
             return ok(self.news.get(path.rsplit("/", 1)[1], []))
+        if path == "/positions/" and self.positions_fail:
+            return httpx.Response(500, json={"detail": "down"})
         if path == "/positions/":
             return ok(list(self.positions.values()))
         if path.startswith("/positions/close/"):
             sym = path.rsplit("/", 1)[1]
-            self.positions.pop(sym, None)
+            if sym in self.close_status:
+                return httpx.Response(self.close_status[sym], json={"detail": "refused"})
+            if self.close_fills:
+                self.positions.pop(sym, None)
+            self._late_execs += self.close_execs.pop(sym, [])
             return ok({"closed": sym})
         if path == "/positions/close-all":
             self.positions.clear()
@@ -186,6 +211,15 @@ class MockBroker:
                     "stopLoss": {"orderId": stop["orderId"], "status": "PreSubmitted"},
                 }
             )
+        if path == "/orders/on-close":
+            # MOC / LOC: rests until the closing auction (tests empty ``positions`` to fill it).
+            payload = json.loads(request.content or b"{}")
+            self.next_id += 1
+            payload |= {"_kind": "on-close", "orderId": self.next_id}
+            self.orders.append(payload)
+            status = self.on_close_status.get(payload["symbol"], "PreSubmitted")
+            self.status[self.next_id] = status
+            return ok({"orderId": self.next_id, "status": status, "filled": 0})
         if path in ("/orders/limit", "/orders/stop", "/orders/trailing-stop"):
             payload = json.loads(request.content or b"{}")
             self.next_id += 1
@@ -280,6 +314,17 @@ def isolated_arrivals(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_stop_fills(tmp_path, monkeypatch):
+    """Stop fills go to a per-test folder, never backend/backtest/data/stopfills."""
+    from app.core import stop_fills
+
+    monkeypatch.setattr(stop_fills, "DIR", tmp_path / "stopfills")
+    stop_fills.clear()
+    yield
+    stop_fills.clear()
+
+
+@pytest.fixture(autouse=True)
 def isolated_conn_events(tmp_path, monkeypatch):
     """The IB connection history goes to a per-test folder, never backend/backtest/data/ib_events."""
     from app.core import conn_events
@@ -304,6 +349,9 @@ def no_fill_wait(monkeypatch):
     import top_trade_rate_algo as tt
 
     monkeypatch.setattr(tt, "FILL_WAIT_SECONDS", 0.0)
+    from utils import fills
+
+    monkeypatch.setattr(fills, "EXIT_FILL_PAUSE", 0.0)  # the reads still happen, without the sleep
 
 
 @pytest.fixture(autouse=True)
@@ -378,3 +426,24 @@ def no_fetch_retry_pause(monkeypatch):
     from backtest import fetch
 
     monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
+
+
+# TEST_CLOCK_SHIFT_DAYS=N runs every test with the process clock (app/core/clock.py: now_ny, the
+# session calendar, the algos' clocks) N days ahead, so a dated switch in the code (e.g. routing's
+# 2026-12-06 overnight venue change) fails a test before the day it reaches every CI run.
+# Re-applied before each test: the backtester's virtual clock restores the real one when it ends.
+CLOCK_SHIFT_DAYS = float(os.environ.get("TEST_CLOCK_SHIFT_DAYS") or 0)
+
+
+@pytest.fixture(autouse=True)
+def _clock_shift():
+    if not CLOCK_SHIFT_DAYS:
+        yield
+        return
+    import time as _time
+
+    from app.core import clock
+
+    clock.use(lambda: _time.time() + CLOCK_SHIFT_DAYS * 86400)
+    yield
+    clock.use(None)

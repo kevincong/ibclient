@@ -22,7 +22,7 @@ are outside this repo; the project itself only needs a running TWS or Gateway.
 |---|---|
 | An IBKR account | A funded account is **not** required for paper trading, but IBKR opens the paper account from a live-account application, which takes a few days to approve |
 | TWS (Trader Workstation) or IB Gateway 10.51+ | Download from IBKR, stable or latest. Gateway is lighter; TWS has windows you can watch. Older builds can't speak the protocol `ib_async` 3 uses (Help → About shows the build) |
-| Python 3.14+ | The code uses 3.14 syntax, older interpreters can't import it |
+| Python 3.15 | The project's version (CI and the Docker image use it too); the code uses 3.14+ syntax, older interpreters can't import it |
 | Node.js 22.12+ | Dashboard only (Vite 8); CI builds it on 22, 24 and 26 |
 | macOS or Linux | Developed on macOS; `start.sh` is a shell script. On Windows use WSL |
 | A US-equity data subscription | Without real-time data, quotes come back delayed and the algos refuse to enter (see step 2) |
@@ -93,7 +93,7 @@ Each process gets its own *client id*: the backend uses `client_id` from
 ```bash
 git clone https://github.com/kevincong/ibclient.git
 cd ibclient
-python3.14 -m venv .venv
+python3.15 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt      # runtime
 pip install -r requirements-dev.txt  # + test / lint tools (optional)
@@ -260,10 +260,27 @@ Add a direction after the command name to steer it, for example
 `/loop 1h /ibclient-research — first fetch 2 years of 1-min bars for SPY/QQQ`.
 Results land in `backend/backtest/results/` and as PRs to review.
 
+## The dashboard on your phone (Tailscale, optional)
+
+The dashboard's dev server forwards `/api` to the backend (`frontend/vite.config.js`), so the page
+needs only one address and the backend stays on `127.0.0.1`. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+gives that address to your own devices over HTTPS, and to nobody else:
+
+1. Install Tailscale on the Mac and on the phone, and sign in to **the same account** on both.
+2. In the admin console's DNS page, turn on **MagicDNS** and **HTTPS Certificates**.
+3. On the Mac, with `./start.sh start` running: `tailscale serve --bg 5173`. It prints the address,
+   `https://<machine>.<tailnet>.ts.net`; open it on the phone (Tailscale on).
+   `tailscale serve status` shows it, `tailscale serve reset` stops it; `--bg` keeps it across restarts.
+
+The dashboard has no login and can place orders and flatten everything: every device on your
+tailnet can use it. Never `tailscale funnel` it (that is public on the internet). The Mac must stay
+awake (`caffeinate`, as `./start.sh remote` does). The dev server accepts `*.ts.net` host names
+(`server.allowedHosts`) and refuses others.
+
 ## Docker
 
 The image runs **only the backend API** (the dashboard, the algos and the MCP
-server run on the host). Python 3.14, non-root user; CI builds it on every push.
+server run on the host). Python 3.15 (the project's one version), non-root user; CI builds it on every push.
 
 ```bash
 docker build -t ibclient .

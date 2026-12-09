@@ -128,3 +128,77 @@ def test_quote_recorder_is_registered_as_a_non_trading_tool():
     entry = next(a for a in ALGOS if a["key"] == "quote_recorder")
     assert entry["trades"] is False and entry["stage"] == "tool"
     assert entry["script"] == "utils/quote_recorder.py"
+
+
+def test_follow_mode_records_what_the_followed_ledgers_hold_each_second(
+    recorder, broker, tmp_path, monkeypatch
+):
+    """Held positions' quotes with the touch's sizes go to their own folder: the followed algo's
+    ledger (read only) says what it holds; a symbol it no longer holds stops being followed."""
+    from utils import quote_recorder as rec
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "top_trade_rate.owned.json").write_text('{"AAA": {"shares": 40}, "OLD": {"shares": 0}}')
+    monkeypatch.setattr(rec, "FOLLOW", ["top_trade_rate"])
+    recorder.ledger_dir = str(logs)
+    recorder.held_dir = str(tmp_path / "held")
+    broker.quotes["AAA"] = {**broker.quotes["AAA"], "bid_size": 300.0, "ask_size": 1200.0}
+
+    async def go():
+        await recorder.poll_held()
+        (logs / "top_trade_rate.owned.json").write_text("{}")  # flat again
+        await recorder.poll_held()  # within LEDGER_SECONDS: the cached list
+        recorder._ledgers_at -= rec.LEDGER_SECONDS
+        await recorder.poll_held()  # re-read: nothing held, nothing polled
+        await recorder.close()
+
+    asyncio.run(go())
+    with open(f"{recorder.held_dir}/{DAY}/AAA.csv") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 2 and (rows[0]["bid_size"], rows[0]["ask_size"]) == ("300.0", "1200.0")
+    assert recorder.held_rows == 2 and recorder.held == []
+    assert not (tmp_path / "held" / str(DAY) / "OLD.csv").exists()
+    assert (logs / "top_trade_rate.owned.json").read_text() == "{}"  # never written
+    assert broker.orders == [] and not any(r.method == "POST" for r in broker.requests)
+
+
+def test_a_file_started_without_sizes_keeps_its_columns(recorder, broker):
+    """The day the sizes arrive, a file already written with the older header stays aligned."""
+    old = ["ts", "ny", "session", "bid", "ask", "last", "spread_pct", "data_type", "live"]
+    folder = f"{recorder.dir}/{DAY}"
+    import os
+
+    os.makedirs(folder)
+    with open(f"{folder}/AAA.csv", "w", newline="") as f:
+        csv.writer(f).writerow(old)
+    broker.quotes["AAA"] = {**broker.quotes["AAA"], "bid_size": 300.0, "ask_size": 1200.0}
+
+    async def go():
+        await recorder.poll()
+        await recorder.close()
+
+    asyncio.run(go())
+    with open(f"{folder}/AAA.csv", newline="") as f:
+        lines = list(csv.reader(f))
+    assert lines[0] == old and len(lines) == 2 and len(lines[1]) == len(old)  # one header, aligned
+    assert [(q.bid, q.ask) for q in quotes.read(DAY, "AAA", recorder.dir)] == [(9.99, 10.01)]
+    with open(f"{folder}/BBB.csv", newline="") as f:  # a new file gets the sizes
+        assert next(csv.reader(f))[-2:] == ["bid_size", "ask_size"]
+
+
+def test_follow_mode_caps_the_symbols_newest_fills_first(recorder, tmp_path, monkeypatch):
+    """Each followed symbol holds a quote line: past QREC_FOLLOW_MAX the newest fills win."""
+    from utils import quote_recorder as rec
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    entries = {
+        s: {"shares": 10, "updated": t} for s, t in (("OLD", 1.0), ("MID", 2.0), ("NEW", 3.0))
+    }
+    (logs / "top_trade_rate.owned.json").write_text(__import__("json").dumps(entries))
+    monkeypatch.setattr(rec, "FOLLOW", ["top_trade_rate"])
+    monkeypatch.setattr(rec, "FOLLOW_MAX", 2)
+    recorder.ledger_dir = str(logs)
+    assert recorder.held_symbols() == ["MID", "NEW"]
+    asyncio.run(recorder.close())

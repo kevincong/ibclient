@@ -26,12 +26,14 @@ import shutil
 import sys
 import tempfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from dataclasses import asdict
 from datetime import date, datetime, time
 
 from app.core import costs
 from app.core.market_calendar import NY, is_trading_day
 
 from . import vclock, workers
+from .book import RecordedBooks
 from .broker import SimBroker, trip_row
 from .data import DataStore
 from .news import NEWS_DIR, SimNews
@@ -75,6 +77,34 @@ def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:
     return module, sim, env
 
 
+def settings(overrides: dict, data_dir: str, books_dir: str | None, scans_dir: str | None) -> dict:
+    """What a run's result depends on beyond the algo's own constants, recorded with it: every
+    simulation parameter as it ran (defaults included, so a later change of a default doesn't make an
+    old summary read differently), the commission plan the simulator billed and the one the algo's
+    cost logic assumed, and where spreads, books and scanner lists came from."""
+    _constants, sim, env = split_overrides(overrides)
+    params = SimParams(**sim)
+    algo_plan = env.get("IB_PRICING", "").strip().lower() or costs.PLAN
+    billed = params.fee_plan or algo_plan
+    store = DataStore(data_dir)
+    return {
+        "sim": asdict(params),
+        "fees": {
+            "billed": billed,
+            "algo_assumes": algo_plan,
+            "liquidity": "every fill taking" if billed == "tiered" else "n/a (fixed)",
+        },
+        "spreads": {
+            "symbols": len(store.symbols("1min")),
+            "with_real_quotes": len(store.symbols("1min_bidask")),
+            "else": "modelled (synth.py)",
+        },
+        "books": books_dir or "synthetic (sim.edge)",
+        "scans": scans_dir or SCAN_DIR,
+        "data": data_dir,
+    }
+
+
 def run_window(task: dict) -> dict:
     """One backtest. ``task``: ``algo``, ``data_dir``, ``start`` / ``end``
     (epoch seconds), ``overrides`` and optionally ``out_dir`` (keeps the
@@ -84,7 +114,8 @@ def run_window(task: dict) -> dict:
     module_name, class_name = ALGOS[task["algo"]]
     constants, sim, env = split_overrides(task.get("overrides") or {})
     params = SimParams(**sim)
-    market = MarketSim(DataStore(task["data_dir"]), params)
+    books = RecordedBooks(task["books_dir"]) if task.get("books_dir") else None
+    market = MarketSim(DataStore(task["data_dir"]), params, books)
     broker = SimBroker(market, params)
     backend = SimBackend(
         market,
@@ -174,6 +205,7 @@ def run_window(task: dict) -> dict:
         "executions": len(broker.executions),
         "requests": backend.requests,
         "screener": backend.screener,
+        "books": {"served": books.served, "synthetic": books.synthetic} if books else {},
         "journal": journal,
         "error": error,
     }

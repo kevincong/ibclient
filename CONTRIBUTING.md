@@ -9,7 +9,7 @@ Follow [docs/setup.md](docs/setup.md) (IBKR **paper** account, TWS settings, ins
 on code you only need:
 
 ```bash
-python3.14 -m venv .venv && source .venv/bin/activate
+python3.15 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 (cd frontend && npm install)        # Node 22.12 or newer
 ```
@@ -19,11 +19,11 @@ No IBKR connection is needed for the tests: they use a mocked backend and in-pro
 ## Before you open a PR
 
 ```bash
-pytest
-ruff check backend && ruff format --check backend
-mypy                                # type check: the modules in mypy.ini
-cd frontend && npm run lint && npm run build     # when you touched the frontend
+scripts/ci_check.sh                 # CI's backend job: ruff check, ruff format --check, mypy, pytest
+scripts/ci_check.sh --frontend      # + npm ci, lint and build, when you touched the frontend
 ```
+
+It stops at the first failing step, shows that step's output and exits with its code.
 
 CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 26) plus a
 [gitleaks](https://github.com/gitleaks/gitleaks) scan of the history for secrets. To check locally:
@@ -42,7 +42,7 @@ CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 
 - **Never write into `backend/algo/logs/` from tests.** `conftest.py` redirects it to a temp
   folder; keep it that way.
 - **No secrets or account data** in code, tests, fixtures or screenshots.
-- Python 3.14 syntax is intended (`except A, B:`); ruff formats it that way.
+- Python 3.15 is the project's version (local, CI, Docker); 3.14 syntax such as `except A, B:` is intended and ruff formats it that way.
 - Read [CLAUDE.md](CLAUDE.md) for architecture and conventions before touching order or risk
   code.
 

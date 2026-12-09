@@ -88,6 +88,11 @@ MAX_SPREAD_PCT = 0.0004  # >0.04% spread eats the whole target; skip
 # so new signals can be replayed on the real books of the symbol it trades (off in backtests).
 RECORD_BOOKS = os.environ.get("OFI_RECORD_BOOKS", "0") == "1"
 DEPTH_FAIL_HINT_EVERY = 150  # remind about the L2 subscription every ~5 min of failures
+# A book IB hasn't changed for this long is a frozen feed, not a quiet one (the paper SOXX books it read
+# 12-01..04 never stayed unchanged for more than 4 s): no entry and no imbalance read on it; an open
+# scalp's checks fall back to the quote.
+MAX_BOOK_AGE_S = float(os.environ.get("OFI_MAX_BOOK_AGE", "10"))
+STALE_HINT_EVERY = 150  # log a run of stale books every ~5 min
 
 log = make_logger("order_flow_imbalance")
 
@@ -110,6 +115,40 @@ class Scalp:
     realized: float = 0.0  # P&L of shares already sold (stop or partial exit fills)
 
 
+ORDER_REF = "algo:order_flow_imbalance"
+
+
+def day_from_fills(execs: list[dict], now: datetime) -> tuple[float, int]:
+    """(realized P&L before fees, scalps opened) of today (New York) from this algo's own fills:
+    each symbol's sells matched FIFO against its buys of the day; an entry = one buy order. Before
+    fees on purpose, as the running total counts it (the loss limit's meaning since it was set);
+    what fees cost is in the scorecard. Read at startup so a restart keeps both limits."""
+    buys: dict[str, deque] = {}
+    pnl, orders = 0.0, set()
+    mine = [
+        e
+        for e in execs
+        if e.get("orderRef") == ORDER_REF
+        and e.get("time")
+        and datetime.fromisoformat(e["time"]).astimezone(now.tzinfo).date() == now.date()
+    ]
+    for e in sorted(mine, key=lambda e: e["time"]):
+        qty, price = abs(float(e["shares"])), float(e["price"])
+        lots = buys.setdefault(e["symbol"], deque())
+        if e.get("side") == "BOT":
+            lots.append([qty, price])
+            orders.add(e.get("permId") or e.get("orderId"))
+            continue
+        while qty > 1e-9 and lots:  # a sell with no buy left today (an older lot): not counted
+            take = min(qty, lots[0][0])
+            pnl += (price - lots[0][1]) * take
+            qty -= take
+            lots[0][0] -= take
+            if lots[0][0] <= 1e-9:
+                lots.popleft()
+    return pnl, len(orders)
+
+
 class OrderFlowImbalanceAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="order_flow_imbalance")
@@ -120,6 +159,7 @@ class OrderFlowImbalanceAlgo:
         self.trades_today = 0
         self._day: date | None = None
         self._depth_failures = 0
+        self._stale_books = 0
         self._book_writer = None  # backtest.book.BookWriter, opened on the first recorded read
         self._record_failed = False
         self._running = False
@@ -140,6 +180,13 @@ class OrderFlowImbalanceAlgo:
                 )
             return None
         self._depth_failures = 0
+        age = book.get("age_s")  # None: a backend (or the simulator) that doesn't report it
+        if age is not None and age > MAX_BOOK_AGE_S:
+            self._stale_books += 1
+            if self._stale_books % STALE_HINT_EVERY == 1:
+                log(f"[{symbol}] book unchanged for {age:.0f}s (frozen feed?): not trading on it")
+            return None
+        self._stale_books = 0
 
         bids, asks = book["bids"], book["asks"]
         bid_depth = sum(l["size"] * LEVEL_DECAY**i for i, l in enumerate(bids))
@@ -405,7 +452,19 @@ class OrderFlowImbalanceAlgo:
         for scalp in list(self.active.values()):
             await self._exit(scalp, None, "flatten")
 
+    async def _load_day(self) -> None:
+        """Today's realized P&L (before fees) and scalp count from the fills, so a restart doesn't
+        reset the daily loss limit or the trade cap; on a failed read both start from 0, as before."""
+        execs = await self.backend.executions()
+        self._day = now_ny().date()
+        if execs is None:
+            log("today's fills unreadable: daily P&L and trade count start at 0")
+            return
+        self.daily_pnl, self.trades_today = day_from_fills(execs, now_ny())
+        log(f"today from fills: P&L {self.daily_pnl:+.2f} before fees, {self.trades_today} scalps")
+
     async def run(self) -> None:
+        await self._load_day()
         await self._reconcile()
         self._running = True
         log(

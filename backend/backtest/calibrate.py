@@ -26,7 +26,10 @@ from .data import DataStore
 from .edge import MAX_GAP, WINDOW
 from .synth import MarketSim, SimParams, tick_size
 
-MIN_READS = 200  # per symbol-day
+# per symbol-day. The Book Recorder's watches run minutes; top trade rate's (book_ttr) last ~1 min, so 200 leaves out
+# most of its symbol-days (12-07: 1,097 of 1,191): pass min_reads=60 there. Real and simulated books are read at the
+# same seconds, so a short series is noisier on both sides alike, not biased between them.
+MIN_READS = 200
 TICK_CONSTRAINED_BPS = 4.0
 LAGS = (1, 5, 30)
 # top trade rate's entry rule (top_trade_rate_algo: ENTER_IMBALANCE, ENTER_LAST_MIN,
@@ -120,12 +123,13 @@ def compare(
     start: date = date.min,
     end: date = date.max,
     params: SimParams | None = None,
+    min_reads: int = MIN_READS,
 ) -> dict:
     """Per symbol-day: the recorded book's statistics and the simulator's at
     the same seconds; plus the group medians."""
     store = DataStore(data_dir) if data_dir else None
     sim = MarketSim(store, params or SimParams()) if store else None
-    pairs, no_bars = [], []
+    pairs, no_bars, too_few = [], [], 0
     for day, symbol in recorded(book_dir):
         if not start <= day <= end:
             continue
@@ -134,7 +138,8 @@ def compare(
             for r in read(day, symbol, book_dir)
             if r.imbalance is not None
         ]
-        if len(real) < MIN_READS:
+        if len(real) < min_reads:
+            too_few += 1
             continue
         day_start = datetime.combine(day, time.min, NY).timestamp()
         if sim is None or not store.between(symbol, day_start, day_start + 86400):
@@ -151,7 +156,7 @@ def compare(
             )
             if x is not None:
                 simulated.append((ts, book[0][0][0], book[1][0][0], x))
-        if len(simulated) < MIN_READS:
+        if len(simulated) < min_reads:
             no_bars.append((day, symbol))
             continue
         price = (real[0][1] + real[0][2]) / 2
@@ -176,7 +181,14 @@ def compare(
             "real": _medians(members, "real"),
             "sim": _medians(members, "sim"),
         }
-    return {"book_dir": book_dir, "pairs": pairs, "groups": groups, "no_bars": no_bars}
+    return {
+        "book_dir": book_dir,
+        "pairs": pairs,
+        "groups": groups,
+        "no_bars": no_bars,
+        "too_few": too_few,
+        "min_reads": min_reads,
+    }
 
 
 def _medians(members: list[dict], side: str) -> dict:
@@ -195,7 +207,7 @@ def _medians(members: list[dict], side: str) -> dict:
 
 def format_report(result: dict) -> str:
     if not result["pairs"]:
-        lines = [f"nothing to compare in {result['book_dir']}"]
+        lines = [f"nothing to compare in {result['book_dir']}", *_too_few_line(result)]
         if result["no_bars"]:
             symbols = ",".join(sorted({s for _, s in result["no_bars"]}))
             lines.append(
@@ -206,7 +218,8 @@ def format_report(result: dict) -> str:
     lines = [
         f"{len(result['pairs'])} symbol-day(s), "
         f"{sum(p['reads'] for p in result['pairs']):,} book reads; medians across symbol-days "
-        "(signals: pooled)"
+        "(signals: pooled)",
+        *_too_few_line(result),
     ]
     for name, group in result["groups"].items():
         if not group["symbol_days"]:
@@ -223,6 +236,15 @@ def format_report(result: dict) -> str:
         symbols = ",".join(sorted({s for _, s in result["no_bars"]}))
         lines += ["", f"skipped (no 1-minute bars for the day): {symbols}"]
     return "\n".join(lines)
+
+
+def _too_few_line(result: dict) -> list[str]:
+    n = result.get("too_few", 0)
+    if not n:
+        return []
+    return [
+        f"left out: {n} symbol-day(s) under {result.get('min_reads', MIN_READS)} reads (--min-reads)"
+    ]
 
 
 def _fmt(fmt: str, value: float | None) -> str:

@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session
-from app.services import data_feed
+from app.services import data_feed, position_service
 
 router = APIRouter(tags=["health"])
 
@@ -24,6 +24,8 @@ async def health():
         "ib_server_connected": server_ok,
         "mode": ib_connection.mode,
         "client_id": ib_connection.client_id,
+        # TWS / IB Gateway's API server version (None while disconnected): includeEarly needs 228+.
+        "server_version": ib_connection.server_version,
         "accounts": ib_connection.ib.managedAccounts() if connected else [],
         # US equity session (RTH | EXT | OVERNIGHT | CLOSED) and the NY clock.
         "session": session(now := now_ny()),
@@ -34,4 +36,7 @@ async def health():
         # ib_async's own counts on the current IB session (since its connect): how
         # requests ended, throttling, the streams IB holds, IB error / warning codes.
         "ib_runtime": ib_connection.runtime_status(),
+        # Positions TWS holds without a portfolio row: /positions answers 503 until they arrive
+        # (after TWS restarted itself on 12-04 they never did). None while disconnected.
+        "portfolio": position_service.portfolio_status(),
     }

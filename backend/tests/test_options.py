@@ -283,7 +283,11 @@ def opt_ib(monkeypatch):
     ib = FakeOptIB()
     monkeypatch.setattr(ib_connection, "get_ib", lambda: ib)
     monkeypatch.setattr(option_data, "linger", 0.0)
-    today = market_calendar.now_ny().date()
+    # One moment for the whole test: the fake prices options by Black-Scholes at now_ny(), so two
+    # previews a few ms apart could round a mid to another cent (seen 12-06: max loss 1221 vs 1224).
+    frozen = market_calendar.now_ny()
+    monkeypatch.setattr(market_calendar, "now_ny", lambda: frozen)
+    today = frozen.date()
     exps = [(today + timedelta(days=d)).strftime("%Y%m%d") for d in (10, 31, 45, 66)]
     chain = {
         "symbol": "XYZ",

@@ -6,16 +6,17 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 |--------|------|--------------|
 | GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked), `ib_runtime` (ib_async's counts since the connect: requests by outcome, throttling, streams held, IB error codes) |
 | GET  | `/account/profile`, `/account/portfolio`, `/account/pnl` | Account summary, portfolio, daily/unrealized/realized P&L |
-| GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live` |
+| GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live`, and the touch's sizes `bid_size` / `ask_size` (shares) |
 | GET  | `/market/history/{symbol}` | Historical bars |
-| GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription); `peek=true`: only a book already streaming, never takes a line (404 otherwise), with exchange per level, spread, imbalance, microprice |
-| GET  | `/market/depth/active` | the books streaming now (IBKR allows 3) and who reads each |
+| GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription), with `age_s` = seconds since IB last changed one of its rows (a frozen feed keeps old rows); `peek=true`: only a book already streaming, never takes a line (404 otherwise), with exchange per level, spread, imbalance, microprice |
+| GET  | `/market/depth/active` | the books streaming now (IBKR allows 3), who reads each, and `changed_s` (seconds since the book last changed) |
 | GET  | `/market/ticks/{symbol}?since=` | Tick-by-tick quotes and trades after sequence `since`; the first call starts the stream (2 symbols at most, 60 s linger) |
 | GET  | `/market/flow/{symbol}` | Buy- vs sell-initiated volume (Lee-Ready) |
 | GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
+| GET  | `/market/ssr/{symbol}` | SEC Rule 201 short sale restriction state (today, or the next trading day) |
 | GET  | `/market/contract/{symbol}` | Stock type, industry, listing |
-| POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick` | Place orders (tag with `X-Order-Ref`) |
-| GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills (with `commission`, `realizedPNL` and `liquidity`: `add` / `remove` / `routed` from IB's `lastLiquidity`, null when IB sent none; `arrivalBid` / `arrivalAsk` / `arrivalAgeS`: the quote streaming when this backend sent the order, stock market / limit orders only, null when unknown), one order (with its arrival quote) |
+| POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick`, `/orders/on-close` | Place orders (tag with `X-Order-Ref`); on-close = market-on-close, or limit-on-close with `limit_price`, optionally joining a stop's `oca_group` |
+| GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills (with `commission`, `realizedPNL` and `liquidity`: `add` / `remove` / `routed` from IB's `lastLiquidity`, null when IB sent none; `arrivalBid` / `arrivalAsk` / `arrivalAgeS`: the quote streaming when this backend sent the order, stock market / limit orders only, null when unknown; on a stock stop fill `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS`: the stop's type and level at the fill (a trail's ratcheted `trailStopPrice`) and the quote streaming then, null otherwise), one order (with its arrival quote) |
 | POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
 | GET  | `/positions/` | Positions |
 | POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |

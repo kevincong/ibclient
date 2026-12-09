@@ -6,7 +6,7 @@ import csv
 import os
 
 import pytest
-from backtest import exits
+from backtest import columnar, exits
 
 DAY = "2026-11-25"
 JOURNAL_FIELDS = [
@@ -23,6 +23,21 @@ def write_csv(path, header, rows):
         w = csv.writer(f)
         w.writerow(header)
         w.writerows(rows)
+
+
+def write_bars(path, header, rows):
+    """Bars are stored as Parquet (the readers read nothing else)."""
+    write_csv(path, header, rows)
+    columnar.convert_in_place(path)
+
+
+def append_bar(path, row):
+    rows = list(columnar.dict_rows(path))
+    rows.append(dict(zip(BAR_FIELDS, row, strict=True)))
+    columnar.write_rows(path, BAR_FIELDS, rows)
+
+
+BAR_FIELDS = ["date", "open", "high", "low", "close", "volume"]
 
 
 def bars5(path, start_hms, prices, spread=0.02):
@@ -45,8 +60,8 @@ def bars5(path, start_hms, prices, spread=0.02):
                 -1,
             ]
         )
-    write_csv(path + "_trades.csv", ["date", "open", "high", "low", "close", "volume"], trades)
-    write_csv(path + "_bid_ask.csv", ["date", "open", "high", "low", "close", "volume"], quotes)
+    write_bars(path + "_trades.csv", BAR_FIELDS, trades)
+    write_bars(path + "_bid_ask.csv", BAR_FIELDS, quotes)
 
 
 @pytest.fixture
@@ -101,10 +116,9 @@ def test_the_shipped_exit_stops_at_the_logged_stop_not_fill_minus_r(world):
 def test_a_bad_print_outside_the_quote_does_not_trigger_the_stop(world):
     path = os.path.join(world["five"], DAY, "AAA")
     bars5(path, "10:00:00", [100.0, 99.8, 99.8])
-    with open(path + "_trades.csv", "a") as f:  # a trade print at 95 inside a 99.79-99.81 market
-        f.write(f"{DAY} 10:00:15-05:00,99.8,99.8,95.0,99.8,100\n")
-    with open(path + "_bid_ask.csv", "a") as f:
-        f.write(f"{DAY} 10:00:15-05:00,99.79,99.81,99.79,99.81,-1\n")
+    # a trade print at 95 inside a 99.79-99.81 market
+    append_bar(path + "_trades.csv", [f"{DAY} 10:00:15-05:00", 99.8, 99.8, 95.0, 99.8, 100])
+    append_bar(path + "_bid_ask.csv", [f"{DAY} 10:00:15-05:00", 99.79, 99.81, 99.79, 99.81, -1])
     assert _run(world, exits.Ladder(exact=True))["why"] == "eod"
 
 
@@ -128,7 +142,7 @@ def test_the_cost_line_ladder_keeps_a_mini_gain_the_shipped_exit_gives_back(worl
 
 def test_the_path_falls_back_to_minute_bars_where_5s_data_ends(world):
     bars5(os.path.join(world["five"], DAY, "AAA"), "10:00:00", [100.0, 100.0])
-    write_csv(
+    write_bars(
         os.path.join(world["minute"], "1min", "AAA.csv"),
         ["date", "open", "high", "low", "close", "volume"],
         [

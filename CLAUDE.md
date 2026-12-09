@@ -9,15 +9,17 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 ## Tech Stack
 
 **Backend:**
-- FastAPI for REST API
+- FastAPI for REST API (its native OpenTelemetry tracing / metrics / logs off in `main.py`:
+  nothing is exported, and with opentelemetry 1.46 fastapi 0.165.1's logging failed every request)
 - ib_async 3.x for IBKR connectivity (IBKR's protobuf protocol: TWS / IB Gateway
   10.51 or newer, which IBKR requires from December 2026). It reports IB's numbers as
   `Decimal` (orders, fills, positions, bars) and unset values as `None`; services read
   them through `app/core/ib_numbers.py` (`num` / `qty` / `has`, `bar_time` = a bar's
   UTC stamp in New York time) so responses stay floats as before. `order_tags.tagged`
   gives every order without a `tif` DAY (an empty one is refused, error 10052)
-- Python 3.14 (`ruff.toml` targets py314; ruff formats `except (A, B):` as the
-  3.14-only `except A, B:`, so older interpreters can't import the code)
+- Python 3.15, everywhere: the local `.venv`, CI and the Docker image (`ruff.toml` targets
+  py315, `mypy.ini` 3.15; ruff formats `except (A, B):` as the 3.14+ `except A, B:`, so
+  older interpreters can't import the code)
 
 **Frontend:**
 - React 19 + Vite, Tailwind CSS v4 (semantic theme tokens, dark default +
@@ -42,7 +44,7 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
   (one per Claude app window / Claude Code session), each taking the first
   free id of 101-110 (`IB_CLIENT_ID_POOL`; error 326 fails over immediately).
   Tool inputs are validated with the same pydantic request models as the REST
-  API. `get_status` reports connection/client id, live market data (it probes
+  API. `get_status` reports connection/client id, TWS's API `server_version` (as `/health`), live market data (it probes
   its own feed), session, and which algos run and which symbols they own;
   orders placed through MCP are tagged `manual:mcp` and never adopted by an
   algo
@@ -52,6 +54,9 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
 - Phone trading: `./start.sh remote` runs `claude --remote-control` in the
   project under `caffeinate`, so the Claude phone app drives a session on this
   Mac (nothing exposed to the internet)
+- Dashboard on the phone: the Vite dev server proxies `/api` to the backend (`frontend/vite.config.js`;
+  `src/lib/api.js` calls `/api` unless `VITE_API_BASE_URL` is set) and accepts `*.ts.net` hosts, so
+  `tailscale serve --bg 5173` serves it to the tailnet's devices (docs/setup.md); never `tailscale funnel`
 
 ## Project Structure
 
@@ -71,7 +76,7 @@ backend/
   │   │   ├── book_recorder.py # non-trading: records Level 2 books (dashboard card)
   │   │   ├── quote_recorder.py # non-trading: records bid/ask in every session (dashboard card)
   │   │   ├── memory_recorder.py # non-trading, no IB: which processes hold the Mac's memory, by minute; daily Discord report, kept 3 days, never backed up (dashboard card)
-  │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick; finished days become Parquet via backtest/ticks.py when pyarrow is installed)
+  │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick; finished days become Parquet via backtest/ticks.py when pyarrow is installed; after its own or the backend's restart it skips the ticks its files already hold)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
   │   ├── private/        # (git-ignored) your own algos + registry.json, never published
@@ -86,15 +91,15 @@ backend/
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
-research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md)
+research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md); judges/multiplicity.py = the t a PASS needs after the variants its dataset has seen (check_registry enforces it)
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md, full-check.md (end-to-end check after big upgrades)
-.github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync
+.github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync; clock-ahead.yml: weekly (Mon) pytest with the clock 45 days ahead (`TEST_CLOCK_SHIFT_DAYS`, tests/conftest.py), so a dated switch or a year the market calendar doesn't list fails weeks early
 .github/                # issue forms, PR template, dependabot.yml
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); resume (algos a stop stopped); deploy; remote (phone)
-scripts/               # operations tools (index: scripts/README.md): preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
+scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -112,12 +117,17 @@ fastapi dev backend/main.py
 # Start/stop backend + frontend (the MCP server is launched by Claude)
 ./start.sh start
 ./start.sh stop            # stops the algos too and saves which ran (logs/stopped_algos.txt)
+./start.sh restart         # stop + start, then waits for /health (up to 90 s) and prints it, as deploy does
 ./start.sh resume          # start the algos the last stop stopped (start / restart / deploy never do; they say so)
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
 scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
+
+# CI's gates in one go (ruff check, format check, mypy, pytest; --frontend adds npm ci, lint, build):
+# stops at the first failure with its exit code; use it rather than chaining the commands through `| tail`
+scripts/ci_check.sh
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest
@@ -141,7 +151,7 @@ python -m backtest fetch --symbols SPY,QQQ --ext --quotes   # plus IB's real bid
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings (+ median / trimmed / without the top-3 symbol-days)
-python -m backtest calibrate                       # simulated vs recorded books, side by side
+python -m backtest calibrate                       # simulated vs recorded books, side by side (+ how many symbol-days the read floor left out; `--book backtest/data/book_ttr --min-reads 60` for ttr's own ~1-min watches)
 python -m backtest spreads --data backtest/data/ext  # simulated vs recorded quoted spreads, by session window
 python -m backtest daily tsmom --data backtest/data/xasset --split 2019-07-01   # daily-close strategy vs SPY and 60/40
 python -m backtest fetch --data backtest/data/vix --daily "20 Y" --index VIX,VIX3M,VIX9D   # CBOE index closes as signals
@@ -150,13 +160,14 @@ python -m backtest fetch --news AAPL,NVDA,TSLA       # add headlines to backtest
 python -m backtest daily vix_term --data backtest/data/vix --schedule daily --split 2019-07-01   # VIX/VIX3M timing of SPY
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
 python -m backtest scorecard                         # save today's fills (IB keeps today's only) to backtest/data/executions; every algo's real trades after commissions vs its expectation; an algo's lot closed by hand counts, marked so
-python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap split into timing = the sim entered at another moment and fill = real fill vs the sim's quote at the same second) and checks the totals against the algo's pre-registered expectation
+python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap split into timing = the sim entered at another moment and fill = real fill vs the sim's quote at the same second) and checks the totals against the algo's pre-registered expectation; `--books-dir backtest/data/book_ttr` (also `run` / `sweep`) serves the books the algo really read (<= 2 s old) instead of synthetic ones, and prints the share served
 python -m backtest tickcheck 2026-11-30            # data quality of recorded tick days (default: the latest): order, crossed / locked quotes, regular-session coverage and gaps, non-positive values and prints outside the quote in the regular session (outside it: context stats); exit 1 on a FAIL; streams the day (~0.5 GB). Run before a tick judge reads a day; `after_close.sh` runs it on each tick day (preflight warns on a FAIL)
 python -m backtest outages 2026-12-02             # when the backend had no IB connection (down incl. a hung TWS / off / unknown / data lost spans, regular-session minutes), from backtest/data/ib_events (app/core/conn_events.py); a day the algos sat out reads here before a judge reads it; each IB session's ib_async request counts too (answered / timed out / refused / failed, throttling, IB error codes: `/health` `ib_runtime`, saved hourly, on a lost connection and on a stop, since they end with the session)
 python -m backtest memory 2026-12-02 --at 00:15   # what held the machine's memory (Memory Recorder, backtest/data/sysmem): the tightest sample (or the one nearest --at), its processes by footprint with their lineage (pycharm>zsh>python = who started it) and command line
 python -m backtest tickfeatures 2026-11-30 --out /tmp/tf   # one row per second of a tick day: quote, top-of-book imbalance, microprice, Lee-Ready flow, odd-lot volume, past returns + fwd_1/5/30/60 labels (bp); prints each feature's correlation with fwd_5 / fwd_30; streams the day (~0.3 GB)
+python -m backtest markout --days 2026-12-01,2026-12-02   # each saved order vs the mid 5 s .. 15 min after its fill (bp, signed): markout (spread paid included), drift (after a mid known at the fill: arrival / stop quote / the bar before) and what the fill paid, per owner x open / close x session (never pooled); mean of the daily means and its t over days, not orders (>= 3 days; cells >= 10 orders); `markout fetch --days ...` adds the 5-s BID_ASK bars it needs (markout_5s/; ttr_5s/ read too)
 python -m backtest fees 2026-11-30 --plan tiered   # a saved day's charged commissions vs app/core/costs.py per order: by liquidity, price (< $2.50), session (RTH / EXT / OVERNIGHT), owner; on tiered the venue fee / rebate IB applied; e2e / probe fills apart
-python -m backtest execq 2026-12-01              # each stock order's fills vs the arrival mid it was sent into (bp, half-spreads, $), by owner / liquidity / session, with the coverage (orders without an arrival quote), and short sales by SEC Rule 201 state (restricted / not / unknown, from the saved bars, `--bars`)
+python -m backtest execq 2026-12-01              # each stock order's fills vs the arrival mid it was sent into (bp, half-spreads, $), by owner / liquidity / session, with the coverage (orders without an arrival quote; also by owner x leg, open / close from IB's realized P&L on the fill), and short sales by SEC Rule 201 state (restricted / not / unknown, from the saved bars, `--bars`)
 python -m backtest data                          # the data catalogue (backtest/datasets.py): recording / market / derived / state tiers, sizes, what to back up; --plan lists the backup set (every tier but state). A new data folder or recorder needs a CATALOG entry
 python -m backtest data --sync --dry-run       # S3 copy of everything backed up, finished days only: recordings/ and sensitive/ (+ memory/) per file, market/ and derived/ as one .tar.gz per set, rebuilt only when changed (TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION in .env; upload-only profile, never deletes); after_close.sh step 9
 python -m backtest exits fetch --days 2026-11-25    # 5-second BID_ASK + TRADES bars of each top_trade_rate trade window (to exit + 60 min) into backtest/data/ttr_5s (11 s pacing)
@@ -193,10 +204,13 @@ contents (PR #88 wiped the backtest data this way).
 - IBKR connection via TWS/Gateway (login happens there, not in this app). The
   backend reconnects automatically if TWS/Gateway is down or restarts.
   `GET /health` reports `ib_connected`, `ib_server_connected`, `mode`,
-  `client_id`, the market `session` and `ny_time`, `market_data`, and while
+  `client_id`, `server_version` (TWS's API version: IBKR's `includeEarly`, which overnight orders
+  placed 20:00-21:00 ET carry, needs 228 = TWS 10.53; `scripts/preflight.py` fails below it and the Discord notifier alerts), the
+  market `session` and `ny_time`, `market_data`, and while
   disconnected `connect_error` (the IB error that refused the last attempt with a
   hint, e.g. 10141 = accept the paper-trading disclaimer in TWS; 502 = TWS not
-  running / API off; 326 = every client id in use; `scripts/preflight.py` prints it,
+  running / API off; 326 = every client id in use; a refused socket, which has no IB code,
+  = not running, waiting for a login after its restart, or API off; `scripts/preflight.py` prints it,
   the dashboard's not-connected banner shows it, and MCP `get_status` reports the MCP
   server's own as `connection.connect_error`), and `ib_runtime` (MCP `get_status` reports
   the MCP server's own session's): ib_async's own counts
@@ -303,6 +317,12 @@ contents (PR #88 wiped the backtest data this way).
   - Stop / trailing-stop orders accept `tif` (e.g. `GTC`) and `outside_rth`;
     a stop with `limit_price` is a stop-limit (STP LMT), the only stop IB works
     in extended hours (it ignores `outside_rth` on a plain stop, warning 2109)
+  - On-close orders (`POST /orders/on-close`, `BackendClient.place_on_close`): market-on-close
+    (MOC), or limit-on-close (LOC) with `limit_price`: the closing auction, no spread paid; the
+    exchanges stop taking them before the close (NYSE 15:50, Nasdaq 15:55), IB refuses a late one;
+    `oca_group` / `oca_type` join the position's protective stop (the first to fill cancels the
+    other); no arrival quote (benchmark = the close). Paper-tested 12-08: IB holds one placed outside
+    RTH for the session (warning 399). The backtester fills them in the auction (Backtesting, Broker)
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. Optional broker-side
@@ -331,7 +351,14 @@ contents (PR #88 wiped the backtest data this way).
   clients' orders without a saved line; kept in memory and appended to
   `backtest/data/arrivals/<day>.jsonl` (a recording), so a backend reload or restart doesn't
   lose them; also on `GET /orders/{id}`;
-  saved with the day's fills, and a later save without it keeps it)
+  saved with the day's fills, and a later save without it keeps it), and on a stock stop fill
+  (STP / STP LMT / TRAIL / TRAIL LIMIT, and FIX PEGGED = an adjustable stop IB converted to a trail; by the
+  order type TWS reports: it echoes `adjustedOrderType` as the text 'None' on every order)
+  `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS` (`app/core/stop_fills.py`:
+  the stop level TWS last reported before the fill, a trail's ratcheted `trailStopPrice`, and the
+  bid / ask already streaming then, never requested; kept per execution, appended to
+  `backtest/data/stopfills/<day>.jsonl` (a recording) and saved with the day's fills like the
+  arrivals; slippage = side x (stop - fill))
   (`GET /orders/executions`; backend.log keeps live fills and IB's correction warnings, not ib_async's
   line per execution IB re-sends to answer each request), cancel by id
   (`POST /orders/cancel/{order_id}`: this process's own orders only — IB ids
@@ -339,7 +366,14 @@ contents (PR #88 wiped the backtest data this way).
   order while it keeps working, so a TWS / MCP-server order is a 400 naming
   its client), and a global kill switch
   (`POST /orders/cancel-all`)
-- Positions with single and bulk exit
+- Positions with single and bulk exit. `/positions/` and `/account/portfolio` answer 503 while
+  TWS's position list holds something its portfolio stream hasn't reported (after TWS restarted
+  itself on 12-04 the reconnected session got positions but no portfolio rows: `[]` read as flat,
+  and a restarted algo's ledger shrank to it). A gap younger than 2 s is a fresh fill whose row is on its
+  way (12-07: ~1 s): the read waits for it (polled) instead of refusing; after 10 s the backend re-requests the account
+  updates (at most once a minute). `/health` `portfolio` reports it (`synced`, `missing`, `missing_s`,
+  `resyncs`; reading it also starts a due re-request), the Discord notifier alerts after 30 s and
+  `scripts/preflight.py` fails while it lasts
 - Hedge suggestions (`GET /positions/hedge/{symbol}?quantity=` signed,
   `services/hedge_service.py`, math in `core/hedge_math.py`; 1 Y daily bars
   cached 10 min): a stop 2 x ATR(14) away with its max loss, the one-day 95%
@@ -352,7 +386,8 @@ contents (PR #88 wiped the backtest data this way).
   trade, falling back to the latest 1-min bar close, extended hours included,
   and only then to IB's close tick, which between sessions can be a session
   stale), live bid/ask quote (`GET /market/quote/{symbol}`:
-  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`; `data_type` is `none`
+  `bid`/`ask`/`last`/`spread_pct`/`data_type`/`live`, and `bid_size`/`ask_size` = the shares at the
+  touch, beside a price only (an L1 imbalance / microprice without a depth line); `data_type` is `none`
   when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
   history pacing), historical bars
@@ -366,6 +401,8 @@ contents (PR #88 wiped the backtest data this way).
   bar's average bid / ask), Level 2 depth (`GET /market/depth/{symbol}`,
   needs an IBKR depth subscription such as ArcaBook or TotalView; a new
   subscription can take up to 3.5 s while its rows arrive in bursts, then reads are instant;
+  `age_s` = seconds since IB last changed one of the book's rows (`market_depth.book_age`: only updates
+  carrying depth ticks count, the ticker being shared with the quote line), so a frozen feed shows;
   `GET /market/depth/active` lists the books streaming now with each reader's `X-Order-Ref` and
   seconds since its last read, and `?peek=true` returns a streaming book only (404 otherwise)
   with each level's exchange, spread, imbalance and microprice: it never subscribes nor counts as
@@ -386,6 +423,17 @@ contents (PR #88 wiped the backtest data this way).
 - Relative volume: `GET /market/rvol/{symbol}` — today's volume so far vs the
   average up to the same time of day over the prior sessions of the last week
   (1-min RTH bars; `use_rth=false` includes extended hours); cached 60 s
+- Short sale restriction: `GET /market/ssr/{symbol}` — SEC Rule 201 state (`app/core/ssr.py`)
+  today, or on the next trading day while the market is shut (`day`): `restricted` (null =
+  unknown: a missing daily bar, today's included once the regular session opened),
+  `carried_over` (the last session fell to <= 90% of the close before it), `triggered_today`
+  (also restricts the next trading day), `prev_close`, `trigger_price`, `today_low`; from IB's
+  regular-session daily bars (consolidated: the listing market's trigger can differ by cents);
+  cached 60 s. `backtest.execq.SsrBook` applies the same rule to saved bars (a test pins it).
+  Algos read it with `BackendClient.ssr(symbol)`: True / False, None when unknown or the backend
+  can't be asked (treat None as restricted); the simulator serves it from its own bars at sim time
+  (`SsrBook`: prior sessions + today's finished minutes; only `restricted` / `day` filled), so a
+  gate on it backtests as it would run
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)
@@ -484,7 +532,8 @@ contents (PR #88 wiped the backtest data this way).
   running / retired / tool, and a one-line `verdict`, kept in
   `algo_service.ALGOS` in step with the research register; the card shows a
   badge and Start warns for retired or untested algos), whether it's running (pid
-  marker `backend/algo/logs/<key>.pid`), its active sessions, `owned` symbols (cut to what
+  marker `backend/algo/logs/<key>.pid`, written with the run log only by the algo's own run, its script as
+  `__main__`: a process that imports an algo module and logs prints to its console only), its active sessions, `owned` symbols (cut to what
   the account still holds on the same side, from the IB session's positions:
   a ledger only shrinks when its algo reads positions, which a stopped or idle
   one doesn't; for a running algo only entries older than the 60 s
@@ -511,7 +560,9 @@ contents (PR #88 wiped the backtest data this way).
   `protection` per owned symbol: the shares the algo's own (`algo:<key>`)
   working exit-side stops / trails cover, from the IB session's open trades
   (no request), with `status` ok / over (more than held: two live stops
-  would over-sell into the other side) / under / none, and `expected` false
+  would over-sell into the other side) / under / none / pending (no stop on a fill
+  inside the 60 s fresh-fill window that the account doesn't hold: just opened or just
+  closed, not alerted on), and `expected` false
   for the algos without broker stops by design (`NO_BROKER_STOPS`: dm, rsi,
   pairs, news, options); null while IB is disconnected. The card shows a red
   line for over, and for under / none where a stop is expected.
@@ -548,7 +599,8 @@ contents (PR #88 wiped the backtest data this way).
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
-  competing IBKR login blocks), an "IB requests" dot from `ib_runtime` (amber on
+  competing IBKR login blocks; another while `/health` `portfolio` misses held positions for
+  10 s+), an "IB requests" dot from `ib_runtime` (amber on
   throttling or any timed-out / refused / failed request; counts in its tooltip), session clock, cancel-all and flatten-all
   kill switches
 - KPI strip: net liq, P&L, leverage, open risk to stops, margin cushion
@@ -621,7 +673,11 @@ time (about a second per trading day). `SimHTTP` replaces
   never `time.time()`, `time.monotonic()` or `datetime.now()`.
 - Data: real 1-minute bars in `backtest/data/` (`fetch` pages back through
   `GET /market/history?end=`; `fetch --scanner` also saves the day's scanner
-  list, which becomes that day's universe). Per-second quotes and the Level 2
+  list, which becomes that day's universe). Data files are Parquet (`backtest/columnar.py`, docs/data.md):
+  read one with `columnar.dict_rows("<dir>/<name>.csv")` and list a folder with `columnar.names`, never
+  `open` / `glob("*.csv")`; Parquet only (a CSV raises `UnconvertedCSV`) except the recordings
+  (`recording=True`: the open day's CSV); `python -m backtest data --parquet` (nightly in tick_close.sh)
+  converts the finished CSVs. Per-second quotes and the Level 2
   book inside each bar are modelled (`synth.py`); `sim.edge` is the assumed
   correlation between book imbalance and the coming move — results for
   book-driven entries are only as good as that assumption, so sweep it.
@@ -633,10 +689,14 @@ time (about a second per trading day). `SimHTTP` replaces
   CSVs keep IB's prices); run summaries show gross vs fees in bp and warn when
   the median trade is under 5 shares.
 - Broker (`broker.py`): limits take the book then rest; stops / trails /
-  IB adjustable stops; bracket children; OCA cancel / reduce; RTH gating; `/health` served flat like the
+  IB adjustable stops; bracket children; OCA cancel / reduce; on-close orders (MOC / LOC: the whole order at the
+  day's official close from its daily bar, else the session's last price, no spread; an LOC the price doesn't reach is cancelled; refused after 15:50,
+  close-shifted); RTH gating; `/health` served flat like the
   real one, `mode` = `sim.mode` (default `paper_trading`: live-only rules such as ttr's loss limit off);
   DAY expiry; IBKR Pro commissions; lagging `/positions/` prices; with
   `sim.ssr=1` SEC Rule 201 (a short under the restriction rests a tick above the bid).
+- Results record their `settings` (`runner.settings`: every `sim.*` value as it ran, the plan
+  billed vs the algo's, real-quote coverage, books / scans source) in `summary.json` / `sweep.json`.
 - `runner.py`: one window per trading day in parallel worker processes
   (continuous for the multi-day algos); `--jobs` (default one per CPU) is only the most at
   once: `backtest/workers.py` starts 2, measures each finished worker's peak memory and adds
@@ -673,7 +733,15 @@ time (about a second per trading day). `SimHTTP` replaces
   the simulator's per window (overnight, pre 04-07, pre 07-09:30, regular,
   after 16-20; `--same-days` once the recorded days' bars are fetched). The
   spread model was fitted on RTH books only; IB has no overnight 1-minute
-  bars, so the overnight window has a recorded side only.
+  bars, so the overnight window has a recorded side only. Rows carry the
+  touch's sizes (`bid_size` / `ask_size`; a file started without them keeps
+  its columns). Follow mode (`QREC_FOLLOW`, default `top_trade_rate`; empty =
+  off): every `QREC_FOLLOW_SECONDS` (1) the quote of each symbol a followed
+  algo's ledger holds (read only, re-read every 5 s; at most `QREC_FOLLOW_MAX`,
+  8, newest fills first: each holds a quote line) goes to
+  `backtest/data/quotes_held/<date>/<SYMBOL>.csv`: the touch during a hold, for
+  exit research (ttr stops reading a symbol's book once it enters: 2 of 236 real
+  trades 11-25..12-04 had a recorded book for most of the hold).
 - Scanner universes: IB keeps no scanner history, so
   `algo/utils/scan_recorder.py` (dashboard card "Scan Recorder", `trades:
   False`) snapshots `backtest.scans.JOBS` on trading days through
@@ -743,7 +811,7 @@ never `app.*` directly: `utils` puts `backend/` on the path. Shared mechanics: `
 wrapper for the backend REST API; idle connections expire after 3 s, before
 uvicorn's 5 s keep-alive, and a GET that loses its connection is resent once,
 never a POST; a GET path that keeps failing is logged on its first failure, then once per 15 min
-with the count, then once when it answers again — market data, positions, orders incl.
+with the count, then once when it answers again, each failure in one line with the HTTP status and the backend's `detail`; a close answered 404 (the account holds none: a broker stop filled first) is logged as "already flat?", not as a failure, and `close_outcome(symbol)` words the caller's line the same way (`close_found_flat(symbol)` tells it apart: top trade rate's flip / time close then re-reads positions and puts its stop back only for the shares still held, none if flat, since a full-size stop on a flat account would open the reverse position) (httpx's own text adds a second line, a link that error alerts then quoted) — market data, positions, orders incl.
 `fill_limit` (marketable limit that cancels and re-reads the remainder) and
 `buy_with_stop`, cancels, closes, `market_data_live()`, and the option calls
 — regime, chain, strategy / legs preview, combo order, option positions —
@@ -781,7 +849,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   doesn't (off the scanner, outranked, entered, in a cooldown); each watch's start and
   end, with the reason, and each entry signal go to `logs/top_trade_rate_turns.csv`; the top 6 (`TTR_RANK_TOP`)
   are logged per scan;
-  scores go to `logs/top_trade_rate_rank.csv`. `TTR_RANK=0` is the old
+  scores go to `logs/top_trade_rate_rank.csv` (`time` UTC, `ny` New York like the turns file and journal;
+  `watched` = among the logged top, `depth` = given one of the algo's depth lines that scan). `TTR_RANK=0` is the old
   rotation. Each is read every second for its depth-weighted imbalance
   (`utils.indicators.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
   price merged across exchanges). A 5-read mean ≥ 0.6 with the latest ≥ 0.45
@@ -797,7 +866,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   from +1.5×stop a trail 0.5×stop behind, widened in tiers from 3.3×stop (only ever tighter; cancel
   then place, the old stop restored if a move fails; ST10 keeps its +0.5×stop arm). Without the
   ladder: an IB adjustable stop that IB converts at +0.5×stop into a trail from break-even after all
-  costs (1×stop behind the best price); software widens the trail in tiers. The whole position rides it:
+  costs (1×stop behind the best price), a short a tick past that all-cost line instead
+  (`TTR_SHORT_BE_AT_COST`, default on: pre-registered XS1; with the ladder on, shorts take the
+  ladder's own 0.05×stop break-even step); software widens the trail in tiers. The whole position rides it:
   the mini-profit scale-out is off by default (`SCALE_OUT_FRACTION = 0`; it
   lost more in backtests, its order fee being a third of its gain at this
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
@@ -856,25 +927,36 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00,
   so a backend / algo outage isn't uncovered; cancelled and confirmed before
   every software exit, replaced after a restart. Missing, too few or old bars (> 5 min) are
-  an unknown regime: no entry and no regime exit, only the stop (so no new
-  trades overnight: IB has no overnight 1-min bars). Outside RTH it uses
-  session-configured marketable limit orders (overnight routes to the
-  `OVERNIGHT` venue and requires overnight permission).
+  an unknown regime: no entry and no regime exit, only the stop. The regime reads
+  04:00-20:00 bars only (`SOXL_NIGHT_BARS=1` adds the exchanges' night session, served
+  by IB since 2026-12-06): with the night in its window it traded the night and its day
+  signals changed, which lost more in both halves of a year's replay, so at night the
+  regime is unknown and only the stop acts. Outside RTH it uses
+  session-configured marketable limit orders (overnight routes by `app/core/routing.py`
+  and requires overnight permission). Each exit, a disaster stop's included, logs `pnl=` = IB's
+  realized P&L of its closing fills after both commissions (`fills.exit_realized`, read by
+  `scripts/pnl_check.py`; an `est.` from the position's average cost until IB reports it).
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
   high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
   first volume-confirmed breakout above the range high, sizes off fixed dollar
   risk with the stop at the range midpoint, ratchets to break-even after all
   costs at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
-  before the close. A restart adopts its longs with the stop or trail already
-  working (never a second one). Research option `ORB_UNIVERSE_SCAN` (off by default): the
+  before the close (a quote read before each close so its arrival quote is stamped
+  for `execq`). A restart adopts its longs with the stop or trail already
+  working (never a second one). Its exit line logs `realized=` at the closing fills' average
+  (`fills.read_exit_fill`: a close just sent waits up to ~5 s for its fills; the last position price seen,
+  `~@ ... est.`, only if they don't arrive), which
+  `scripts/pnl_check.py` reads. Research option `ORB_UNIVERSE_SCAN` (off by default): the
   day's universe is the top `ORB_UNIVERSE_TOP` (20) of an IB scan (e.g.
   `SCAN_stVolumeVsAvg5min_DESC`, stocks in play) at 09:46, filtered like the
   Scan Recorder, so it backtests on the recordings unchanged.
 - `vwap_reversion_algo.py` — mean reversion on deep-liquidity index ETFs
   (`VWAP_SYMBOLS`, default SPY/QQQ): buys closes stretched ≥2σ below the
   running session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker
-  stop 2.5σ below entry, 60-min time stop. Entries from 10:00 until an hour
+  stop 2.5σ below entry, 60-min time stop (a broker-stop exit logs `realized=` at the stop's fills,
+  `fills.exit_fill`, read by `scripts/pnl_check.py`; the last price seen, `est.`, only before they
+  arrive). Entries from 10:00 until an hour
   before the close; flat 5 min before the close.
 - `gap_continuation_algo.py` — overnight-gap continuation. At 10:00 it ranks
   the TOP_TRADE_RATE scanner names (or `GAP_SYMBOLS`) by overnight gap (open
@@ -883,14 +965,26 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`GAP_SHORTS=0` = longs only). Fixed $1,500 per position (`GAP_NOTIONAL`;
   risk-based sizing made positions too small for the $1 minimum commission),
   broker disaster stop one 14-day ATR away (tighter stops and trails lost the
-  edge in backtests), flat 5 min before the close, one entry pass a day (none
+  edge in backtests), flat 5 min before the close (a quote read before each close
+  so its arrival quote is stamped for `execq`), one entry pass a day (none
   if started after 10:30). On restart it adopts its positions with the stop
-  already working. Backtest evidence is 17 days only (see the runbook).
+  already working. An exit (stop or close) logs `realized=` at its closing fills (`fills.read_exit_fill`,
+  SLD for a long, BOT for a short, waited for up to ~5 s after a close; read by `scripts/pnl_check.py`),
+  the stop level or the last price seen (`~@ ... est.`) only if they don't arrive. Backtest evidence is 17 days only (see the runbook).
   Research option `GAP_UNIVERSE_SCANS` (off by default, e.g.
   `HIGH_OPEN_GAP,LOW_OPEN_GAP`): the universe is the top `GAP_UNIVERSE_TOP`
   (20) of each IB scan, filtered like the Scan Recorder, so backtests on the
   recorded scans see what the live algo would; no universe if any scan
-  failed / wasn't recorded.
+  failed / wasn't recorded. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
+  short under SEC Rule 201 (`client.ssr()` True, or None = unknown) is skipped for the next
+  candidate. Research option `GAP_EXIT_MOC=1` (off by default):
+  at 15:45 (close-shifted) a market-on-close order per position joins its stop's
+  OCA group (the entry bracket then carries `oca_type` 1), so the closing
+  auction takes the exit; a refused / cancelled MOC or a position without a
+  known group closes at 15:55, and one the auction left is closed after hours from
+  2 min after the close. Any position held after the close (a failed 15:55 close
+  included) has its close resent every cycle, overnight too, until a positions read
+  that answered shows it flat (booked only then); nothing is sent while CLOSED.
 - `news_sentiment_algo.py` — trades fresh, materially bullish news
   (`NEWS_SYMBOLS`, default AAPL/MSFT/NVDA/AMZN/META/TSLA/GOOGL/AMD) off the IBKR
   news feed. Polls `/news/headlines`, scores each with an earnings-aware
@@ -903,7 +997,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   pre/after-hours (and overnight) run the same trail in software and exit via
   session-configured marketable limits, since native stops don't fill outside
   RTH. Strongly bearish fresh news force-exits a holding; an exit that only
-  partly fills keeps the remainder tracked and retries every tick. Runs RTH,
+  partly fills keeps the remainder tracked and retries every tick. Its exit line logs
+  `pnl=` at the closing fills, also for a close by the broker trail or by hand (`fills.exit_fill`;
+  the last price seen, `est.`, only before they arrive), which `scripts/pnl_check.py` reads. Runs RTH,
   extended, and overnight. Opt-in filters (off by default): `NEWS_SESSIONS`
   (entry sessions), `REQUIRE_NAME` (the headline must name the company: IB
   files peer stories under a symbol) and `DEDUPE_JACCARD` (skip retellings of
@@ -917,7 +1013,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   it beats the T-bill proxy (BIL), else rotate to the defensive ETF (IEF). One
   ~$2k position decided daily in the last 20 minutes before the close with a
   hysteresis margin; a handful of trades a year, no stop by design (the
-  absolute-momentum filter is the risk control). Holds across sessions.
+  absolute-momentum filter is the risk control). Holds across sessions. A rotation
+  sell logs `realized=` = IB's realized P&L of its fills after both commissions (`fills.read_order_realized`,
+  read by `scripts/pnl_check.py`; an `est.` against IB's average cost until IB reports it).
   `DM_LOOKBACKS` ranks on the mean of several returns (sessions) and
   `DM_MARGIN` sets the switching margin; the defaults are the best tested so
   far, `42,126,252` (2 / 6 / 12 months) and 1% (`backtest/results/dm_cadence`:
@@ -938,7 +1036,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (|z| ≤ 0.5), a structural-break z-stop (3.5), a combined-leg dollar stop, or
   a 15-day time stop; a missed second leg is unwound immediately. Every fill that
   shrinks one of its positions (pair closes, trims, residual closes, hedge cuts) logs
-  `realized=` before fees against IB's average cost, which `scripts/pnl_check.py` reads.
+  `realized=` = IB's realized P&L of that order's fills after both commissions (`fills.read_order_realized`),
+  which `scripts/pnl_check.py` reads; an `est.` against IB's average cost until IB reports it, or when the
+  order also opened shares.
   Market-neutral, holds multi-day, needs a margin account that can short the
   ETFs.
   Residual book (on by default, `PAIR_RESIDUAL=0` off): Avellaneda & Lee's
@@ -961,7 +1061,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   every 2s, computes depth-weighted bid/ask imbalance plus the Stoikov
   microprice, and scalps long when the book is persistently buy-imbalanced.
   Small target/stop, imbalance-flip and time exits, resting broker disaster
-  stop, daily trade/loss caps, flat 10 min before the close. Requires an IBKR
+  stop, daily trade/loss caps (realized before fees, as the running total counts it; read from today's own
+  fills at startup, so a restart keeps both), flat 10 min before the close; a book unchanged for
+  `OFI_MAX_BOOK_AGE` (10 s, from `age_s`) is no read: no entry, the scalp's checks use the quote. Requires an IBKR
   Level 2 depth subscription (ArcaBook/TotalView). `OFI_RECORD_BOOKS=1` (pinned
   in its `run_env`) saves every book it reads to `backtest/data/book_ofi/` in the
   recorder's format (off in backtests), so new signals can be replayed on the
@@ -1017,7 +1119,7 @@ python backend/algo/rsi_pullback_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
-python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session (see Backtesting)
+python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session, and 1-s quotes of what ttr holds (see Backtesting)
 python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight); after midnight posts the day's summary to Discord (#alerts if memory got tight, else one #highlights line), keeps 3 days (MEMREC_KEEP_DAYS)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
 python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)

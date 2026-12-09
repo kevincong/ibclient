@@ -57,6 +57,12 @@ CONNECT_HINTS = {
     502: "TWS / IB Gateway is not running, or its API is off (Configure > API > Settings)",
     ERR_CLIENT_ID_IN_USE: "every client id of the pool is in use (IB_CLIENT_ID_POOL)",
 }
+# A refused socket carries no IB code. 2026-12-06 23:45: TWS kept running after its Sunday-night restart but didn't
+# listen until someone logged in again; the alert then said only "ConnectionRefusedError".
+REFUSED_HINT = (
+    "TWS / IB Gateway isn't accepting API connections: not running, waiting for a login (e.g. after its "
+    "daily or weekly restart), or its API is off (Configure > API > Settings)"
+)
 CONNECT_TIMEOUT = 10
 # A connected TWS can stop answering while its socket stays open (2026-12-02
 # 06:3x: TWS's log silent since 23:29 and new connections reset, yet an MCP
@@ -155,6 +161,18 @@ class IBConnection:
     def connected(self) -> bool:
         return bool(self.ib and self.ib.isConnected())
 
+    @property
+    def server_version(self) -> int | None:
+        """The connected TWS's API server version (``includeEarly`` needs
+        ``routing.EARLY_SESSION_SERVER_VERSION``); None while disconnected or
+        when it can't be read (a status report never fails on it)."""
+        if not self.connected or self.ib is None:
+            return None
+        try:
+            return self.ib.client.serverVersion()
+        except AttributeError:
+            return None
+
     async def connect(self):
         if self.connected:
             return self.ib
@@ -190,6 +208,9 @@ class IBConnection:
         ib.disconnectedEvent += self._on_disconnected
         ib.errorEvent += self._on_error
         ib.streamErrorEvent += self._on_stream_error
+        from app.core import stop_fills  # here: it imports market data, which imports this module
+
+        ib.execDetailsEvent += stop_fills.on_exec  # where each live stop fill stood
         self.ib = ib
         self.connected_at = time.time()
         self.scanner_cancels = 0  # this session's routine 162s (ib_async counts them as errors)
@@ -209,7 +230,11 @@ class IBConnection:
         self.connect_error = {
             "code": code,
             "message": message,
-            "hint": CONNECT_HINTS.get(code) if code is not None else None,
+            "hint": CONNECT_HINTS.get(code)
+            if code is not None
+            else REFUSED_HINT
+            if "ConnectionRefused" in message or "Connection refused" in message
+            else None,
             "at": time.time(),
         }
         conn_events.record("connect_failed", code=code, message=message)

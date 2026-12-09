@@ -10,7 +10,9 @@ Checks: nine columns; IDs R<number>, unique and in order; ISO dates; Verdict in 
 MEASURED / EXPLORED; Pre-reg in yes / no / n/a; Script is `judges/<file>` (the file must exist),
 `CLI: ...`, `local: <path>` or `none`; an OPEN or PASS / FAIL row that is pre-registered needs a script
 or `none` stated; and every judge in `judges/` is listed by at least one row (the helpers excepted),
-so no judge script goes unrecorded.
+so no judge script goes unrecorded. The variants-per-dataset table (between its markers) has a whole
+`Count` per dataset, and a PASS row's Evidence shows a t at or above the multiplicity bar for the
+variants it names on a dataset of that table (judges/multiplicity.py).
 """
 
 import os
@@ -19,11 +21,14 @@ import sys
 from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "judges"))
+import multiplicity  # noqa: E402
+
 REGISTRY = os.path.join(HERE, "REGISTRY.md")
 PRIVATE = os.path.join(HERE, "private", "REGISTRY.md")
 VERDICTS = {"PASS", "FAIL", "OPEN", "MEASURED", "EXPLORED"}
 PREREG = {"yes", "no", "n/a"}
-HELPERS = {"explore_signals.py", "tick_synth.py", "__init__.py"}  # imported by judges, not judges
+HELPERS = {"explore_signals.py", "tick_synth.py", "multiplicity.py", "__init__.py"}  # imported by judges, not judges
 COLUMNS = ["ID", "Date", "Question", "Data", "Variants", "Pre-reg", "Verdict", "Evidence", "Script"]
 
 
@@ -46,6 +51,8 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
     if header != COLUMNS:
         problems.append(f"header is {header}, expected {COLUMNS}")
     judges_dir = judges_dir or os.path.join(os.path.dirname(path), "judges")
+    problems += multiplicity.table_problems(path)
+    counts = multiplicity.counts(REGISTRY, PRIVATE if path == REGISTRY else path)
     seen, last, used = set(), 0, set()
     for r in rows(text):
         if len(r) != len(COLUMNS):
@@ -83,6 +90,8 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
             problems.append(
                 f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>' or 'none'"
             )
+        if verdict == "PASS":
+            problems += multiplicity.pass_problems(rid, evidence, counts)
         if verdict in {"PASS", "FAIL"} and pre == "n/a":
             problems.append(f"{rid}: a PASS / FAIL needs pre-reg yes or no, not n/a")
     if os.path.isdir(judges_dir):

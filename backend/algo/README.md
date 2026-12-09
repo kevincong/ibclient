@@ -248,7 +248,14 @@ distance, capped at $1,500 notional:
   starting at break-even **after all costs** (both commissions, half the
   quoted spread at entry, 2 bp slippage; `app/core/costs.breakeven_stop`) and
   trailing 1× stop width behind the high. When the costs reach past +0.5×
-  stop (a 1-share position), IB converts later, just past them. No
+  stop (a 1-share position), IB converts later, just past them. A **short**
+  converts as soon as price is a tick past the all-cost line
+  (`TTR_SHORT_BE_AT_COST`, default `1`; `0` = the +0.5× rule): a 5-s replay of
+  ttr's real shorts of 12-02..12-08 netted +0.159 R per short more (t 3.38,
+  120 shorts), with its tune days 11-24..12-01 at +0.190 R. Its take-profit,
+  when the scale-out is on, stays at +0.5×; the software ladder below
+  keeps +0.5× for both sides. With the X5 ladder on, shorts take its
+  0.05× break-even step instead. No
   5-second polling delay and no cancel/replace window without a stop.
   `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
   back to the software ladder: ratchet to the same all-cost break-even,
@@ -291,6 +298,11 @@ distance, capped at $1,500 notional:
   positive on each day, stable at 5-20 min; on longs it loses. Judged once on
   the first 5 RTH days from 2026-11-30. 600 is the default ahead of that judge
   (user 11-27); if ST10 fails it, the default goes back to 0 (off).
+- **A time / flip close that fails** puts the protective stop back. If the close
+  found no position (the backend answered 404: a broker exit filled first), the
+  algo re-reads positions and sizes that stop to the shares still held, or places
+  none when the account is flat; the next positions read books the exit. A
+  full-size stop on a flat account would open the reverse position if it filled.
 - Cooldowns are asymmetric: 10 min after a losing exit (regime likely
   turned), 5 min after a winner (trends that paid once often continue).
   They are kept in memory, so a restart clears them.
@@ -349,6 +361,11 @@ lower of that and the run's own exit estimate while a commission report is
 still on its way. The exit log line is the estimate (last position price,
 before fees): on 2026-11-23 it said -$8.65 for a stop that really lost
 -$12.71.
+Each 15:55 close reads the symbol's quote first, only so the backend has a
+streaming line to stamp the order's arrival quote from (`python -m backtest
+execq` then measures the exit's cost; without it 4 of the 5 closes of
+11-30..12-04 had none). The close goes out whatever the read returns, as in
+gap continuation.
 
 Scan universe (research option, off by default): `ORB_UNIVERSE_SCAN=SCAN_stVolumeVsAvg5min_DESC`
 (any IB scan code) replaces the fixed list with the scan's top
@@ -386,6 +403,36 @@ the next in the ranking, up to twice the target count. Each position is a
 fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
 and everything is closed at 15:55. One entry pass a day: started after 10:30
 it does nothing until tomorrow.
+
+Any position still held after the close (a 15:55 close that failed, or one the
+auction left) has its close resent every cycle, overnight included, until a
+positions read shows it flat; it is booked only then, since an after-hours
+close is a marketable limit that can rest unfilled. A positions read that
+failed books and sends nothing, and nothing is sent while the market is
+closed (weekends, holidays). A position adopted on a restart outside RTH is
+closed the same way.
+
+Each 15:55 close reads the symbol's quote first, only so the backend has a
+streaming line to stamp the order's arrival quote from (`python -m backtest
+execq` then measures the exit's cost; without it 16 of the 17 closes of
+11-30..12-03 had none). The close goes out whatever the read returns.
+
+Rule 201 skip (research option, off by default): `GAP_SKIP_SSR_SHORTS=1` skips a
+gap-down short whose symbol is under SEC Rule 201 at the 10:00 pass, or whose state is
+unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread. Most of
+the largest gap-downs open more than 10% down and trigger the restriction at once; IB
+then works the short above the bid. Longs are never asked about.
+
+Closing-auction exit (research option, off by default): `GAP_EXIT_MOC=1` puts
+each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
+a market-on-close order for the position into that group (`POST
+/orders/on-close`): the auction fills it at the official close without paying
+the spread, or the stop fills first and cancels it. A position whose MOC was
+refused or cancelled (or that has no known OCA group, e.g. after a partial
+entry fill) still closes at 15:55; one the auction left is closed in the
+after-hours session from 2 minutes after the close. A restart adopts a working MOC and the stop's
+group. The backtester fills MOCs in its simulated auction; the forward test's
+paper auction fills are IB's simulation.
 
 Scan universe (research option, off by default; the algo has no edge in its backtests):
 `GAP_UNIVERSE_SCANS=HIGH_OPEN_GAP,LOW_OPEN_GAP` (any IB scan codes) replaces
@@ -437,6 +484,9 @@ fund beats them in nearly every pair**.
 **No stop by design** — the absolute-momentum filter is the risk control, and
 holds span months. This algo holds through sessions; do not flatten it at the
 close.
+A rotation sell logs `realized=`: IB's realized P&L of the sell's fills, after both
+commissions (`net`; an `est.` at the fills' average against IB's average cost until IB
+reports it), which `scripts/pnl_check.py` sums against the paper scorecard.
 
 ### `rsi_pullback_algo.py` — RSI(2) dip buying on index ETFs (multi-day)
 
@@ -711,6 +761,8 @@ If you start/stop them manually:
 | `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
+| `GAP_EXIT_MOC`        | `0` (`1`: exit in the closing auction) | gap continuation |
+| `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
@@ -728,6 +780,7 @@ If you start/stop them manually:
 | `OFI_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ofi/`; the dashboard's Start sets it) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_EXIT_LADDER`     | `1` (X5 exit ladder; `0`: the exits before it) | top trade rate|
+| `TTR_SHORT_BE_AT_COST`| `1` (`0`: shorts at +0.5×; only without the ladder) | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
 | `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|

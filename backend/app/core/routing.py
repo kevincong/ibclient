@@ -28,6 +28,10 @@ VENUES = ("OVERNIGHT", "SMART")
 # IBKR discontinues the OVERNIGHT venue on this day (the exchanges' 23x5 start, Sunday).
 CUTOVER = datetime(2026, 12, 6, tzinfo=NY)
 EARLY_START, EARLY_END = time(20, 0), time(21, 0)
+# TWS / IB Gateway 10.53's API server version, the first with Order.includeEarly: on an older one
+# ib_async refuses an order that sets it (ValueError, nothing sent), so every overnight order placed
+# 20:00-21:00 would fail. /health reports the connected version; scripts/preflight.py checks it.
+EARLY_SESSION_SERVER_VERSION = 228
 
 
 def _setting(name: str) -> str | None:

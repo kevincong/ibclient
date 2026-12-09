@@ -147,6 +147,8 @@ async def get_status() -> str:
                 "ib_server_connected": ib_connection.connected and ib_connection.server_connected,
                 "mode": ib_connection.mode,
                 "client_id": ib_connection.client_id,
+                # TWS's API server version (None while disconnected): includeEarly needs 228+
+                "server_version": ib_connection.server_version,
                 # why TWS refused this server's connection and what to do (e.g. 10141: accept
                 # the paper-trading disclaimer in TWS); None while connected
                 "connect_error": None if ib_connection.connected else ib_connection.connect_error,

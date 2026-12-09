@@ -14,6 +14,28 @@ from app.core import clock
 from app.core.order_tags import algo_ref
 from utils.ledger import OwnershipLedger
 
+DETAIL_CHARS = 200  # of the backend's error detail, in a log line
+
+
+def describe(error: Exception) -> str:
+    """One log line for a failed request. httpx's own text for an HTTP error is two lines, the
+    second a link to MDN, which then became the run log's last line and so what an error alert
+    quoted (news_sentiment 2026-12-03: every 504 on /news/headlines). An HTTP error reads
+    ``HTTPStatusError: 504 Gateway Timeout: <the backend's detail>`` instead."""
+    if isinstance(error, httpx.HTTPStatusError):
+        r = error.response
+        line = f"HTTPStatusError: {r.status_code} {r.reason_phrase}".rstrip()
+        try:
+            detail = r.json().get("detail")
+        except Exception:
+            detail = None
+        if detail:
+            line += ": " + " ".join(str(detail).split())[:DETAIL_CHARS]
+        return line
+    text = f"{type(error).__name__}: {error}"
+    return " ".join(text.split()) if "\n" in text else text
+
+
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
@@ -60,6 +82,7 @@ class BackendClient:
         self._last_positions: dict[str, dict] = {}
         # path -> [first failure (monotonic), failures, last logged (monotonic)]
         self._failing: dict[str, list[float]] = {}
+        self._flat_on_close: set[str] = set()  # symbols whose last close found no position
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
         self.headers = {"X-Order-Ref": algo_ref(owner)} if owner else {}
@@ -110,7 +133,7 @@ class BackendClient:
     def _failed(self, path: str, error: Exception) -> None:
         now = clock.monotonic()
         state = self._failing.get(path)
-        text = f"{type(error).__name__}: {error}"
+        text = describe(error)
         if state is None:
             self._failing[path] = [now, 1, now]
             self.log(f"GET {path} failed: {text}")
@@ -137,7 +160,7 @@ class BackendClient:
             r.raise_for_status()
             return r.json()
         except Exception as e:
-            self.log(f"POST {path} failed: {type(e).__name__}: {e}")
+            self.log(f"POST {path} failed: {describe(e)}")
             return None
 
     # --- market data ---
@@ -211,6 +234,15 @@ class BackendClient:
         )
         value = (data.get("data") or {}).get("rvol") if data and data.get("success") else None
         return float(value) if value is not None else None
+
+    async def ssr(self, symbol: str) -> bool | None:
+        """Is shorting ``symbol`` under SEC Rule 201 today (the next trading
+        day while the market is shut)? True / False, None when unknown (a
+        missing daily bar) or the backend can't be asked: a caller gating
+        shorts treats None as restricted."""
+        data = await self.get(f"/market/ssr/{symbol}")
+        value = (data.get("data") or {}).get("restricted") if data and data.get("success") else None
+        return bool(value) if value is not None else None
 
     async def executions(self) -> list[dict] | None:
         """Today's stock fills with commissions; None (not []) when
@@ -326,6 +358,25 @@ class BackendClient:
                 **flags,
             },
         )
+        return resp.get("data") if resp and resp.get("success") else None
+
+    async def place_on_close(
+        self,
+        symbol: str,
+        action: str,
+        shares: int,
+        limit_price: float | None = None,
+        oca_group: str | None = None,
+    ) -> dict | None:
+        """A market-on-close (or with ``limit_price`` limit-on-close) order: fills in the closing
+        auction at the official close. ``oca_group`` joins the position's protective stop so the
+        first to fill cancels the other. Returns the order result dict, None if refused."""
+        body: dict = {"symbol": symbol, "action": action, "quantity": shares}
+        if limit_price is not None:
+            body["limit_price"] = limit_price
+        if oca_group:
+            body["oca_group"] = oca_group
+        resp = await self.post("/orders/on-close", body)
         return resp.get("data") if resp and resp.get("success") else None
 
     async def fill_limit(
@@ -622,8 +673,39 @@ class BackendClient:
     # --- position exits ---
 
     async def close_symbol(self, symbol: str) -> bool:
-        resp = await self.post(f"/positions/close/{symbol}")
+        """Close the account's whole stock position in ``symbol``; True once the close is sent.
+
+        A 404 means the backend's positions hold none, usually because a stop or the algo's
+        own exit flattened it a moment earlier (top trade rate's session-end flattens: ABNB
+        2026-11-27, SPCX 12-01). It is logged without the word "failed", which error alerts
+        count, and still returns False: the caller decides from its next positions read, since
+        an empty position list is not proof enough to forget a position."""
+        path = f"/positions/close/{symbol}"
+        try:
+            r = await self.http.post(path, headers=self.headers)
+        except Exception as e:
+            self.log(f"POST {path} failed: {describe(e)}")
+            return False
+        self._flat_on_close.discard(symbol)
+        if r.status_code == 404:
+            self._flat_on_close.add(symbol)
+            self.log(f"close {symbol}: the account holds no {symbol} position (already flat?)")
+            return False
+        try:
+            r.raise_for_status()
+            resp = r.json()
+        except Exception as e:
+            self.log(f"POST {path} failed: {describe(e)}")
+            return False
         return bool(resp and resp.get("success"))
+
+    def close_found_flat(self, symbol: str) -> bool:
+        """The last ``close_symbol`` of ``symbol`` was refused because the account held none."""
+        return symbol in self._flat_on_close
+
+    def close_outcome(self, symbol: str) -> str:
+        """How a False from ``close_symbol`` reads in a log line: an error only if it was one."""
+        return "found no position (already flat?)" if self.close_found_flat(symbol) else "failed"
 
     # Deliberately no close_all(): several algos share one account, so an
     # algo must only ever close the symbols it owns.

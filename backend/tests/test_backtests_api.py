@@ -6,7 +6,7 @@ import time
 from datetime import date
 
 import pytest
-from backtest import fetch
+from backtest import columnar, fetch
 from backtest.data import DataStore
 
 from app.services.backtest_service import BacktestService
@@ -73,9 +73,11 @@ def test_data_info_flags_extended_hours_bars(tmp_path):
     folder.mkdir(parents=True)
     head = "date,open,high,low,close,volume\n"
     (folder / "RTH.csv").write_text(head + "2026-11-13 09:30:00-05:00,1,1,1,1,10\n")
+    columnar.convert_in_place(str(folder / "RTH.csv"))
     service = BacktestService(results_dir=str(tmp_path / "r"), data_dir=str(tmp_path / "data"))
     assert service.data_info()["extended_hours"] is False
     (folder / "EXT.csv").write_text(head + "2026-11-13 04:00:00-05:00,1,1,1,1,10\n")
+    columnar.convert_in_place(str(folder / "EXT.csv"))
     assert service.data_info()["extended_hours"] is True
 
 

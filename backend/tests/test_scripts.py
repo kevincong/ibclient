@@ -136,6 +136,14 @@ def test_preflight_names_why_ib_refused_the_connection():
     }
     row = next(r for r in preflight.check_health(h) if "IB connected" in r[1])
     assert row[0] == "FAIL" and "10141" in row[1] and "disclaimer" in row[1]
+    # a refused socket has no IB code: its reason without an "IB error None"
+    h["connect_error"] = {
+        "code": None,
+        "message": "ConnectionRefusedError",
+        "hint": "waiting for a login",
+    }
+    row = next(r for r in preflight.check_health(h) if "IB connected" in r[1])
+    assert row[1] == "IB connected: False : waiting for a login"
 
 
 def test_preflight_reports_the_maker_taker_mix_once_fills_carry_it():
@@ -192,6 +200,25 @@ def test_preflight_checks_tiered_charges_against_the_fee_model():
     # a fixed day gets no model line
     fixed = [dict(f, commission=round(costs.order_cost([f], "fixed"), 4)) for f in fills]
     assert len(preflight.check_pricing(fixed, "fixed")) == 2
+
+
+def test_preflight_fails_on_a_tws_too_old_for_include_early(monkeypatch):
+    """ib_async refuses an order with includeEarly on a TWS below 10.53 (server version 228)
+    before sending it: every overnight order 20:00-21:00 ET would fail."""
+    good = {"mode": "paper_trading", "accounts": ["DU1"], "ib_connected": True}
+
+    def row(version):
+        return next(
+            r
+            for r in preflight.check_health({**good, "server_version": version})
+            if "server version" in r[1]
+        )
+
+    assert row(228)[0] == "OK" and row(229)[0] == "OK"
+    assert row(227)[0] == "FAIL" and "IB_INCLUDE_EARLY=0" in row(227)[1]
+    monkeypatch.setattr(preflight, "EARLY_ENABLED", False)
+    assert row(227)[0] == "WARN"  # the flag is off: nothing sends it
+    assert not any("server version" in r[1] for r in preflight.check_health(good))  # disconnected
 
 
 def test_preflight_fails_on_anything_but_a_paper_du_account_with_ib_connected():
@@ -515,3 +542,115 @@ def test_rotate_logs_gzips_and_empties_big_logs_and_keeps_the_newest_archives(tm
     assert r.returncode == 0 and (logs / "backend.log").stat().st_size == 0
     assert (logs / "frontend.log").stat().st_size == 10
     assert len(list(logs.glob("backend.log.*.gz"))) == 2  # the new archive and the newest old one
+
+
+# --- after_close.sh ----------------------------------------------------------------------------
+
+
+def _step(text: str, needle: str) -> tuple[int, str, str]:
+    """(where, first line, the command with its continuation lines) of the step running ``needle``."""
+    line = next(x for x in text.splitlines() if needle in x)
+    i = text.index(line)
+    end = i
+    while True:
+        end = text.index("\n", end) + 1
+        if not text[:end].rstrip("\n").endswith("\\"):
+            return i, line, text[i:end]
+
+
+def test_after_close_reconciles_from_the_saved_fills():
+    """Each reconcile reads the fills the scorecard saved: from the backend, a past day (``after_close.sh
+    DAY``) would reconcile 0 real trades, since IB keeps only today's (12-04: ttr's 12-02 / 12-03 rows)."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    for algo in ("orb", "top_trade_rate", "gap_continuation"):
+        _, _, step = _step(text, f"reconcile {algo} ")
+        assert "--executions backtest/data/executions/$DAY.json" in step, algo
+    assert text.index("backtest scorecard") < text.index(
+        "reconcile orb "
+    )  # the fills are saved first
+
+
+def test_after_close_reconciles_ttr_on_its_recorded_books_after_fetching_its_bars():
+    """top_trade_rate's daily reconcile replays the books it read (book_ttr) and the recorded scans:
+    without them the simulator matched 10 of 130 real trades over 12-02..12-04, with them 41."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    i, line, step = _step(text, "reconcile top_trade_rate ")
+    assert (
+        "--books-dir backtest/data/book_ttr" in step and "--scans-dir backtest/data/scans" in step
+    )
+    assert "--data backtest/data/ttr_dyn" in step and "SKIP_RECONCILE" in line
+    assert text.index("--data backtest/data/ttr_dyn > $OUT/fetch_ttr_dyn.txt") < i  # its bars first
+
+
+def test_after_close_reconciles_gap_on_the_recorded_scans_bars_after_fetching_them():
+    """gap_continuation's universe is the recorded gap scans: its daily reconcile replays them on the bars
+    fetched for every scanned name (12-07: 5 of 5 real trades matched, sim -281.05 vs real -258.76)."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    i, line, step = _step(text, "reconcile gap_continuation ")
+    assert "--data backtest/data/scans_bars" in step and "--scans-dir backtest/data/scans" in step
+    assert "SKIP_RECONCILE" in line and "> $OUT/reconcile_gap.txt" in step
+    assert (
+        text.index("--data backtest/data/scans_bars > $OUT/fetch_scans.txt") < i
+    )  # its bars first
+    assert i < text.index("> $OUT/DONE.txt")
+
+
+def test_after_close_saves_the_markout_quotes_after_ttrs_windows_then_reports():
+    """IB's 5-second bars are fetched per saved order; after `exits fetch`, so ttr's windows come from ttr_5s."""
+    text = (Path(__file__).resolve().parents[2] / "scripts/after_close.sh").read_text()
+    i, line, _ = _step(text, "markout fetch --days $DAY")
+    assert "SKIP_FETCH" in line and "> $OUT/fetch_markout_5s.txt" in line
+    assert (
+        text.index("exits fetch --days $DAY")
+        < i
+        < text.index("backtest markout --days $DAY > $OUT/markout.txt")
+    )
+    assert text.index("backtest markout --days $DAY") < text.index("> $OUT/DONE.txt")
+
+
+def test_preflight_fails_while_the_portfolio_misses_held_positions():
+    good = {
+        "mode": "paper_trading",
+        "accounts": ["DU1"],
+        "ib_connected": True,
+        "market_data": {"live": True},
+    }
+    synced = {**good, "portfolio": {"synced": True, "missing": [], "missing_s": 0.0, "resyncs": 0}}
+    assert levels(preflight.check_health(synced)) == ["OK", "OK", "OK", "OK"]
+    gap = {
+        **good,
+        "portfolio": {"synced": False, "missing": ["EFA"], "missing_s": 120.0, "resyncs": 2},
+    }
+    row = next(r for r in preflight.check_health(gap) if "portfolio" in r[1])
+    assert row[0] == "FAIL" and "EFA" in row[1] and "120.0 s" in row[1]
+
+
+def test_tick_close_converts_finished_data_to_parquet_before_the_upload(tmp_path):
+    """The recorders' finished days must be Parquet before `data --sync`, or S3 gets them as CSV."""
+    import shutil
+
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    (root / "backend" / "backtest" / "results").mkdir(parents=True)
+    (root / ".venv" / "bin").mkdir(parents=True)
+    shutil.copy(SCRIPTS / "tick_close.sh", root / "scripts" / "tick_close.sh")
+    calls = tmp_path / "calls.txt"
+    py = root / ".venv" / "bin" / "python"
+    py.write_text(f'#!/bin/sh\necho "$*" >> {calls}\n')
+    py.chmod(py.stat().st_mode | stat.S_IEXEC)
+    shell = (
+        shutil.which("zsh") or "bash"
+    )  # the script is zsh; CI's runner has bash only and the script runs in both
+    r = subprocess.run(
+        [shell, str(root / "scripts" / "tick_close.sh")], capture_output=True, text=True
+    )
+    assert r.returncode == 0, r.stderr
+    lines = calls.read_text().splitlines()
+    parquet = [i for i, c in enumerate(lines) if c == "-m backtest data --parquet"]
+    sync = [i for i, c in enumerate(lines) if c == "-m backtest data --sync"]
+    assert parquet and sync and parquet[0] < sync[0], lines
+    out = (
+        next((root / "backend" / "backtest" / "results" / "after_close").iterdir())
+        / "ticks_close.txt"
+    )
+    assert "data --parquet exit 0" in out.read_text()

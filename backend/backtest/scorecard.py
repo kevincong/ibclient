@@ -34,6 +34,7 @@ import os
 import re
 from datetime import date, datetime, time
 
+from app.core import stop_fills
 from app.core.market_calendar import (
     EARLY_CLOSES,
     EARLY_EXT_POST_CLOSE,
@@ -70,13 +71,15 @@ def load(folder: str, day: str) -> list[dict]:
 
 
 ARRIVAL_FIELDS = ("arrivalBid", "arrivalAsk", "arrivalAgeS", "arrivalSource")
+STOP_FIELDS = ("stopOrderType", "stopPrice", "stopBid", "stopAsk", "stopQuoteAgeS")
 
 
 def save(folder: str, executions: list[dict]) -> dict[str, int]:
     """Merge executions into their day's file; returns {day: fills in file}.
     A row already saved is replaced only by one that knows its commission
-    (IB reports commissions a moment after the fill). A saved arrival quote
-    survives a later save without one (the backend restarted in between)."""
+    (IB reports commissions a moment after the fill). A saved arrival quote,
+    and a stop fill's stop fields, survive a later save without them (the backend
+    restarted in between)."""
     by_day: dict[str, list[dict]] = {}
     for e in executions:
         by_day.setdefault(ny_day(e["time"]), []).append(e)
@@ -93,7 +96,20 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
                 ):
                     # a backend restart forgets arrivals: keep the one saved before it
                     e = e | {k: old.get(k) for k in ARRIVAL_FIELDS}
+                if (
+                    old is not None
+                    and e.get("stopOrderType") is None
+                    and old.get("stopOrderType") is not None
+                ):
+                    e = e | {k: old.get(k) for k in STOP_FIELDS}  # the same for a stop fill
                 kept[e["execId"]] = e
+        for k, e in kept.items():
+            if e.get("stopOrderType") is not None and not stop_fills.is_stop_type(
+                e["stopOrderType"]
+            ):
+                kept[k] = e | dict.fromkeys(
+                    STOP_FIELDS
+                )  # saved before 12-07's fix: a limit or market fill
         rows = sorted(kept.values(), key=lambda e: (_when(e["time"]), e["execId"]))
         os.makedirs(folder, exist_ok=True)
         tmp = _path(folder, day) + ".tmp"
@@ -326,14 +342,17 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
         today = [t for t in closed if ny_day(t["exit_time"]) == day]
         by_hand = [t for t in closed if t["by_hand"]]
         net = sum(t["pnl"] for t in closed)
+        exp = EXPECTATIONS.get(algo)
+        # Judged only from the expectation's first day on (a changed configuration's own set).
+        since = exp.since if exp else ""
+        judged = [t for t in closed if ny_day(t["entry_time"]) >= since]
         totals = {
-            "days": len(days),
-            "real_trades": len(closed),
-            "real_pnl": net,
-            "real_pnl_fixed": sum(t.get("pnl_fixed", t["pnl"]) for t in closed),
+            "days": len([d for d in days if d >= since]),
+            "real_trades": len(judged),
+            "real_pnl": sum(t["pnl"] for t in judged),
+            "real_pnl_fixed": sum(t.get("pnl_fixed", t["pnl"]) for t in judged),
             "sim_trades": None,  # no simulated side here: see `backtest reconcile`
         }
-        exp = EXPECTATIONS.get(algo)
         missing = sum(
             1
             for e in fills

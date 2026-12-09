@@ -77,31 +77,55 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R38 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R39 | 2026-11-30 | - | - | - | yes | OPEN | pre-registered before its data | none |
 | R40 | 2026-12-02 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R41 | 2026-12-04 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R42 | 2026-12-05 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R43 | 2026-12-05 | H-1MREV: fade an extreme 1-minute move (absolute return > k x sd of the prior 30, filtered ex ante so 0.31 x the move beats Fixed fees + the spread) at $1,500, out after H minutes; vs top trade rate under the same cap | Scan Recorder TOP_TRADE_RATE names 11-25..12-04 (tune), 1-min TRADES + BID_ASK bars; judge = first 5 RTH days >= 12-07 | 4 (k 3/4 x H 1/3) | yes | FAIL | FAIL at tune: every variant < 0 net and gross (net -27.2..-34.4 bp, $-4.37..-5.11 a trade, t -4.0..-7.4; 0-1 of 7 days > 0; hit 22-28%); judge not run. Top trade rate on the same days: -38.5 bp, $-2.49 a trade (average notional $798). A cost gate before it read move sizes only | judges/mrev_judge.py |
+| R44 | 2026-12-05 | - | - | - | yes | OPEN | pre-registered before its data | none |
+| R45 | 2026-12-07 | H-MKCELL: top trade rate trades only one cell of its entries, defined by what is known at entry (side, spread, 30-min volatility, price, time of day, side x spread: 20 cells), vs trading every cell | top trade rate's real round trips after fees (journal); tune 2026-11-24..12-04 picks at most 2 cells, judge the first 8 regular-session days from 2026-12-07 once | 20 cells | yes | FAIL | FAIL at tune 2026-12-07: of 265 round trips no cell reached the pick bar (n >= 30, mean net > 0, t >= 1.5; the best: long t +0.90, price >= $115 t +0.82, 10:30-14:00 t +0.65, all three carried by one misbooked +$1,269.83 row (R +219); without it only long x spread >= 5 bp is > 0, t +0.06); as pre-registered, the judge did not run | judges/mkcell_judge.py |
+| R46 | 2026-12-08 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R47 | 2026-12-08 | - | - | - | yes | OPEN | pre-registered locally | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
 
-Used to discount the next "pass": the more variants a dataset has seen, the less a pass on it
-means. Approximate.
+The more variants a dataset has seen, the less a pass on it means, so the bar rises with them:
+`research/judges/multiplicity.py` reads `Count` (a whole number, the lower end of the text beside
+it) and gives the t a PASS on that dataset needs, max(2.0, the one-sided 1 - 0.05 / N quantile;
+Bonferroni over N = these variants plus the new test's own). A local registry's table of the same
+form adds its variants to a dataset of the same name. Raise `Count` when a test or an exploration
+reads the dataset, before its verdict goes in: by the test's variants, or by their effective
+number when they were measured (`multiplicity.py effective RESULTS.csv`; the text column keeps the
+raw number). A PASS names N at least the dataset's count; a
+dataset read again after a PASS is listed under a new name (`<dataset> after R<n>`), so that PASS
+keeps its N.
 
-| Dataset | Variants so far |
-|---|---|
-| 60-day 1-min set | several thousand (ORB alone about 1,150) |
-| year 1-min set (2025-11..2026-11) | about 40 across 7 algos |
-| Y0 (2024-11..2025-11) | about 10 |
-| 15-year daily (dm_long, adjusted) | 7 |
-| xasset 15 Y adjusted daily | 20 |
-| sp500px (point-in-time S&P 500) | 28 |
-| vixdata | 20 |
-| lc15 (39 large caps) | 10 |
-| book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) |
-| tick recordings from 11-30 | 0 |
+<!-- variants:start -->
+| Dataset | Variants so far | Count |
+|---|---|---|
+| 60-day 1-min set | several thousand (ORB alone about 1,150) | 2000 |
+| year 1-min set (2025-11..2026-11) | about 40 across 7 algos | 40 |
+| Y0 (2024-11..2025-11) | about 10 | 10 |
+| 15-year daily (dm_long, adjusted) | 7 | 7 |
+| xasset 15 Y adjusted daily | 20 | 20 |
+| sp500px (point-in-time S&P 500) | 28 | 28 |
+| vixdata | 20 | 20 |
+| lc15 (39 large caps) | 10 | 10 |
+| book recordings 11-23..27 and quotes (the H-PASS family) | about 60 (H-PASS 1, H-PASS2 36, H-LEAD 16, exploration 20 overlapping) | 60 |
+| tick recordings from 11-30 | 0 | 0 |
+| Scan Recorder days 11-25..12-04 (1-min bars of the recorded names) | 4 (H-1MREV, R43) | 4 |
+| top trade rate journal 11-24..12-04 | 20 cells (H-MKCELL, R45) | 20 |
+<!-- variants:end -->
 
 ## Adding an experiment
 
 1. Before reading any data: add the row with `Verdict` = `OPEN`, `Pre-reg` = `yes`, the question,
    the data, the pass rule in `Evidence`, and the script in `judges/`. Put the full rule in the
    research log.
+   The pass rule's t bar comes from `python research/judges/multiplicity.py "<dataset>" <own
+   variants> [<df>]` (df = independent units - 1, e.g. days - 1 for a t on daily means).
 2. Run the judge once. Put the verdict and the headline numbers in the row; if you tune and
-   re-run, that is a new row or a bumped `Variants`, not an overwrite.
-3. `python research/check_registry.py` must pass.
+   re-run, that is a new row or a bumped `Variants`, not an overwrite. A PASS row's Evidence
+   carries `t <t> >= bar <bar> (<N> variants on <dataset>[, df <df>])` (`multiplicity.evidence()`
+   writes it), and the dataset's `Count` goes up by the test's variants.
+3. `python research/check_registry.py` must pass: it re-computes each PASS row's bar from its N
+   and df and fails one under it, or naming a dataset the table lacks.

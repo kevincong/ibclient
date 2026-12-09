@@ -114,6 +114,172 @@ def test_the_registry_checker_catches_each_kind_of_mistake(tmp_path):
     assert reg.check(str(path), str(judges)) == []
 
 
+def _multiplicity():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("multiplicity", JUDGES / "multiplicity.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_t_quantile_matches_the_tables():
+    m = _multiplicity()
+    assert m.t_quantile(0.975, 5) == pytest.approx(2.5706, abs=1e-3)
+    assert m.t_quantile(0.95, 10) == pytest.approx(1.8125, abs=1e-3)
+    assert m.t_quantile(0.995, 30) == pytest.approx(2.7500, abs=1e-3)
+    assert m.t_quantile(0.975, None) == pytest.approx(1.9600, abs=1e-3)
+    assert m.t_cdf(0.0, 7) == pytest.approx(0.5) and m.t_cdf(-1.5, 7) == pytest.approx(
+        1 - m.t_cdf(1.5, 7)
+    )
+
+
+def test_the_bar_rises_with_the_variants_spent_and_with_few_units():
+    """One variant keeps the 2.0 every judge used; 20 need about 2.8; ~2,000 (the 60-day set) about
+    4.1; and a t on 5 daily means (df 4) needs far more than the normal's."""
+    m = _multiplicity()
+    assert m.t_bar(1) == 2.0
+    assert m.t_bar(20) == pytest.approx(2.807, abs=1e-3)
+    assert m.t_bar(2000) == pytest.approx(4.056, abs=1e-3)
+    assert m.t_bar(20, df=4) == pytest.approx(5.598, abs=1e-2)
+    assert m.t_bar(0) == m.t_bar(1)
+
+
+def _variants_md(rows: str) -> str:
+    return (
+        "<!-- variants:start -->\n| Dataset | Variants so far | Count |\n|---|---|---|\n"
+        + rows
+        + "<!-- variants:end -->\n"
+    )
+
+
+def test_variants_add_the_local_table_to_the_public_one(tmp_path):
+    m = _multiplicity()
+    pub, priv = tmp_path / "pub.md", tmp_path / "priv.md"
+    pub.write_text(_variants_md("| dset | about 20 | 20 |\n| other | 3 | 3 |\n"))
+    priv.write_text(_variants_md("| dset | private looks | 15 |\n| mine | 4 | 4 |\n"))
+    assert m.variants("dset", str(pub), str(priv)) == 35
+    assert m.variants("mine", str(pub), str(priv)) == 4
+    assert m.variants("dset", str(pub), str(tmp_path / "none.md")) == 20  # a clone: public only
+    with pytest.raises(KeyError):
+        m.variants("unknown", str(pub), str(priv))
+    bad = tmp_path / "bad.md"
+    bad.write_text(_variants_md("| dset | many | many |\n| dset | 2 | 2 |\n"))
+    problems = m.table_problems(str(bad))
+    assert any("not a whole number" in p for p in problems)
+    assert any("listed twice" in p for p in problems)
+
+
+def test_a_pass_must_clear_the_bar_for_every_variant_its_dataset_has_seen(tmp_path):
+    reg, m = _registry(), _multiplicity()
+    judges = tmp_path / "judges"
+    judges.mkdir()
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    table = _variants_md("| judgeset | 19 seen | 19 |\n")
+
+    def problems(evidence: str) -> list[str]:
+        path = tmp_path / "REGISTRY.md"
+        row = f"| R1 | 2026-12-08 | q | judgeset | 1 | yes | PASS | {evidence} | none |\n"
+        path.write_text(head + row + "<!-- registry:end -->\n\n" + table)
+        return reg.check(str(path), str(judges))
+
+    bar20 = m.t_bar(20)
+    assert problems(f"t 3.10 >= bar {bar20:.2f} (20 variants on judgeset)") == []
+    assert any("needs 't <t> >= bar" in p for p in problems("t 3.1, looks good"))
+    assert any(
+        "under the bar" in p
+        for p in problems(f"t 2.50 >= bar {bar20:.2f} (20 variants on judgeset)")
+    )
+    assert any("should be" in p for p in problems("t 3.10 >= bar 2.00 (20 variants on judgeset)"))
+    assert any("has seen 19" in p for p in problems("t 2.10 >= bar 2.00 (1 variants on judgeset)"))
+    assert any(
+        "not in the variants table" in p
+        for p in problems(f"t 3.10 >= bar {bar20:.2f} (20 variants on elsewhere)")
+    )
+    bar_df = m.t_bar(20, df=4)
+    assert problems(f"t 6.00 >= bar {bar_df:.2f} (20 variants on judgeset, df 4)") == []
+    table = _variants_md(
+        "| judgeset | 19 seen | nineteen |\n"
+    )  # the checker validates the table too
+    assert any("not a whole number" in p for p in problems("t 9.00 >= bar 2.00 (1 variants on x)"))
+    assert any(
+        "under the bar" in p
+        for p in problems(f"t 3.10 >= bar {bar_df:.2f} (20 variants on judgeset, df 4)")
+    )
+
+
+def test_correlated_variants_count_as_fewer_independent_tries():
+    """20 copies of one signal are 1 try, 20 independent signals 20 (also on 12 days, where chance
+    correlation alone would undercount them), two blocks of 10 copies about 2, 20 neighbours (one
+    signal + small noise) a few; too few days or never-changing variants keep their raw count."""
+    import numpy as np
+
+    m = _multiplicity()
+    rng = np.random.default_rng(1)
+    z = rng.normal(size=(250, 1))
+    assert m.effective_variants(np.repeat(z, 20, axis=1)) == 1
+    for rows in (12, 60, 250):
+        assert m.effective_variants(rng.normal(size=(rows, 20))) >= 19, rows
+    blocks = np.hstack([np.repeat(rng.normal(size=(250, 1)), 10, axis=1) for _ in range(2)])
+    assert 2 <= m.effective_variants(blocks) <= 3
+    assert m.effective_variants(z + 0.1 * rng.normal(size=(250, 20))) <= 4
+    few = np.repeat(rng.normal(size=(m.MIN_ROWS - 1, 1)), 20, axis=1)
+    assert m.effective_variants(few) == 20  # copies, but too few days to tell
+    flat = np.hstack([np.zeros((250, 3)), np.repeat(z, 5, axis=1)])
+    assert m.effective_variants(flat) == 4  # 3 alone + 1 for the 5 copies
+    gappy = np.repeat(z, 6, axis=1)
+    gappy[::7, 2] = np.nan  # rows with a gap are dropped, not the variant
+    assert m.effective_variants(gappy) == 1
+
+
+def test_a_pass_may_count_its_own_variants_effectively(tmp_path, monkeypatch):
+    reg, m = _registry(), _multiplicity()
+    judges = tmp_path / "judges"
+    judges.mkdir()
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    table = _variants_md("| judgeset | 19 seen | 19 |\n")
+
+    def problems(evidence: str) -> list[str]:
+        path = tmp_path / "REGISTRY.md"
+        row = f"| R1 | 2026-12-08 | q | judgeset | 1 | yes | PASS | {evidence} | none |\n"
+        path.write_text(head + row + "<!-- registry:end -->\n\n" + table)
+        return reg.check(str(path), str(judges))
+
+    b = m.t_bar(22)  # 19 seen + 3 effective of the test's 20
+    assert problems(f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 3 effective of 20)") == []
+    assert any(
+        "must be between" in p
+        for p in problems(
+            f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 30 effective of 20)"
+        )
+    )
+    assert any(
+        "must be between" in p
+        for p in problems(f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 0 effective of 20)")
+    )
+    monkeypatch.setattr(m, "variants", lambda dataset: {"judgeset": 19}[dataset])
+    text = m.evidence(3.0, "judgeset", own=3, df=None, raw=20)
+    assert text == f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 3 effective of 20)"
+    assert m.pass_problems("R1", text, {"judgeset": 19}) == []
+
+
+def test_the_effective_cli_reads_a_results_csv(tmp_path):
+    rows = ["a,b,c"] + [f"{i % 5},{i % 5},{(i * 7) % 11}" for i in range(40)]
+    (tmp_path / "res.csv").write_text("\n".join(rows) + "\n")
+    out = run(JUDGES / "multiplicity.py", "effective", tmp_path / "res.csv").stdout
+    assert "3 variants, 2 effective (40 rows)" in out
+
+
+def test_the_bar_cli_prints_the_evidence_a_pass_needs():
+    out = run(JUDGES / "multiplicity.py", "top trade rate journal 11-24..12-04", "2", "6").stdout
+    assert (
+        "a PASS needs t >=" in out
+        and "variants on top trade rate journal 11-24..12-04, df 6)" in out
+    )
+    listing = run(JUDGES / "multiplicity.py").stdout
+    assert "60-day 1-min set" in listing and "next bar t" in listing
+
+
 def test_local_rows_are_matched_by_public_stubs(tmp_path):
     reg = _registry()
     head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
@@ -133,3 +299,26 @@ def test_local_rows_are_matched_by_public_stubs(tmp_path):
     assert any("needs a public stub" in p for p in reg.check_private(str(pub), str(loc)))
     pub.write_text(head + full.replace("judges/x_judge.py", "none") + end)
     assert any("in both registries in full" in p for p in reg.check_private(str(pub), str(loc)))
+
+
+def test_a_dataset_name_with_parentheses_is_read_whole():
+    """Seven datasets' names hold parentheses (e.g. 'sp500px (point-in-time S&P 500)'): the PASS text
+    must name them whole, or a valid PASS reads as an unknown dataset."""
+    m = _multiplicity()
+    name = "Scan Recorder days (1-min bars of the recorded names)"
+    counts = {name: 4, "Scan Recorder days": 1}
+    b = m.t_bar(5, df=11)
+    text = f"t 3.10 >= bar {b:.2f} (5 variants on {name}, df 11)"
+    assert m.pass_problems("R1", text, counts) == []
+    plain = f"t 3.10 >= bar {m.t_bar(5):.2f} (5 variants on {name})"
+    assert m.pass_problems("R1", plain, counts) == []
+    eff = f"t 3.10 >= bar {m.t_bar(6):.2f} (6 variants on {name}, own 2 effective of 9)"
+    assert m.pass_problems("R1", eff, counts) == []
+    low = f"t 2.00 >= bar {b:.2f} (5 variants on {name}, df 11)"
+    assert any("under the bar" in p for p in m.pass_problems("R1", low, counts))
+    other = f"t 3.10 >= bar {b:.2f} (5 variants on Elsewhere (x), df 11)"
+    assert any("'Elsewhere (x)' is not in" in p for p in m.pass_problems("R1", other, counts))
+    for real in m.counts():  # every dataset in the registry's tables round-trips
+        n = m.counts()[real] + 1
+        text = f"t 99.00 >= bar {m.t_bar(n):.2f} ({n} variants on {real})"
+        assert m.pass_problems("R1", text, m.counts()) == [], real

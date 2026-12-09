@@ -453,14 +453,20 @@ _DONE = {"Cancelled", "ApiCancelled", "Filled", "Inactive"}
 
 
 def protection(
-    owned: dict[str, float], orders: list[dict], key: str, broker_stops: bool = True
+    owned: dict[str, float],
+    orders: list[dict],
+    key: str,
+    broker_stops: bool = True,
+    pending: frozenset[str] | set[str] = frozenset(),
 ) -> dict:
     """Per owned symbol: how many of its shares the algo's own (``algo:<key>``)
     working exit-side stops / trails cover. ``status``: ok (covered once), over (more than the position:
     two live stops would over-sell into the other side; seen on ORB's restart
     2026-11-27), under, none (no stop; ``expected`` False for algos without
-    broker stops by design). ``orders``: dicts with symbol, action, orderType,
-    quantity, status, orderRef."""
+    broker stops by design), pending (no stop on a ``pending`` symbol: a fill inside the
+    fresh-fill window that the account doesn't hold, a position just opened or just
+    closed, not yet settled either way; nothing to alert on). ``orders``: dicts with
+    symbol, action, orderType, quantity, status, orderRef."""
     out = {}
     for symbol, shares in owned.items():
         if not shares:
@@ -478,7 +484,7 @@ def protection(
         covered = sum(float(o.get("quantity") or 0) for o in mine)
         size = abs(shares)
         status = (
-            "none"
+            ("pending" if symbol in pending else "none")
             if not mine
             else "over"
             if covered > size
@@ -920,6 +926,7 @@ class AlgoService:
             ledger = self._ledger(algo["key"])
             owned = {s: sh for s, (sh, _) in ledger.items()}
             stale: list[str] = []
+            pending: set[str] = set()
             if held is not None:
                 # A stopped algo's ledger only shrinks when it runs again; a
                 # running one's only when it next reads positions, which an idle
@@ -933,6 +940,12 @@ class AlgoService:
                 }
                 cut, stale = held_part(settled, held)
                 owned = {**{s: sh for s, sh in owned.items() if s not in settled}, **cut}
+                # Fresh fills the account doesn't hold (yet, or any more: top trade rate's ARM
+                # 2026-12-03 was bought back 33 s after its entry, and read "NO stop" until the
+                # window ended): their missing stop is a state in flux, not a gap.
+                pending = {
+                    s for s, sh in owned.items() if s not in settled and sh * held.get(s, 0.0) <= 0
+                }
             result.append(
                 {
                     **algo,
@@ -947,7 +960,9 @@ class AlgoService:
                     # Per owned symbol: shares covered by working exit stops (None: no IB).
                     "protection": None
                     if orders is None or not algo.get("trades", True)
-                    else protection(owned, orders, algo["key"], algo["key"] not in NO_BROKER_STOPS),
+                    else protection(
+                        owned, orders, algo["key"], algo["key"] not in NO_BROKER_STOPS, pending
+                    ),
                     # Pinned run_env changed since this process started (restart to apply).
                     "run_env_stale": self.run_env_stale(algo["key"], pid),
                     # Project files it imports changed since this process started (restart to apply).

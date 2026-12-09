@@ -37,7 +37,12 @@ made-up bars so the commands above can be tried (not for tuning anything).
 Results go to `backtest/results/<run>/`: `summary.json`, `trades.csv` (the
 broker's round trips), `journal.csv` (the algo's own trade journal — for top
 trade rate: R multiple, MFE/MAE, entry imbalance) and each day's `algo.log`.
-A sweep writes `sweep.csv` / `sweep.json`. Data lives in `backtest/data/`.
+A sweep writes `sweep.csv` / `sweep.json`. Both json files carry `settings`: every
+simulation parameter as it ran (defaults included, e.g. `sim.edge`, `sim.latency`), the
+commission plan billed and the one the algo's cost logic assumed (`fees`; on Tiered every
+fill is billed as taking liquidity), how many symbols had real quotes (`1min_bidask/`) vs
+modelled spreads, the books (recorded folder or synthetic) and the scans folder; a sweep's
+`grid` names the parameters its rows vary. Data lives in `backtest/data/`.
 Both folders are git-ignored.
 
 The dashboard's **Backtests** panel shows these folders (stats, equity curve,
@@ -260,7 +265,9 @@ The S&P 500 file comes from [fja05680/sp500](https://github.com/fja05680/sp500)
 (MIT; 1996-2019 from Andreas Clenow's *Trading Evolved*, Norgate data;
 maintained by hand since). It isn't in git: download
 `S&P 500 Historical Components & Changes (Updated).csv` pinned to a commit
-into `backtest/data/sp500/components.csv` and note the commit. Use 2001
+into `backtest/data/sp500/components.csv`, note the commit, and store it as Parquet
+(`python -c 'from backtest import columnar; columnar.convert_in_place("backtest/data/sp500/components.csv")'`
+from `backend/`: data is read from Parquet only; `--universe` keeps the `.csv` name). Use 2001
 onwards (the first years list only ~487 names), and expect the last
 snapshot to lag the index by weeks to months.
 
@@ -343,6 +350,18 @@ traded), plus any listed (`--fetch A,B`). Use a separate
 `--data` folder for a partial day. `--executions FILE` reads saved fills
 instead.
 
+A book-driven algo's entries depend on the book it reads, and the simulator's
+book is synthetic (built from the bars), so its entries land at other moments
+than the real ones. `--books-dir DIR` (also on `run` / `sweep`) serves the
+recorded books instead wherever one is at most 2 s old at the simulated
+second (`book.RecordedBooks`: the latest row at or before it, never a later
+one), e.g. `backtest/data/book_ttr`, every book top trade rate read
+(`TTR_RECORD_BOOKS`). Elsewhere the synthetic book is served as before, and
+quotes and fills stay the simulator's own either way. `reconcile` prints how many
+depth reads were served as recorded: only books the real algo read at that
+moment exist, so where the simulation watches another name the book is
+synthetic. `reconcile` also takes `--scans-dir` like `run`.
+
 Every run also records the day's totals (trades and P&L on each side,
 matched, one-side-only, the matched P&L gap, positions still open, the
 overrides) in a running tally, `backtest/results/reconcile_tally.csv`, one
@@ -374,6 +393,20 @@ against its noise, 2 sd x sqrt(sim + real trades) / sqrt(2) (outside it,
 check the fill model); and today's worst real trade against the loss limit
 (outside it, check that trade's stop and size). Write an algo's expectation
 down from its backtests before its paper days are read, not after.
+When an algo's configuration changes (another symbol, a new rule), write a new
+expectation with `since` = its first day: trades entered and days before it
+leave the checks (the scorecard's and the tally's), which say `WAIT` until
+trades arrive, while the totals keep everything. order_flow_imbalance moved
+from XLF to SOXX on 11-26 without one, and its check pooled both symbols
+against XLF's one-day sd: OUTSIDE at -2.57 over 186 trades, where the real sd
+($2.98, not $2.00) would have kept it inside. Its expectation was re-set from
+the SOXX paper days and is judged from 2026-12-07.
+Each expectation also carries `run_env`, a fingerprint (`env_fingerprint`) of
+the algo's pinned `run_env` in `algo_service.ALGOS` it was written for, and a
+test fails while the two differ: a change there has to re-set the expectation
+or update the fingerprint with a comment saying why the old one still holds.
+Top trade rate's and gap's exclusion lists are built from every algo's paper
+symbols, so another algo's new symbol flags them too.
 
 Read it per algo. For ORB on 2026-11-19 the one trade matched to $0.20. On
 11-20 only 2 of 5 matched, though the opening ranges were identical: ORB
@@ -465,7 +498,9 @@ The spread model (`synth.py`: a base, a term for the bar's range and a
 liquidity term from the day's average dollar volume) was fitted on RTH
 books. `algo/utils/quote_recorder.py` (the **Quote Recorder** dashboard
 card) records the real quote every 5 s in every session to
-`data/quotes/<date>/<SYMBOL>.csv` (`quotes.py`), and
+`data/quotes/<date>/<SYMBOL>.csv` (`quotes.py`; with the touch's sizes,
+`bid_size` / `ask_size`), plus, once a second, the quote of every symbol
+top trade rate holds to `data/quotes_held/` (`QREC_FOLLOW`), and
 
 ```bash
 python -m backtest spreads --data backtest/data/ext            # all bar days vs all recordings
@@ -493,7 +528,13 @@ the mean was seen inside +-0.25 in the same watch; a gap over 3 s starts a new
 watch) and pooled over the group (all signals / all hours: most symbol-days
 have none, so a median would read 0); the other statistics are medians.
 On 2026-11-25..12-01 the real books fire 2-3x more of them than the
-simulator's (Book Recorder, other names: 11.2 vs 5.5 an hour). Symbols are split into
+simulator's (Book Recorder, other names: 11.2 vs 5.5 an hour). Top trade rate's own
+books (`--book backtest/data/book_ttr --min-reads 60`: its watches last about a minute,
+so the default floor of 200 reads leaves out 1,097 of their 1,191 symbol-days) agree:
+on 580 symbol-days of 2026-11-25..12-04, other names fire 10.0 real vs 5.5 simulated
+an hour, and the simulated imbalance persists longer (after 5 s 0.41 vs 0.27 real;
+tick-constrained 0.51 vs 0.35). The report names how many symbol-days the floor left
+out. Symbols are split into
 tick-constrained (a tick of 4 bps of the price or more) and the rest. It
 needs 1-minute bars for the recorded days (`fetch --symbols ... --days 5`,
 `--data` for another folder); `--set sim.NAME=value` tries a parameter. The
@@ -732,6 +773,14 @@ measured), then the medians and the dollar total by owner, liquidity, session an
 orders, and the `excluded.json` fills apart. Days saved before the arrival quote existed (up to
 11-30) have no arrivals, so the report says "none measured".
 
+Coverage is also split by owner and leg, `open` or `close`, so a leg that is never measured shows up.
+An order is a close when IB booked realized P&L on one of its fills (`realizedPNL`: 0 or null on
+opening fills). This is account-level, so a sell that reduces another owner's long counts as a
+close. On 11-30..12-03 the closes of gap continuation (1 of 20 measured), ORB (1 of 17) and top
+trade rate (1 of 126) were almost all unmeasured, against every one of their opens. Stops and
+trails have no arrival by design. A market or limit close goes unmeasured when nothing streamed
+its quote when it was sent.
+
 Short sales are also grouped by SEC Rule 201 (the short sale restriction, SSR): restricted, not
 restricted, or unknown. Under SSR a short sale can't take the bid, so it rests a tick above it
 and fills passively or later. A sell counts as a short sale when the account's position in the
@@ -743,6 +792,32 @@ restricted when the previous trading day's regular-session low was <= 0.9 x the 
 before the order had a low <= 0.9 x the previous close (the trigger is set in regular hours only,
 [SEC Rule 201 FAQ](https://www.sec.gov/divisions/marketreg/rule201faq.htm) 1.2). Missing bars
 give unknown, and IB's bar lows can differ by cents from the listing market's trigger price.
+
+## Markouts after the fill (`markout.py`)
+
+`python -m backtest markout [--days DAY,...] [--data DIR]` puts each saved stock order (fills merged,
+the first fill's time) against the mid 5, 15, 30, 60, 300 and 900 seconds after it filled, signed by
+its side, in bp, per owner x leg (open / close: IB booked realized P&L on a fill):
+
+- **markout** = side x (mid(t+h) - fill) / fill: what the fill was worth h later, the spread paid
+  included. Positive = the price went the order's way.
+- **drift** = side x (mid(t+h) - mid0) / mid0: the move after the fill without its spread.
+  Steadily negative on entries = adverse selection (the order traded with better-informed flow);
+  negative on exits = the price came back after the close. `mid0` is a quote known at the fill, never
+  the fill's own 5-s bar (a stop fires inside a fast move, and that bar's average still holds the
+  quotes from before it): the arrival quote (market / limit orders), else the quote when a stop filled
+  (`stopBid` / `stopAsk`, recorded from 2026-12-07), else the bar before the fill's. For a stop exit
+  the bar before is the quote before the move that fired it, so its "paid" includes that move.
+- **paid** = side x (fill - mid0) / mid0, per `mid0` source: what the fill cost against it.
+
+Cells read mean (t of the mean) [orders measured]; an order without a bar at a horizon isn't
+counted there (never as 0), and owners with no quotes at all are listed at the end. The mid is the
+average bid / ask of IB's 5-second BID_ASK bar holding the moment, from `data/markout_5s/` (written by
+`python -m backtest markout fetch --days ...`: each order's fill - 30 s .. + 15 min, all sessions,
+1-hour requests 11 s apart for IB's pacing, only for orders not covered yet; `--dry` counts them),
+else `data/ttr_5s/` (`exits fetch`). The e2e / probe fills in `executions/excluded.json` are left out.
+Limits: the 5-s bar is an average over its 5 seconds, so the 5 s horizon is coarse; IB stamps
+fills to the second; an order with several fills uses its first fill's time and average price.
 
 ## What to back up: the data catalogue
 

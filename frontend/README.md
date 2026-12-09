@@ -12,7 +12,8 @@ standalone algos.
   refused or failed this session; the counts and IB's error / warning codes in its tooltip) (a red
   banner when another login on the same IBKR username, such as the mobile
   app, blocks live quotes and/or historical data; the order ticket then tags
-  quotes DELAYED / FROZEN), current US
+  quotes DELAYED / FROZEN; another red banner while `/health` `portfolio` reports held
+  positions without portfolio rows for 10 s or more: positions reads are refused until they arrive), current US
   market session with the New York clock, theme toggle, and the two kill
   switches (cancel all orders, flatten all), both behind a confirmation.
 - **KPI strip**: net liquidation, day / unrealized / realized P&L, gross
@@ -159,8 +160,11 @@ preview, algo log, scorecard, backtests). `E2E_ORDERS=1` adds one far paper limi
 ticket and cancelled from its row (refused unless paper + DU, RTH, and the symbol is nobody's).
 Not in CI: it needs TWS. Part of the [full platform check](../docs/full-check.md).
 
-Set `VITE_API_BASE_URL` to point at a different backend (default
-`http://localhost:8000`).
+The page calls the backend at `/api` on its own origin: the dev server forwards it to
+`http://127.0.0.1:8000` (`vite.config.js`; `API_PROXY_TARGET` changes the target), so the
+dashboard works from any address that reaches the dev server, e.g. a phone over Tailscale
+([docs/setup.md](../docs/setup.md#the-dashboard-on-your-phone-tailscale-optional)). Set
+`VITE_API_BASE_URL` only to call a backend directly (its CORS must allow the page's origin).
 
 ## Project Structure
 

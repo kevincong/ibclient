@@ -485,7 +485,11 @@ def _depth_book(monkeypatch, bids=0, asks=0, age=0.0):
         market_mod,
         "market_depth",
         SimpleNamespace(
-            ticker=use, age=lambda c: age, drop_idle=lambda c: None, note_reader=lambda c, r: None
+            ticker=use,
+            age=lambda c: age,
+            drop_idle=lambda c: None,
+            note_reader=lambda c, r: None,
+            book_age=lambda c: 0.5,
         ),
     )
     monkeypatch.setattr(market_mod.contracts, "stock", stock)
@@ -834,3 +838,52 @@ def test_close_all_reports_the_refused_symbol_and_closes_the_rest(fake_ib):
     by = {r["symbol"]: r for r in results}
     assert by["AAPL"]["status"] == "Error" and "API client 150" in by["AAPL"]["error"]
     assert [c.symbol for c, _ in ib.placed] == ["MSFT"]
+
+
+def test_on_close_orders_are_moc_or_loc_and_may_join_the_stops_oca_group(fake_ib, stub_contracts):
+    """The closing auction pays no spread (gap_continuation's 15:55 closes paid +22.5 bp vs their
+    arrival quote on 12-01..07); joined to the protective stop's OCA group, the first of the two
+    to fill cancels the other, so the position is never sold twice nor left unprotected."""
+    from app.core.order_tags import ORDER_REF
+
+    ib = fake_ib([])
+    token = ORDER_REF.set("algo:gap_continuation")
+    try:
+        moc = asyncio.run(order_service.place_on_close_order("AAPL", "SELL", 7))
+        loc = asyncio.run(
+            order_service.place_on_close_order(
+                "AAPL", "BUY", 3, limit_price=150.004, oca_group="stop-g", oca_type=2
+            )
+        )
+    finally:
+        ORDER_REF.reset(token)
+    (_, m), (_, lo) = ib.placed[-2:]
+    assert (m.orderType, m.action, float(m.totalQuantity), m.tif) == ("MOC", "SELL", 7.0, "DAY")
+    assert m.orderRef == "algo:gap_continuation" and not m.ocaGroup
+    assert (lo.orderType, float(lo.lmtPrice), lo.ocaGroup, lo.ocaType) == (
+        "LOC",
+        150.0,
+        "stop-g",
+        2,
+    )
+    assert moc["orderType"] == "MARKET_ON_CLOSE" and "limitPrice" not in moc
+    assert loc["orderType"] == "LIMIT_ON_CLOSE" and loc["limitPrice"] == 150.0
+
+
+def test_the_on_close_route_validates_and_passes_the_request(monkeypatch):
+    from conftest import api_request
+
+    seen = []
+
+    async def place(symbol, action, quantity, limit_price=None, oca_group=None, oca_type=None):
+        seen.append((symbol, action, quantity, limit_price, oca_group, oca_type))
+        return {"orderId": 1}
+
+    monkeypatch.setattr(order_service, "place_on_close_order", place)
+    body = {"symbol": "aapl", "action": "sell", "quantity": 5}
+    assert api_request("POST", "/orders/on-close", json=body).status_code == 200
+    body |= {"limit_price": 151.5, "oca_group": "g", "oca_type": 1}
+    assert api_request("POST", "/orders/on-close", json=body).status_code == 200
+    assert seen == [("AAPL", "SELL", 5, None, None, None), ("AAPL", "SELL", 5, 151.5, "g", 1)]
+    for bad in ({"quantity": 0}, {"limit_price": -1}, {"oca_type": 4}, {"action": "HOLD"}):
+        assert api_request("POST", "/orders/on-close", json=body | bad).status_code == 422, bad

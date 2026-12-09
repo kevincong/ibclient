@@ -193,6 +193,123 @@ def test_recorder_appends_each_tick_once_and_never_trades(recorder):
     assert [r.url.params["since"] for r in recorder.served] == ["0", "2"]
 
 
+def _served_recorder(tmp_path, monkeypatch, answer):
+    """A recorder of AAA whose backend answers ``answer(since)`` -> (seq, rows)."""
+    from utils import tick_recorder as rec
+
+    monkeypatch.setattr(rec, "SYMBOLS", ["AAA"])
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        since = int(request.url.params["since"])
+        asked.append(since)
+        seq, rows = answer(since)
+        data = {"symbol": "AAA", "seq": seq, "dropped": 0, "ticks": rows}
+        return httpx.Response(200, json={"success": True, "data": data})
+
+    algo = rec.TickRecorder()
+    algo.dir = str(tmp_path / "ticks")
+    algo.backend.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://test"
+    )
+    return algo, asked
+
+
+def _quotes_file(tmp_path, rows):
+    d = tmp_path / "ticks" / "2026-11-10"
+    d.mkdir(parents=True, exist_ok=True)
+    lines = [",".join(ticks.QUOTE_FIELDS)] + [",".join(map(str, r)) for r in rows]
+    (d / "AAA_quotes.csv").write_text("\n".join(lines) + "\n")
+    return d / "AAA_quotes.csv"
+
+
+def _q(seq, ts, bid):
+    return (seq, "q", ts, bid, bid + 0.01, 300, 200)
+
+
+S = T0.timestamp()
+
+
+def test_a_restarted_recorder_skips_the_ticks_its_file_already_holds(tmp_path, monkeypatch):
+    """12-07 16:05: a restarted recorder read the backend's buffer from seq 0 and appended ~31 s of
+    SPY / QQQ ticks again (971 SPY quotes); the day failed tickcheck's order check. Rows stamped
+    before the file's last second, and that second's rows already written, are skipped; the rest
+    of that second and everything newer is kept."""
+    path = _quotes_file(tmp_path, [[S - 1, 10.0, 10.01, 300, 200], [S, 10.1, 10.11, 300, 200]])
+    buffer = [
+        _q(1, S - 2, 9.9),
+        _q(2, S - 1, 10.0),
+        _q(3, S, 10.1),
+        _q(4, S, 10.2),
+        _q(5, S + 1, 10.1),
+    ]
+    algo, asked = _served_recorder(
+        tmp_path, monkeypatch, lambda since: (5, [r for r in buffer if r[0] > since])
+    )
+
+    async def go():
+        await algo.poll()
+        await algo.close()
+
+    asyncio.run(go())
+    rows = list(csv.reader(path.read_text().splitlines()))[1:]
+    assert [float(r[0]) for r in rows] == [S - 1, S, S, S + 1]
+    assert [r[1] for r in rows] == ["10.0", "10.1", "10.2", "10.1"]  # 10.1 again at S+1: new, kept
+    assert algo.resent == 3 and algo.quotes == 2 and asked == [0]
+
+
+def test_after_resuming_the_same_row_again_is_kept(tmp_path, monkeypatch):
+    """Only the resume filters: once a row the file lacks is written, a quote equal to one already
+    on disk in that same second (a size change back, say) is a real tick."""
+    path = _quotes_file(tmp_path, [[S, 10.0, 10.01, 300, 200], [S, 10.1, 10.11, 300, 200]])
+    polls = [(2, [_q(1, S, 10.0), _q(2, S, 10.2)]), (3, [_q(3, S, 10.1)])]
+    algo, _ = _served_recorder(
+        tmp_path, monkeypatch, lambda since: polls[0] if since == 0 else polls[1]
+    )
+
+    async def go():
+        await algo.poll()  # 10.0 is on disk (skipped), 10.2 is not: resumed
+        await algo.poll()  # 10.1 again, after 10.2: new
+        await algo.close()
+
+    asyncio.run(go())
+    rows = list(csv.reader(path.read_text().splitlines()))[1:]
+    assert [r[1] for r in rows] == ["10.0", "10.1", "10.2", "10.1"]
+    assert algo.quotes == 2 and algo.resent == 1
+
+
+def test_a_restarted_backend_is_read_again_from_its_new_stream_start(tmp_path, monkeypatch):
+    """A backend restart starts the stream's numbers again: a recorder asking for what came after
+    its old seq got nothing and jumped to the new one, losing that read's ticks. It re-reads from 0,
+    and the new stream's first ticks (stamped before the file's end) are skipped."""
+    path = _quotes_file(tmp_path, [[S, 10.0, 10.01, 300, 200]])
+    new_stream = [_q(1, S - 30, 9.0), _q(2, S + 1, 10.2), _q(3, S + 2, 10.3)]
+    algo, asked = _served_recorder(
+        tmp_path, monkeypatch, lambda since: (3, [r for r in new_stream if r[0] > since])
+    )
+    algo.seq["AAA"] = 6_000_000  # read before the restart
+
+    async def go():
+        await algo.poll()
+        await algo.close()
+
+    asyncio.run(go())
+    rows = list(csv.reader(path.read_text().splitlines()))[1:]
+    assert asked == [6_000_000, 0]
+    assert [float(r[0]) for r in rows] == [S, S + 1, S + 2] and algo.seq["AAA"] == 3
+
+
+def test_tail_reads_back_far_enough_to_hold_the_whole_last_second(tmp_path, monkeypatch):
+    from utils import tick_recorder as rec
+
+    monkeypatch.setattr(rec, "TAIL_BYTES", 64)
+    rows = [[S - 1, 9.0, 9.01, 1, 1]] + [[S, 10.0 + i / 100, 10.5, 1, 1] for i in range(40)]
+    path = _quotes_file(tmp_path, rows)
+    last, same = rec._tail(str(path))
+    assert last == S and sum(same.values()) == 40
+    assert rec._tail(str(tmp_path / "none.csv")) is None
+
+
 def test_tick_recorder_is_registered_as_a_non_trading_tool():
     from app.services.algo_service import ALGOS
 

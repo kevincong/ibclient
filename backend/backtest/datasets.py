@@ -72,10 +72,12 @@ CATALOG: list[Dataset] = [
     _rec("book_ttr", "books top_trade_rate read while trading (TTR_RECORD_BOOKS)"),
     _rec("book_ofi", "books order_flow_imbalance read while trading (OFI_RECORD_BOOKS)"),
     _rec("quotes", "5-s quotes in every session (quote_recorder)"),
+    _rec("quotes_held", "1-s quotes with touch sizes of what the algos hold (quote_recorder)"),
     _rec("scans", "IB scanner snapshots (scan_recorder)"),
     _rec("scanner", "each day's scanner universe"),
     _rec("executions", "today's fills, saved nightly: IB keeps one day", sensitive=True),
     _rec("arrivals", "the quote each stock order was sent into (app/core/arrivals.py)"),
+    _rec("stopfills", "each stock stop fill's stop level and quote (app/core/stop_fills.py)"),
     _rec("ib_events", "the backend's IB connection changes (app/core/conn_events.py)"),
     _rec("news", "headline archive (IB keeps about 6 months)"),
     _rec("news8", "headline archive, 8 symbols (IB keeps about 6 months)"),
@@ -85,7 +87,7 @@ CATALOG: list[Dataset] = [
         folder="algo/logs",
         sensitive=True,
     ),
-    _rec("top_trade_rate_rank.csv", "each top_trade_rate scan's ranking", folder="algo/logs"),
+    _rec("top_trade_rate_rank.csv*", "each top_trade_rate scan's ranking", folder="algo/logs"),
     _rec("top_trade_rate_turns.csv", "warm-up A/B turns and signals", folder="algo/logs"),
     _rec(
         "option_regime.trades.json",
@@ -118,6 +120,11 @@ CATALOG: list[Dataset] = [
     ),
     _mkt(
         "ttr_5s", "5-s bars of each ttr trade window", "python -m backtest exits fetch --days DAY"
+    ),
+    _mkt(
+        "markout_5s",
+        "5-s BID_ASK bars around every saved order's fill",
+        "python -m backtest markout fetch --days DAY",
     ),
     _mkt("l2calib", "bars of the recorded book names", "scripts/after_close.sh step 6"),
     _mkt(

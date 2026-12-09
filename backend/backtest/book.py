@@ -16,12 +16,14 @@ turn ends, so the reads at the end of the turn still have a "what happened
 next".
 """
 
+import bisect
 import csv
 import os
 from datetime import date
 from typing import NamedTuple
 
-from . import DATA_DIR
+from . import DATA_DIR, columnar
+from .data import ny_date
 
 BOOK_DIR = os.path.join(DATA_DIR, "book")
 TTR_BOOK_DIR = os.path.join(DATA_DIR, "book_ttr")  # what top trade rate itself read
@@ -135,9 +137,8 @@ def recorded(root: str = BOOK_DIR) -> list[tuple[date, str]]:
             day = date.fromisoformat(name)
         except ValueError:
             continue
-        for file in sorted(os.listdir(os.path.join(root, name))):
-            if file.endswith(".csv"):
-                out.append((day, file[:-4]))
+        for file in columnar.names(os.path.join(root, name), recording=True):
+            out.append((day, file[:-4]))
     return out
 
 
@@ -146,25 +147,51 @@ def read(day: date, symbol: str, root: str = BOOK_DIR) -> list[BookRow]:
     have no two-sided, uncrossed touch are dropped."""
     rows = []
     try:
-        with open(os.path.join(root, str(day), f"{symbol}.csv"), newline="") as f:
-            for raw in csv.DictReader(f):
-                try:
-                    bid, ask = float(raw["bid"]), float(raw["ask"])
-                    if bid <= 0 or ask <= bid:
-                        continue
-                    rows.append(
-                        BookRow(
-                            float(raw["ts"]),
-                            bid,
-                            ask,
-                            float(raw["imbalance"]) if raw.get("imbalance") else None,
-                            unpack(raw.get("bids") or ""),
-                            unpack(raw.get("asks") or ""),
-                        )
+        for raw in columnar.dict_rows(
+            os.path.join(root, str(day), f"{symbol}.csv"), recording=True
+        ):
+            try:
+                bid, ask = float(raw["bid"]), float(raw["ask"])
+                if bid <= 0 or ask <= bid:
+                    continue
+                rows.append(
+                    BookRow(
+                        float(raw["ts"]),
+                        bid,
+                        ask,
+                        float(raw["imbalance"]) if raw.get("imbalance") else None,
+                        unpack(raw.get("bids") or ""),
+                        unpack(raw.get("asks") or ""),
                     )
-                except KeyError, TypeError, ValueError:
-                    continue  # a line cut short by a crash
+                )
+            except KeyError, TypeError, ValueError:
+                continue  # a line cut short by a crash
     except OSError:
         return []
     rows.sort(key=lambda r: r.ts)
     return rows
+
+
+class RecordedBooks:
+    """Recorded books served back to a simulated algo (``--books-dir``): the latest row at
+    or before ``t``, at most ``max_age`` seconds old, so a simulated read sees only what had
+    been recorded by then. A quote-only row (no levels) or no row is a miss: the simulator
+    then builds its synthetic book. ``served`` / ``synthetic`` count the reads each way."""
+
+    def __init__(self, root: str = TTR_BOOK_DIR, max_age: float = 2.0) -> None:
+        self.root, self.max_age = root, max_age
+        self._days: dict[tuple[str, date], tuple[list[float], list[BookRow]]] = {}
+        self.served = self.synthetic = 0
+
+    def at(self, symbol: str, t: float) -> BookRow | None:
+        key = (symbol, ny_date(t))
+        if key not in self._days:
+            rows = [r for r in read(key[1], symbol, self.root) if r.bids and r.asks]
+            self._days[key] = ([r.ts for r in rows], rows)
+        stamps, rows = self._days[key]
+        i = bisect.bisect_right(stamps, t) - 1
+        if i >= 0 and t - stamps[i] <= self.max_age:
+            self.served += 1
+            return rows[i]
+        self.synthetic += 1
+        return None

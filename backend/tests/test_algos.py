@@ -99,6 +99,43 @@ def test_orb_full_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_orb_reads_the_quote_before_each_end_of_day_close(broker, monkeypatch):
+    """The backend stamps an order's arrival quote only from a line already streaming, so the
+    15:55 close goes out right after a quote read (execq measures the exit's crossing cost);
+    a failed read never holds the close up."""
+    import opening_range_breakout_algo as orb
+
+    now = [FAKE_NOW]
+    monkeypatch.setattr(orb, "now_ny", lambda: now[0])
+    specs = [(9, 30 + i, 100.5, 101.0, 100.0, 100.5, 1000) for i in range(15)]
+    specs += [(9, 45 + i, 100.8, 101.0, 100.6, 100.9, 900) for i in range(14)]
+    specs += [(9, 59, 101.0, 101.4, 101.0, 101.3, 2500)]
+    for sym in ("TSLA", "NVDA"):
+        broker.history[sym] = bars_for(DAY, specs)
+        broker.quotes[sym] = {
+            "symbol": sym, "bid": 101.28, "ask": 101.32, "last": 101.30, "spread_pct": 0.0004,
+        }  # fmt: skip
+    for s in orb.SYMBOLS:
+        broker.history.setdefault(s, [])
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+
+    async def run():
+        await algo._cycle()
+        assert {"TSLA", "NVDA"} <= set(algo.active)
+        broker.quotes.pop("NVDA")  # its quote now fails
+        now[0] = FAKE_NOW.replace(hour=15, minute=56)
+        broker.requests.clear()
+        await algo._cycle()
+        assert "TSLA" not in broker.positions and "NVDA" not in broker.positions
+        paths = [r.url.path for r in broker.requests]
+        for sym in ("TSLA", "NVDA"):
+            assert f"/market/quote/{sym}" in paths[: paths.index(f"/positions/close/{sym}")]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_orb_loss_limit_reads_the_fills_and_survives_a_restart(broker, monkeypatch):
     """11-23: a stop filled at 347.56 with $2.03 fees lost $12.71, but the
     estimate from the last position price (348.07, no fees) said -$8.65. The
@@ -127,6 +164,165 @@ def test_orb_loss_limit_reads_the_fills_and_survives_a_restart(broker, monkeypat
         algo._pnl_stale = True  # as after an exit
         await algo._cycle()
         assert algo.daily_pnl <= orb.DAILY_LOSS_LIMIT
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_exit_fill_is_the_closing_fills_average():
+    """The fills that closed the position: its own and untagged (by hand) ones on the exit side
+    after it opened, weighted by shares; never another algo's; None until every share is there."""
+    from utils import fills
+
+    since = FAKE_NOW.replace(hour=10)
+    at = lambda m: _utc(FAKE_NOW.replace(hour=10, minute=m))  # noqa: E731
+    execs = [
+        {"symbol": "AMD", "side": "SLD", "shares": 1.0, "price": 400.0, "orderRef": "algo:orb", "time": _utc(FAKE_NOW.replace(hour=9, minute=50))},  # before it opened
+        {"symbol": "AMD", "side": "SLD", "shares": 2.0, "price": 99.0, "orderRef": "algo:top_trade_rate", "time": at(5)},
+        {"symbol": "AMD", "side": "BOT", "shares": 3.0, "price": 100.0, "orderRef": "algo:orb", "time": at(1)},
+        {"symbol": "AMD", "side": "SLD", "shares": 2.0, "price": 101.0, "orderRef": "algo:orb", "time": at(10)},
+        {"symbol": "AMD", "side": "SLD", "shares": 1.0, "price": 104.0, "orderRef": "", "time": at(11)},
+    ]  # fmt: skip
+    assert fills.exit_fill(execs, "AMD", "algo:orb", "SLD", 3, since) == pytest.approx(102.0)
+    assert fills.exit_fill(execs[:4], "AMD", "algo:orb", "SLD", 3, since) is None  # 1 share short
+
+
+def test_read_exit_fill_waits_for_late_fills_but_not_for_an_unreachable_backend():
+    from utils import fills
+
+    since = datetime(2026, 12, 8, 10, 0, tzinfo=NY)
+    row = {"symbol": "AMD", "side": "SLD", "shares": 3.0, "price": 101.0, "orderRef": "algo:orb", "time": "2026-12-08T20:55:01+00:00"}  # fmt: skip
+
+    def reader(answers):
+        calls = []
+
+        async def executions():
+            calls.append(1)
+            return answers[min(len(calls), len(answers)) - 1]
+
+        return executions, calls
+
+    late, late_calls = reader([[], [], [row]])
+    assert asyncio.run(fills.read_exit_fill(late, "AMD", "algo:orb", "SLD", 3, since)) == 101.0
+    assert len(late_calls) == 3
+    down, down_calls = reader([None])
+    assert asyncio.run(fills.read_exit_fill(down, "AMD", "algo:orb", "SLD", 3, since)) is None
+    assert len(down_calls) == 1  # unreachable: no waiting
+
+
+def test_orb_logs_its_exit_at_the_fills(broker, monkeypatch):
+    """12-03: a break-even stop filled at 482.61 while the last position price seen was 484.36;
+    the exit line (read by pnl_check) carries the fill, the estimate only without fills."""
+    import opening_range_breakout_algo as orb
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=13, minute=40))
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    lines = []
+    monkeypatch.setattr(orb, "log", lines.append)
+    entry = FAKE_NOW.replace(hour=10, minute=0)
+
+    def pos():
+        return orb.ActivePosition(
+            symbol="AMD",
+            shares=1,
+            entry_price=480.44,
+            stop_price=470.0,
+            entry_time=entry,
+            last_market_price=484.36,
+        )
+
+    broker.executions = [
+        {"symbol": "AMD", "side": "SLD", "shares": 1.0, "price": 482.61, "orderRef": "algo:orb", "time": _utc(FAKE_NOW.replace(hour=13, minute=37))}
+    ]  # fmt: skip
+
+    async def run():
+        await algo._handle_exit("AMD", pos())
+        assert "exited @ 482.61 (fills) realized=+2.17" in lines[-1]
+        broker.executions = []
+        await algo._handle_exit("AMD", pos())
+        assert "exited ~@ 484.36 est. realized=+3.92" in lines[-1]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_orb_logs_a_1555_close_at_its_fills_reported_after_the_close(broker, monkeypatch):
+    """12-08: ADBE's 15:55 close was logged at 219.83, the last price seen, while it filled at
+    220.30; the line now waits for the fills IB reports a moment after the close."""
+    import opening_range_breakout_algo as orb
+
+    from utils import fills
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=15, minute=55))
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    lines = []
+    monkeypatch.setattr(orb, "log", lines.append)
+    algo.active["ADBE"] = orb.ActivePosition(
+        symbol="ADBE",
+        shares=2,
+        entry_price=221.0,
+        stop_price=215.0,
+        entry_time=FAKE_NOW.replace(hour=10, minute=0),
+        last_market_price=219.83,
+    )
+    broker.positions["ADBE"] = {"symbol": "ADBE", "position": 2, "avgCost": 221.0}
+    broker.close_execs["ADBE"] = [
+        {"symbol": "ADBE", "side": "SLD", "shares": 2.0, "price": 219.70, "orderRef": "algo:orb", "time": _utc(FAKE_NOW.replace(hour=15, minute=55, second=1))}
+    ]  # fmt: skip
+
+    async def run():
+        await algo._flatten_all()
+        assert "[ADBE] exited @ 219.70 (fills) realized=-2.60" in lines[-1]
+        # No fills at all (e.g. a close IB hasn't filled): the estimate after the last read.
+        reads = sum(r.url.path == "/orders/executions" for r in broker.requests)
+        broker.executions = []
+        broker.requests.clear()
+        price = await fills.read_exit_fill(
+            algo.backend.executions, "ADBE", "algo:orb", "SLD", 2, FAKE_NOW
+        )
+        assert price is None
+        assert (
+            sum(r.url.path == "/orders/executions" for r in broker.requests)
+            == fills.EXIT_FILL_READS
+        )
+        assert reads >= 2  # the first read after the close didn't have the fill yet
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_vwap_reversion_logs_a_stop_exit_at_the_fills(broker, monkeypatch):
+    """12-07: DIA's broker stop filled at 506.54 while the last position price seen was 506.91; the exit
+    line (read by pnl_check) carries the fill, the estimate only without fills."""
+    import vwap_reversion_algo as vr
+
+    monkeypatch.setattr(vr, "now_ny", lambda: FAKE_NOW.replace(hour=13, minute=40))
+    algo = vr.VwapReversionAlgo()
+    algo.backend.http = broker.client()
+    lines = []
+    monkeypatch.setattr(vr, "log", lines.append)
+    entry = FAKE_NOW.replace(hour=13, minute=0)
+
+    def held():
+        algo.active["DIA"] = vr.ActivePosition(
+            symbol="DIA", shares=1, entry_price=507.39, target_price=510.0, stop_price=506.58,
+            entry_time=entry, last_market_price=506.91,
+        )  # fmt: skip
+
+    broker.executions = [
+        {"symbol": "DIA", "side": "SLD", "shares": 1.0, "price": 506.54, "orderRef": "algo:vwap_reversion", "time": _utc(FAKE_NOW.replace(hour=13, minute=15))}
+    ]  # fmt: skip
+
+    async def run():
+        held()
+        await algo._monitor({})  # the broker says flat: the stop took it out
+        assert "[DIA] exited @ 506.54 (fills) realized=-0.85 (stop)" in lines[-1]
+        broker.executions = []
+        held()
+        await algo._monitor({})
+        assert "[DIA] exited ~@ 506.91 est. realized=-0.48 (stop)" in lines[-1]
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -195,6 +391,90 @@ def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_soxl_logs_its_exit_net_from_the_fills(broker, monkeypatch):
+    """12-07: SOXS bought 18 @ 52.77 (commission 1.00), sold @ 53.11 (1.02): IB's realized P&L on the
+    closing fill is +4.10. The old line, from the position's average cost (52.8256: IB books the entry
+    commission into it), read +5.12, $1 under gross. A disaster stop's exit is logged too."""
+    import soxl_soxs_momentum_algo as sx
+
+    monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW.replace(hour=11))
+    monkeypatch.setattr(sx, "EXIT_PNL_READS", 1)
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo.backend.http = broker.client()
+    algo._entry_time = FAKE_NOW.replace(hour=9, minute=30)
+    lines = []
+    monkeypatch.setattr(sx, "log", lines.append)
+    held = sx.Holding("SOXS", 18, 52.77 + 1.000054 / 18)
+    sold = {"symbol": "SOXS", "side": "SLD", "shares": 18.0, "price": 53.11, "orderRef": "algo:soxl_soxs", "time": _utc(FAKE_NOW.replace(hour=10, minute=1))}  # fmt: skip
+
+    async def run():
+        broker.executions = [sold | {"realizedPNL": 4.100199}]
+        await algo._log_exit(held, 53.11, "regime-flip")
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (regime-flip)"
+        await algo._log_exit(held, None, "disaster stop")  # no price of its own: the fill's
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (disaster stop)"
+        broker.executions = [sold]  # the commission report (and realizedPNL) not in yet
+        await algo._log_exit(held, 53.11, "regime-flip")
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+5.12 est. (regime-flip)"
+        broker.executions = [sold | {"realizedPNL": 4.100199}]
+        lines.clear()
+
+        async def stop_filled():
+            return "filled"
+
+        async def flat():
+            return None
+
+        monkeypatch.setattr(algo, "_cancel_disaster_stop", stop_filled)
+        monkeypatch.setattr(algo, "_current_holding", flat)
+        assert await algo._exit(held, "regime-flip", "RTH") is True
+        assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (disaster stop)"
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_soxl_waits_briefly_for_a_closing_fills_report(broker, monkeypatch):
+    import soxl_soxs_momentum_algo as sx
+
+    monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW.replace(hour=11))
+    algo = sx.SoxlSoxsMomentumAlgo()
+    algo._entry_time = FAKE_NOW.replace(hour=9, minute=30)
+    lines, reads = [], []
+    monkeypatch.setattr(sx, "log", lines.append)
+    sold = {"symbol": "SOXS", "side": "SLD", "shares": 18.0, "price": 53.11, "orderRef": "algo:soxl_soxs", "time": _utc(FAKE_NOW.replace(hour=10, minute=1))}  # fmt: skip
+
+    async def executions():
+        reads.append(1)  # the commission report lands after the first read
+        return [sold] if len(reads) == 1 else [sold | {"realizedPNL": 4.100199}]
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(algo.backend, "executions", executions)
+    monkeypatch.setattr(sx.asyncio, "sleep", no_wait)
+    asyncio.run(algo._log_exit(sx.Holding("SOXS", 18, 52.8256), 53.11, "regime-flip"))
+    assert lines[-1] == "[SOXS] exited @ 53.11 pnl=+4.10 net (regime-flip)" and len(reads) == 2
+
+
+def test_exit_realized_needs_every_closing_fills_report():
+    from utils import fills
+
+    since = FAKE_NOW
+    t = _utc(FAKE_NOW.replace(hour=11))
+    execs = [
+        {"symbol": "SOXL", "side": "SLD", "shares": 10.0, "price": 33.0, "orderRef": "algo:soxl_soxs", "time": t, "realizedPNL": 2.5},
+        {"symbol": "SOXL", "side": "SLD", "shares": 20.0, "price": 33.0, "orderRef": "algo:soxl_soxs", "time": t, "realizedPNL": 5.0},
+        {"symbol": "SOXL", "side": "SLD", "shares": 5.0, "price": 33.0, "orderRef": "algo:other", "time": t, "realizedPNL": 99.0},
+    ]  # fmt: skip
+    assert fills.exit_realized(execs, "SOXL", "algo:soxl_soxs", "SLD", 30, since) == pytest.approx(
+        7.5
+    )
+    assert fills.exit_realized(execs[:1], "SOXL", "algo:soxl_soxs", "SLD", 30, since) is None
+    execs[1] = {k: v for k, v in execs[1].items() if k != "realizedPNL"}
+    assert fills.exit_realized(execs, "SOXL", "algo:soxl_soxs", "SLD", 30, since) is None
 
 
 def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
@@ -518,6 +798,130 @@ def test_dual_momentum_allocates_then_rotates_defensive(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_dual_momentum_rotation_logs_realized_at_the_fills(broker, monkeypatch):
+    """A rotation sell logs `realized=` (before fees, fills' average vs IB's average cost) as
+    scripts/pnl_check.py reads it: without it every rotation day was a CHECK (12-04: scorecard
+    +74.28 vs 0 logged exits). No cost or no fill logs no guessed P&L."""
+    import importlib.util
+    from pathlib import Path
+
+    import etf_dual_momentum_algo as dm
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "pnl_check.py"
+    spec = importlib.util.spec_from_file_location("pnl_check", script)
+    pnl_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pnl_check)
+
+    lines = []
+    monkeypatch.setattr(dm, "log", lines.append)
+    broker.quotes["SCHX"] = {
+        "symbol": "SCHX",
+        "bid": 28.68,
+        "ask": 28.69,
+        "last": 28.68,
+        "spread_pct": 0.0003,
+    }
+    broker.positions["SCHX"] = {"symbol": "SCHX", "position": 72, "avgCost": 27.62}
+    algo = dm.EtfDualMomentumAlgo()
+    algo.backend.http = broker.client()
+    algo.holding = "SCHX"
+
+    async def run():
+        # The algo's own 72 shares (the ledger) at IB's average cost.
+        algo.backend.ledger.add("SCHX", 72)
+        assert await algo._sell_holding(await algo.backend.owned_positions())
+        fill = broker.orders_of("limit", action="SELL")[-1]["limit_price"]
+        want = (fill - 27.62) * 72
+        assert f"(fills @ {fill:.2f}) realized={want:+.2f} est." in lines[-1]
+        assert [float(v) for v in pnl_check.PNL.findall(lines[-1])] == [round(want, 2)]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+    assert dm._realized({"avgCost": 10.0}, 3, 9.5).endswith("realized=-1.50 est.")
+    assert dm._realized({"avgCost": 10.0}, 0, 9.5) == ""  # nothing filled
+    assert dm._realized({}, 3, 9.5, -2.52).endswith("realized=-2.52 net")  # IB's, no cost needed
+    assert dm._realized({}, 3, 9.5) == ""  # no cost: no guessed P&L
+
+
+def test_dual_momentum_rotation_logs_its_net_from_the_sells_fills(broker, monkeypatch):
+    """The rotation sell's line carries IB's realized P&L of its own fills (after both
+    commissions, the scorecard's net), not the estimate against IB's average cost."""
+    import etf_dual_momentum_algo as dm
+
+    lines = []
+    monkeypatch.setattr(dm, "log", lines.append)
+    broker.quotes["SCHX"] = {"symbol": "SCHX", "bid": 28.68, "ask": 28.69, "last": 28.68, "spread_pct": 0.0003}  # fmt: skip
+    broker.positions["SCHX"] = {"symbol": "SCHX", "position": 72, "avgCost": 27.62}
+    algo = dm.EtfDualMomentumAlgo()
+    algo.backend.http = broker.client()
+    algo.holding = "SCHX"
+
+    async def executions():
+        oid = broker.orders[-1]["orderId"]
+        return [
+            {"symbol": "SCHX", "side": "SLD", "shares": 72.0, "orderId": oid, "realizedPNL": 72.5}
+        ]
+
+    monkeypatch.setattr(algo.backend, "executions", executions)
+
+    async def run():
+        algo.backend.ledger.add("SCHX", 72)
+        assert await algo._sell_holding(await algo.backend.owned_positions())
+        assert lines[-1].endswith("realized=+72.50 net"), lines
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_order_realized_sums_only_a_closing_orders_reported_fills():
+    from utils import fills
+
+    rows = [
+        {"orderId": 7, "shares": 3.0, "realizedPNL": 1.5},
+        {"orderId": 7, "shares": 2.0, "realizedPNL": -0.25},
+        {"orderId": 8, "shares": 5.0, "realizedPNL": 99.0},
+    ]
+    assert fills.order_realized(rows, 7, 5) == 1.25
+    assert fills.order_realized(rows, "7", 5) == 1.25  # ids compared as text
+    assert fills.order_realized(rows, 7, 6) is None  # not every share's fill is in
+    assert fills.order_realized(rows, None, 5) is None
+    rows[1] = {"orderId": 7, "shares": 2.0, "realizedPNL": None}  # its report not in yet / opening
+    assert fills.order_realized(rows, 7, 5) is None
+
+
+def test_read_order_realized_waits_only_for_a_pending_report(monkeypatch):
+    from utils import fills
+
+    reads = []
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(fills.asyncio, "sleep", no_wait)
+    fill = {"orderId": 7, "shares": 5.0}
+
+    async def late():
+        reads.append(1)
+        return [fill] if len(reads) == 1 else [fill | {"realizedPNL": 3.0}]
+
+    assert asyncio.run(fills.read_order_realized(late, 7, 5)) == 3.0 and len(reads) == 2
+    reads.clear()
+
+    async def none():
+        reads.append(1)
+        return []
+
+    assert asyncio.run(fills.read_order_realized(none, 7, 5)) is None and len(reads) == 1
+    reads.clear()
+
+    async def never():
+        reads.append(1)
+        return [fill]
+
+    assert asyncio.run(fills.read_order_realized(never, 7, 5, reads=3)) is None and len(reads) == 3
 
 
 def test_dual_momentum_defaults_are_the_best_tested_configuration():
@@ -1078,6 +1482,47 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
         assert trail["orderId"] in broker.cancelled
         assert broker.orders_of("limit", "SELL")[-1]["quantity"] == pos.shares
         assert algo._in_cooldown("AAPL")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_news_sentiment_logs_an_outside_close_at_the_fills(broker, monkeypatch):
+    """12-04: UNH's broker trail filled at 367.34 on the opening print while the last price
+    seen was 369.13; the exit line (read by pnl_check) carries the fill, the estimate only
+    without fills, and never another algo's fill."""
+    import news_sentiment_algo as nsa
+
+    lines = []
+    monkeypatch.setattr(nsa, "log", lines.append)
+    algo = nsa.NewsSentimentAlgo()
+    algo.backend.http = broker.client()
+    entry = FAKE_NOW.replace(hour=10, minute=8)
+
+    def pos():
+        return nsa.ActivePosition(
+            symbol="UNH",
+            shares=2,
+            entry_price=365.80,
+            entry_time=entry,
+            last_market_price=369.13,
+        )
+
+    fill = {
+        "symbol": "UNH",
+        "side": "SLD",
+        "shares": 2.0,
+        "price": 367.34,
+        "time": _utc(entry + timedelta(days=1)),
+    }
+
+    async def run():
+        broker.executions = [{**fill, "orderRef": "algo:news_sentiment"}]
+        await algo._finalize_exit("UNH", pos(), "closed externally")
+        assert lines[-1] == "[UNH] exited @ 367.34 (fills) pnl=+3.08 (closed externally)"
+        broker.executions = [{**fill, "orderRef": "algo:orb"}]  # another algo's sell
+        await algo._finalize_exit("UNH", pos(), "closed externally")
+        assert lines[-1] == "[UNH] exited @ 369.13 est. pnl=+6.66 (closed externally)"
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -2243,6 +2688,26 @@ def test_top_trade_rate_scales_out_only_when_it_pays(broker, monkeypatch):
     assert tp_qty == 5
 
 
+def test_top_trade_rate_shorts_convert_at_the_all_cost_line(monkeypatch):
+    """XS1: a short's adjustable stop converts to the trail a tick past the all-cost break-even
+    line, not at +0.5 R; its take-profit price stays at +0.5 R; longs are unchanged, and
+    TTR_SHORT_BE_AT_COST=0 gives shorts the long rule back."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder (XS1's scope)
+    # short 100 shares at 50.00, stop 50.50 (R = 0.50): the +0.5 R arm is 49.75
+    exits, tp_price, _, trigger = tt.TopTradeRateAlgo._native_exits(100, 50.0, 50.5, side=-1)
+    start = exits["stop_adjust_stop_price"]
+    assert 49.75 < start < 50.0 and _covers_costs(start, 50.0, -1, 100)
+    assert trigger == exits["stop_adjust_trigger_price"] == round(start - 0.01, 2)
+    assert tp_price == 49.75
+    long_exits, _, _, long_trigger = tt.TopTradeRateAlgo._native_exits(100, 50.0, 49.5)
+    assert long_trigger == long_exits["stop_adjust_trigger_price"] == 50.25
+    monkeypatch.setattr(tt, "SHORT_BE_AT_COST", False)
+    _, _, _, shipped = tt.TopTradeRateAlgo._native_exits(100, 50.0, 50.5, side=-1)
+    assert shipped == 49.75
+
+
 def test_top_trade_rate_no_entries_just_before_a_session_change(broker, monkeypatch):
     """Inside an RTH+EXT block the 16:00 change still blocks entries near it."""
     tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=15, minute=54))
@@ -2327,6 +2792,7 @@ def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     """The mirror image: sells at the bid, with the stop above and the broker
     exits below, and the take-profit buys back half."""
     tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder (XS1's scope)
     _ttr_market(broker, ["AAA"])
     _ttr_book(broker, "AAA", -0.8)
     _ttr_signal(algo, ["AAA"])
@@ -2340,8 +2806,11 @@ def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     assert stop["stop_price"] == round(entry["limit_price"] * (1 + pos.stop_pct), 2)
     assert stop["stop_adjust_trigger_price"] < entry["limit_price"]
     assert _covers_costs(stop["stop_adjust_stop_price"], entry["limit_price"], -1, pos.shares)
+    # XS1: the short converts a tick past the all-cost line; the take-profit stays at +0.5 R
+    assert stop["stop_adjust_trigger_price"] == round(stop["stop_adjust_stop_price"] - 0.01, 2)
+    r = stop["stop_price"] - entry["limit_price"]
     tp = broker.orders_of("limit", "BUY")[-1]
-    assert tp["limit_price"] == stop["stop_adjust_trigger_price"]
+    assert tp["limit_price"] == round(entry["limit_price"] - tt.BREAKEVEN_FRACTION * r, 2)
     assert (tp["quantity"], tp["oca_group"]) == (pos.shares // 2, stop["_oca_group"])
     assert algo.backend.ledger.shares("AAA") == -pos.shares
 
@@ -3663,5 +4132,88 @@ def test_pairs_exits_log_their_realized_pnl(broker, monkeypatch):
     asyncio.run(run())
     realized = [x for x in lines if "realized=" in x]
     buy = round(50.02 * (1 + ps.QUOTE_BUFFER_PCT), 2)
-    assert len(realized) == 1 and realized[0].endswith(f"realized={(51.0 - buy) * 4:+.2f}")
+    assert len(realized) == 1 and realized[0].endswith(f"realized={(51.0 - buy) * 4:+.2f} est.")
     assert realized[0].startswith("[XLF] closed 4 of 10")
+
+
+def test_pairs_logs_a_close_net_from_the_orders_fills(broker, monkeypatch):
+    """12-07: pairs' 4 exits logged 4.07 under the scorecard's gross: IB's average cost carries the
+    entry commission. A closing order logs IB's realized P&L of its own fills (after both
+    commissions, as the scorecard's net); an order that also opened shares keeps the estimate."""
+    import pairs_stat_arb_algo as ps
+
+    lines = []
+    monkeypatch.setattr(ps, "log", lines.append)
+    broker.quotes["XLF"] = {"symbol": "XLF", "bid": 50.0, "ask": 50.02, "last": 50.01, "spread_pct": 0.0004}  # fmt: skip
+    broker.positions["XLF"] = {"symbol": "XLF", "position": -10, "avgCost": 51.0}
+    rows = []
+
+    async def executions():
+        oid = broker.orders[-1]["orderId"]
+        return [r | {"orderId": oid} for r in rows]
+
+    async def run():
+        algo = ps.PairsStatArbAlgo()
+        algo.backend.http = broker.client()
+        algo.backend.ledger.add("XLF", -10)
+        monkeypatch.setattr(algo.backend, "executions", executions)
+        rows[:] = [{"symbol": "XLF", "side": "BOT", "shares": 4.0, "realizedPNL": 2.91}]
+        await algo._marketable_leg("XLF", "BUY", 4, gate_spread=False)  # cuts the short to 6
+        assert lines[-1].endswith("realized=+2.91 net"), lines
+        rows[:] = [  # another order's fill never counts
+            {"symbol": "XLF", "side": "BOT", "shares": 4.0, "realizedPNL": 2.91, "orderId": -1}
+        ]
+        monkeypatch.setattr(algo.backend, "executions", lambda: _rows(rows))
+        await algo._marketable_leg("XLF", "BUY", 4, gate_spread=False)
+        assert lines[-1].endswith(" est."), lines
+        monkeypatch.setattr(algo.backend, "executions", executions)
+        rows[:] = [{"symbol": "XLF", "side": "BOT", "shares": 12.0, "realizedPNL": 9.0}]
+        broker.positions["XLF"]["position"] = -2
+        await algo._marketable_leg("XLF", "BUY", 12, gate_spread=False)  # closes 2, opens 10
+        assert lines[-1].startswith("[XLF] closed 2 of 2") and lines[-1].endswith(" est."), lines
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+async def _rows(rows):
+    return rows
+
+
+def _ttr_close_refused(broker, monkeypatch, status, held):
+    """top trade rate's flip / time close refused with ``status`` while the account holds
+    ``held`` shares of the short (0 = none); returns the algo and the stops placed after."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    pos = _ttr_short(tt, native=True, hard_stop_id=7, adjust_trigger=49.5)
+    algo.active_positions["ABC"] = pos
+    broker.close_status["ABC"] = status
+    if held:
+        broker.positions["ABC"] = {"symbol": "ABC", "position": -held, "marketPrice": 50.1}
+
+    async def run():
+        await algo._close_now(pos, "time")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert 7 in broker.cancelled  # the broker stop goes first, as before
+    return algo, broker.orders_of("stop")
+
+
+def test_top_trade_rate_close_found_flat_places_no_stop(broker, monkeypatch):
+    """A close answered 404 (a broker exit flattened it a moment earlier, ABNB 11-27 / SPCX
+    12-01) with the account flat: no stop, which would open a long if it filled; the
+    position is left for the next positions read to book the exit."""
+    algo, stops = _ttr_close_refused(broker, monkeypatch, 404, held=0)
+    assert stops == []
+    assert "ABC" in algo.active_positions
+
+
+def test_top_trade_rate_close_found_flat_sizes_the_stop_to_what_is_held(broker, monkeypatch):
+    _, stops = _ttr_close_refused(broker, monkeypatch, 404, held=4)
+    assert [(s["quantity"], s["action"]) for s in stops] == [(4, "BUY")]
+
+
+def test_top_trade_rate_failed_close_re_places_the_full_stop(broker, monkeypatch):
+    """Any other failure: the full protective stop goes back, as before."""
+    _, stops = _ttr_close_refused(broker, monkeypatch, 500, held=10)
+    assert [(s["quantity"], s["action"]) for s in stops] == [(10, "BUY")]

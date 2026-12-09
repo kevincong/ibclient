@@ -312,6 +312,25 @@ def test_calibrate_compares_recorded_and_simulated_books(tmp_path):
     assert result["no_bars"] == [(day, "NOBARS")]
     text = calibrate.format_report(result)
     assert "persistence after 30 s" in text and "NOBARS" in text
+    assert "left out" not in text
+
+
+def test_calibrate_reports_the_symbol_days_its_floor_leaves_out(tmp_path):
+    """A watch of ~1 minute (top trade rate's books) falls under the default floor: it is counted and named as left
+    out, and a lower --min-reads compares it (12-07: the default left out 1,097 of book_ttr's 1,191 symbol-days)."""
+    store = DataStore(str(tmp_path / "data"))
+    fetch.generate(store, ["AAA"], 1, DAY, 3)
+    day = store.days()[0]
+    writer = book.BookWriter(str(tmp_path / "book"))
+    for r in edge.simulated_rows(MarketSim(store, SimParams()), "AAA", day)[:80]:
+        writer.write(day, "AAA", r.ts, r.bid, r.ask, r.imbalance)
+    writer.close()
+
+    result = calibrate.compare(str(tmp_path / "book"), str(tmp_path / "data"))
+    assert result["pairs"] == [] and result["too_few"] == 1
+    assert "left out: 1 symbol-day(s) under 200 reads" in calibrate.format_report(result)
+    result = calibrate.compare(str(tmp_path / "book"), str(tmp_path / "data"), min_reads=60)
+    assert [p["reads"] for p in result["pairs"]] == [80] and result["too_few"] == 0
 
 
 def test_calibrate_counts_signals_by_top_trade_rates_own_rule():

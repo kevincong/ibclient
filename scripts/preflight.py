@@ -4,7 +4,8 @@
 Usage: scripts/preflight.py [--backend URL] [--min-free-gb 10] [--skip-aws]
 Exit status 1 if anything is FAIL (not paper, IB down, disk nearly full); WARN lines need a look.
 
-Checks: /health is paper_trading with a DU account and IB connected; market data live; every algo
+Checks: /health is paper_trading with a DU account and IB connected; the portfolio holds every
+position TWS reports (else /positions answers 503); market data live; every algo
 and recorder that should run is running, not stale and not on an outdated env; free disk;
 the S3 backup settings, the credentials of the upload profile, a root default AWS profile; and
 that the last after-close / tick-close S3 sync was recent and without FAILED lines; and that the
@@ -27,6 +28,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 from backtest.redact import mask  # noqa: E402
 
+from app.core.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION  # noqa: E402
+
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 
 
@@ -47,10 +50,35 @@ def check_health(h: dict) -> list[tuple[str, str]]:
         )
     )
     err = h.get("connect_error") or {}
-    why = f" : IB error {err.get('code')}: {err.get('hint') or err.get('message')}" if err else ""
+    code, reason = err.get("code"), err.get("hint") or err.get("message")
+    why = (f" : IB error {code}: {reason}" if code is not None else f" : {reason}") if err else ""
     out.append(
         (OK if h.get("ib_connected") else FAIL, f"IB connected: {h.get('ib_connected')}{why}")
     )
+    sv = h.get("server_version")
+    if sv is not None:
+        ok = sv >= EARLY_SESSION_SERVER_VERSION
+        out.append(
+            (OK, f"TWS API server version {sv}")
+            if ok
+            else (
+                FAIL if EARLY_ENABLED else WARN,
+                f"TWS API server version {sv} < {EARLY_SESSION_SERVER_VERSION} (TWS 10.53): overnight "
+                "orders placed 20:00-21:00 ET carry includeEarly and are refused before they are sent; "
+                "update TWS, or set IB_INCLUDE_EARLY=0 and restart the backend and the algos",
+            )
+        )
+    pf = h.get("portfolio")
+    if pf is not None:
+        out.append(
+            (OK, "portfolio synced with positions")
+            if pf.get("synced")
+            else (
+                FAIL,
+                f"portfolio misses held {', '.join(pf.get('missing') or [])} for "
+                f"{pf.get('missing_s')} s: /positions answers 503 (restart the backend)",
+            )
+        )
     md = h.get("market_data") or {}
     lines = md.get("lines") or {}
     out.append(

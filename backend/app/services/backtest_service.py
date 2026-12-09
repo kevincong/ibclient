@@ -22,7 +22,7 @@ import time
 from collections import deque
 from datetime import date, datetime
 
-from backtest import BACKEND_DIR, DATA_DIR, RESULTS_DIR
+from backtest import BACKEND_DIR, DATA_DIR, RESULTS_DIR, columnar
 from backtest import scorecard as paper_scorecard
 from backtest.data import DataStore
 from backtest.reconcile import EXPECTATIONS
@@ -54,19 +54,17 @@ def _read_json(path: str):
 
 def _first_last_day(path: str) -> tuple[str, str, str] | None:
     """Dates of a bar file's first and last rows, and the first row's time of
-    day (HH:MM, New York), without reading it all."""
-    try:
-        with open(path, "rb") as f:
-            f.readline()  # header
-            first = f.readline().decode()
-            f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 400))
-            tail = [ln for ln in f.read().decode(errors="replace").splitlines() if ln.strip()]
-    except OSError:
+    day (HH:MM, New York), from its Parquet's date column only."""
+    stored = columnar.stored(path)
+    if stored is None:
         return None
-    if not first.strip() or not tail:
+    import pyarrow.parquet as pq
+
+    dates = pq.read_table(stored, columns=["date"]).column("date")
+    if len(dates) == 0:
         return None
-    return first[:10], tail[-1][:10], first[11:16]
+    first, last = str(dates[0]), str(dates[-1])
+    return first[:10], last[:10], first[11:16]
 
 
 class BacktestService:
@@ -85,7 +83,7 @@ class BacktestService:
         so no backtest does either."""
         folder = os.path.join(self.data_dir, "1min")
         try:
-            names = sorted(n for n in os.listdir(folder) if n.endswith(".csv"))
+            names = columnar.names(folder)
             sig = (os.stat(folder).st_mtime, len(names))
         except OSError:
             return {"symbols": [], "first_day": None, "last_day": None, "extended_hours": False}

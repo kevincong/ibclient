@@ -99,6 +99,7 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
             "data_dir": args.data,
             "news_dir": getattr(args, "news_dir", news.NEWS_DIR),
             "scans_dir": getattr(args, "scans_dir", scans.SCAN_DIR),
+            "books_dir": getattr(args, "books_dir", None),
             "label": label,
             "start": t0,
             "end": t1,
@@ -112,6 +113,15 @@ def _tasks(args, combos: list[dict], out_dir: str | None) -> tuple[list[dict], l
     return tasks, spans
 
 
+def _settings(args, overrides: dict) -> dict:
+    return runner.settings(
+        overrides,
+        args.data,
+        getattr(args, "books_dir", None),
+        getattr(args, "scans_dir", scans.SCAN_DIR),
+    )
+
+
 def _combine(results: list[dict]) -> dict:
     trades = [t for r in results for t in r["trades"]]
     open_rows = [t for r in results for t in r["open"]]
@@ -121,6 +131,11 @@ def _combine(results: list[dict]) -> dict:
         screener.update(r.get("screener") or {})
     if screener["recorded"] or screener["fixed"]:
         summary["screener"] = dict(screener)
+    books = Counter()
+    for r in results:
+        books.update(r.get("books") or {})
+    if books:
+        summary["books"] = dict(books)
     return {
         "summary": summary,
         "trades": trades,
@@ -169,7 +184,16 @@ def cmd_run(args) -> None:
     _write_csv(os.path.join(out, "trades.csv"), combined["trades"] + combined["open"])
     _write_csv(os.path.join(out, "journal.csv"), combined["journal"])
     with open(os.path.join(out, "summary.json"), "w") as f:
-        json.dump({"algo": args.algo, "overrides": overrides, **combined["summary"]}, f, indent=1)
+        json.dump(
+            {
+                "algo": args.algo,
+                "overrides": overrides,
+                **combined["summary"],
+                "settings": _settings(args, overrides),
+            },
+            f,
+            indent=1,
+        )
     print(f"{wall.monotonic() - started:.1f}s | results in {out}")
     if combined["errors"]:
         sys.exit(1)
@@ -222,7 +246,12 @@ def cmd_sweep(args) -> None:
     ]
     _write_csv(os.path.join(out, "sweep.csv"), flat)
     with open(os.path.join(out, "sweep.json"), "w") as f:
-        json.dump({"algo": args.algo, "fixed": fixed, "rows": rows}, f, indent=1)
+        settings = _settings(args, fixed) | {
+            "grid": names
+        }  # the grid's names vary per row (params)
+        json.dump(
+            {"algo": args.algo, "fixed": fixed, "settings": settings, "rows": rows}, f, indent=1
+        )
     print(f"{wall.monotonic() - started:.1f}s | results in {out}")
     if errors:
         sys.exit(1)
@@ -444,6 +473,13 @@ def cmd_reconcile(args) -> None:
         print(f"  ERROR {error}")
     rows = reconcile.match(real, combined["trades"] + combined["open"], args.match_seconds)
     print(f"{args.algo} {day}: simulated vs real (orderRef algo:{args.algo})")
+    books = combined["summary"].get("books")
+    if books:
+        reads = books.get("served", 0) + books.get("synthetic", 0)
+        print(
+            f"recorded books ({args.books_dir}): {books.get('served', 0)} of {reads} depth reads"
+            " served as recorded, the rest synthetic"
+        )
     print(reconcile.format_report(rows, still_open))
     if args.tally:
         reconcile.record(
@@ -467,6 +503,8 @@ def cmd_reconcile(args) -> None:
         print(reconcile.format_gaps(reconcile.entry_gaps(trades, args.algo)))
         print(reconcile.format_gap_parts(reconcile.entry_gap_parts(trades, args.algo)))
         exp = reconcile.EXPECTATIONS.get(args.algo)
+        if exp and exp.since:
+            t = reconcile.totals(args.tally, args.algo, exp.since)
         if exp and t["days"]:
             print(reconcile.format_check(args.algo, reconcile.check(t, real, exp)))
     if args.json:
@@ -520,6 +558,7 @@ def cmd_calibrate(args) -> None:
         date.fromisoformat(args.start) if args.start else date.min,
         date.fromisoformat(args.end) if args.end else date.max,
         fixed,
+        args.min_reads,
     )
     print(calibrate.format_report(result))
     if args.json:
@@ -601,9 +640,38 @@ def cmd_execq(args) -> None:
     print(execq.main(args.days, args.dir or execq.EXECUTIONS_DIR, bars))
 
 
+def cmd_markout(args) -> None:
+    from . import markout
+
+    days = [d.strip() for d in (args.days or "").split(",") if d.strip()]
+    data = args.data or markout.DATA_DIR
+    folder = args.dir or os.path.join(data, "executions")
+    if args.action == "fetch":
+        days = days or markout.saved_days(folder)[-1:]
+        markout.fetch(days, args.backend, folder, data, dry=args.dry)
+        return
+    print(markout.main(days, folder, data))
+
+
 def cmd_data(args):
     from . import BACKEND_DIR, datasets
 
+    if args.parquet:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from . import DATA_DIR, columnar
+
+        today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+        done = columnar.convert_finished(DATA_DIR, today, dry_run=args.dry_run)
+        print(
+            f"{done['pending']} finished CSVs; converted {done['converted']} ({done['rows']} rows);"
+            f" left as CSV (not a table) {len(done['refused'])}; failed {len(done['failed'])}"
+            + (f"; STOPPED: {done['stopped']}" if done["stopped"] else "")
+        )
+        if done["failed"] or done["stopped"]:
+            raise SystemExit(1)
+        return
     if args.plan:
         for src, dst in datasets.backup_plan(BACKEND_DIR, not args.no_sensitive):
             print(f"{src} -> {dst}")
@@ -644,6 +712,11 @@ def main() -> None:
             "--scans-dir",
             default=scans.SCAN_DIR,
             help="recorded scans served as /watchlist/scan/{code} (default backtest/data/scans)",
+        )
+        p.add_argument(
+            "--books-dir",
+            help="recorded books served as /market/depth where one is at most 2 s old, else the"
+            " synthetic book (e.g. backtest/data/book_ttr: the books top trade rate read)",
         )
         p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD (default: all data)")
         p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
@@ -795,6 +868,16 @@ def main() -> None:
         default=scorecard.EXECUTIONS_DIR,
         help="folder whose excluded.json lists the e2e test fills to leave out",
     )
+    p.add_argument(
+        "--scans-dir",
+        default=scans.SCAN_DIR,
+        help="recorded scans served as /watchlist/scan/{code} (default backtest/data/scans)",
+    )
+    p.add_argument(
+        "--books-dir",
+        help="recorded books served as /market/depth where one is at most 2 s old, else the"
+        " synthetic book (e.g. backtest/data/book_ttr: the books top trade rate read)",
+    )
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
     p.set_defaults(func=cmd_reconcile)
@@ -830,6 +913,12 @@ def main() -> None:
     p.add_argument("--from", dest="start", help="first day, YYYY-MM-DD")
     p.add_argument("--to", dest="end", help="last day, YYYY-MM-DD")
     p.add_argument("--set", action="append", metavar="sim.NAME=VALUE", help="try a sim parameter")
+    p.add_argument(
+        "--min-reads",
+        type=int,
+        default=calibrate.MIN_READS,
+        help="smallest symbol-day compared (default 200; ~60 for top trade rate's own books, book_ttr)",
+    )
     p.add_argument("--json", metavar="FILE", help="also write the numbers as JSON")
     p.set_defaults(func=cmd_calibrate)
 
@@ -869,7 +958,15 @@ def main() -> None:
         action="store_true",
         help="copy the finished days of the recordings to S3 (TICK_S3_BUCKET, AWS_PROFILE, AWS_REGION in .env)",
     )
-    p.add_argument("--dry-run", action="store_true", help="with --sync: show, don't upload")
+    p.add_argument(
+        "--dry-run", action="store_true", help="with --sync / --parquet: show, don't change"
+    )
+    p.add_argument(
+        "--parquet",
+        action="store_true",
+        help="convert every finished data CSV to Parquet (checked value by value, then the CSV removed;"
+        " today's recordings and tick days are left)",
+    )
     p.set_defaults(func=cmd_data)
 
     p = sub.add_parser("tickcheck", help="data quality of recorded tick days (before a judge)")
@@ -900,6 +997,19 @@ def main() -> None:
         "(default backtest/data/scans_bars,backtest/data/ttr_dyn)",
     )
     p.set_defaults(func=cmd_execq)
+
+    p = sub.add_parser(
+        "markout", help="where the mid went 5 s .. 15 min after each real order filled (bp)"
+    )
+    p.add_argument("action", nargs="?", default="report", choices=("report", "fetch"))
+    p.add_argument("--days", help="YYYY-MM-DD[,...] saved days (default: the latest)")
+    p.add_argument(
+        "--data", help="data root (default backtest/data): markout_5s/, ttr_5s/, executions/"
+    )
+    p.add_argument("--dir", help="executions folder (default DATA/executions)")
+    p.add_argument("--dry", action="store_true", help="fetch: only count the requests")
+    p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))
+    p.set_defaults(func=cmd_markout)
 
     p = sub.add_parser("outages", help="when the backend had no IB connection, per day")
     p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
