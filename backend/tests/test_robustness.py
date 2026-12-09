@@ -732,3 +732,76 @@ def test_every_share_of_the_lines_fits_the_account_limit():
     mcp = Path(__file__).parents[1] / "mcp_server.py"
     share = int(re.search(r'IB_MAX_MKT_LINES", "(\d+)"', mcp.read_text()).group(1))
     assert md.MAX_LINES + 4 * share <= 90
+
+
+def test_a_refused_depth_line_backs_off_instead_of_asking_every_poll(monkeypatch):
+    """12-09: IB refused every book (error 309) while this backend held 1 of the 3 lines, and
+    each poll asked again: 2,860 refused requests in 2.3 h. After a refusal the backend stays at
+    the books it holds for DEPTH_BACKOFF (a book it holds keeps working), then asks IB once more."""
+    from app.core import market_data as md
+    from app.core.errors import MarketDataError
+
+    asked: list[int] = []
+
+    class IB:
+        def isConnected(self):
+            return True
+
+        def reqMktDepth(self, contract, numRows, isSmartDepth):
+            asked.append(contract.conId)
+            return SimpleNamespace(domBids=[], domAsks=[])
+
+        def cancelMktDepth(self, contract, isSmartDepth=False):
+            asked.append(-contract.conId)
+
+    ib = IB()
+    monkeypatch.setattr(md, "ib_connection", SimpleNamespace(get_ib=lambda: ib, epoch=1))
+    budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
+    pool = md._DepthPool(budget)
+
+    def c(con_id):
+        return SimpleNamespace(conId=con_id, symbol=f"S{con_id}", exchange="SMART")
+
+    async def run():
+        async with pool.ticker(c(1), 10, True):  # the book this process holds
+            async with pool.ticker(c(2), 10, True):
+                budget.refused(c(2))  # IB: 309 for book 2, with only book 1 held here
+            assert budget.limit == 1 and pool.active() == 1
+            assert -2 not in asked, "cancelled a book IB never opened"
+            for _ in range(5):  # every poll of book 2 in the backoff: refused here, not by IB
+                with pytest.raises(MarketDataError, match="after IB refused a line"):
+                    async with pool.ticker(c(2), 10, True):
+                        pass
+            assert asked == [1, 2], "asked IB again inside the backoff"
+            async with pool.ticker(c(1), 10, True):  # the held book still reads
+                pass
+        budget._cap_until = 0.0  # DEPTH_BACKOFF later: IB is asked once more
+        async with pool.ticker(c(2), 10, True):
+            assert asked[-1] == 2 and budget.limit == 3
+        budget.refused(c(3))  # a refusal with none held elsewhere: no book at all, at once
+        async with pool.ticker(c(2), 10, True):  # ... except one already held
+            pass
+        pool.drop_all()
+        budget.refused(c(4))
+        assert budget.limit == 0
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        with pytest.raises(MarketDataError):
+            async with pool.ticker(c(5), 10, True):
+                pass
+        assert loop.time() - t0 < 0.5, "waited LINE_WAIT for a line IB won't give"
+
+    asyncio.run(run())
+
+
+def test_error_309_reaches_the_depth_budget(monkeypatch):
+    from app.core import market_data as md
+
+    assert md.depth_lines.refused in ib_connection.depth_full_callbacks  # wired at import
+    seen = []
+    monkeypatch.setattr(ib_connection, "depth_full_callbacks", [seen.append])
+    contract = SimpleNamespace(symbol="CNC", conId=13878278)
+    ib_connection._on_error(
+        442699, 309, "Max number (3) of market depth requests has been reached", contract
+    )
+    assert seen == [contract]

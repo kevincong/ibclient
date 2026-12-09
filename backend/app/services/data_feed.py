@@ -16,8 +16,8 @@ from datetime import datetime
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
+from app.core.market_data import depth_lines, market_data
 from app.core.market_data import lines as market_data_lines
-from app.core.market_data import market_data
 from app.services.market_service import market_service
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,8 @@ def market_data_status() -> dict:
         "blocked": link_down + (sorted(ib_connection.data_lost_reasons) if competing else []),
         # Streaming quote lines this process holds, of its IB_MAX_MKT_LINES budget.
         "lines": {"used": market_data_lines.used(), "limit": market_data_lines.limit},
+        # Market-depth lines (IBKR allows 3 per account); limit < 3 = lowered after IB refused one.
+        "depth_lines": {"used": depth_lines.used(), "limit": depth_lines.limit},
     }
 
 

@@ -69,6 +69,10 @@ MIN_LINES = 10
 # which the next symbol's polls were all rejected.
 MAX_DEPTH_LINES = int(os.environ.get("IB_MAX_DEPTH_LINES", "3"))
 DEPTH_MIN_IDLE = 3.0
+# IB refused a depth line (error 309) while this process held fewer than 3: something else
+# holds the rest. Stay at what is held for this long, then ask IB once more. 12-09: retried
+# every ~2.5 s instead, 2,860 refused requests in 2.3 h.
+DEPTH_BACKOFF = 60.0
 
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
@@ -155,14 +159,52 @@ class _LineBudget:
         pool._drop(key, sub)
         return True
 
+    def full_message(self) -> str:
+        text = self.full.format(limit=self.limit)
+        if self.limit < self._limit:
+            left = max(0.0, self._cap_until - time.monotonic())
+            text += f" (lowered from {self._limit} after IB refused a line, for {left:.0f} s more)"
+        return text
+
     async def make_room(self, started: float) -> None:
-        """Free a line now, or wait a moment for one; raise after LINE_WAIT."""
+        """Free a line now, or wait a moment for one; raise after LINE_WAIT (at once when
+        IB left this process no line at all)."""
         if self.release_idle():
             return
         loop = asyncio.get_running_loop()
-        if loop.time() - started >= LINE_WAIT:
-            raise MarketDataError(self.full.format(limit=self.limit))
+        if self.limit == 0 or loop.time() - started >= LINE_WAIT:
+            raise MarketDataError(self.full_message())
         await asyncio.sleep(0.05)
+
+
+class _DepthBudget(_LineBudget):
+    """IB's 3 market-depth lines. A refusal (error 309) while this process holds fewer means
+    another client or a TWS window holds the others: asking again every poll only repeats the
+    refusal. Stay at the lines held (0 included) for DEPTH_BACKOFF, then ask IB once more."""
+
+    def refused(self, contract) -> None:
+        key = getattr(contract, "conId", None)
+        held = sum(
+            1 for pool in self.pools for k, sub in pool._subs.items() if k != key and not sub.dead
+        )
+        first = self.limit == self._limit
+        self._cap = held if self._cap is None or self.limit == self._limit else min(self._cap, held)
+        self._cap_until = time.monotonic() + DEPTH_BACKOFF
+        if first:
+            log.warning(
+                "IB refused a market-depth line for %s (error 309) with %d held here: another "
+                "client or a TWS window holds the rest; using at most %d for %d s",
+                getattr(contract, "symbol", "?"),
+                held,
+                self.limit,
+                DEPTH_BACKOFF,
+            )
+        for pool in self.pools:
+            sub = pool._subs.get(key)
+            if sub is not None:
+                sub.dead = sub.ended = True  # refused: IB holds no line to cancel
+                if sub.refs == 0:
+                    pool._drop(key, sub)
 
 
 class _Pool:
@@ -421,8 +463,9 @@ ib_connection.lines_full_callbacks.append(lines.refused)
 ib_connection.data_restored_callbacks.append(market_data.drop_all)
 option_data = _OptionDataPool(lines)
 ib_connection.data_restored_callbacks.append(option_data.drop_all)
-depth_lines = _LineBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
+depth_lines = _DepthBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
 market_depth = _DepthPool(depth_lines)
+ib_connection.depth_full_callbacks.append(depth_lines.refused)
 ib_connection.stream_ended_callbacks += [
     market_data.stream_ended,
     option_data.stream_ended,
