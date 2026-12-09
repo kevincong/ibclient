@@ -836,7 +836,9 @@ read from the repo-root `.env` (git-ignored, never logged):
   expected, for at least `DN_PROT_GRACE_SECONDS` (20: an algo's own exit cancels its
   stop seconds before the close fills); an algo that stopped; new error lines in an algo's run log (at
   most once per algo per `DN_REALERT_MINUTES`, and not while TWS is down: those are its 503s); a data
-  recorder that should be recording but has gone quiet.
+  recorder that should be recording but has gone quiet; the account's daily P&L (`/account/pnl`
+  `dailyPnL`, realized + unrealized, base currency) at or below -`DN_DAILY_LOSS_ALERT` (750; 0 = off),
+  which then stays open until the loss is back under 80% of that line. Alert only: nothing is stopped.
 - `DISCORD_WEBHOOK_CLAUDE`: never posted by the loop; `python
   backend/algo/utils/discord_notifier.py note "text"` posts one status note
   (the research loop's updates); it prints instead of logging, so it never opens a run log or
