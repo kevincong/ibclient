@@ -476,3 +476,27 @@ def test_an_exit_is_logged_at_its_fills_by_side(broker, monkeypatch):
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+def test_a_1555_close_is_logged_at_its_fills_reported_after_the_close(broker, monkeypatch):
+    """12-08: the 15:55 close of SAIL was sent at 15:55:14 and filled at 15:55:15, so the exit line,
+    written at once, carried the last price seen (26.10) instead of the fill (26.16). The line now
+    waits for the fills IB reports a moment after the close."""
+    algo = make_algo(broker, monkeypatch, [], now=NOW.replace(hour=15, minute=55))
+    lines = []
+    monkeypatch.setattr(gap, "log", lines.append)
+    entry = NOW.replace(hour=10, minute=0)
+    pos = gap.ActivePosition("SAIL", 1, 57, 25.96, 24.0, entry, last_market_price=26.10)
+    algo.active["SAIL"] = pos
+    broker.positions["SAIL"] = {"symbol": "SAIL", "position": 57, "avgCost": 25.96}
+    fill_time = NOW.replace(hour=15, minute=55, second=15).astimezone(ZoneInfo("UTC")).isoformat()
+    broker.close_execs["SAIL"] = [
+        {"symbol": "SAIL", "side": "SLD", "shares": 57.0, "price": 26.16, "orderRef": "algo:gap_continuation", "time": fill_time}
+    ]  # fmt: skip
+
+    async def run():
+        await algo._close(pos, "eod-flatten")
+        assert lines[-1].startswith("[SAIL] exited @ 26.16 (fills) realized=+11.40 (eod-flatten)")
+        await algo.backend.aclose()
+
+    asyncio.run(run())

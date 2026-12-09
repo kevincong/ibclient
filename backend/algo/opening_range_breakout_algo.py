@@ -413,9 +413,12 @@ class OpeningRangeBreakoutAlgo:
     async def _handle_exit(self, symbol: str, pos: ActivePosition) -> None:
         # The exit fills' price when they are there; else an estimate (the last position
         # price seen), which a stop filling through it can miss by dollars (12-03: AMD's
-        # break-even stop filled 1.75 under the 484.36 seen).
-        execs = await self.backend.executions()
-        filled = fills.exit_fill(execs or [], symbol, ORDER_REF, "SLD", pos.shares, pos.entry_time)
+        # break-even stop filled 1.75 under the 484.36 seen). A 15:55 close just sent fills a
+        # moment later: its fills are waited for a few seconds (12-08: ADBE's was booked at
+        # 219.83, the last price seen, while it filled at 220.30).
+        filled = await fills.read_exit_fill(
+            self.backend.executions, symbol, ORDER_REF, "SLD", pos.shares, pos.entry_time
+        )
         exit_price = filled or pos.last_market_price or pos.entry_price
         realized = (exit_price - pos.entry_price) * pos.shares
         self._estimated_pnl += realized
