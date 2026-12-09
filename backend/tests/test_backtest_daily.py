@@ -184,3 +184,49 @@ def test_cli_names_missing_daily_bars(tmp_path):
         cwd=BACKEND, capture_output=True, text=True,
     )  # fmt: skip
     assert run.returncode != 0 and "no daily bars for" in run.stderr
+
+
+def test_a_held_symbol_without_a_price_is_counted_and_warned():
+    """A symbol whose bars start later than the run earned 0 while held, silently (dm_adj's IEF
+    starts 2017-08-03, the dual momentum run 2006): the days are counted and the CLI warns."""
+    dates = _dates(6)
+    prices = {"AAA": [None, None, None, 100.0, 110.0, 121.0], "BBB": [100.0] * 6}
+    result = daily.backtest(
+        dates, prices, daily_strategies.hold("AAA"), cash=None, cost_bps=0, schedule="daily"
+    )
+    assert result.returns[:3] == [0.0, 0.0, 0.0]  # returns unchanged: still 0 without a price
+    assert result.unpriced == {"AAA": [3, dates[1], dates[3]]}  # day 3: no close the day before
+    (line,) = result.unpriced_warnings()
+    assert (
+        line
+        == f"held AAA on 3 day(s) without a price ({dates[1]}..{dates[3]}): counted as a 0 return"
+    )
+    held = daily.backtest(
+        dates, prices, daily_strategies.hold("BBB"), cash=None, cost_bps=0, schedule="daily"
+    )
+    assert held.unpriced == {} and held.unpriced_warnings() == []  # priced throughout: no warning
+
+
+def test_cli_warns_when_a_held_symbol_has_no_price(tmp_path):
+    store = DataStore(str(tmp_path))
+    dates = _dates(80, date(2023, 1, 2))
+    for symbol, first in (("SPY", 0), ("LATE", 40)):
+        rows = [
+            {"date": str(d), "open": 1, "high": 1, "low": 1, "close": 100 + k, "volume": 0}
+            for k, d in enumerate(dates) if k >= first
+        ]  # fmt: skip
+        store.save(symbol, rows, "1day")
+    out = tmp_path / "stats.json"
+    run = subprocess.run(
+        [
+            sys.executable, "-m", "backtest", "daily", "hold:LATE", "--data", str(tmp_path),
+            "--vs", "hold:SPY", "--cash", "", "--json", str(out),
+        ],
+        cwd=BACKEND, capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert "warning: hold:LATE: held LATE on 40 day(s) without a price" in run.stdout
+    assert "hold:SPY: held" not in run.stdout
+    stats = json.loads(out.read_text())
+    assert (
+        stats["hold:LATE"]["unpriced"]["LATE"]["days"] == 40 and "unpriced" not in stats["hold:SPY"]
+    )
