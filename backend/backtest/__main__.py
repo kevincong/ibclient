@@ -34,6 +34,7 @@ from . import (
     daily_strategies,
     edge,
     exits,
+    factors,
     fetch,
     news,
     quotes,
@@ -404,12 +405,13 @@ def cmd_daily(args) -> None:
     if split:
         before = split - timedelta(days=1)
         periods = [("before split", start, before), ("after split", split, end), *periods]
-    out = {}
+    out, results = {}, {}
     for spec, strategy, _ in built:
         schedule = args.schedule if spec == args.strategy else "monthly"
         result = daily.backtest(
             dates, prices, strategy, start, end, schedule, args.cost_bps, args.cash or None, members
         )
+        results[spec] = result
         out[spec] = {name: result.stats(a, b) for name, a, b in periods}
         if members is not None and spec == args.strategy and (cov := result.coverage_stats()):
             out[spec]["coverage"] = cov
@@ -431,6 +433,18 @@ def cmd_daily(args) -> None:
                 f"  {spec[:28]:28s} {s['cagr']:+7.1%} {s['vol']:6.1%} {s['sharpe']:6.2f} "
                 f"{s['max_dd']:6.1%} {s['turnover_per_year']:6.1f}"
             )
+    if args.factors:
+        table = factors.load(args.factor_file)
+        print(
+            f"Fama-French 5 + momentum (Newey-West t, {factors.NW_LAGS} lags; "
+            f"factors {min(table)}..{max(table)}): excess return on the factors"
+        )
+        for name, a, b in periods:
+            print(f"== factors, {name}")
+            for spec, result in results.items():
+                res = factors.regress(result.dates, result.returns, table, a, b)
+                out[spec][name]["factors"] = res
+                print(factors.describe(spec, res))
     if args.json:
         with open(args.json, "w") as f:
             json.dump(out, f, indent=1)
@@ -825,6 +839,12 @@ def main() -> None:
     p.add_argument("--cost-bps", type=float, default=5.0, help="cost per unit of traded weight")
     p.add_argument("--cash", default="BIL", help="what idle weight earns ('' for nothing)")
     p.add_argument("--json", help="also write the stats as JSON")
+    p.add_argument(
+        "--factors",
+        action="store_true",
+        help="also regress each strategy's daily excess return on the Fama-French 5 factors + momentum",
+    )
+    p.add_argument("--factor-file", default=factors.FACTOR_FILE, help="factor table (ff_factors)")
     p.add_argument(
         "--universe",
         help="point-in-time membership CSV (date,tickers), e.g. backtest/data/sp500/components.csv: "
