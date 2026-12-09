@@ -140,6 +140,12 @@ CATALOG: list[Dataset] = [
         "point-in-time S&P 500 membership (github.com/fja05680/sp500, MIT)",
         "download the commit in backtest/data/sp500/SOURCE.txt (components.csv, ticker_start_end.csv)",
     ),
+    _mkt(
+        "ff_factors",
+        "Fama-French daily 5 factors + momentum (Kenneth R. French Data Library; `daily --factors`)",
+        "download the library's daily 5-factor and momentum zips into ff_factors/raw (README.txt) and join"
+        " them on date into factors_daily (percent per day)",
+    ),
     _mkt("bars30", "30-day 1-min bars"),
     _mkt("orb20y", "ORB 20-name set, bars"),
     _mkt("orb1123", "ORB 11-23 set, bars"),

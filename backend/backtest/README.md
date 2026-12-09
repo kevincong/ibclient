@@ -250,6 +250,21 @@ rest BIL. On 2011-12..2026-11 they reproduce the 2026-11-20 scratch test
 (term 1.00/1 day Sharpe 0.78 / 0.54 vs SPY 1.06 / 0.65 before / after
 2019-07; vol-managed 15: 0.97 / 0.63).
 
+### Factor exposure (`--factors`)
+
+Is a daily strategy's return more than known factor exposure? `--factors` regresses each strategy's
+daily excess return (return - rf) on the Fama-French five factors plus momentum
+(`backtest/data/ff_factors`, Kenneth R. French Data Library; `factors.py`), per period of the run:
+
+    python -m backtest daily dual_momentum --data backtest/data/dm_adj --schedule daily \
+        --split 2017-01-01 --vs hold:SPY --vs hold:IEF --factors
+
+It prints alpha per year with its Newey-West t (5 lags: a strategy that holds for weeks has
+autocorrelated daily returns, which inflates the plain t), each factor's beta (t) and R^2, and how
+many of the period's days the factor file covers: the library is updated monthly, so the last
+weeks of a run have no factors and are left out. `--json` also gets the numbers. A strategy whose
+alpha t stays near 0 earns its return from the betas (`hold:SPY` reads beta 1, alpha ~0, R^2 0.99).
+
 ### Point-in-time universe (`--universe`)
 
 A stock list picked today (today's large caps) holds the later winners and
