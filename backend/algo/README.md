@@ -237,7 +237,13 @@ distance, capped at $1,500 notional:
   starting at break-even **after all costs** (both commissions, half the
   quoted spread at entry, 2 bp slippage; `app/core/costs.breakeven_stop`) and
   trailing 1× stop width behind the high. When the costs reach past +0.5×
-  stop (a 1-share position), IB converts later, just past them. No
+  stop (a 1-share position), IB converts later, just past them. A **short**
+  converts as soon as price is a tick past the all-cost line
+  (`TTR_SHORT_BE_AT_COST`, default `1`; `0` = the +0.5× rule): a 5-s replay of
+  ttr's real shorts of 12-02..12-08 netted +0.159 R per short more (t 3.38,
+  120 shorts), with its tune days 11-24..12-01 at +0.190 R. Its take-profit,
+  when the scale-out is on, stays at +0.5×; the software ladder below
+  keeps +0.5× for both sides. No
   5-second polling delay and no cancel/replace window without a stop.
   `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
   back to the software ladder: ratchet to the same all-cost break-even,
@@ -761,6 +767,7 @@ If you start/stop them manually:
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
 | `OFI_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ofi/`; the dashboard's Start sets it) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
+| `TTR_SHORT_BE_AT_COST`| `1` (`0`: shorts at +0.5×) | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
 | `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|

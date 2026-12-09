@@ -862,7 +862,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ≤$1.5k). Exits are the same for both sides, mirrored (`ActivePosition.side`),
   and broker-managed by default (`TTR_NATIVE_EXITS`): an IB adjustable stop that
   IB converts at +0.5×stop into a trail from break-even after all costs
-  (1×stop behind the best price); software widens the trail in tiers. The whole position rides it:
+  (1×stop behind the best price); a short converts a tick past that all-cost line instead
+  (`TTR_SHORT_BE_AT_COST`, default on: pre-registered XS1, +0.159 R per short in its judge); software widens the trail in tiers. The whole position rides it:
   the mini-profit scale-out is off by default (`SCALE_OUT_FRACTION = 0`; it
   lost more in backtests, its order fee being a third of its gain at this
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the

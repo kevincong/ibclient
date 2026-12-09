@@ -225,6 +225,12 @@ BREAKEVEN_FRACTION = 0.5  # mini-profit trigger = 0.5 x stop width: bank half,
 # with a much larger RISK_PER_TRADE.
 SCALE_OUT_FRACTION = 0.0
 TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop width
+# Shorts arm break-even at the all-cost line itself (TTR_SHORT_BE_AT_COST, default on; "0" = the
+# +BREAKEVEN_FRACTION x stop arm of longs): IB turns a short's stop into the trail from
+# break-even after all costs as soon as price is a tick past that line. Pre-registered XS1,
+# judged once on the ttr shorts of 12-02..12-08 replayed on 5-s bars: +0.159 R per short vs
+# the +0.5 R arm (t 3.38, n 120; +0.151 R without the largest; tune days 11-24..12-01 +0.190 R).
+SHORT_BE_AT_COST = os.environ.get("TTR_SHORT_BE_AT_COST", "1") != "0"
 # Dynamic trail tiers, in stop-width multiples: the further the runner goes,
 # the wider the (widen-only) trail. Thresholds/widths scale with the position's
 # stop width so quiet and wild symbols get equivalent treatment.
@@ -1419,8 +1425,9 @@ class TopTradeRateAlgo:
         (the worst-case fill): take profit on half at +BREAKEVEN_FRACTION R,
         and at that same price IB turns the stop into a trail that starts at
         break-even after all costs (never the raw entry) and trails
-        TRAIL_TIERS[0] R behind the high. Returns
-        (exits | None, take-profit price, take-profit shares, trigger)."""
+        TRAIL_TIERS[0] R behind the high. A short (SHORT_BE_AT_COST) converts a tick
+        past the all-cost line instead; its take-profit stays at +BREAKEVEN_FRACTION R.
+        Returns (exits | None, take-profit price, take-profit shares, trigger)."""
         if not NATIVE_EXITS:
             return None, 0.0, 0, 0.0
         r = abs(limit_price - stop_price)
@@ -1431,6 +1438,9 @@ class TopTradeRateAlgo:
         start = breakeven_stop(limit_price, side, shares, spread_half)
         if side * (trigger - start) <= 0:  # the costs reach past it: convert later
             trigger = round(start + side * 0.01, 2)
+        take_profit = trigger
+        if side < 0 and SHORT_BE_AT_COST:  # XS1: convert a tick past the all-cost line
+            trigger = round(start + side * 0.01, 2)
         exits = {
             "oca_type": 2,  # a take-profit fill shrinks the stop instead of cancelling it
             "stop_adjust_trigger_price": trigger,
@@ -1438,8 +1448,8 @@ class TopTradeRateAlgo:
             "stop_adjust_trailing_amount": trail,
         }
         # A position too small to scale out of just rides the adjustable stop.
-        tp_qty = scale_out_qty(shares, abs(trigger - limit_price))
-        return exits, trigger, tp_qty, trigger
+        tp_qty = scale_out_qty(shares, abs(take_profit - limit_price))
+        return exits, take_profit, tp_qty, trigger
 
     async def _place_take_profit(
         self, symbol: str, qty: int, price: float, oca_group: str | None, action: str = "SELL"
