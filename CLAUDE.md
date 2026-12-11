@@ -268,7 +268,8 @@ contents (PR #88 wiped the backtest data this way).
   values after cancel; IB allows 3 concurrent depth requests and rejects more
   with error 309 — books have their own budget (`IB_MAX_DEPTH_LINES`, 3; after a 309 with fewer held here,
   i.e. another client or TWS window holds the rest, it stays at the books held for 60 s, `DEPTH_BACKOFF`,
-  instead of asking IB on every poll; `/health` `market_data.depth_lines`): at it
+  instead of asking IB on every poll, doubling to 15 min while each re-probe is refused, one warning per episode;
+  `/health` `market_data.depth_lines` with `refusals` / `backoff_s`): at it
   a book nobody has read for 3 s (`DEPTH_MIN_IDLE`, above the algos' 1-2 s
   polls) is given up for the new one, else the request waits up to 5 s and fails
   with a 503 —, and `get_depth` drops a subscription with an empty book so the

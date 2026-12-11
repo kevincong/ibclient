@@ -73,6 +73,9 @@ DEPTH_MIN_IDLE = 3.0
 # holds the rest. Stay at what is held for this long, then ask IB once more. 12-09: retried
 # every ~2.5 s instead, 2,860 refused requests in 2.3 h.
 DEPTH_BACKOFF = 60.0
+# While IB keeps refusing (each re-probe refused again), the back-off doubles up to this; the first refusal of an
+# episode logs a warning, the rest only at debug. 12-10: one warning a minute, 277 in the day, with the 60 s fixed.
+DEPTH_BACKOFF_MAX = 900.0
 
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
@@ -180,25 +183,44 @@ class _LineBudget:
 class _DepthBudget(_LineBudget):
     """IB's 3 market-depth lines. A refusal (error 309) while this process holds fewer means
     another client or a TWS window holds the others: asking again every poll only repeats the
-    refusal. Stay at the lines held (0 included) for DEPTH_BACKOFF, then ask IB once more."""
+    refusal. Stay at the lines held (0 included) for DEPTH_BACKOFF, then ask IB once more; while
+    the re-probes keep being refused the wait doubles, up to DEPTH_BACKOFF_MAX."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.backoff = DEPTH_BACKOFF  # the current wait
+        self.episode_refusals = 0  # refusals in the current episode (0: none going on)
+        self._last_refusal = -math.inf
 
     def refused(self, contract) -> None:
         key = getattr(contract, "conId", None)
         held = sum(
             1 for pool in self.pools for k, sub in pool._subs.items() if k != key and not sub.dead
         )
-        first = self.limit == self._limit
-        self._cap = held if self._cap is None or self.limit == self._limit else min(self._cap, held)
-        self._cap_until = time.monotonic() + DEPTH_BACKOFF
-        if first:
-            log.warning(
-                "IB refused a market-depth line for %s (error 309) with %d held here: another "
-                "client or a TWS window holds the rest; using at most %d for %d s",
-                getattr(contract, "symbol", "?"),
-                held,
-                self.limit,
-                DEPTH_BACKOFF,
-            )
+        now = time.monotonic()
+        capped = self.limit < self._limit
+        # The same episode: refused again while capped, or at the first re-probe after the wait
+        # (within a minute of it ending). Later than that, the lines had been free: a new episode.
+        again = capped or now - self._last_refusal <= self.backoff + DEPTH_BACKOFF
+        if not again:
+            self.backoff, self.episode_refusals = DEPTH_BACKOFF, 0
+        elif not capped:  # a re-probe refused: wait longer before the next one
+            self.backoff = min(self.backoff * 2, DEPTH_BACKOFF_MAX)
+        self.episode_refusals += 1
+        self._last_refusal = now
+        self._cap = held if self._cap is None or not capped else min(self._cap, held)
+        self._cap_until = now + self.backoff
+        (log.warning if self.episode_refusals == 1 else log.debug)(
+            "IB refused a market-depth line for %s (error 309) with %d held here: another "
+            "client or a TWS window holds the rest; using at most %d for %d s (refusal %d of "
+            "this episode; while refused the wait doubles to %d s, later ones log at debug)",
+            getattr(contract, "symbol", "?"),
+            held,
+            self.limit,
+            self.backoff,
+            self.episode_refusals,
+            DEPTH_BACKOFF_MAX,
+        )
         for pool in self.pools:
             sub = pool._subs.get(key)
             if sub is not None:
