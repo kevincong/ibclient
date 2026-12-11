@@ -814,6 +814,17 @@ before the order had a low <= 0.9 x the previous close (the trigger is set in re
 [SEC Rule 201 FAQ](https://www.sec.gov/divisions/marketreg/rule201faq.htm) 1.2). Missing bars
 give unknown, and IB's bar lows can differ by cents from the listing market's trigger price.
 
+Stop fills get their own section: each order whose fills carry `stopOrderType` / `stopPrice`
+(saved from 2026-12-07; the level TWS last reported before the fill, a trail's ratcheted
+`trailStopPrice`) is measured against that level, `side x (fill - stop) / stop` in bp (positive =
+filled past the stop) and in dollars, by owner and by stop type, with the costliest three. A trail's
+(TRAIL / TRAIL LIMIT / FIX PEGGED) reported level can lag its last ratchet, which reads as a fill
+better than the stop. Beside it, the fill against the mid of the quote already streaming when the
+stop filled (`stopBid` / `stopAsk`), in half-spreads; a quote older than 5 s, or whose mid is more
+than 0.5% from the fill (a line that stopped updating can carry a young age), is counted, not used.
+On 12-08..12-10 (55 stop orders): median +2.2 bp, mean +3.6 bp past the stop (the break-even stop's
+model assumes 2 bp slippage, `app/core/costs.py`).
+
 ## Markouts after the fill (`markout.py`)
 
 `python -m backtest markout [--days DAY,...] [--data DIR]` puts each saved stock order (fills merged,
