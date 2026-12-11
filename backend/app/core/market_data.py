@@ -209,7 +209,10 @@ class _DepthBudget(_LineBudget):
         self.episode_refusals += 1
         self._last_refusal = now
         self._cap = held if self._cap is None or not capped else min(self._cap, held)
-        self._cap_until = now + self.backoff
+        if (
+            not capped
+        ):  # a refusal during a wait (a duplicate, or a request already in flight) keeps its end
+            self._cap_until = now + self.backoff
         (log.warning if self.episode_refusals == 1 else log.debug)(
             "IB refused a market-depth line for %s (error 309) with %d held here: another "
             "client or a TWS window holds the rest; using at most %d for %d s (refusal %d of "

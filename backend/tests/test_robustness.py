@@ -837,6 +837,14 @@ def test_a_lasting_depth_refusal_backs_off_longer_and_warns_once(monkeypatch, ca
         budget.refused(c)  # a new episode
         assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 1
         assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
-        budget.refused(c)  # refused again while still capped: same wait, same episode, no warning
-        assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 2
+        end = budget._cap_until
+        for _ in range(
+            5
+        ):  # refused again inside the 60 s wait (duplicate callbacks, requests in flight)
+            clock[0] += 10.0
+            budget.refused(c)
+            assert budget._cap_until == end, "a refusal during the wait pushed its end out"
+        assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 6
         assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+        clock[0] = end + 1.0
+        assert budget.limit == 3  # the wait ends on time
