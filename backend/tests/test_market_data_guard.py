@@ -737,3 +737,47 @@ def test_a_new_session_starts_responsive():
     conn.heartbeat_misses, conn.unresponsive_since = 5, 1.0
     conn.note_heartbeat(True)
     assert conn.responsive and conn.heartbeat_misses == 0
+
+
+def test_the_probe_slows_down_while_tws_has_lost_ibs_servers(monkeypatch):
+    """12-10 00:15-07:35 TWS was cut off from IB's servers: the 15 s probe's SPY history timed out each
+    time and its cancel drew error 366 (~500 an hour). While that link is down it probes every 5 min;
+    back to 15 s / 60 s once it returns."""
+    from app.services import data_feed
+
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    conn = IBConnection()
+    conn.data_competing_at, conn.heartbeat_misses = 1.0, 0  # feed lost (not live)
+    monkeypatch.setattr(data_feed, "ib_connection", conn)
+    monkeypatch.setattr(data_feed, "_last_probe", 1000.0)
+    clock = [1000.0 + data_feed.PROBE_LOST_SECONDS + 1]
+    monkeypatch.setattr(data_feed.time, "monotonic", lambda: clock[0])
+    conn.server_connected = False
+    assert not data_feed.probe_due()  # 16 s: the lost feed's pace would probe, the servers are gone
+    clock[0] = 1000.0 + data_feed.PROBE_SERVER_DOWN_SECONDS - 1
+    assert not data_feed.probe_due()
+    clock[0] = 1000.0 + data_feed.PROBE_SERVER_DOWN_SECONDS + 1
+    assert data_feed.probe_due()  # still probes, slowly (a missed 1102 can't strand the flag)
+    conn.server_connected = True
+    clock[0] = 1000.0 + data_feed.PROBE_LOST_SECONDS + 1
+    assert data_feed.probe_due()  # link back: the lost feed's 15 s again
+    assert data_feed.PROBE_SERVER_DOWN_SECONDS == 300.0
+
+
+def test_the_quote_fallback_asks_no_history_while_tws_has_lost_ibs_servers(monkeypatch):
+    """12-10 00:15-07:35: each of the Quote Recorder's 6 symbols tried the bar-close fallback ~120 times an
+    hour, each request timing out (30 s) and its cancel drawing error 366. Without IB's servers it can't
+    answer: no request, no close."""
+    service = market_mod.MarketService()
+    calls = []
+
+    async def history(contract, *args, **kwargs):
+        calls.append(contract.symbol)
+        return [{"close": 10.0}]
+
+    monkeypatch.setattr(service, "get_contract_history", history)
+    monkeypatch.setattr(market_mod.ib_connection, "server_connected", False)
+    aaa = SimpleNamespace(symbol="AAA", conId=1)
+    assert asyncio.run(service._read_last_bar_close(aaa)) is None and calls == []
+    monkeypatch.setattr(market_mod.ib_connection, "server_connected", True)
+    assert asyncio.run(service._read_last_bar_close(aaa)) == 10.0 and calls == ["AAA"]

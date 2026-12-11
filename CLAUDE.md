@@ -233,7 +233,7 @@ contents (PR #88 wiped the backtest data this way).
   immediate fresh-SPY confirmation probe (`data_feed.confirm_suspect`, at
   most one per 15 s); 162/165 with the "different IP address" text flag at
   once. `services/data_feed.py` also probes it with a fresh SPY quote + small SPY history
-  (startup, then every 15 s while lost / 60 s while live, from `/health` and
+  (startup, then every 15 s while lost / 60 s while live / 5 min while TWS has lost IB's servers, from `/health` and
   MCP `get_status`). A delayed SPY quote only counts if it carries prices
   (between sessions IB labels empty quotes `delayed`). Recovery = a fresh
   probe with no competing signal; pooled subscriptions are then dropped and
@@ -392,7 +392,7 @@ contents (PR #88 wiped the backtest data this way).
   touch, beside a price only (an L1 imbalance / microprice without a depth line); `data_type` is `none`
   when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
-  history pacing), historical bars
+  history pacing, and skipped while TWS has lost IB's servers), historical bars
   (`GET /market/history/{symbol}`; IB not answering within 30 s is a 504, not an empty
   list, which means IB has no bars; optional `end` = ISO date / datetime, New
   York time, to page back; `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted

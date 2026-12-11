@@ -562,6 +562,10 @@ class MarketService:
             raise
 
     async def _read_last_bar_close(self, contract):
+        if not ib_connection.server_connected:
+            # TWS has lost IB's servers: the request could only time out (30 s) and its cancel draws
+            # error 366. 12-10 00:15-07:35: 360 an hour from the Quote Recorder's 6 symbols alone.
+            return None
         try:
             bars = await self.get_contract_history(contract, "1 min", "1 D", use_rth=False)
         except UpstreamTimeoutError as e:  # a fallback: the quote / price go on without it
