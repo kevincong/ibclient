@@ -823,7 +823,8 @@ with the count, then once when it answers again, each failure in one line with t
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`), `make_logger` (console +
-per-run file logs), `breakeven_stop` / `half_spread` (`app/core/costs.py`:
+per-run file logs; `[MM-DD HH:MM:SS]` stamps for the algos running past midnight or deciding once a day: soxl,
+news, dual momentum, pairs, RSI, options, so `scripts/pnl_check.py` dates each line without guessing), `breakeven_stop` / `half_spread` (`app/core/costs.py`:
 a break-even stop is where a stop-out nets >= 0 after both IBKR Pro
 commissions, the exit's half-spread and 2 bp slippage — never the raw entry;
 the backend's hedge commissions use the same `commission`),

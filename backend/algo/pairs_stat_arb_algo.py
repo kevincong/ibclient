@@ -148,7 +148,9 @@ RES_DECIDE_START = time(15, 50)  # decide on (nearly) the close, as the backtest
 RES_DECIDE_END = time(15, 57)
 RES_HEDGE_MIN_CHANGE = 0.05  # re-size a hedge only past 5% of its target (or to/from 0)
 
-log = make_logger("pairs_stat_arb")
+# Dated lines: it decides about the same minute each day, so a time-only stamp wouldn't wrap
+# between days and scripts/pnl_check.py would read one day's lines as the next's (12-09 -> 12-10).
+log = make_logger("pairs_stat_arb", time_fmt="%m-%d %H:%M:%S")
 
 
 def residual_sscore(stock: list[float], etf: list[float]) -> tuple[float, float] | None:
