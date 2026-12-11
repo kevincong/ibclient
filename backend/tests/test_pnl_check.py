@@ -61,3 +61,33 @@ def test_dated_lines_cross_the_year_end(tmp_path):
     assert pc.day_lines("soxl_soxs", "2026-12-31", str(tmp_path)) == [
         "[12-31 20:00:00] algo running"
     ]
+
+
+def test_a_rotation_sell_is_an_exit(tmp_path):
+    """12-10: dual momentum's EFA -> IEF rotation logged 'rotated out ... realized=-53.34 net'; the
+    check counted 0 exits for it and flagged the day."""
+    _log(tmp_path, "etf_dual_momentum_20261208_193305.log", [
+        "[12-08 19:33:05] algo running via http://localhost:8000",
+        "[12-10 15:40:13] [EFA] rotated out: SOLD 19 @ ~98.80 (fills @ 98.85) realized=-53.34 net",
+        "[12-10 15:40:13] [IEF] rotated in: BOUGHT 21 @ ~91.50",
+    ], "2026-12-10T15:40:13")  # fmt: skip
+    assert pc.logged("etf_dual_momentum", "2026-12-10", str(tmp_path)) == (-53.34, 1)
+
+
+def test_the_once_a_day_algos_date_their_log_lines(capsys):
+    """They decide about the same minute each day, so time-only stamps don't wrap between days and
+    every day after the last wrap took the file's last-write date: 12-09's 15:40:09 line read as
+    12-10's. Dated stamps carry their own day."""
+    import importlib
+
+    for name in (
+        "etf_dual_momentum_algo",
+        "pairs_stat_arb_algo",
+        "rsi_pullback_algo",
+        "option_regime_algo",
+    ):
+        module = importlib.import_module(name)
+        module.log("probe")
+        line = capsys.readouterr().out.strip().splitlines()[-1]
+        st = pc.STAMP.match(line)
+        assert st and st[1], f"{name} logs a time-only stamp: {line}"
