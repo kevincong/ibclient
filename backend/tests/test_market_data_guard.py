@@ -163,6 +163,7 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     from app.services import data_feed
 
     conn = IBConnection()
+    conn.server_connected = True  # TWS linked to IB's servers (a fresh object starts unlinked)
     conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     monkeypatch.setattr(health, "ib_connection", conn)
     monkeypatch.setattr(data_feed, "ib_connection", conn)
