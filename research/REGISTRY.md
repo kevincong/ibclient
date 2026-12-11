@@ -84,6 +84,12 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R45 | 2026-12-07 | H-MKCELL: top trade rate trades only one cell of its entries, defined by what is known at entry (side, spread, 30-min volatility, price, time of day, side x spread: 20 cells), vs trading every cell | top trade rate's real round trips after fees (journal); tune 2026-11-24..12-04 picks at most 2 cells, judge the first 8 regular-session days from 2026-12-07 once | 20 cells | yes | FAIL | FAIL at tune 2026-12-07: of 265 round trips no cell reached the pick bar (n >= 30, mean net > 0, t >= 1.5; the best: long t +0.90, price >= $115 t +0.82, 10:30-14:00 t +0.65, all three carried by one misbooked +$1,269.83 row (R +219); without it only long x spread >= 5 bp is > 0, t +0.06); as pre-registered, the judge did not run | judges/mkcell_judge.py |
 | R46 | 2026-12-08 | - | - | - | yes | OPEN | pre-registered locally | none |
 | R47 | 2026-12-08 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R48 | 2026-12-11 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R49 | 2026-12-11 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R50 | 2026-12-11 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R51 | 2026-12-11 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R52 | 2026-12-11 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R53 | 2026-12-11 | - | - | - | yes | OPEN | pre-registered locally | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
