@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 
 PROBE_LOST_SECONDS = 15.0  # while the feed isn't ours
 PROBE_LIVE_SECONDS = 60.0  # while it is
+# While TWS has lost IB's servers (1100) a probe proves nothing: its history request only times out, and the
+# cancel draws IB error 366. 12-10 00:15-07:35: ~500 an hour at the 15 s pace. Slow, not off: a missed 1102
+# would otherwise leave the feed flagged until a reconnect.
+PROBE_SERVER_DOWN_SECONDS = 300.0
 PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
 CONFIRM_MIN_SECONDS = 15.0  # at most one confirmation probe per this many seconds
 
@@ -76,7 +80,13 @@ def market_data_status() -> dict:
 
 def probe_due() -> bool:
     healthy = ib_connection.market_data_live and ib_connection.heartbeat_misses == 0
-    every = PROBE_LIVE_SECONDS if healthy else PROBE_LOST_SECONDS
+    every = (
+        PROBE_SERVER_DOWN_SECONDS
+        if not ib_connection.server_connected
+        else PROBE_LIVE_SECONDS
+        if healthy
+        else PROBE_LOST_SECONDS
+    )
     return ib_connection.connected and time.monotonic() - _last_probe > every
 
 
