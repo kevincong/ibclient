@@ -65,7 +65,12 @@ def market_data_status() -> dict:
         # Streaming quote lines this process holds, of its IB_MAX_MKT_LINES budget.
         "lines": {"used": market_data_lines.used(), "limit": market_data_lines.limit},
         # Market-depth lines (IBKR allows 3 per account); limit < 3 = lowered after IB refused one.
-        "depth_lines": {"used": depth_lines.used(), "limit": depth_lines.limit},
+        "depth_lines": {
+            "used": depth_lines.used(),
+            "limit": depth_lines.limit,
+            "refusals": depth_lines.episode_refusals,  # IB 309s in the current episode
+            "backoff_s": depth_lines.backoff,
+        },
     }
 
 

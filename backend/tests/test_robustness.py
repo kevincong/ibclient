@@ -805,3 +805,46 @@ def test_error_309_reaches_the_depth_budget(monkeypatch):
         442699, 309, "Max number (3) of market depth requests has been reached", contract
     )
     assert seen == [contract]
+
+
+def test_a_lasting_depth_refusal_backs_off_longer_and_warns_once(monkeypatch, caplog):
+    """12-10: another client held a depth line all day; the fixed 60 s back-off re-asked IB and
+    logged a warning every minute (277). While each re-probe is refused the wait doubles up to
+    DEPTH_BACKOFF_MAX and only the episode's first refusal warns; lines free for a while = a new
+    episode, back to the short wait and one warning."""
+    import logging
+
+    from app.core import market_data as md
+
+    clock = [1000.0]
+    monkeypatch.setattr(md.time, "monotonic", lambda: clock[0])
+    budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
+    c = SimpleNamespace(conId=7, symbol="RKT")
+    waits = []
+    with caplog.at_level(logging.DEBUG, logger="app.core.market_data"):
+        for _ in range(7):  # refused at every re-probe, right after each wait ends
+            budget.refused(c)
+            waits.append(budget.backoff)
+            assert budget.limit == 0
+            clock[0] += budget.backoff - 1.0
+            assert budget.limit == 0, "re-asked IB before the wait ended"
+            clock[0] += 2.0
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert waits == [60.0, 120.0, 240.0, 480.0, 900.0, 900.0, 900.0]
+        assert len(warnings) == 1 and budget.episode_refusals == 7
+        assert budget.limit == 3  # the last wait is over
+        clock[0] += 3600  # an hour with the lines free
+        budget.refused(c)  # a new episode
+        assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 1
+        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+        end = budget._cap_until
+        for _ in range(
+            5
+        ):  # refused again inside the 60 s wait (duplicate callbacks, requests in flight)
+            clock[0] += 10.0
+            budget.refused(c)
+            assert budget._cap_until == end, "a refusal during the wait pushed its end out"
+        assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 6
+        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+        clock[0] = end + 1.0
+        assert budget.limit == 3  # the wait ends on time
