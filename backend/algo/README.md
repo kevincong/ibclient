@@ -415,7 +415,8 @@ unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread.
 the largest gap-downs open more than 10% down and trigger the restriction at once; IB
 then works the short above the bid. Longs are never asked about.
 
-Closing-auction exit (research option, off by default): `GAP_EXIT_MOC=1` puts
+Closing-auction exit (off in the script; pinned on in its paper `run_env` since 2026-12-12, after it netted
++$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days 11-25..12-11): `GAP_EXIT_MOC=1` puts
 each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
 a market-on-close order for the position into that group (`POST
 /orders/on-close`): the auction fills it at the official close without paying

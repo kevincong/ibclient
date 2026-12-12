@@ -981,7 +981,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   recorded scans see what the live algo would; no universe if any scan
   failed / wasn't recorded. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
   short under SEC Rule 201 (`client.ssr()` True, or None = unknown) is skipped for the next
-  candidate. Research option `GAP_EXIT_MOC=1` (off by default):
+  candidate. `GAP_EXIT_MOC=1` (off in the script; pinned on in its paper `run_env` since 2026-12-12: it netted more than the 15:55 close in the backtest on the recorded scan days):
   at 15:45 (close-shifted) a market-on-close order per position joins its stop's
   OCA group (the entry bracket then carries `oca_type` 1), so the closing
   auction takes the exit; a refused / cancelled MOC or a position without a
