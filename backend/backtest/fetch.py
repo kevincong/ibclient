@@ -22,6 +22,10 @@ CHUNK_DAYS = 5  # trading days of 1-minute bars per IB request
 EMPTY_RETRIES = 2  # asks again with the same end
 EMPTY_STEPS = 3  # then steps the end back a week, this many times in a row
 RETRY_PAUSE = 3.0  # seconds between the asks
+# store.save rewrites the symbol's whole file (measured 12 s per save at 3,000 days of 1-minute
+# bars held, 0.4 s at 100): pages are kept in memory and saved this many at a time, and when the
+# symbol ends (an interrupted fetch loses at most this many pages, re-fetched by the next run)
+SAVE_EVERY_PAGES = 20
 
 
 def fetch(
@@ -102,6 +106,7 @@ def fetch(
         last = end
         for symbol in symbols:
             end, got, pages, misses = last, 0, 0, 0
+            pending: dict[str, list[dict]] = {"1min": [], "1min_bidask": []}
             while pages < math.ceil(days / CHUNK_DAYS):
                 params = {
                     "bar_size": "1 min",
@@ -133,15 +138,18 @@ def fetch(
                     continue
                 misses = 0
                 pages += 1
-                got = store.save(symbol, rows)
+                pending["1min"] += rows
                 if quotes:
                     real, error = get(f"/market/history/{symbol}", quotes="true", **params)
                     if real:
-                        store.save(symbol, real, "1min_bidask")
+                        pending["1min_bidask"] += real
                     else:
                         say(f"{symbol} quotes: {error or 'no bars'}")
                 first = datetime.fromisoformat(str(rows[0]["date"]))
                 end = first.date() - timedelta(days=1)
+                if pages % SAVE_EVERY_PAGES == 0:
+                    got = _save_pending(store, symbol, pending) or got
+            got = _save_pending(store, symbol, pending) or got
             if daily:
                 extra = {"adjusted": "true"} if adjusted else {}
                 rows, error = get(
@@ -172,6 +180,18 @@ def fetch(
                 contracts[symbol] = info
             say(f"{symbol}: {got} one-minute bars stored")
         store.write_json(contracts, "contracts.json")
+
+
+def _save_pending(store: DataStore, symbol: str, pending: dict[str, list[dict]]) -> int | None:
+    """Save the pages held for ``symbol`` (each kind in one write) and empty them; returns the
+    symbol's 1-minute bar count when 1-minute rows were saved, else None."""
+    count = None
+    for kind, held in pending.items():
+        if held:
+            n = store.save(symbol, held, kind)
+            count = n if kind == "1min" else count
+            held.clear()
+    return count
 
 
 def generate(
