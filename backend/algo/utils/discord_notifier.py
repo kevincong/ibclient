@@ -75,13 +75,22 @@ GRACE_KEYS = ("backend", "tws", "ib_server", "stopped:")
 # takes seconds to reach 0 (top trade rate 2026-11-30: alerts on positions that were
 # being closed). A stop alert waits until the gap has lasted this long.
 PROT_GRACE_SECONDS = float(os.environ.get("DN_PROT_GRACE_SECONDS", "20"))
+# Alerts whose queued text survives its key clearing: an algo's new error lines (the latest count) and
+# a stopped algo (told once, even if it is restarted before the post). Every other alert is a state:
+# once it clears, its queued repeat is dropped.
+KEEP_QUEUED = ("errors:", "stopped:")
 LIMIT = 1900  # Discord allows 2000 characters per message
-# Account daily P&L (IB's dailyPnL: realized + unrealized, base currency) at or below minus this alerts; 0 = off.
+# Account daily P&L (IB's dailyPnL, base currency: the day's change, i.e. today's realized plus the open positions'
+# move since the prior close; not realized + their unrealized since entry) at or below minus this alerts; 0 = off.
 # Alert only: nothing is stopped. 750 = worse than every saved paper day so far (scorecard nets 11-24..12-08:
 # +30 to -730, typically -150..-370). Once alerting, it stays until the loss is back under 80% of the line, so a
 # P&L hovering at the line doesn't alert on every crossing.
 DAILY_LOSS_ALERT = float(os.environ.get("DN_DAILY_LOSS_ALERT", "750"))
 DAILY_LOSS_CLEAR = 0.8
+# IB's dailyPnL dips for a moment at a fill: 12-11 each of the 7 daily-loss alerts came within 2 s of an algo
+# fill and read -832..-2,502 while realized and unrealized barely moved; twice it read about -600 5-40 s later.
+# The alert waits until the loss has lasted this long (polls every DN_POLL_SECONDS).
+DAILY_LOSS_GRACE_SECONDS = float(os.environ.get("DN_DAILY_LOSS_GRACE_SECONDS", "30"))
 
 log = make_logger("discord_notifier")
 
@@ -216,7 +225,10 @@ def pnl_alerts(
         if v <= line:
             parts = [
                 f"{name} {r[k]:+,.2f}"
-                for name, k in (("realized", "realizedPnL"), ("unrealized", "unrealizedPnL"))
+                for name, k in (
+                    ("realized", "realizedPnL"),
+                    ("open positions' unrealized", "unrealizedPnL"),
+                )
                 if isinstance(r.get(k), (int, float)) and math.isfinite(r[k])
             ]
             found[key] = (
@@ -415,12 +427,19 @@ class DiscordNotifier:
         for key in list(self.since):
             if key not in found:
                 del self.since[key]
+                if not key.startswith(KEEP_QUEUED):
+                    # the condition is over: its queued repeat would announce it as it ends (12-07..12-10:
+                    # 7 outages' alerts re-posted 1-5 s after the outage ended; 12-11 10:31 "-600.03 is
+                    # past the -750 line" after the loss cleared)
+                    self.pending_alerts.pop(key, None)
         for key, text in found.items():
             first = self.since.setdefault(key, now)
             if key.startswith(GRACE_KEYS) and now - first < GRACE_SECONDS:
                 continue  # probably a restart: wait and see
             if key.startswith("prot:") and now - first < PROT_GRACE_SECONDS:
                 continue  # probably the algo's own exit in progress
+            if key.startswith("dailyloss:") and now - first < DAILY_LOSS_GRACE_SECONDS:
+                continue  # probably IB's momentary dip at a fill
             if key.startswith("errors:"):
                 self.pending_alerts[key] = text  # the latest count and line
             else:
