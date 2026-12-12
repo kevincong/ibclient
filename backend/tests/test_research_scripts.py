@@ -322,3 +322,17 @@ def test_a_dataset_name_with_parentheses_is_read_whole():
         n = m.counts()[real] + 1
         text = f"t 99.00 >= bar {m.t_bar(n):.2f} ({n} variants on {real})"
         assert m.pass_problems("R1", text, m.counts()) == [], real
+
+
+def test_a_change_to_a_running_algo_passes_on_a_positive_margin():
+    """Owner's rule 2026-12-11: a change to a running algo passes when it nets more than the shipped
+    configuration; the t is reported beside, not decisive. A zero or negative margin is no PASS."""
+    m = _multiplicity()
+    ok = "better than current: $+0.075 a trade at Tiered (t 0.06 vs bar 2.72 beside)"
+    assert m.pass_problems("R46", ok, {}) == []
+    assert m.pass_problems("R44", "better than current: +9.57 on the judge days", {}) == []
+    for bad in ("better than current: -0.40", "better than current: 0"):
+        assert any("not better" in p for p in m.pass_problems("R9", bad, {}))
+    assert any(
+        "a PASS needs" in p for p in m.pass_problems("R9", "nets more", {})
+    )  # no margin stated
