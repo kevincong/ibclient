@@ -301,6 +301,34 @@ def test_local_rows_are_matched_by_public_stubs(tmp_path):
     assert any("in both registries in full" in p for p in reg.check_private(str(pub), str(loc)))
 
 
+def test_a_public_stub_carries_its_local_rows_verdict(tmp_path):
+    """A judged local row whose stub still says OPEN reads as a judge still to come (12-12: 20 stubs had
+    stayed OPEN after their judges). A PASS stub is valid: its evidence is checked on the local row."""
+    reg = _registry()
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    end = "<!-- registry:end -->\n"
+    stub = "| R2 | 2026-11-29 | - | - | - | yes | {v} | pre-registered before its data | none |\n"
+    full = "| R2 | 2026-11-29 | the idea | data | 6 | yes | {v} | {e} | judges/x_judge.py |\n"
+    pub, loc = tmp_path / "REGISTRY.md", tmp_path / "local" / "REGISTRY.md"
+    (tmp_path / "judges").mkdir()
+    (tmp_path / "local" / "judges").mkdir(parents=True)
+    (tmp_path / "local" / "judges" / "x_judge.py").write_text("")
+    pub.write_text(head + stub.format(v="OPEN") + end)
+    loc.write_text(head + full.format(v="FAIL", e="judge: FAIL") + end)
+    assert any(
+        "public stub says OPEN, the local row FAIL" in p
+        for p in reg.check_private(str(pub), str(loc))
+    )
+    pub.write_text(head + stub.format(v="FAIL") + end)
+    assert reg.check_private(str(pub), str(loc)) == []
+    pub.write_text(head + stub.format(v="PASS") + end)
+    loc.write_text(head + full.format(v="PASS", e="better than current: +9.57") + end)
+    assert reg.check(str(pub)) == []  # the stub holds no evidence: its local row does
+    assert reg.check_private(str(pub), str(loc)) == []
+    loc.write_text(head + full.format(v="PASS", e="looked good") + end)
+    assert any("a PASS needs" in p for p in reg.check_private(str(pub), str(loc)))
+
+
 def test_a_dataset_name_with_parentheses_is_read_whole():
     """Seven datasets' names hold parentheses (e.g. 'sp500px (point-in-time S&P 500)'): the PASS text
     must name them whole, or a valid PASS reads as an unknown dataset."""
