@@ -269,7 +269,7 @@ contents (PR #88 wiped the backtest data this way).
   with error 309 — books have their own budget (`IB_MAX_DEPTH_LINES`, 3; after a 309 with fewer held here,
   i.e. another client or TWS window holds the rest, it stays at the books held for 60 s, `DEPTH_BACKOFF`,
   instead of asking IB on every poll, doubling to 15 min while each re-probe is refused, one warning per episode;
-  `/health` `market_data.depth_lines` with `refusals` / `backoff_s`): at it
+  `/health` `market_data.depth_lines` with `refusals` / `backoff_s`, back to 0 / 60 once a re-probe goes a minute unrefused): at it
   a book nobody has read for 3 s (`DEPTH_MIN_IDLE`, above the algos' 1-2 s
   polls) is given up for the new one, else the request waits up to 5 s and fails
   with a 503 —, and `get_depth` drops a subscription with an empty book so the
@@ -394,7 +394,7 @@ contents (PR #88 wiped the backtest data this way).
   when IB sent no prices, though `last` may still be a bar close; that
   fallback close is cached 60 s per contract so polling stays within IB's
   history pacing, and skipped while TWS has lost IB's servers), historical bars
-  (`GET /market/history/{symbol}`; IB not answering within 30 s is a 504, not an empty
+  (`GET /market/history/{symbol}`; IB not answering within 30 s is a 504, and while TWS has lost IB's servers bars, ticks, RVOL and flow are a 503 at once (`ib_connection.history_ib`), not an empty
   list, which means IB has no bars; optional `end` = ISO date / datetime, New
   York time, to page back; `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted
   for dividends and splits so close-to-close is total return — TRADES bars leave

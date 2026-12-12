@@ -526,6 +526,18 @@ class IBConnection:
             )
         return ib
 
+    def history_ib(self) -> IB:
+        """``get_ib`` for a historical data request (bars, ticks): refused at once while TWS has
+        no link to IB's servers. Such a request can only wait out its timeout (30 s), and its
+        cancel draws error 366; raising (503) rather than answering [] keeps it from reading as
+        "no bars"."""
+        ib = self.get_ib()
+        if not self.server_connected:
+            raise NotConnectedError(
+                "TWS has no connection to IBKR's servers: historical data is unavailable until it is back"
+            )
+        return ib
+
     def runtime_status(self) -> dict | None:
         """What ib_async counted on the current IB session (``IB.runtimeState()``):
         how requests ended, throttling, the streams IB holds for us, and IB's error
