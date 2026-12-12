@@ -148,6 +148,12 @@ CATALOG: list[Dataset] = [
     ),
     _mkt("bars30", "30-day 1-min bars"),
     _mkt("orb20y", "ORB 20-name set, bars"),
+    _mkt(
+        "spyqqq1m",
+        "SPY / QQQ regular-session 1-min bars from 2015-01 (long-history intraday studies)",
+        "python -m backtest fetch --data backtest/data/spyqqq1m --symbols SPY,QQQ --days 3010"
+        " (IB serves 1-min bars back to 2015; ~600 requests a symbol)",
+    ),
     _mkt("orb1123", "ORB 11-23 set, bars"),
     _mkt("orb1123partial", "ORB 11-23 partial set, bars"),
     _mkt("orbtoday", "ORB reconcile bars"),
