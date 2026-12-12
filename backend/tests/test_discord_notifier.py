@@ -445,6 +445,8 @@ def test_an_account_daily_loss_past_the_line_alerts_once_and_clears_with_hystere
         ]
 
     assert run(n.check_alerts(health, [], pnl(-749.0))) == []  # inside the line
+    assert run(n.check_alerts(health, [], pnl(-750.0))) == []  # past it: waits out the grace
+    t["now"] += mod.DAILY_LOSS_GRACE_SECONDS
     lines = run(n.check_alerts(health, [], pnl(-750.0)))
     assert len(lines) == 1 and "-750.00" in lines[0] and "realized -650.00" in lines[0]
     assert "DU0000000" not in lines[0]  # never the account number
@@ -460,7 +462,38 @@ def test_an_account_daily_loss_past_the_line_alerts_once_and_clears_with_hystere
     assert (
         run(n.check_alerts(health, [], pnl(-749.0))) == []
     )  # cleared: the full line applies again
-    assert run(n.check_alerts(health, [], pnl(-760.0)))  # a new occurrence alerts at once
+    assert run(n.check_alerts(health, [], pnl(-760.0))) == []  # a new occurrence: the grace again
+    t["now"] += mod.DAILY_LOSS_GRACE_SECONDS
+    assert run(n.check_alerts(health, [], pnl(-760.0)))
+
+
+def test_a_momentary_daily_pnl_dip_at_a_fill_posts_nothing(dn, monkeypatch):
+    """12-11: IB's dailyPnL read -2,017.64 one second after a top trade rate fill (realized -556.03,
+    unrealized -271.06), then about -600 again; each of the day's 7 daily-loss alerts came within 2 s
+    of a fill. A dip shorter than DAILY_LOSS_GRACE_SECONDS posts nothing, and the text queued while
+    alerting is dropped once the loss clears (10:31: '-600.03 is past the -750 line' was such a text,
+    posted after it had cleared)."""
+    from utils import discord_notifier as mod
+
+    _, n = dn
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
+    health = {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True}}
+
+    def poll(v):
+        t["now"] += mod.POLL_SECONDS
+        return run(n.check_alerts(health, [], [{"dailyPnL": v, "realizedPnL": -556.03}]))
+
+    assert poll(-2017.64) == [] and poll(-611.78) == [] and poll(-590.0) == []  # the dip: nothing
+    while t["now"] < 1000.0 + 2 * mod.DAILY_LOSS_GRACE_SECONDS:
+        poll(-800.0)
+    alerts = [m for ch, m in n.sent_messages if ch == "alerts"]
+    assert len(alerts) == 1 and "-800.00" in alerts[0]  # a lasting loss still alerts, once
+    assert poll(-650.0) == []  # still alerting (inside 80% of the line): its text is only queued
+    assert poll(-590.0) == []  # cleared
+    for _ in range(3):
+        assert poll(-500.0) == []  # the queued "-650.00" text is never posted
+    assert not any("-650.00" in m for _, m in n.sent_messages)
 
 
 def test_the_daily_loss_alert_skips_missing_values_and_can_be_off():
