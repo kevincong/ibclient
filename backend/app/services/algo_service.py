@@ -170,6 +170,9 @@ ALGOS = [
         "run_env": {
             "GAP_EXCLUDE": PAPER_EXCLUDE,
             "GAP_UNIVERSE_SCANS": "HIGH_OPEN_GAP,LOW_OPEN_GAP",
+            # exit in the closing auction (2026-12-12): nets more than the 15:55 close in the
+            # backtest on the recorded scan days 11-25..12-11 (+$0.075 a trade at Tiered)
+            "GAP_EXIT_MOC": "1",
         },
     },
     {
