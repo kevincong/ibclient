@@ -103,7 +103,7 @@ class MarketService:
         if cached and time.monotonic() - cached[0] < FLOW_CACHE_SECONDS:
             return cached[1]
         contract = await contracts.stock(symbol)
-        ib = ib_connection.get_ib()
+        ib = ib_connection.history_ib()
         now = datetime.now(UTC)
 
         def ticks(what: str):
@@ -140,7 +140,7 @@ class MarketService:
         if cached and time.monotonic() - cached[0] < RVOL_CACHE_SECONDS:
             return cached[1]
         contract = await contracts.stock(symbol)
-        ib = ib_connection.get_ib()
+        ib = ib_connection.history_ib()
         bars = await ib_request(
             ib.reqHistoricalDataAsync(
                 contract,
@@ -509,8 +509,9 @@ class MarketService:
     ) -> list:
         """Bars for a qualified contract. ``what``: IB whatToShow, e.g. TRADES
         or OPTION_IMPLIED_VOLATILITY (the underlying's 30-day implied vol as
-        an annualized decimal, one bar per period)."""
-        ib = ib_connection.get_ib()
+        an annualized decimal, one bar per period). Refused (503) at once while TWS has lost IB's
+        servers (``history_ib``)."""
+        ib = ib_connection.history_ib()
         # reqHistoricalDataAsync's own timeout returns [] (and cancels the request), which
         # reads as "no bars": e.g. backtest fetch then skipped a week. It is off; ib_request's
         # ceiling raises UpstreamTimeoutError (504) and its cancel makes ib_async cancel the

@@ -848,3 +848,31 @@ def test_a_lasting_depth_refusal_backs_off_longer_and_warns_once(monkeypatch, ca
         assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
         clock[0] = end + 1.0
         assert budget.limit == 3  # the wait ends on time
+
+
+def test_a_depth_episode_ends_in_health_once_the_re_probe_is_not_refused(monkeypatch):
+    """PR #401 kept the episode's refusal count and doubled wait until the NEXT refusal started a
+    new episode, so after the lines came back /health depth_lines still showed the last episode
+    (refusals 5, backoff_s 900). Once the re-probe after the wait draws no refusal for
+    DEPTH_BACKOFF (the window in which a refusal still counts as the same episode) it reads 0 /
+    DEPTH_BACKOFF; a refusal inside that window still continues the episode."""
+    from app.core import market_data as md
+
+    clock = [1000.0]
+    monkeypatch.setattr(md.time, "monotonic", lambda: clock[0])
+    budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
+    c = SimpleNamespace(conId=7, symbol="RKT")
+    for _ in range(3):  # refused at each re-probe: waits 60, 120, 240
+        budget.refused(c)
+        clock[0] += budget.backoff + 1.0
+    assert (budget.episode_refusals, budget.backoff) == (3, 240.0)  # re-probing now
+    clock[0] += md.DEPTH_BACKOFF - 2.0
+    assert (budget.episode_refusals, budget.backoff) == (3, 240.0)  # still inside the window
+    clock[0] += 2.0  # the re-probe went unrefused: the episode is over
+    assert (budget.episode_refusals, budget.backoff) == (0, md.DEPTH_BACKOFF)
+    assert budget.limit == 3
+    budget.refused(c)  # a later refusal is a new episode, as before
+    assert (budget.episode_refusals, budget.backoff) == (1, md.DEPTH_BACKOFF)
+    clock[0] += md.DEPTH_BACKOFF + 1.0  # refused again at its re-probe: the same episode
+    budget.refused(c)
+    assert (budget.episode_refusals, budget.backoff) == (2, 2 * md.DEPTH_BACKOFF)

@@ -188,9 +188,24 @@ class _DepthBudget(_LineBudget):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.backoff = DEPTH_BACKOFF  # the current wait
-        self.episode_refusals = 0  # refusals in the current episode (0: none going on)
+        self._backoff = DEPTH_BACKOFF  # the current wait
+        self._refusals = 0  # refusals in the current episode
         self._last_refusal = -math.inf
+
+    def _episode_over(self, now: float) -> bool:
+        """The re-probe after the last wait drew no refusal: past the wait plus DEPTH_BACKOFF,
+        the window in which a refusal still counts as the same episode (``refused``)."""
+        return now - self._last_refusal > self._backoff + DEPTH_BACKOFF
+
+    @property
+    def backoff(self) -> float:
+        """The current wait (s): DEPTH_BACKOFF again once the episode is over."""
+        return DEPTH_BACKOFF if self._episode_over(time.monotonic()) else self._backoff
+
+    @property
+    def episode_refusals(self) -> int:
+        """Refusals in the current episode; 0 once it is over (/health then shows no stale one)."""
+        return 0 if self._episode_over(time.monotonic()) else self._refusals
 
     def refused(self, contract) -> None:
         key = getattr(contract, "conId", None)
@@ -201,27 +216,27 @@ class _DepthBudget(_LineBudget):
         capped = self.limit < self._limit
         # The same episode: refused again while capped, or at the first re-probe after the wait
         # (within a minute of it ending). Later than that, the lines had been free: a new episode.
-        again = capped or now - self._last_refusal <= self.backoff + DEPTH_BACKOFF
+        again = capped or not self._episode_over(now)
         if not again:
-            self.backoff, self.episode_refusals = DEPTH_BACKOFF, 0
+            self._backoff, self._refusals = DEPTH_BACKOFF, 0
         elif not capped:  # a re-probe refused: wait longer before the next one
-            self.backoff = min(self.backoff * 2, DEPTH_BACKOFF_MAX)
-        self.episode_refusals += 1
+            self._backoff = min(self._backoff * 2, DEPTH_BACKOFF_MAX)
+        self._refusals += 1
         self._last_refusal = now
         self._cap = held if self._cap is None or not capped else min(self._cap, held)
         if (
             not capped
         ):  # a refusal during a wait (a duplicate, or a request already in flight) keeps its end
-            self._cap_until = now + self.backoff
-        (log.warning if self.episode_refusals == 1 else log.debug)(
+            self._cap_until = now + self._backoff
+        (log.warning if self._refusals == 1 else log.debug)(
             "IB refused a market-depth line for %s (error 309) with %d held here: another "
             "client or a TWS window holds the rest; using at most %d for %d s (refusal %d of "
             "this episode; while refused the wait doubles to %d s, later ones log at debug)",
             getattr(contract, "symbol", "?"),
             held,
             self.limit,
-            self.backoff,
-            self.episode_refusals,
+            self._backoff,
+            self._refusals,
             DEPTH_BACKOFF_MAX,
         )
         for pool in self.pools:
