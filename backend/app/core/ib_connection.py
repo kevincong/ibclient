@@ -531,10 +531,17 @@ class IBConnection:
         no link to IB's servers. Such a request can only wait out its timeout (30 s), and its
         cancel draws error 366; raising (503) rather than answering [] keeps it from reading as
         "no bars"."""
+        return self.server_ib("historical data is unavailable")
+
+    def server_ib(self, refused: str) -> IB:
+        """``get_ib`` for a request only IB's servers answer (history, contract details): a 503
+        at once while TWS has no link to them, instead of waiting out the request's timeout.
+        12-12: in 2.5 h without the servers, ~4,900 contract lookups (quote polls of symbols not
+        yet cached) each waited their 15 s and were abandoned."""
         ib = self.get_ib()
         if not self.server_connected:
             raise NotConnectedError(
-                "TWS has no connection to IBKR's servers: historical data is unavailable until it is back"
+                f"TWS has no connection to IBKR's servers: {refused} until it is back"
             )
         return ib
 

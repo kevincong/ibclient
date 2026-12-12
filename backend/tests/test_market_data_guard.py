@@ -644,6 +644,43 @@ def test_index_contract_is_qualified_on_its_exchange_and_cached(monkeypatch):
         raise AssertionError("an unknown index must be a 404")
 
 
+def test_contract_lookups_fail_at_once_while_tws_has_lost_ibs_servers(monkeypatch):
+    """12-12: TWS lost IB's servers for hours (Saturday); every quote poll of a symbol not yet cached
+    sent a contract lookup that waited its 15 s and was abandoned (~4,900 in 2.5 h). Without the
+    servers a lookup can't be answered: a 503 at once, no request. A cached contract needs none."""
+    from app.core import contracts as contracts_mod
+    from app.core.errors import NotConnectedError
+
+    asked = []
+
+    async def qualify(contract):
+        asked.append(contract.symbol)
+        contract.conId = 1
+
+    async def details(contract):
+        asked.append(contract.symbol)
+        return []
+
+    ib = SimpleNamespace(qualifyContractsAsync=qualify, reqContractDetailsAsync=details)
+    monkeypatch.setattr(contracts_mod.ib_connection, "get_ib", lambda: ib)
+    cache = contracts_mod.ContractCache()
+    held = asyncio.run(cache.stock("SPY"))  # cached while the servers were there
+    monkeypatch.setattr(contracts_mod.ib_connection, "server_connected", False)
+    for lookup in (
+        lambda: cache.stock("AAA"),
+        lambda: cache.index("VIX"),
+        lambda: cache.options("AAA", [("20270115", 100.0, "C")]),
+        lambda: cache.expiry_strikes("AAA", "20270115"),
+    ):
+        with pytest.raises(NotConnectedError, match="contract lookups are unavailable"):
+            asyncio.run(lookup())
+    assert asked == ["SPY"], "asked IB without its servers"
+    assert asyncio.run(cache.stock("SPY")) is held  # the cache still answers
+    monkeypatch.setattr(contracts_mod.ib_connection, "server_connected", True)
+    asyncio.run(cache.stock("AAA"))
+    assert asked == ["SPY", "AAA"]
+
+
 def test_history_route_passes_index(monkeypatch):
     seen = {}
 
