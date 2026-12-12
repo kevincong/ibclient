@@ -75,6 +75,10 @@ GRACE_KEYS = ("backend", "tws", "ib_server", "stopped:")
 # takes seconds to reach 0 (top trade rate 2026-11-30: alerts on positions that were
 # being closed). A stop alert waits until the gap has lasted this long.
 PROT_GRACE_SECONDS = float(os.environ.get("DN_PROT_GRACE_SECONDS", "20"))
+# Alerts whose queued text survives its key clearing: an algo's new error lines (the latest count) and
+# a stopped algo (told once, even if it is restarted before the post). Every other alert is a state:
+# once it clears, its queued repeat is dropped.
+KEEP_QUEUED = ("errors:", "stopped:")
 LIMIT = 1900  # Discord allows 2000 characters per message
 # Account daily P&L (IB's dailyPnL, base currency: the day's change, i.e. today's realized plus the open positions'
 # move since the prior close; not realized + their unrealized since entry) at or below minus this alerts; 0 = off.
@@ -423,9 +427,10 @@ class DiscordNotifier:
         for key in list(self.since):
             if key not in found:
                 del self.since[key]
-                if key.startswith("dailyloss:"):
-                    # its queued repeat is stale (12-11 10:31: "-600.03 is past the -750 line" was the
-                    # text queued while alerting, posted after the loss had cleared)
+                if not key.startswith(KEEP_QUEUED):
+                    # the condition is over: its queued repeat would announce it as it ends (12-07..12-10:
+                    # 7 outages' alerts re-posted 1-5 s after the outage ended; 12-11 10:31 "-600.03 is
+                    # past the -750 line" after the loss cleared)
                     self.pending_alerts.pop(key, None)
         for key, text in found.items():
             first = self.since.setdefault(key, now)
