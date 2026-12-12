@@ -2645,6 +2645,7 @@ def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     tt, algo = _ttr_algo(broker, monkeypatch)
     _ttr_market(broker, ["AAA"])
     _ttr_book(broker, "AAA", -0.8)
+    broker.ssr["AAA"] = False  # not under Rule 201 (TTR_SKIP_SSR_SHORTS)
     _ttr_signal(algo, ["AAA"])
     _validate_bracket(broker)
     pos = algo.active_positions["AAA"]
@@ -2854,6 +2855,7 @@ def test_top_trade_rate_unfilled_or_wide_entry_backs_off(broker, monkeypatch):
     _ttr_market(broker, ["WIDE", "DRY"])
     _ttr_book(broker, "WIDE", 0.9)
     _ttr_book(broker, "DRY", -0.8)
+    broker.ssr["DRY"] = False  # not under Rule 201 (TTR_SKIP_SSR_SHORTS)
     broker.quotes["WIDE"]["spread_pct"] = 0.02
     broker.fill_all = False
 
