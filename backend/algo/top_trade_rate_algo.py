@@ -231,6 +231,12 @@ TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop wid
 # judged once on the ttr shorts of 12-02..12-08 replayed on 5-s bars: +0.159 R per short vs
 # the +0.5 R arm (t 3.38, n 120; +0.151 R without the largest; tune days 11-24..12-01 +0.190 R).
 SHORT_BE_AT_COST = os.environ.get("TTR_SHORT_BE_AT_COST", "1") != "0"
+# No short entry on a name under SEC Rule 201 (TTR_SKIP_SSR_SHORTS, default on; "0" = off): there a
+# short can't take the bid, so it rests above it and fills when buyers lift it. Unknown state (None)
+# counts as restricted. Real ttr shorts at Tiered: those entered under the restriction netted less
+# than the rest on the tune days 11-25..12-04 (21 shorts, $-6.22 a trade vs $-2.27) and summed $-9.57
+# over 14 on the judge days 12-07..12-11 ($-0.68 vs $-0.64): skipping them nets more on both.
+SKIP_SSR_SHORTS = os.environ.get("TTR_SKIP_SSR_SHORTS", "1") != "0"
 # Dynamic trail tiers, in stop-width multiples: the further the runner goes,
 # the wider the (widen-only) trail. Thresholds/widths scale with the position's
 # stop width so quiet and wild symbols get equivalent treatment.
@@ -1395,6 +1401,13 @@ class TopTradeRateAlgo:
         if symbol in self.active_positions or symbol in await self._held_symbols():
             self.watching.pop(symbol, None)
             return
+        if side < 0 and SKIP_SSR_SHORTS:
+            restricted = await self.backend.ssr(symbol)
+            if restricted is not False:
+                log(
+                    f"[{symbol}] short skipped: Rule 201 {'restricted' if restricted else 'unknown'}"
+                )
+                return
         features = {
             "imbalance": round(mean, 3),
             "imbalance_last": round(last, 3),

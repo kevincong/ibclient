@@ -243,7 +243,11 @@ distance, capped at $1,500 notional:
   ttr's real shorts of 12-02..12-08 netted +0.159 R per short more (t 3.38,
   120 shorts), with its tune days 11-24..12-01 at +0.190 R. Its take-profit,
   when the scale-out is on, stays at +0.5×; the software ladder below
-  keeps +0.5× for both sides. No
+  keeps +0.5× for both sides. A short signal on a name under SEC Rule 201
+  (`GET /market/ssr`; unknown counts as restricted) enters nothing
+  (`TTR_SKIP_SSR_SHORTS`, default `1`): on ttr's real shorts at Tiered those
+  netted less than the rest on 11-25..12-04 and summed $-9.57 over 14 on
+  12-07..12-11. No
   5-second polling delay and no cancel/replace window without a stop.
   `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
   back to the software ladder: ratchet to the same all-cost break-even,
@@ -768,6 +772,7 @@ If you start/stop them manually:
 | `OFI_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ofi/`; the dashboard's Start sets it) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_SHORT_BE_AT_COST`| `1` (`0`: shorts at +0.5×) | top trade rate|
+| `TTR_SKIP_SSR_SHORTS` | `1` (`0`: shorts on Rule 201 names too) | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
 | `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
