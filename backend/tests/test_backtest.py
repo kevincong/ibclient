@@ -927,7 +927,7 @@ def test_fetch_stops_on_a_backend_error_instead_of_leaving_a_hole(tmp_path, monk
         return httpx.Response(200, json={"success": True, "data": bars})
 
     store, said = DataStore(str(tmp_path / "f")), []
-    fetch.fetch(
+    incomplete = fetch.fetch(
         store, "http://b", ["SOXL"], days=25, say=said.append,
         transport=httpx.MockTransport(handler),
     )  # fmt: skip
@@ -935,6 +935,41 @@ def test_fetch_stops_on_a_backend_error_instead_of_leaving_a_hole(tmp_path, monk
     assert asked.count("2026-10-18") == fetch.EMPTY_RETRIES + 1
     assert "2026-10-11" not in asked, "stepped back over the error: a hole"
     assert any("stopped at 2026-10-18" in s for s in said)
+    # the caller learns it stopped early, with the arguments that resume it from there
+    # (3 pages of 5 trading days were stored: 10 of the 25 are left)
+    assert incomplete == [
+        "SOXL: 1-minute bars stopped at 2026-10-18; resume: --symbols SOXL --end 2026-10-18 --days 10"
+    ]
+
+
+def test_fetch_cli_resumes_from_end_and_fails_when_a_symbol_stopped(monkeypatch, tmp_path, capsys):
+    """12-12: a 10-year fetch stopped on one IB timeout said "re-run to go on" but exited 0, and a
+    re-run could only start again from today. `--end` resumes it; a stopped symbol exits 1."""
+    import backtest.__main__ as cli
+
+    seen = []
+
+    def fake(store, backend, symbols, days, **kw):
+        seen.append(kw.get("end"))
+        return (
+            ["QQQ: 1-minute bars stopped at 2016-11-24; resume: ..."]
+            if kw.get("end") is None
+            else []
+        )
+
+    monkeypatch.setattr(cli.fetch, "fetch", fake)
+    base = ["backtest", "fetch", "--data", str(tmp_path), "--symbols", "QQQ"]
+    monkeypatch.setattr(sys, "argv", base)
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 1
+    assert "INCOMPLETE" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", [*base, "--end", "2016-11-24"])
+    cli.main()
+    assert seen[-1] == date(2016, 11, 24)
+    monkeypatch.setattr(sys, "argv", [*base, "--end", "11/24/2016"])
+    with pytest.raises(SystemExit, match="YYYY-MM-DD"):
+        cli.main()
 
 
 def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):

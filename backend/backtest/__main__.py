@@ -273,7 +273,13 @@ def cmd_fetch(args) -> None:
         fetch_scans(args, scan_days)
     if not symbols and not args.scanner and not indexes:
         return
-    fetch.fetch(
+    end = None
+    if args.end:
+        try:
+            end = date.fromisoformat(args.end)
+        except ValueError:
+            raise SystemExit(f"--end takes YYYY-MM-DD, got {args.end!r}") from None
+    incomplete = fetch.fetch(
         DataStore(args.data),
         args.backend,
         symbols,
@@ -285,7 +291,11 @@ def cmd_fetch(args) -> None:
         scanner=args.scanner,
         indexes=indexes,
         index_exchange=args.index_exchange,
+        end=end,
     )
+    if incomplete:
+        print("INCOMPLETE:\n  " + "\n  ".join(incomplete))
+        sys.exit(1)
 
 
 def fetch_scans(args, days: list[str], transport=None) -> None:
@@ -774,6 +784,11 @@ def main() -> None:
         "--days",
         type=int,
         help="trading days of 1-minute bars (default 20; 5 with --scans; 0 = none, e.g. with --daily)",
+    )
+    p.add_argument(
+        "--end",
+        metavar="YYYY-MM-DD",
+        help="the 1-minute walk ends on this day instead of now (resume a stopped fetch)",
     )
     p.add_argument("--ext", action="store_true", help="include extended-hours bars")
     p.add_argument(

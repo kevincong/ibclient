@@ -17,8 +17,10 @@ python -m backtest info
 # no bars (an end on a holiday): the page is asked again twice, then its end
 # steps back a week (up to 3 times) before the symbol is given up, and each step
 # is printed. An error (e.g. a 504: IB's history farm didn't answer) asked again
-# twice stops the symbol at that page instead, printed with "stopped at": re-run
-# to go on. Still check `info`'s first dates after a long fetch.
+# twice stops the symbol at that page instead, printed with "stopped at" and the
+# arguments that resume it (`--symbols X --end YYYY-MM-DD --days N`: `--end` starts
+# the walk on that day instead of now); the fetch then lists what is INCOMPLETE and
+# exits 1. Still check `info`'s first dates after a long fetch.
 
 # 2. One backtest
 python -m backtest run top_trade_rate

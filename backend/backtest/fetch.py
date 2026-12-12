@@ -39,7 +39,7 @@ def fetch(
     quotes: bool = False,
     say=print,
     transport: httpx.BaseTransport | None = None,
-) -> None:
+) -> list[str]:
     """Pull 1-minute bars for the last ``days`` trading days up to ``end``
     (default: now; paging back with
     the history endpoint's ``end``; ``quotes``: the same minutes' bid/ask bars
@@ -50,7 +50,11 @@ def fetch(
     ``indexes`` (e.g. VIX, VIX3M, VIX9D on ``index_exchange``): daily bars
     only, over ``daily``, saved like a stock's, for strategies that read an
     index as a signal. Index closes aren't adjusted (there is nothing to
-    adjust) and carry no volume."""
+    adjust) and carry no volume.
+
+    Returns what is incomplete: one line per symbol whose 1-minute walk stopped on a backend
+    error (with the arguments that resume it) or whose daily bars failed; empty = all done."""
+    incomplete: list[str] = []
     with httpx.Client(base_url=backend_url, timeout=90.0, transport=transport) as http:
 
         def get(path: str, **params):
@@ -119,8 +123,12 @@ def fetch(
                 if not rows and error:
                     # The backend failed (e.g. a 504: IB's history farm didn't answer), which
                     # is not "no bars up to here": stepping back would leave a hole.
-                    say(
-                        f"{symbol}: {error}; stopped at {params.get('end', 'now')} (re-run to go on)"
+                    stop = params.get("end", "now")
+                    left = max(1, days - pages * CHUNK_DAYS)
+                    resume = f"--symbols {symbol} --end {stop} --days {left}"
+                    say(f"{symbol}: {error}; stopped at {stop} (resume: {resume})")
+                    incomplete.append(
+                        f"{symbol}: 1-minute bars stopped at {stop}; resume: {resume}"
                     )
                     break
                 if not rows:
@@ -167,11 +175,13 @@ def fetch(
                         )
                 else:
                     say(f"{symbol} daily: {error or 'no bars'}")
+                    incomplete.append(f"{symbol}: daily bars failed ({error or 'no bars'})")
             info, _ = get(f"/market/contract/{symbol}")
             if info:
                 contracts[symbol] = info
             say(f"{symbol}: {got} one-minute bars stored")
         store.write_json(contracts, "contracts.json")
+    return incomplete
 
 
 def generate(
