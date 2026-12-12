@@ -13,7 +13,8 @@ cd backend
 python -m backtest fetch --scanner --days 20            # today's scanner names
 python -m backtest fetch --symbols SPY,QQQ,NVDA --days 20
 python -m backtest info
-# `fetch` pages back 5 trading days a request. IB sometimes answers a page with
+# `fetch` pages back 5 trading days a request, holding the pages in memory and
+# saving them 20 at a time (each save rewrites the symbol's file). IB sometimes answers a page with
 # no bars (an end on a holiday): the page is asked again twice, then its end
 # steps back a week (up to 3 times) before the symbol is given up, and each step
 # is printed. An error (e.g. a 504: IB's history farm didn't answer) asked again

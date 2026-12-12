@@ -972,6 +972,44 @@ def test_fetch_cli_resumes_from_end_and_fails_when_a_symbol_stopped(monkeypatch,
         cli.main()
 
 
+def test_fetch_saves_pages_in_batches_not_one_write_per_page(tmp_path, monkeypatch):
+    """store.save rewrites the symbol's whole file: once per 5-day page, a 10-year fetch spent
+    most of its time rewriting (12-12: 12 s a save at 3,000 days held). Pages are saved
+    SAVE_EVERY_PAGES at a time and at the symbol's end, every page still stored."""
+    import httpx
+
+    pages = 25
+    ends = [None] + [str(date(2026, 11, 30) - timedelta(days=7 * i + 1)) for i in range(pages - 1)]
+    day_of = {e: str(date(2026, 11, 30) - timedelta(days=7 * i)) for i, e in enumerate(ends)}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/market/contract/"):
+            return httpx.Response(200, json={"success": True, "data": {}})
+        day = day_of[dict(request.url.params).get("end")]
+        bar = {
+            "date": f"{day} 09:30:00-05:00",
+            "open": 5,
+            "high": 6,
+            "low": 4,
+            "close": 5,
+            "volume": 1,
+        }
+        return httpx.Response(200, json={"success": True, "data": [bar]})
+
+    store, saves = DataStore(str(tmp_path / "f")), []
+    real = store.save
+    monkeypatch.setattr(
+        store, "save", lambda sym, rows, kind="1min": saves.append(kind) or real(sym, rows, kind)
+    )
+    fetch.fetch(
+        store, "http://b", ["SPY"], days=pages * fetch.CHUNK_DAYS, quotes=True, say=lambda s: None,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert saves.count("1min") == saves.count("1min_bidask") == 2  # page 20 and the end
+    assert len(store.days(["SPY"])) == pages
+    assert len(store.bars("SPY", "1min_bidask")) == pages
+
+
 def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):
     """`--days 0 --daily ...` must not walk back through 20 days of 1-minute bars: 0 was
     read as "not given" (`args.days or 20`), costing ~25 s of IB pacing per delisted name."""
