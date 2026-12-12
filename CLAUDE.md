@@ -148,6 +148,7 @@ cd frontend && npm run e2e   # Playwright against the RUNNING dashboard + backen
 python -m backtest fetch --scanner --days 20      # bars from the running backend
 python -m backtest fetch --data backtest/data/adj --symbols SPY,BIL --days 1 --daily "15 Y" --adjusted  # total-return daily bars
 python -m backtest fetch --symbols SPY,QQQ --ext --quotes   # plus IB's real bid/ask bars (1min_bidask/): the simulator then quotes real spreads
+python -m backtest fetch --data backtest/data/spyqqq1m --symbols QQQ --end 2016-11-24 --days 480   # resume a long fetch where it stopped (a stopped symbol prints this line and exits 1)
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings (+ median / trimmed / without the top-3 symbol-days)
