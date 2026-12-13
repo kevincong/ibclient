@@ -364,3 +364,41 @@ def test_a_change_to_a_running_algo_passes_on_a_positive_margin():
     assert any(
         "a PASS needs" in p for p in m.pass_problems("R9", "nets more", {})
     )  # no margin stated
+
+
+def test_a_day_span_is_counted_from_the_recordings_not_trusted(tmp_path):
+    """11-24..11-30: 11-26 Thanksgiving and the weekend aren't trading days; 11-24 / 11-25 recorded, 11-27 past and
+    not recorded (not counted, named), 11-30 = today, not recorded yet (expected)."""
+    from datetime import date
+
+    reg = _registry()
+    data = tmp_path / "data"
+    for day in ("2026-11-24", "2026-11-25"):
+        (data / "scans" / day).mkdir(parents=True)
+        (data / "scans" / day / "HOT_BY_VOLUME.parquet").write_text("")
+    (data / "ttr_5s" / "2026-11-25").mkdir(parents=True)
+    today = date(2026, 11, 30)
+
+    def problems(tag):
+        return reg.span_problems(f"text {tag} more", str(data), today)
+
+    assert problems("[days: scans:HOT_BY_VOLUME 2026-11-24..2026-11-30 = 3]") == []
+    wrong = problems("[days: scans:HOT_BY_VOLUME 2026-11-24..2026-11-30 = 4]")
+    assert (
+        len(wrong) == 1
+        and "says 4, the data gives 3" in wrong[0]
+        and "not recorded: 2026-11-27" in wrong[0]
+    )
+    assert problems("[days: trading 2026-11-24..2026-11-30 = 4]") == []
+    assert problems("[days: trading 2026-11-24..2026-11-30 = 5]") != []
+    assert problems("[days: dir:ttr_5s 2026-11-24..2026-11-25 = 1]") == []
+    assert problems("[days: scans:OTHER 2026-12-01..2026-12-04 = 4]") == []  # all future: expected
+    assert "source must be" in problems("[days: somewhere 2026-11-24..2026-11-25 = 2]")[0]
+    # check() reads the spans in a registry's whole text
+    path = tmp_path / "REGISTRY.md"
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    path.write_text(
+        head + "| R1 | 2026-11-28 | q | d | 1 | yes | OPEN | e | none |\n<!-- registry:end -->\n"
+        "tune [days: trading 2026-11-24..2026-11-30 = 5]\n"
+    )
+    assert any("says 5" in p for p in reg.check(str(path), str(tmp_path / "judges"), str(data)))
