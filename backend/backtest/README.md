@@ -188,6 +188,11 @@ as BIL looks flat, so a "beat T-bills" hurdle becomes "beat 0%"). `fetch
 simulator serves whatever daily bars the folder holds, and intraday fills still
 use the unadjusted 1-minute bars.
 
+IB answers a daily request reaching back before a symbol's history starts (a
+new listing) with no bars at all. `fetch --daily` then asks again over 6 M, 3 M,
+1 M and 2 W (the spans shorter than the one asked) and says so; a backend error
+is not retried that way.
+
 `option_regime` (no historical option chains) is not supported.
 `news_sentiment` runs on the headline archive (see News headlines below). `--hours` sets the simulated clock per day (default
 `09:25-16:05`); `--continuous` forces a single run across days. A continuous

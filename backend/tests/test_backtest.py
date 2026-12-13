@@ -726,6 +726,55 @@ def test_fetch_adjusted_asks_for_dividend_adjusted_daily_bars(tmp_path):
     assert len(store.bars("BIL", "1day")) == 1
 
 
+def _daily_handler(calls, answers):
+    """A backend whose daily answer depends on the duration asked: ``answers`` maps a
+    duration to "bars", "empty" or "error" (anything unlisted: empty)."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        if params.get("bar_size") != "1 day":
+            return httpx.Response(200, json={"success": True, "data": []})
+        calls.append(params["duration"])
+        answer = answers.get(params["duration"], "empty")
+        if answer == "error":
+            return httpx.Response(504, json={"success": False, "detail": "IB timeout"})
+        rows = [{"date": "2026-11-12", "open": 1, "high": 2, "low": 1, "close": 2, "volume": 9}]
+        return httpx.Response(200, json={"success": True, "data": rows if answer == "bars" else []})
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    ("asked", "answers", "expect_calls", "saved"),
+    [
+        # a new listing: IB has nothing over a span reaching before its history starts
+        ("1 Y", {"1 M": "bars"}, ["1 Y", "6 M", "3 M", "1 M"], True),
+        ("3 M", {"2 W": "bars"}, ["3 M", "1 M", "2 W"], True),
+        # a backend error is not "no bars": no shorter asks, the symbol is reported
+        ("1 Y", {"1 Y": "error", "1 M": "bars"}, ["1 Y"], False),
+        # nothing over any span
+        ("1 Y", {}, ["1 Y", "6 M", "3 M", "1 M", "2 W"], False),
+        ("2 W", {}, ["2 W"], False),
+        ("1 Y", {"1 Y": "bars"}, ["1 Y"], True),
+    ],
+)
+def test_fetch_daily_asks_shorter_spans_for_a_new_listing(
+    tmp_path, asked, answers, expect_calls, saved
+):
+    import httpx
+
+    calls, said = [], []
+    store = DataStore(str(tmp_path / "d"))
+    incomplete = fetch.fetch(
+        store, "http://backend", ["CLBK"], days=0, daily=asked,
+        say=said.append, transport=httpx.MockTransport(_daily_handler(calls, answers)),
+    )  # fmt: skip
+    assert calls == expect_calls
+    assert (len(store.bars("CLBK", "1day")) == 1) is saved
+    assert any("daily bars failed" in line for line in incomplete) is not saved
+
+
 def _lean_persistence(tmp_path, price, lag=120):
     """Correlation of the simulated book's lean with itself ``lag`` seconds on."""
     flat = [(m, price, price + 0.02, price - 0.02, price, 60000) for m in range(60)]
