@@ -310,15 +310,22 @@ class OrderFlowImbalanceAlgo:
         self._closed(scalp, exit_price, reason)
 
     async def _retire_stop(self, scalp: Scalp) -> bool:
-        """Cancel the disaster stop and account for anything it already sold:
+        """Cancel the disaster stop (confirmed) and account for anything it already sold:
         price can gap through it between two polls, and selling the full
         size after that would leave a short. False when nothing is left to
-        sell (the scalp is closed out here) or the stop's fills can't be read
-        (the exit is retried next poll rather than sold blind)."""
+        sell (the scalp is closed out here), the cancel isn't confirmed, or the
+        stop's fills can't be read (the exit is retried next poll rather than sold blind)."""
         stop_id = scalp.hard_stop_id
         if stop_id is None:
             return True
-        await self.backend.cancel(stop_id)
+        # Its fills are final only once IB has ended it: a stop still cancelling can fill after
+        # a read taken right after the cancel was sent, and the full-size sell would then short.
+        outcome = await self.backend.cancel_confirmed(stop_id, scalp.symbol, scalp.shares)
+        if outcome == "unknown":
+            log(
+                f"[{scalp.symbol}] disaster stop {stop_id} cancel not confirmed; exit retried next poll"
+            )
+            return False
         stop = await self.backend.order(stop_id)
         if stop is None:
             log(f"[{scalp.symbol}] can't read the disaster stop's fills; exit retried next poll")

@@ -4316,3 +4316,199 @@ def test_top_trade_rate_failed_close_re_places_the_full_stop(broker, monkeypatch
     """Any other failure: the full protective stop goes back, as before."""
     _, stops = _ttr_close_refused(broker, monkeypatch, 500, held=10)
     assert [(s["quantity"], s["action"]) for s in stops] == [(10, "BUY")]
+
+
+# --- a stop / trail cancelled before an exit sell: confirmed first (it can fill while cancelling) ---
+
+
+def _vwap_pos(broker, monkeypatch, shares=10):
+    import vwap_reversion_algo as vr
+
+    import utils.client as client_mod
+
+    monkeypatch.setattr(vr, "now_ny", lambda: FAKE_NOW.replace(hour=11))
+    monkeypatch.setattr(client_mod, "CANCEL_CONFIRM_SECONDS", 0.05)
+    algo = vr.VwapReversionAlgo()
+    algo.backend.http = broker.client()
+    stop = {
+        "symbol": "DIA",
+        "action": "SELL",
+        "quantity": shares,
+        "stop_price": 495.0,
+        "_kind": "stop",
+        "orderId": 88,
+    }
+    broker.orders.append(stop)
+    broker.positions["DIA"] = {
+        "symbol": "DIA",
+        "position": shares,
+        "avgCost": 500.0,
+        "marketPrice": 505.0,
+    }
+    broker.quotes["DIA"] = {
+        "symbol": "DIA",
+        "bid": 504.9,
+        "ask": 505.1,
+        "last": 505.0,
+        "spread_pct": 0.0004,
+    }
+    pos = vr.ActivePosition(
+        "DIA", shares, 500.0, 504.0, 495.0, FAKE_NOW.replace(hour=10), 505.0, hard_stop_id=88
+    )
+    algo.active["DIA"] = pos
+    return algo, pos
+
+
+def test_vwap_exit_never_sells_what_its_stop_sold_while_cancelling(broker, monkeypatch):
+    """The stop filled between the cancel and IB's answer: a full-size sell would open a short."""
+    algo, pos = _vwap_pos(broker, monkeypatch)
+    broker.cancel_ends[88] = ("Filled", 10)
+    broker.positions.clear()
+
+    async def run():
+        assert await algo._sell_position(pos, "target") is False
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == [] and len(broker.orders_of("stop")) == 1
+    assert pos.hard_stop_id is None and "DIA" in algo.active  # _monitor books it from the fills
+
+
+def test_vwap_exit_waits_while_its_stop_cancel_is_unconfirmed(broker, monkeypatch):
+    algo, pos = _vwap_pos(broker, monkeypatch)
+    broker.cancel_ends[88] = ("PendingCancel", 0)
+
+    async def run():
+        assert await algo._sell_position(pos, "target") is False
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == [] and pos.hard_stop_id == 88
+
+
+def test_vwap_exit_after_a_partly_filled_stop_protects_what_is_left(broker, monkeypatch):
+    algo, pos = _vwap_pos(broker, monkeypatch)
+    broker.cancel_ends[88] = ("Cancelled", 6)
+    broker.positions["DIA"]["position"] = 4
+
+    async def run():
+        assert await algo._sell_position(pos, "target") is False
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == []
+    assert pos.shares == 4 and broker.orders_of("stop")[-1]["quantity"] == 4
+    assert pos.hard_stop_id == broker.orders_of("stop")[-1]["orderId"]
+    assert algo.daily_pnl == pytest.approx((495.0 - 500.0) * 6)
+
+
+def test_vwap_exit_asks_again_while_positions_lag_the_stop_fill(broker, monkeypatch):
+    algo, pos = _vwap_pos(broker, monkeypatch)
+    broker.cancel_ends[88] = ("Filled", 10)  # the positions still show 10 (they lag the fill)
+
+    async def run():
+        assert await algo._sell_position(pos, "target") is False
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert (
+        broker.orders_of("limit", action="SELL") == []
+        and pos.hard_stop_id == 88
+        and pos.shares == 10
+    )
+
+
+def _news_pos(broker, monkeypatch, shares=10):
+    import news_sentiment_algo as nsa
+
+    import utils.client as client_mod
+
+    monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(client_mod, "CANCEL_CONFIRM_SECONDS", 0.05)
+    algo = nsa.NewsSentimentAlgo()
+    algo.backend.http = broker.client()
+    trail = {
+        "symbol": "AAPL",
+        "action": "SELL",
+        "quantity": shares,
+        "_kind": "trailing-stop",
+        "orderId": 99,
+    }
+    broker.orders.append(trail)
+    broker.positions["AAPL"] = {
+        "symbol": "AAPL",
+        "position": shares,
+        "avgCost": 200.0,
+        "marketPrice": 204.0,
+    }
+    broker.quotes["AAPL"] = {
+        "symbol": "AAPL",
+        "bid": 203.9,
+        "ask": 204.1,
+        "last": 204.0,
+        "spread_pct": 0.001,
+    }
+    pos = nsa.ActivePosition(
+        "AAPL", shares, 200.0, FAKE_NOW, 204.0, 204.0, True, broker_trail_id=99
+    )
+    algo.active["AAPL"] = pos
+    return algo, pos
+
+
+def test_news_exit_never_sells_what_its_trail_sold_while_cancelling(broker, monkeypatch):
+    algo, pos = _news_pos(broker, monkeypatch)
+    broker.cancel_ends[99] = ("Filled", 10)
+    broker.positions.clear()
+
+    async def run():
+        await algo._exit(pos, "RTH", "bearish news")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == []
+    assert pos.broker_trail_id is None and pos.pending_exit == "bearish news"
+
+
+def test_news_exit_waits_while_its_trail_cancel_is_unconfirmed(broker, monkeypatch):
+    algo, pos = _news_pos(broker, monkeypatch)
+    broker.cancel_ends[99] = ("PendingCancel", 0)
+
+    async def run():
+        await algo._exit(pos, "RTH", "bearish news")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == [] and pos.broker_trail_id == 99
+
+
+def test_news_exit_after_a_partly_filled_trail_sells_only_what_is_left_next_tick(
+    broker, monkeypatch
+):
+    algo, pos = _news_pos(broker, monkeypatch)
+    broker.cancel_ends[99] = ("Cancelled", 6)
+    broker.positions["AAPL"]["position"] = 4
+
+    async def run():
+        await algo._exit(pos, "RTH", "bearish news")  # trail sold 6: nothing sold this tick
+        assert broker.orders_of("limit", action="SELL") == [] and pos.shares == 4
+        await algo._exit(pos, "RTH", "bearish news")  # the retry sells the 4 left
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert [o["quantity"] for o in broker.orders_of("limit", action="SELL")] == [4]
+
+
+def test_order_flow_exit_waits_while_its_stop_cancel_is_unconfirmed(broker, monkeypatch):
+    import utils.client as client_mod
+
+    monkeypatch.setattr(client_mod, "CANCEL_CONFIRM_SECONDS", 0.05)
+    _ofi, algo, scalp, _stop = _ofi_scalp(broker, monkeypatch)
+    broker.cancel_ends[77] = ("PendingCancel", 0)
+
+    async def run():
+        await algo._exit(scalp, 494.0, "stop")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == []
+    assert algo.active["SPY"].hard_stop_id == 77 and scalp.shares == 10

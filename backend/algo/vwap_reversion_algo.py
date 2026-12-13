@@ -252,11 +252,54 @@ class VwapReversionAlgo:
 
     # --- exits / management ---
 
-    async def _sell_position(self, pos: ActivePosition, reason: str) -> bool:
-        """Cancel the protective stop, then sell at a bid-crossing limit.
-        Cancel-then-place — a live SELL stop plus our SELL limit would over-sell."""
-        await self.backend.cancel(pos.hard_stop_id)
+    async def _release_stop(self, pos: ActivePosition) -> bool:
+        """Cancel the protective stop before selling; True once IB confirmed it ended unfilled.
+
+        Not confirmed: it may still be working, so nothing is sold this cycle (a sell beside a
+        live stop could sell twice). Filled (all or part) before the cancel landed: the sell
+        would be sized for shares the stop already sold and open a short, so nothing is sold;
+        pos.shares becomes what the account still holds, re-protected, and a flat position is
+        booked by _monitor at the stop's fills next cycle. Positions unreadable, or not yet
+        showing the fill: the stop id is kept, so the next cycle asks again."""
+        outcome = await self.backend.cancel_confirmed(pos.hard_stop_id, pos.symbol, pos.shares)
+        if outcome == "done":
+            pos.hard_stop_id = None
+            return True
+        if outcome == "unknown":
+            log(
+                f"[{pos.symbol}] stop {pos.hard_stop_id} cancel not confirmed: exit retried next cycle"
+            )
+            return False
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            log(
+                f"[{pos.symbol}] stop {pos.hard_stop_id} filled; positions unreadable: retried next cycle"
+            )
+            return False
+        held = int((positions.get(pos.symbol) or {}).get("position") or 0)
+        if held >= pos.shares:  # the fill isn't in the positions yet (they lag ~1 s): ask again
+            log(f"[{pos.symbol}] stop {pos.hard_stop_id} filled; positions not updated yet")
+            return False
         pos.hard_stop_id = None
+        if held > 0:
+            sold = pos.shares - held
+            realized = (pos.stop_price - pos.entry_price) * sold
+            self.daily_pnl += realized
+            log(
+                f"[{pos.symbol}] stop sold {sold} before its cancel ~@ {pos.stop_price:.2f} est. "
+                f"realized={realized:+.2f}; {held} left, re-protected"
+            )
+            pos.shares = held
+            pos.hard_stop_id = await self.backend.place_stop(pos.symbol, held, pos.stop_price)
+        else:
+            log(f"[{pos.symbol}] stop filled before its cancel: exit booked from its fills")
+        return False
+
+    async def _sell_position(self, pos: ActivePosition, reason: str) -> bool:
+        """Cancel the protective stop (confirmed), then sell at a bid-crossing limit.
+        Cancel-then-place — a live SELL stop plus our SELL limit would over-sell."""
+        if not await self._release_stop(pos):
+            return False
 
         quote = await self.backend.quote(pos.symbol)
         bid = quote.get("bid") if quote else None
