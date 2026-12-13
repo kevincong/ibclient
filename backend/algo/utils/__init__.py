@@ -31,7 +31,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 # isort: split
-from app.core.costs import breakeven_stop, half_spread
+from app.core.costs import breakeven_stop, commission, half_spread
 from app.core.order_tags import algo_key, algo_ref
 from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient
 from utils.indicators import book_imbalance, ema, rsi
@@ -62,6 +62,7 @@ __all__ = [
     "breakeven_stop",
     "clock",
     "close_shifted",
+    "commission",
     "ema",
     "half_spread",
     "is_rth",

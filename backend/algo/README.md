@@ -417,6 +417,15 @@ unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread.
 the largest gap-downs open more than 10% down and trigger the restriction at once; IB
 then works the short above the bid. Longs are never asked about.
 
+Profit protection (research options, off by default; for the pre-registered test on the
+recorded scan days): `GAP_BE_ATR=a` makes each bracket's stop an IB adjustable stop that
+moves to break-even after all costs once the position is `a` daily ATRs in profit (no trail;
+the half-spread is the entry's). `GAP_BASKET_GIVEBACK=g` watches the day's positions as one
+basket: its open P&L at the mid, net of both commissions and the exit's half-spread, arms
+once it reaches `GAP_BASKET_ARM` (0.5) x the basket's summed stop risk, and then every
+position closes when the basket falls to (1 - g) of its peak. It acts only on live data and a
+quote for every position.
+
 Closing-auction exit (on by default, `GAP_EXIT_MOC=0` = the 15:55 close; on in its paper `run_env` since 2026-12-12 and
 in the script since, after it netted +$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days
 11-25..12-11): it puts
@@ -761,6 +770,8 @@ If you start/stop them manually:
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
 | `GAP_EXIT_MOC`        | `1` (`0`: close at 15:55 instead of the closing auction) | gap continuation |
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
+| `GAP_BE_ATR` | `0` (off; `a`: stop to all-cost break-even at +a ATR) | gap continuation |
+| `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
