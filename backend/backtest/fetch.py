@@ -26,6 +26,18 @@ RETRY_PAUSE = 3.0  # seconds between the asks
 # bars held, 0.4 s at 100): pages are kept in memory and saved this many at a time, and when the
 # symbol ends (an interrupted fetch loses at most this many pages, re-fetched by the next run)
 SAVE_EVERY_PAGES = 20
+# IB answers a daily request that reaches back before a symbol's history starts (a new
+# listing) with no bars at all, not with the bars it has: CLBK's "1 Y" came back empty in
+# each after-close scan fetch (12-2026), though "30 D" has bars from 2026-10-30. An empty answer
+# (not an error) is asked again over each of these spans shorter than the one asked.
+DAILY_FALLBACK = ("6 M", "3 M", "1 M", "2 W")
+_SPAN_DAYS = {"Y": 365, "M": 30, "W": 7, "D": 1}
+
+
+def _span_days(duration: str) -> int | None:
+    """An IB duration ("2 Y", "30 D") in calendar days; None for any other unit."""
+    count, _, unit = duration.strip().partition(" ")
+    return int(count) * _SPAN_DAYS[unit] if count.isdigit() and unit in _SPAN_DAYS else None
 
 
 def fetch(
@@ -160,13 +172,24 @@ def fetch(
             got = _save_pending(store, symbol, pending) or got
             if daily:
                 extra = {"adjusted": "true"} if adjusted else {}
-                rows, error = get(
-                    f"/market/history/{symbol}",
-                    bar_size="1 day",
-                    duration=daily,
-                    use_rth="true",
-                    **extra,
-                )
+                asked = _span_days(daily)
+                spans = [daily] + [
+                    s for s in DAILY_FALLBACK if asked and (_span_days(s) or 0) < asked
+                ]
+                for span in spans:
+                    rows, error = get(
+                        f"/market/history/{symbol}",
+                        bar_size="1 day",
+                        duration=span,
+                        use_rth="true",
+                        **extra,
+                    )
+                    if rows or error:
+                        break
+                if rows and span != daily:
+                    say(
+                        f"{symbol} daily: none over {daily} (a new listing?), {len(rows)} over {span}"
+                    )
                 if rows:
                     store.save(symbol, rows, "1day")
                     closes = [float(r["close"]) for r in rows]
