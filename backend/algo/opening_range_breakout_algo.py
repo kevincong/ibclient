@@ -461,9 +461,16 @@ class OpeningRangeBreakoutAlgo:
             return False
         # The stop / trail cancelled just before the close can still be listed while its cancel is
         # on its way: never take that one over as the protection.
+        listed = await self.backend.open_orders()
+        if listed is None:
+            # Unreadable: the stop just cancelled may still be working, and a second one next to
+            # it could over-sell. The next tick (before the cycle ends at 16:00) tries again.
+            log(f"[{symbol}] EOD close failed; open orders unreadable: no stop placed; "
+                "will retry next tick")  # fmt: skip
+            return False
         working = [
             o
-            for o in await self.backend.open_orders()
+            for o in listed
             if o.get("status") not in ("PendingCancel", "Cancelled", "ApiCancelled")
         ]
         kept = await self._adopt_exit_orders(pos, working)
@@ -483,7 +490,7 @@ class OpeningRangeBreakoutAlgo:
         would leave two live SELL stops: an over-sell into a short if both
         fire); extra ones are cancelled, keeping the most protective."""
         positions = await self.backend.owned_positions()
-        orders = (await self.backend.open_orders()) if positions else []
+        orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
             # A scan universe isn't known until 09:46, so every owned long is
             # adopted (the ledger holds only this algo's own fills).

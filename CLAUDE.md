@@ -826,7 +826,10 @@ uvicorn's 5 s keep-alive, and a GET that loses its connection is resent once,
 never a POST; a GET path that keeps failing is logged on its first failure, then once per 15 min
 with the count, then once when it answers again, each failure in one line with the HTTP status and the backend's `detail`; a close answered 404 (the account holds none: a broker stop filled first) is logged as "already flat?", not as a failure, and `close_outcome(symbol)` words the caller's line the same way (`close_found_flat(symbol)` tells it apart: top trade rate's flip / time close then re-reads positions and puts its stop back only for the shares still held, none if flat, since a full-size stop on a flat account would open the reverse position) (httpx's own text adds a second line, a link that error alerts then quoted) — market data, positions, orders incl.
 `fill_limit` (marketable limit that cancels and re-reads the remainder) and
-`buy_with_stop`, cancels, closes, `market_data_live()`, and the option calls
+`buy_with_stop`, cancels, closes, open orders (`open_orders()` is None, never `[]`, when the
+backend couldn't be asked: a restart that read a failed read as "no stop working" placed a second stop;
+the restart reconciles of ttr / gap / ORB use `open_orders_answered()`, asked again for ~1 min, then
+the algo stops with an error rather than guess), `market_data_live()`, and the option calls
 — regime, chain, strategy / legs preview, combo order, option positions —
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the

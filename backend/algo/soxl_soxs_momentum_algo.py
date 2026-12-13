@@ -285,7 +285,11 @@ class SoxlSoxsMomentumAlgo:
         live SELLs / accumulated to 2-3x the intended notional because unfilled
         DAY limits filled later)."""
         cancelled = 0
-        for o in await self.backend.open_orders():
+        orders = await self.backend.open_orders()
+        if orders is None:
+            log(f"open orders unreadable: stray orders for {','.join(symbols)} not checked")
+            return 0
+        for o in orders:
             if o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES:
                 await self.backend.cancel(o.get("orderId"))
                 cancelled += 1
@@ -294,9 +298,11 @@ class SoxlSoxsMomentumAlgo:
             for _ in range(
                 int(CANCEL_CONFIRM_SECONDS / 0.5)
             ):  # a new stop must not join an old one
-                if not any(  # PendingCancel can still fill: wait for a final state
+                # PendingCancel can still fill: wait for a final state (an unreadable list isn't one)
+                orders = await self.backend.open_orders()
+                if orders is not None and not any(
                     o.get("symbol") in symbols and o.get("status") not in DONE_STATES
-                    for o in await self.backend.open_orders()
+                    for o in orders
                 ):
                     break
                 await asyncio.sleep(0.5)

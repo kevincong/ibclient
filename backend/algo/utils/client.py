@@ -40,6 +40,9 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
 KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
+# open_orders_answered: asks this many times, this many seconds apart (~1 min)
+OPEN_ORDERS_TRIES = 12
+OPEN_ORDERS_PAUSE = 5.0
 # A GET that keeps failing (the backend without IB over a weekend: 1,755 identical lines
 # from one algo, 2026-11-27..29) is logged once, then once per this many seconds, then
 # once when it answers again.
@@ -317,14 +320,31 @@ class BackendClient:
         if self.ledger is not None and filled:
             self.ledger.add(symbol, filled if action == "BUY" else -filled)
 
-    async def open_orders(self) -> list[dict]:
-        """Open stock orders. Option / combo orders share the underlying's
-        symbol, so they're left out: an algo reconciling "its" symbol's
-        orders must never cancel or count an options order."""
+    async def open_orders(self) -> list[dict] | None:
+        """Open stock orders; None (not []) when the backend couldn't be asked: a
+        restart that read a failed read as "no stop working" placed a second
+        full-size stop. Option / combo orders share the underlying's symbol, so
+        they're left out: an algo reconciling "its" symbol's orders must never
+        cancel or count an options order."""
         data = await self.get("/orders/open")
         if not data or not data.get("success"):
-            return []
+            return None
         return [o for o in data.get("data", []) if _is_stock(o)]
+
+    async def open_orders_answered(self) -> list[dict]:
+        """``open_orders`` asked again until the backend answers; raises after
+        OPEN_ORDERS_TRIES (a restart's reconcile then stops the algo rather than guess
+        what is working)."""
+        for attempt in range(OPEN_ORDERS_TRIES):
+            orders = await self.open_orders()
+            if orders is not None:
+                return orders
+            if attempt + 1 < OPEN_ORDERS_TRIES:
+                await asyncio.sleep(OPEN_ORDERS_PAUSE)
+        raise RuntimeError(
+            f"open orders unreadable after {OPEN_ORDERS_TRIES} tries: not adopting positions without "
+            "knowing which stops already work"
+        )
 
     # --- news ---
 
