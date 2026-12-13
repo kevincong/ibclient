@@ -292,6 +292,10 @@ docker run -d --name ibclient -p 8000:8000 \
   ibclient
 ```
 
+The backend answers only the host names in `API_ALLOWED_HOSTS` (default `localhost,127.0.0.1,[::1],.ts.net`;
+a leading `.` matches the suffix): reached as anything else (another machine's name for it, a LAN address),
+add that name there, or requests get a 400.
+
 The container has to reach TWS / Gateway on the host:
 
 - **macOS / Windows (Docker Desktop):** `host.docker.internal` as above. In TWS
