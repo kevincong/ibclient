@@ -312,8 +312,12 @@ def test_server_connectivity_tracking():
     epoch = conn.epoch
     conn._on_error(-1, 1100, "Connectivity lost", None)
     assert conn.server_connected is False
+    lost = []
+    conn.subscriptions_lost_callbacks = [lambda: lost.append(1)]
+    conn._on_error(-1, 1102, "Restored, data maintained", None)
+    assert conn.server_connected is True and lost == []
     conn._on_error(-1, 1101, "Restored, data lost", None)
-    assert conn.server_connected is True and conn.epoch == epoch + 1
+    assert lost == [1] and conn.epoch == epoch  # the session goes on
 
 
 # --- bracket orders ---
