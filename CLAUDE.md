@@ -291,10 +291,13 @@ contents (PR #88 wiped the backtest data this way).
   history/shortable/flow/RVOL/contract info); `order_service` only
   places/tracks orders (TWS's open-order list only through `all_open_orders`, one
   request at a time, each sent fresh: a caller that has just cancelled needs a
-  list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (first cancels
-  resting orders on the exit side — e.g. protective stops; one already being
-  cancelled is only waited for, IB refuses a second cancel, 10148 — and re-reads the
-  size; refused with a 400 while another client's exit-side order works,
+  list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (one close at a time per contract,
+  `close_lock`, so two closes of one position can't both sell it; first cancels this process's
+  working orders on the contract: the exit side — e.g. protective stops, an earlier close; one already being
+  cancelled is only waited for, IB refuses a second cancel, 10148 — and the same side, e.g. a partly
+  filled entry whose remainder would reopen it unprotected; a cancel IB hasn't confirmed within 3 s
+  refuses the close, 503, since the stop could still fill; then sizes the order from the position as it
+  stands now; refused with a 400 while another client's exit-side order works,
   since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
@@ -503,7 +506,7 @@ contents (PR #88 wiped the backtest data this way).
     regime can't be read is retried at most every 5 min (quotes fall back to
     a 35% IV estimate meanwhile)
   - Positions: `GET /options/positions`; `POST
-    /options/positions/close/{conId}` (cancels exit-side resting orders,
+    /options/positions/close/{conId}` (cancels resting orders as a stock close does,
     limit at the touch or mid). `/positions/close-all` still closes stock
     only, and a combo is closed leg by leg here — or in one order by sending
     the reversed legs to `POST /options/order`. Equity options only (no index
