@@ -80,6 +80,15 @@ JOBS = [
     Job("TOP_TRADE_RATE", "09:30", "16:00", 1, {"location": "STK.US"}, limit=50),
     # Halts, to count how often the algos' names are hit.
     Job("HALTED", "09:30", "16:00", 5, CORE, close_anchored=False),
+    # The day's biggest movers going into the close (15:45, 15:50, 15:55; moved by an early
+    # close): next-day reversal / continuation of losers and gainers (IB's list covers all US
+    # stocks; one rebuilt from daily bars only what a dataset holds).
+    Job("TOP_PERC_LOSE", "15:45", "16:00", 5, CORE, close_anchored=True),
+    Job("TOP_PERC_GAIN", "15:45", "16:00", 5, CORE, close_anchored=True),
+    # Once a day (15:30): implied vol far above realized (premium-selling / pre-earnings
+    # candidates) and unusual option volume (a veto filter for longs). Rows are stocks.
+    Job("HIGH_OPT_IMP_VOLAT_OVER_HIST", "15:30", "15:31", 1, CORE, close_anchored=True),
+    Job("HOT_BY_OPT_VOLUME", "15:30", "15:31", 1, CORE, close_anchored=True),
 ]
 
 

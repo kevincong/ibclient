@@ -769,7 +769,8 @@ time (about a second per trading day). `SimHTTP` replaces
   HIGH/LOW_OPEN_GAP 09:31-10:31 every 15 min, SCAN_stVolumeVsAvg5min_DESC
   (common stock only) and HOT_BY_VOLUME 09:30-11:30 every 5 min, buy/sell
   closing imbalance 15:45-16:00 every minute (moves with an early close),
-  HALTED every 5 min, TOP_TRADE_RATE every
+  HALTED every 5 min, TOP_PERC_LOSE / TOP_PERC_GAIN at 15:45 / 15:50 / 15:55 and HIGH_OPT_IMP_VOLAT_OVER_HIST /
+  HOT_BY_OPT_VOLUME once at 15:30 (both close-shifted, from 2026-12-14), TOP_TRADE_RATE every
   minute (as the algo asks it, no filters, but 50 rows: the algo reads the top 20, and IB's
   first 20 of 50 equal its 20-row answer, so the simulator's cut to the asked limit replays the
   algo unchanged), into `backtest/data/scans/<date>/<CODE>.csv` (ts, ny,
