@@ -27,6 +27,12 @@ session (SMART in extended hours; overnight ``app/core/routing.overnight_venue()
 then cancelled. It never fills. Prints IB's messages on the order. Same guard as ``--orders``
 but for the session. Run after the 12-06 cutover and after TWS upgrades; announce it first.
 
+Phase 1b (always, read-only, harmless if a protection were missing): the request guard (a foreign
+``Host`` is a 400, a cross-site POST a 403, a program's POST passes), resent POSTs (an unknown
+``X-Request-Id`` marked ``X-Request-Retry`` is a 409; a known one gets the first answer), and
+/health's ``mode`` / ``accounts`` / ``server_version`` (>= 228) / ``portfolio`` (synced) /
+``ib_runtime`` blocks. Its POSTs cancel an order id that doesn't exist.
+
 ``--log``: the backend log's warnings and errors since ``--since`` (today), grouped, the IB codes
 that are routine left out. Reported, never a FAIL.
 
@@ -166,13 +172,13 @@ class Smoke:
         self.flaky: list[str] = []
         self.excluded = EXCLUDED
 
-    def req(self, method: str, path: str, body=None, timeout: float = 120):
+    def req(self, method: str, path: str, body=None, timeout: float = 120, headers=None):
         data = json.dumps(body).encode() if body is not None else None
         r = urllib.request.Request(
             self.base + path,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json", "X-Order-Ref": REF},
+            headers={"Content-Type": "application/json", "X-Order-Ref": REF, **(headers or {})},
         )
         t0 = time.time()
         try:
@@ -297,6 +303,86 @@ class Smoke:
         if runs:
             c("GET", f"/backtests/{runs[0]['id']}")
         c("GET", "/backtests/bars/SPY?start=2026-11-27T09:30&end=2026-11-27T10:30", nonempty=False)
+
+    # ---- phase 1b: the request guard, resent POSTs and /health's blocks (read-only)
+    def protections(self) -> None:
+        """Each call here is harmless if the protection it checks were missing: the POSTs cancel an
+        order id that doesn't exist, so one a guard let through answers ``cancelled: false`` and changes
+        nothing."""
+        nobody = "/orders/cancel/999999999"
+        rid = f"smoke-{os.getpid()}-{time.time():.0f}"
+        cases = [
+            # (what, method, path, headers, expected status)
+            ("foreign Host refused", "GET", "/health", {"Host": "smoke.invalid"}, (400,)),
+            (
+                "cross-site POST refused",
+                "POST",
+                nobody,
+                {"Origin": "https://smoke.invalid"},
+                (403,),
+            ),
+            # an unknown id: 200 with cancelled false (the route's answer for an order not open)
+            ("program POST (no Origin) passes the guard", "POST", nobody, {}, (200,)),
+            (
+                "unknown request id resent: 409, nothing runs",
+                "POST",
+                nobody,
+                {"X-Request-Id": rid + "-unknown", "X-Request-Retry": "1"},
+                (409,),
+            ),
+        ]
+        for what, method, path, hdrs, expect in cases:
+            code, _, _, dt = self.req(method, path, {}, headers=hdrs)
+            problems = (
+                [] if code in expect else [f"status {code}, expected {'/'.join(map(str, expect))}"]
+            )
+            self.results.append(("GUARD", what, dt, problems))
+            print(
+                mask(
+                    f"{'FAIL' if problems else 'OK  '} {dt:5.1f}s GUARD {what} {'; '.join(problems)}".rstrip()
+                )
+            )
+        # A POST with an id, then the same id marked as a resend: the stored answer, not a 409.
+        first = self.req("POST", nobody, {}, headers={"X-Request-Id": rid})
+        again = self.req("POST", nobody, {}, headers={"X-Request-Id": rid, "X-Request-Retry": "1"})
+        problems = []
+        if again[0] == 409:
+            problems.append("a known request id answered 409: the first answer wasn't kept")
+        elif (again[0], again[1]) != (first[0], first[1]):
+            problems.append(f"resend answered {again[0]} {again[1]}, first {first[0]} {first[1]}")
+        self.results.append(
+            ("GUARD", "resent POST gets the first answer", first[3] + again[3], problems)
+        )
+        print(
+            mask(
+                f"{'FAIL' if problems else 'OK  '} GUARD resent POST gets the first answer {'; '.join(problems)}".rstrip()
+            )
+        )
+        _, h, _, _ = self.req("GET", "/health")
+        h = h or {}
+        problems = [
+            f"/health lacks {k}"
+            for k in (
+                "mode",
+                "accounts",
+                "server_version",
+                "portfolio",
+                "ib_runtime",
+                "market_data",
+            )
+            if k not in h
+        ]
+        sv = h.get("server_version")
+        if isinstance(sv, int) and sv < 228:
+            problems.append(f"server_version {sv} < 228: overnight includeEarly needs TWS 10.53")
+        port = h.get("portfolio") or {}
+        if port and not port.get("synced", True):
+            problems.append(
+                f"portfolio not synced: missing {port.get('missing')} for {port.get('missing_s')} s"
+            )
+        self.results.append(("GUARD", "/health blocks", 0.0, problems))
+        print(mask(f"{'FAIL' if problems else 'OK  '} GUARD /health mode {h.get('mode')} server_version {sv} "
+                   f"portfolio synced {port.get('synced')} {'; '.join(problems)}".rstrip()))  # fmt: skip
 
     # ---- phase 2
     def guard(self, sym: str, sessions=("RTH",)) -> list[str]:
@@ -521,6 +607,7 @@ def main() -> int:
         return 1
     s.routes = [f"{m.upper()} {p}" for p, ops in spec["paths"].items() for m in ops]
     s.read_sweep()
+    s.protections()
 
     ran_orders = False
     if args.orders:
