@@ -114,7 +114,7 @@ settings you may want:
 
 | Variable | Meaning |
 |---|---|
-| `IB_MODE` | `paper_trading` (default) or `live_trading`: which `config.json` section to use |
+| `IB_MODE` | `paper_trading` (default) or `live_trading`: which `config.json` section to use (`/health` `mode` comes from the accounts TWS is logged in to, `DU...` = paper; a mismatch is warned in `logs/backend.log`) |
 | `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID` | Override the selected section |
 | `IB_MAX_MKT_LINES` | Streaming quote lines this process may hold (backend 50, MCP server 10; IBKR's total is 100) |
 | `IB_MAX_DEPTH_LINES` | Level 2 books this process may hold (IBKR's total is 3) |
@@ -291,6 +291,10 @@ docker run -d --name ibclient -p 8000:8000 \
   -v "$(pwd)/.env:/app/.env" \
   ibclient
 ```
+
+The backend answers only the host names in `API_ALLOWED_HOSTS` (default `localhost,127.0.0.1,[::1],.ts.net`;
+a leading `.` matches the suffix): reached as anything else (another machine's name for it, a LAN address),
+add that name there, or requests get a 400.
 
 The container has to reach TWS / Gateway on the host:
 

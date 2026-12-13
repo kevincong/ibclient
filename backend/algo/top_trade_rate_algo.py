@@ -820,7 +820,7 @@ class TopTradeRateAlgo:
         """Adopt any positions of ours (long or short) still at the broker so we
         don't double up on restart, and ensure each has a protective stop."""
         positions = await self.backend.owned_positions()
-        open_orders = await self.backend.open_orders()
+        open_orders = (await self.backend.open_orders_answered()) if positions else []
 
         for symbol, item in positions.items():
             held = int(item.get("position") or 0)
