@@ -463,7 +463,7 @@ class OpeningRangeBreakoutAlgo:
         would leave two live SELL stops: an over-sell into a short if both
         fire); extra ones are cancelled, keeping the most protective."""
         positions = await self.backend.owned_positions()
-        orders = (await self.backend.open_orders()) if positions else []
+        orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
             # A scan universe isn't known until 09:46, so every owned long is
             # adopted (the ledger holds only this algo's own fills).

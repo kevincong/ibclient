@@ -3735,6 +3735,88 @@ def test_orb_restart_cancels_duplicate_stops_and_ignores_other_owners(broker, mo
     assert pos.hard_stop_id == placed["orderId"]
 
 
+def test_orb_restart_waits_out_an_unreadable_order_list_and_adopts_the_working_stop(
+    broker, monkeypatch
+):
+    """A failed /orders/open read used to read as "no stop working": the restart placed a second
+    full-size stop next to the live one (both firing = an over-sell into a short)."""
+    from utils import client
+
+    monkeypatch.setattr(client, "OPEN_ORDERS_PAUSE", 0.0)
+    broker.open_orders_fail = 2
+    pos = _orb_restart(broker, monkeypatch, "META", 4, 175.50, [_stop(41, "META", 176.10)])
+    assert broker.orders_of("stop") == [] and pos.hard_stop_id == 41
+
+
+@pytest.mark.parametrize(
+    "module, cls, method",
+    [
+        ("opening_range_breakout_algo", "OpeningRangeBreakoutAlgo", "_reconcile"),
+        ("gap_continuation_algo", "GapContinuationAlgo", "_reconcile"),
+        ("top_trade_rate_algo", "TopTradeRateAlgo", "_reconcile_existing_positions"),
+    ],
+)
+def test_a_restart_that_cannot_read_the_orders_places_no_stop_and_stops(
+    broker, monkeypatch, module, cls, method
+):
+    import importlib
+
+    from utils import client
+
+    mod = importlib.import_module(module)
+    monkeypatch.setattr(mod, "now_ny", lambda: FAKE_NOW.replace(hour=11, minute=32))
+    monkeypatch.setattr(client, "OPEN_ORDERS_PAUSE", 0.0)
+    broker.open_orders_fail = 10**6
+    broker.positions["META"] = {
+        "symbol": "META", "position": 4, "avgCost": 175.5, "marketPrice": 175.5,
+    }  # fmt: skip
+    algo = getattr(mod, cls)()
+    algo.backend.http = broker.client()
+    algo.backend.ledger.add("META", 4)
+
+    async def run():
+        try:
+            with pytest.raises(RuntimeError, match="open orders unreadable"):
+                await getattr(algo, method)()
+        finally:
+            await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("stop") == [] and broker.orders_of("trailing-stop") == []
+
+
+def test_soxl_never_reads_an_unreadable_order_list_as_cancels_confirmed(broker, monkeypatch):
+    import soxl_soxs_momentum_algo as soxl
+
+    monkeypatch.setattr(soxl, "CANCEL_CONFIRM_SECONDS", 3.0)
+    algo = soxl.SoxlSoxsMomentumAlgo()
+    algo.backend.http = broker.client()
+    broker.open_orders = [
+        {"orderId": 9, "symbol": "SOXL", "action": "SELL", "status": "Submitted", "secType": "STK"}
+    ]
+    broker.open_orders_fail = 1  # the first read fails: nothing known, nothing cancelled
+
+    async def run():
+        assert await algo._cancel_working_orders("SOXL") == 0
+        reads = []
+        real = algo.backend.open_orders
+
+        async def listing():  # the cancel's confirmation reads fail, then show it done
+            reads.append(1)
+            if len(reads) == 1:
+                return await real()
+            if len(reads) < 4:
+                return None
+            return [{**broker.open_orders[0], "status": "Cancelled"}]
+
+        monkeypatch.setattr(algo.backend, "open_orders", listing)
+        assert await algo._cancel_working_orders("SOXL") == 1
+        assert len(reads) == 4  # waited through the unreadable reads
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_pairs_residual_side_rules():
     """A-L levels: open beyond +-RES_ENTRY_S, close a long above RES_EXIT_LONG and a
     short below RES_EXIT_SHORT, close on an unusable fit, and the same day's score
