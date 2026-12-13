@@ -90,7 +90,7 @@ signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
 | Signal | Effect |
 |---|---|
 | `SIGINT` (Ctrl+C) / `SIGTERM` | Stop. Positions **stay open with their broker stops**; the next run adopts them. |
-| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, then exits. |
+| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...` (check the account: those positions may have no stop). |
 
 Outside regular hours a flatten's closes are marketable limits that may queue
 until the next session.
