@@ -841,7 +841,10 @@ session gating, and position management stay in each algo file.
 All algos price marketable limits off the live bid/ask (`/market/quote`), skip
 entries when the spread is too wide to pay for, pause entries (and software
 stops) while market data isn't live, and follow a cancel-then-place
-convention for protective stops (never two live SELL stops on one position).
+convention for protective stops (never two live SELL stops on one position; ttr and ORB replace a
+stop only after `BackendClient.cancel_confirmed` says IB ended the old one unfilled: the backend answers
+a cancel when it sends it, and a stop that filled meanwhile, or is still cancelling, keeps its id and is
+looked at again on the next pass).
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
 `close_shifted`. The RTH entry algos (ORB, VWAP, gap continuation, top trade rate, order flow)
 enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective

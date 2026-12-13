@@ -40,6 +40,11 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
 KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
+# cancel_confirmed: how long a cancel is waited for, polled this often (the backend answers a
+# cancel as soon as it is sent, before IB confirms it)
+CANCEL_CONFIRM_SECONDS = 3.0
+CANCEL_POLL_SECONDS = 0.25
+ORDER_DONE_STATES = {"Cancelled", "ApiCancelled", "Inactive", "Filled"}
 # A GET that keeps failing (the backend without IB over a weekend: 1,755 identical lines
 # from one algo, 2026-11-27..29) is logged once, then once per this many seconds, then
 # once when it answers again.
@@ -590,6 +595,37 @@ class BackendClient:
         if order_id is None:
             return
         await self.post(f"/orders/cancel/{order_id}")
+
+    async def cancel_confirmed(
+        self, order_id: int | None, symbol: str = "", held: float = 0.0
+    ) -> str:
+        """Cancel ``order_id`` and wait for IB to say how it ended, before anything replaces it.
+
+        "done": it no longer works and filled nothing, so a replacement can't trade beside it.
+        "filled": it filled (all or part) before the cancel landed: the position changed, so a
+        replacement sized for it would over-close (a break-even stop placed after the old stop
+        filled opens the reverse position). "unknown": not confirmed within CANCEL_CONFIRM_SECONDS:
+        treat it as still working. An order the backend can't look up (placed before a backend
+        restart) and no longer lists counts as "done" only while the account still holds
+        ``held`` shares (signed) of ``symbol``: a stop that filled would have changed that."""
+        if order_id is None:
+            return "done"
+        await self.cancel(order_id)
+        deadline = clock.monotonic() + CANCEL_CONFIRM_SECONDS
+        while True:
+            order = await self.order(order_id)
+            if order is not None:
+                if order.get("status") in ORDER_DONE_STATES:
+                    return "filled" if float(order.get("filled") or 0) > 0 else "done"
+            elif symbol and held:
+                listed = await self.open_orders()
+                if listed is not None and all(o.get("orderId") != order_id for o in listed):
+                    positions = await self.positions_or_none()
+                    now = float(((positions or {}).get(symbol) or {}).get("position") or 0)
+                    return "done" if positions is not None and now == held else "unknown"
+            if clock.monotonic() >= deadline:
+                return "unknown"
+            await asyncio.sleep(CANCEL_POLL_SECONDS)
 
     # --- options ---
 
