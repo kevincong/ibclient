@@ -2262,7 +2262,8 @@ class TopTradeRateAlgo:
         sell_shares = scale_out_qty(pos.shares, BREAKEVEN_FRACTION * r)
         keep_shares = pos.shares - sell_shares
 
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id, "stop"):
+            return
         pos.hard_stop_id = None
 
         if sell_shares >= 1 and keep_shares >= 1:
@@ -2325,6 +2326,18 @@ class TopTradeRateAlgo:
             return pos.breakeven_level()
         return pos.stop_level()
 
+    async def _cancel_for_replace(
+        self, pos: ActivePosition, order_id: int | None, what: str
+    ) -> bool:
+        """Cancel an exit order that is about to be replaced; True once IB confirmed it ended
+        unfilled. A cancel not yet confirmed keeps the old order (still working: a replacement
+        beside it would over-close), and one that filled means the position changed: either
+        way nothing is replaced this pass, and the monitor's next positions read decides."""
+        outcome = await self.backend.cancel_confirmed(order_id, pos.symbol, pos.side * pos.shares)
+        if outcome != "done":
+            log(f"[{pos.symbol}] {what} {order_id} cancel {outcome}: not replaced this pass")
+        return outcome == "done"
+
     async def _rearm_hard_stop(self, pos: ActivePosition, reason: str) -> None:
         """Fallback when a trailing stop can't be placed: drop back to a hard
         stop and the un-graduated state, so the position is never left without
@@ -2353,7 +2366,8 @@ class TopTradeRateAlgo:
     ) -> None:
         # Cancel hard stop, then place trailing. Brief unprotected window is the
         # simplest safe transition (two live SELL stops would over-sell).
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id, "stop"):
+            return
         pos.hard_stop_id = None
 
         trail = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
@@ -2380,10 +2394,12 @@ class TopTradeRateAlgo:
         if pos.tp_id is not None:
             # The standalone replacement trail leaves the OCA group; a
             # still-resting take-profit next to it could over-sell.
-            await self.backend.cancel(pos.tp_id)
+            if not await self._cancel_for_replace(pos, pos.tp_id, "take-profit"):
+                return
             pos.tp_id, pos.tp_remaining = None, 0
         # Cancel-then-replace (brief unprotected window, same as graduation).
-        await self.backend.cancel(pos.trailing_id)
+        if not await self._cancel_for_replace(pos, pos.trailing_id, "trail"):
+            return
         new_id = await self.backend.place_trailing(
             pos.symbol, pos.shares, target, action=pos.exit_action
         )

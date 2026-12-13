@@ -2353,6 +2353,115 @@ def test_top_trade_rate_default_exits_ride_the_whole_position(broker, monkeypatc
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    "end, listed, held_now, expected",
+    [
+        (None, None, 7, "done"),  # IB confirmed the cancel
+        (("Filled", 7), None, 0, "filled"),  # the stop filled before the cancel landed
+        (("Cancelled", 3), None, 4, "filled"),  # part filled, rest cancelled
+        (("PendingCancel", 0), None, 7, "unknown"),  # never confirmed: still working
+        ("unlisted", [], 7, "done"),  # unknown to the backend, gone, the position as it was
+        ("unlisted", [], 0, "unknown"),  # gone, and so is the position: it may have filled
+        ("unlisted", [{"orderId": 50}], 7, "unknown"),  # still listed: still working
+    ],
+)
+def test_cancel_confirmed_says_how_the_order_ended(
+    broker, monkeypatch, end, listed, held_now, expected
+):
+    """The backend answers a cancel when it is sent, before IB confirms it: a stop replaced on that
+    answer could trade beside the old one, or be placed after the old one filled (a break-even
+    SELL stop on a flat account opens a short)."""
+    from utils import client as client_mod
+    from utils.client import BackendClient
+
+    monkeypatch.setattr(client_mod, "CANCEL_CONFIRM_SECONDS", 0.05)
+    monkeypatch.setattr(client_mod, "CANCEL_POLL_SECONDS", 0.01)
+    backend = BackendClient(log=lambda m: None)
+    backend.http = broker.client()
+    if end != "unlisted":
+        broker.orders.append({"orderId": 50, "_kind": "stop", "symbol": "ABC"})
+        if end:
+            broker.cancel_ends[50] = end
+    broker.open_orders = listed or []
+    if held_now:
+        broker.positions["ABC"] = {"symbol": "ABC", "position": held_now}
+
+    async def run():
+        try:
+            return await backend.cancel_confirmed(50, "ABC", 7)
+        finally:
+            await backend.aclose()
+
+    assert asyncio.run(run()) == expected
+    assert 50 in broker.cancelled
+
+
+def test_orb_never_ratchets_onto_a_stop_that_filled_or_is_still_cancelling(broker, monkeypatch):
+    import opening_range_breakout_algo as orb
+
+    from utils import client as client_mod
+
+    monkeypatch.setattr(client_mod, "CANCEL_CONFIRM_SECONDS", 0.05)
+    monkeypatch.setattr(client_mod, "CANCEL_POLL_SECONDS", 0.01)
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {"symbol": "ABC", "bid": 103.0, "ask": 103.02, "last": 103.01}
+    broker.positions["ABC"] = {"symbol": "ABC", "position": 10, "marketPrice": 103.0}
+
+    async def ratchet(end):
+        broker.orders.append({"orderId": 61, "_kind": "stop", "symbol": "ABC"})
+        broker.cancel_ends[61] = end
+        pos = orb.ActivePosition(
+            symbol="ABC", shares=10, entry_price=100.0, stop_price=99.0, entry_time=FAKE_NOW,
+            last_market_price=103.0, hard_stop_id=61,
+        )  # fmt: skip
+        before = len(broker.orders_of("stop"))
+        await algo._ratchet_to_breakeven(pos, 1.5)
+        return pos, len(broker.orders_of("stop")) - before
+
+    async def run():
+        for end in (("Filled", 10), ("PendingCancel", 0)):
+            pos, placed = await ratchet(end)
+            assert placed == 0 and pos.hard_stop_id == 61 and not pos.breakeven_moved
+        broker.cancel_ends.clear()
+        pos, placed = await ratchet(None)  # confirmed: the break-even stop replaces it
+        assert placed == 1 and pos.breakeven_moved and pos.hard_stop_id != 61
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_top_trade_rate_never_graduates_onto_a_stop_still_cancelling(broker, monkeypatch):
+    import top_trade_rate_algo as tt
+
+    from utils import client as client_mod
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(client_mod, "CANCEL_CONFIRM_SECONDS", 0.05)
+    monkeypatch.setattr(client_mod, "CANCEL_POLL_SECONDS", 0.01)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.orders.append({"orderId": 50, "_kind": "stop", "symbol": "ABC"})
+    broker.cancel_ends[50] = ("PendingCancel", 0)
+
+    async def run():
+        pos = tt.ActivePosition(
+            symbol="ABC", shares=7, entry_price=100.0,
+            entry_time=FAKE_NOW - timedelta(minutes=10), last_market_price=100.0, hard_stop_id=50,
+        )  # fmt: skip
+        algo.active_positions["ABC"] = pos
+        broker.positions["ABC"] = {"symbol": "ABC", "position": 7, "marketPrice": 101.6}
+        await algo.monitor_positions()
+        assert 50 in broker.cancelled and pos.hard_stop_id == 50
+        assert not pos.trailing_placed and broker.orders_of("trailing-stop") == []
+        broker.cancel_ends.clear()  # confirmed on the next pass: now it graduates
+        await algo.monitor_positions()
+        assert pos.trailing_placed and pos.hard_stop_id is None
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 @pytest.mark.usefixtures("scale_out")
 def test_top_trade_rate_take_profit_fill_means_the_stop_trails(broker, monkeypatch):
     """The take-profit rests at the stop's adjust trigger, so its fill proves

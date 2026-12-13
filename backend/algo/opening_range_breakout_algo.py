@@ -364,7 +364,8 @@ class OpeningRangeBreakoutAlgo:
             return  # not past the costs yet: keep the current stop, retry next pass
         # Cancel-then-place (brief unprotected window) — two live SELL stops
         # would over-sell.
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id):
+            return
         pos.hard_stop_id = None
         new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
         if new_id is None:
@@ -376,12 +377,22 @@ class OpeningRangeBreakoutAlgo:
         pos.breakeven_moved, pos.breakeven_price = True, stop_price
         log(f"[{pos.symbol}] +{r_multiple:.1f}R -> stop ratcheted to breakeven @ {stop_price:.2f}")
 
+    async def _cancel_for_replace(self, pos: ActivePosition, order_id: int | None) -> bool:
+        """Cancel the stop about to be replaced; True once IB confirmed it ended unfilled. Not
+        confirmed = still working, and filled = the position changed: nothing is replaced this
+        pass (a break-even stop placed after the old stop filled would open a short)."""
+        outcome = await self.backend.cancel_confirmed(order_id, pos.symbol, pos.shares)
+        if outcome != "done":
+            log(f"[{pos.symbol}] stop {order_id} cancel {outcome}: not replaced this pass")
+        return outcome == "done"
+
     async def _graduate_to_trailing(self, pos: ActivePosition, r_multiple: float) -> None:
         # Trail width = one R expressed as a percent of price, clamped sane.
         trail_pct = min(
             max(pos.r_per_share / pos.entry_price * 100.0, TRAIL_MIN_PCT), TRAIL_MAX_PCT
         )
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id):
+            return
         pos.hard_stop_id = None
         trail_id = await self.backend.place_trailing(pos.symbol, pos.shares, round(trail_pct, 2))
         if trail_id is None:
