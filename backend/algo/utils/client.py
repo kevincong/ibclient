@@ -636,6 +636,33 @@ class BackendClient:
                 await asyncio.sleep(0.5)
         return group or None  # TWS kept our name (or reported none)
 
+    async def protect(
+        self, symbol: str, shares: int, level: float, action: str = "SELL"
+    ) -> str | None:
+        """Make sure one of this client's own ``action`` stops covers ``symbol``: keep one still
+        working (a stop or trail, not one being cancelled), else place a stop at ``level`` for
+        ``shares``. Returns what covers it, or None when nothing does: open orders unreadable
+        (a stop cancelled moments ago may still work, and a second next to it could over-close)
+        or the stop refused. For a process about to exit (``runtime.flatten_until_flat``)."""
+        listed = await self.open_orders()
+        if listed is None:
+            return None
+        ref = self.headers.get("X-Order-Ref")
+        for o in listed:
+            if (
+                o.get("symbol") == symbol
+                and str(o.get("action", "")).upper() == action
+                and o.get("orderRef") == ref
+                and str(o.get("orderType", "")).upper()
+                in ("STP", "STP LMT", "TRAIL", "TRAIL LIMIT")
+                and o.get("status") not in ("PendingCancel", "Cancelled", "ApiCancelled")
+            ):
+                return f"existing {o.get('orderType')} {o.get('orderId')}"
+        if shares < 1 or level <= 0:
+            return None
+        order_id = await self.place_stop(symbol, shares, level, action)
+        return f"stop {order_id} @ {level:.2f}" if order_id is not None else None
+
     async def cancel(self, order_id: int | None) -> None:
         if order_id is None:
             return

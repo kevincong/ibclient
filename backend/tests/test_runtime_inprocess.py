@@ -125,8 +125,66 @@ def test_a_flatten_still_held_at_the_deadline_says_so_and_never_claims_it_finish
     algo.backend = HeldBackend(held_reads=10**6)
     events = go(algo, lines)
     assert events.count("flatten") > 1 and events[-1] == "close"
-    assert lines[-1].startswith("flatten error: still holding SOXL 12 after 0 s of closes")
+    assert lines[-2].startswith("flatten error: still holding SOXL 12 after 0 s of closes")
+    assert lines[-1] == (
+        "flatten error: no stop put back on SOXL 12 (this algo has no stop logic to restore); "
+        "check the account"
+    )
     assert "flatten finished; stopping" not in lines
+
+
+class RestoringAlgo(FakeAlgo):
+    """A flatten that never closes; ``restore_stops`` answers ``answer``."""
+
+    def __init__(self, answer, **kw):
+        super().__init__(**kw)
+        self.answer, self.restored = answer, []
+
+    async def restore_stops(self, held):
+        self.restored.append(dict(held))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def test_a_close_that_keeps_failing_gets_its_stop_back_before_the_process_exits(
+    lines, fast_retries
+):
+    algo = RestoringAlgo({"SOXL": "stop 7 @ 41.20"}, sig=runtime.FLATTEN_SIGNAL)
+    algo.backend = HeldBackend(held_reads=10**6)
+    events = go(algo, lines)
+    assert algo.restored == [{"SOXL": 12}]  # once, at the deadline, with what is still held
+    assert events[-1] == "close"
+    assert lines[-1] == "flatten: [SOXL] stop 7 @ 41.20 put back; the position stays protected"
+
+
+def test_a_stop_that_could_not_be_put_back_is_named(lines, fast_retries):
+    algo = RestoringAlgo({"SOXL": None}, sig=runtime.FLATTEN_SIGNAL)
+    algo.backend = HeldBackend(held_reads=10**6)
+    go(algo, lines)
+    assert lines[-1] == "flatten error: [SOXL] no stop could be put back; check the account"
+
+
+def test_a_restore_that_raises_still_names_what_is_unprotected(lines, fast_retries):
+    algo = RestoringAlgo(RuntimeError("backend down"), sig=runtime.FLATTEN_SIGNAL)
+    algo.backend = HeldBackend(held_reads=10**6)
+    events = go(algo, lines)
+    assert "flatten error: putting stops back failed (backend down); check the account" in lines
+    assert lines[-1] == "flatten error: [SOXL] no stop could be put back; check the account"
+    assert events[-1] == "close"
+
+
+class UnreadableBackend(HeldBackend):
+    async def positions_or_none(self):
+        return None
+
+
+def test_unreadable_positions_at_the_deadline_say_no_stop_was_put_back(lines, fast_retries):
+    algo = RestoringAlgo({"SOXL": "stop"}, sig=runtime.FLATTEN_SIGNAL)
+    algo.backend = UnreadableBackend(held_reads=0)
+    go(algo, lines)
+    assert algo.restored == []  # it can't tell what is held: nothing is guessed
+    assert lines[-1].startswith("flatten error: positions unreadable, so no stop was put back")
 
 
 def test_a_run_that_ends_by_itself_still_closes(lines):

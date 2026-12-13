@@ -848,7 +848,10 @@ the algo stops with an error rather than guess), `market_data_live()`, and the o
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`, again every 10 s while its own positions are still held,
-up to 2 min, then logs `flatten error: still holding ...` if not flat), `make_logger` (console +
+up to 2 min, then logs `flatten error: still holding ...` if not flat and puts a protective stop back on
+what is still held through the algo's `restore_stops` (ORB, gap, VWAP: `BackendClient.protect` keeps its own stop
+still working, else places one; never a second; nothing on unreadable positions or open orders), naming what has
+none), `make_logger` (console +
 per-run file logs; `[MM-DD HH:MM:SS]` stamps for the algos running past midnight or deciding once a day: soxl,
 news, dual momentum, pairs, RSI, options, so `scripts/pnl_check.py` dates each line without guessing), `breakeven_stop` / `half_spread` (`app/core/costs.py`:
 a break-even stop is where a stop-out nets >= 0 after both IBKR Pro

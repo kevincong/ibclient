@@ -589,6 +589,19 @@ class OpeningRangeBreakoutAlgo:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         await self._flatten_all()
 
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: each long still held gets its stop back (the
+        break-even one once ratcheted), or keeps the one still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active.get(symbol)
+            if pos is None or shares <= 0:
+                out[symbol] = None
+                continue
+            level = pos.breakeven_price if pos.breakeven_moved else pos.stop_price
+            out[symbol] = await self.backend.protect(symbol, int(shares), level, "SELL")
+        return out
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
