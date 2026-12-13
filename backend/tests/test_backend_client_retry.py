@@ -44,11 +44,20 @@ def test_get_gives_up_after_the_second_drop_and_names_the_error():
     ]
 
 
-def test_http_errors_and_posts_are_not_retried():
+def test_http_errors_are_not_retried_and_a_lost_post_is_resent_only_as_the_same_request(
+    monkeypatch,
+):
+    """A POST whose answer is lost may have placed an order: it is resent with the same request id
+    marked as a resend, which the backend answers from the first one (or refuses), never runs
+    again (app/core/idempotency.py)."""
+    from utils import client as client_mod
+
+    monkeypatch.setattr(client_mod, "POST_RESEND_PAUSE", 0.0)
     calls = []
 
     def handler(request):
-        calls.append(request.method)
+        calls.append((request.method, request.headers.get("x-request-id"),
+                      request.headers.get("x-request-retry")))  # fmt: skip
         if request.method == "POST":
             raise httpx.ReadError("")
         return httpx.Response(500)
@@ -56,10 +65,56 @@ def test_http_errors_and_posts_are_not_retried():
     client, logged = _client(handler)
     assert asyncio.run(client.get("/x")) is None
     assert asyncio.run(client.post("/orders/limit", {"symbol": "AAA"})) is None
-    assert calls == ["GET", "POST"]  # an order is never sent twice
-    assert logged[0].startswith("GET /x failed: HTTPStatusError") and logged[1] == (
-        "POST /orders/limit failed: ReadError: "
-    )
+    assert [c[0] for c in calls] == ["GET", "POST", "POST", "POST"]
+    posts = calls[1:]
+    assert len({rid for _, rid, _ in posts}) == 1 and posts[0][1]  # one request id
+    assert [retry for _, _, retry in posts] == [None, "1", "1"]
+    assert logged[0].startswith("GET /x failed: HTTPStatusError")
+    assert logged[-1] == "POST /orders/limit failed: ReadError: "
+
+
+def test_a_post_that_timed_out_gets_the_first_answer_on_its_resend(monkeypatch):
+    from utils import client as client_mod
+
+    monkeypatch.setattr(client_mod, "POST_RESEND_PAUSE", 0.0)
+    seen = []
+
+    def handler(request):
+        seen.append((request.headers["x-request-id"], request.headers.get("x-request-retry")))
+        if len(seen) == 1:
+            raise httpx.ReadTimeout("")  # the backend still waiting for the fill
+        return httpx.Response(200, json={"success": True, "data": {"orderId": 7, "filled": 5}})
+
+    client, _ = _client(handler)
+    out = asyncio.run(client.post("/orders/limit", {"symbol": "AAA"}))
+    assert out["data"] == {"orderId": 7, "filled": 5}
+    assert seen[0][0] == seen[1][0] and seen[1][1] == "1"
+
+
+def test_a_post_that_never_connected_is_sent_again_unmarked(monkeypatch):
+    from utils import client as client_mod
+
+    monkeypatch.setattr(client_mod, "POST_RESEND_PAUSE", 0.0)
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("x-request-retry"))
+        if len(seen) == 1:
+            raise httpx.ConnectError("refused")  # the backend restarting: nothing ran
+        return httpx.Response(200, json={"success": True, "data": {}})
+
+    client, _ = _client(handler)
+    assert asyncio.run(client.close_symbol("AAA")) is True
+    assert seen == [None, None]
+
+
+def test_the_client_waits_longer_than_the_backends_slowest_order():
+    from app.core.ib_connection import REQUEST_TIMEOUT
+    from app.services.order_service import WAIT_FILL_TIMEOUT
+    from utils import client as client_mod
+
+    # a contract lookup (REQUEST_TIMEOUT), then the fill wait
+    assert client_mod.POST_TIMEOUT_SECONDS > REQUEST_TIMEOUT + WAIT_FILL_TIMEOUT
 
 
 def test_idle_connections_are_dropped_before_the_backend_drops_them():
