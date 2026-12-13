@@ -19,7 +19,8 @@ FLATTEN_SIGNAL = signal.SIGUSR1
 # A flatten's close can fail or go unfilled (outside RTH a marketable limit can miss the touch, a
 # backend blip refuses it). The process used to exit after one try, leaving the position held and its
 # stop already cancelled. It now closes again every FLATTEN_RETRY_S until a positions read shows
-# nothing of its own held, for at most FLATTEN_DEADLINE_S, then says what is still held.
+# nothing of its own held, for at most FLATTEN_DEADLINE_S, then says what is still held and puts a
+# protective stop back on it (the algo's ``restore_stops``) before the process exits.
 FLATTEN_RETRY_S = 10.0
 FLATTEN_DEADLINE_S = 120.0
 
@@ -53,10 +54,36 @@ async def flatten_until_flat(algo, log: Callable[[str], None]) -> bool:
                 f"flatten error: still holding {what} after {FLATTEN_DEADLINE_S:.0f} s of closes; "
                 "check the account"
             )
+            await _restore_stops(algo, held, log)
             return False
         await asyncio.sleep(FLATTEN_RETRY_S)
         log(f"flatten: still holding {what}; closing again")
         await algo.flatten_owned()
+
+
+async def _restore_stops(algo, held: dict[str, float] | None, log: Callable[[str], None]) -> None:
+    """The flatten cancelled each position's stop before closing it, and the process is about to
+    exit: put a protective stop back on what is still held (``algo.restore_stops(held)``, the
+    algo's own stop logic: ``{symbol: what protects it, or None}``), and say which have none."""
+    if held is None:
+        log("flatten error: positions unreadable, so no stop was put back: whatever is still held "
+            "has none of this algo's stops; check the account")  # fmt: skip
+        return
+    restore = getattr(algo, "restore_stops", None)
+    if restore is None:
+        log(f"flatten error: no stop put back on {_shares(held)} (this algo has no stop logic to "
+            "restore); check the account")  # fmt: skip
+        return
+    try:
+        got = await restore(held)
+    except Exception as e:
+        log(f"flatten error: putting stops back failed ({e}); check the account")
+        got = {}
+    for symbol in sorted(held):
+        if got.get(symbol):
+            log(f"flatten: [{symbol}] {got[symbol]} put back; the position stays protected")
+        else:
+            log(f"flatten error: [{symbol}] no stop could be put back; check the account")
 
 
 def _shares(held: dict[str, float]) -> str:

@@ -593,6 +593,21 @@ class GapContinuationAlgo:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         await self._flatten_all()
 
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: each position still held gets its disaster stop back
+        (one ATR away, as entered), or keeps the one still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active.get(symbol)
+            if pos is None or shares == 0 or (shares > 0) != (pos.side > 0):
+                out[symbol] = None
+                continue
+            action = "SELL" if pos.side > 0 else "BUY"
+            out[symbol] = await self.backend.protect(
+                symbol, int(abs(shares)), pos.stop_price, action
+            )
+        return out
+
     async def run(self) -> None:
         await self._reconcile()
         self._running = True
