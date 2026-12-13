@@ -163,6 +163,19 @@ CATALOG: list[Dataset] = [
     _mkt("audit1124", "11-24 audit set, bars"),
     _mkt("al20", "Avellaneda-Lee 20-year daily"),
     _mkt("dm*", "dual-momentum daily (raw / adjusted)"),
+    _mkt("sector_adj", "sector ETFs daily, adjusted (XLB..XLY, XLRE, XLC)"),
+    _mkt("tsy_*", "Treasury ETF daily (raw / adjusted)"),
+    _mkt(
+        "svxy_adj",
+        "SVXY / BIL / SPY daily, adjusted",
+        "python -m backtest fetch --data backtest/data/svxy_adj --symbols SVXY,BIL,SPY --days 1"
+        " --daily '15 Y' --adjusted",
+    ),
+    _mkt(
+        "vix",
+        "CBOE VIX / VIX3M / VIX9D daily closes (signals; not tradable)",
+        "python -m backtest fetch --data backtest/data/vix --daily '20 Y' --index VIX,VIX3M,VIX9D",
+    ),
     _mkt("pairs20_*", "pairs daily (raw / adjusted)"),
     _mkt("rsi*", "RSI pullback daily"),
     _mkt("soxl_*", "SOXL / SOXS bars"),
