@@ -77,6 +77,8 @@ DEPTH_BACKOFF = 60.0
 # episode logs a warning, the rest only at debug. 12-10: one warning a minute, 277 in the day, with the 60 s fixed.
 DEPTH_BACKOFF_MAX = 900.0
 
+# Ticker fields cleared when a subscription starts, so values left from an earlier subscription
+# of the same contract can't pass for fresh ones (problem 2 above).
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
 
@@ -84,12 +86,12 @@ _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
 @dataclass(eq=False)
 class _Sub:
     contract: object
-    params: tuple
+    params: tuple  # what the request asked for (route, depth rows); other params = another request
     ticker: object
-    refs: int = 0
-    expiry: asyncio.TimerHandle | None = None
-    idle_since: float = 0.0
-    dead: bool = False  # IB refused it: its ticker will never fill
+    refs: int = 0  # callers reading it now
+    expiry: asyncio.TimerHandle | None = None  # the linger timer, set while nobody reads it
+    idle_since: float = 0.0  # when the last reader left (event-loop time)
+    dead: bool = False  # IB refused or ended it: its ticker gets no more data
     # ib_async ended it on an error (STREAM_ENDING_CODES: 101, 354, 10089, ...): IB holds no
     # line for it, so there is nothing to cancel (a cancel only logs "No subscription")
     ended: bool = False
@@ -106,7 +108,8 @@ DEPTH_FULL = (
 
 
 class _LineBudget:
-    """One cap on the streaming lines held by several pools."""
+    """One cap on the lines several pools hold together: stock and option quotes share
+    ``lines``; the books have their own, ``depth_lines`` (_DepthBudget)."""
 
     def __init__(self, limit: int, min_idle: float = 0.0, full: str = LINES_FULL) -> None:
         self._limit = max(1, limit)
@@ -128,7 +131,7 @@ class _LineBudget:
     def refused(self, contract) -> None:
         """IB had no line left for ``contract`` (error 101): stay below what
         was held, and retire the request so its next reader asks again."""
-        held = max(0, self.used() - 1)
+        held = max(0, self.used() - 1)  # less the refused request, which is counted in used()
         cap = max(MIN_LINES, held - LINES_SPARE)
         if self._cap is None or time.monotonic() >= self._cap_until or cap < self._cap:
             self._cap = cap
@@ -224,9 +227,8 @@ class _DepthBudget(_LineBudget):
         self._refusals += 1
         self._last_refusal = now
         self._cap = held if self._cap is None or not capped else min(self._cap, held)
-        if (
-            not capped
-        ):  # a refusal during a wait (a duplicate, or a request already in flight) keeps its end
+        # A refusal during a wait (a duplicate, or a request already in flight) keeps its end.
+        if not capped:
             self._cap_until = now + self._backoff
         (log.warning if self._refusals == 1 else log.debug)(
             "IB refused a market-depth line for %s (error 309) with %d held here: another "
@@ -386,7 +388,8 @@ class _MktDataPool(_Pool):
 
     def _subscribe(self, ib, contract, params):
         ticker = ib.reqMktData(contract, self.generic_ticks, False, False)
-        # No await between request and reset, so no fresh tick can be wiped.
+        # IB's first ticks can only arrive once this returns to the event loop, and nothing here
+        # awaits, so the reset can't wipe a fresh tick.
         for name in _RESET_FIELDS:
             setattr(ticker, name, math.nan)
         for name in _RESET_GREEKS:
@@ -398,13 +401,15 @@ class _MktDataPool(_Pool):
         ib.cancelMktData(contract)
 
     def ticker(self, contract):
-        """``async with market_data.ticker(contract) as t`` — a live Ticker."""
+        """``async with market_data.ticker(contract) as t``: the contract's streaming Ticker.
+        Keyed by the contract's exchange too: the same stock routed elsewhere (e.g. OVERNIGHT)
+        is a separate subscription."""
         return self.use(contract, (contract.exchange,))
 
 
 class _OptionDataPool(_MktDataPool):
-    """Option quotes + IB model greeks (default tick set: tick 236 is a
-    stock-only generic tick)."""
+    """Option quotes and IB's model greeks. IB's default tick set only: generic tick 236
+    (shortable shares) is for stocks, so the stock pool's tick list can't be used."""
 
     linger = OPTION_LINGER
     generic_ticks = ""
