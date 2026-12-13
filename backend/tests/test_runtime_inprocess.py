@@ -75,6 +75,60 @@ def test_the_flatten_signal_cancels_the_run_then_closes_only_its_own_positions_t
     ]
 
 
+class Ledger:
+    def owned(self, positions):
+        return positions
+
+
+class HeldBackend:
+    """Positions reads that show the algo's own shares for ``held_reads`` reads, then flat."""
+
+    def __init__(self, held_reads, fail_first=False):
+        self.ledger, self.reads, self.held_reads, self.fail_first = (
+            Ledger(),
+            0,
+            held_reads,
+            fail_first,
+        )
+
+    async def positions_or_none(self):
+        self.reads += 1
+        if self.fail_first and self.reads == 1:
+            return None
+        return {"SOXL": {"position": 12}} if self.reads <= self.held_reads else {}
+
+
+@pytest.fixture
+def fast_retries(monkeypatch):
+    monkeypatch.setattr(runtime, "FLATTEN_RETRY_S", 0.01)
+    monkeypatch.setattr(runtime, "FLATTEN_DEADLINE_S", 0.2)
+
+
+def test_a_flatten_whose_close_did_not_fill_closes_again_until_flat(lines, fast_retries):
+    """The process used to exit after one try, its stop already cancelled and the position held."""
+    algo = FakeAlgo(sig=runtime.FLATTEN_SIGNAL)
+    algo.backend = HeldBackend(held_reads=2, fail_first=True)  # unreadable, held, then flat
+    events = go(algo, lines)
+    assert events == ["run", "run cancelled", "flatten", "flatten", "flatten", "close"]
+    assert lines == [
+        "flatten requested: stopping and closing this algo's positions",
+        "flatten: still holding unknown (positions unreadable); closing again",
+        "flatten: still holding SOXL 12; closing again",
+        "flatten finished; stopping",
+    ]
+
+
+def test_a_flatten_still_held_at_the_deadline_says_so_and_never_claims_it_finished(
+    lines, fast_retries
+):
+    algo = FakeAlgo(sig=runtime.FLATTEN_SIGNAL)
+    algo.backend = HeldBackend(held_reads=10**6)
+    events = go(algo, lines)
+    assert events.count("flatten") > 1 and events[-1] == "close"
+    assert lines[-1].startswith("flatten error: still holding SOXL 12 after 0 s of closes")
+    assert "flatten finished; stopping" not in lines
+
+
 def test_a_run_that_ends_by_itself_still_closes(lines):
     assert go(FakeAlgo(finish=True), lines) == ["run", "close"]
     assert lines == []
