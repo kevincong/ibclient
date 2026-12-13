@@ -91,7 +91,7 @@ backend/
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
-research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md); judges/multiplicity.py = the t a PASS needs after the variants its dataset has seen (check_registry enforces it)
+research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md); judges/multiplicity.py = the t a PASS needs after the variants its dataset has seen (check_registry enforces it); a day span written `[days: SOURCE START..END = N]` is counted from the recordings by check_registry (trading / scans:CODE / dir:NAME)
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md, full-check.md (end-to-end check after big upgrades)
 .github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync; clock-ahead.yml: weekly (Mon) pytest with the clock 45 days ahead (`TEST_CLOCK_SHIFT_DAYS`, tests/conftest.py), so a dated switch or a year the market calendar doesn't list fails weeks early
