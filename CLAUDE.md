@@ -1064,7 +1064,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`PAIR_SYMBOLS`, default XLK:QQQ and EWA:EWC). |z| ≥ 2 opens
   long-cheap/short-rich at equal dollars per leg; exits on convergence
   (|z| ≤ 0.5), a structural-break z-stop (3.5), a combined-leg dollar stop, or
-  a 15-day time stop; a missed second leg is unwound immediately. Every fill that
+  a 15-day time stop; a missed second leg is unwound immediately (what the unwind leaves is
+  tracked one-legged and closed next cycle; a restart adopts a single owned leg the same way). Every fill that
   shrinks one of its positions (pair closes, trims, residual closes, hedge cuts) logs
   `realized=` = IB's realized P&L of that order's fills after both commissions (`fills.read_order_realized`),
   which `scripts/pnl_check.py` reads; an `est.` against IB's average cost until IB reports it, or when the

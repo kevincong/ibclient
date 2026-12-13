@@ -402,7 +402,25 @@ class PairsStatArbAlgo:
             # pair. Unwind leg A immediately at a marketable limit.
             log(f"[{sym_a}/{sym_b}] leg B missed; unwinding leg A")
             unwind = "SELL" if action_a == "BUY" else "BUY"
-            await self._marketable_leg(sym_a, unwind, filled_a, gate_spread=False)
+            unwound = await self._marketable_leg(sym_a, unwind, filled_a, gate_spread=False)
+            left = filled_a - unwound
+            if left > 0:
+                # The unwind missed (no quote, no fill) or filled part: keep the rest as a
+                # one-legged pair, so _monitor closes it each cycle, flatten_owned closes it
+                # and a restart adopts it, instead of nothing tracking it.
+                self.open_pairs[(sym_a, sym_b)] = OpenPair(
+                    sym_a=sym_a,
+                    sym_b=sym_b,
+                    direction=direction,
+                    shares_a=left,
+                    shares_b=0,
+                    entry_time=now_ny(),
+                )
+                self._persist_entries()
+                log(
+                    f"[{sym_a}/{sym_b}] leg A unwind left {left} of {filled_a} {sym_a}: "
+                    "tracked as one-legged, closed next cycle"
+                )
             return
 
         if filled_a < shares_a or filled_b < shares_b:
@@ -425,12 +443,15 @@ class PairsStatArbAlgo:
         key = (pair.sym_a, pair.sym_b)
         action_a = "BUY" if pair.direction == "short_a" else "SELL"
         action_b = "SELL" if pair.direction == "short_a" else "BUY"
-        filled_a = await self._marketable_leg(
-            pair.sym_a, action_a, pair.shares_a, gate_spread=False
-        )
-        filled_b = await self._marketable_leg(
-            pair.sym_b, action_b, pair.shares_b, gate_spread=False
-        )
+        filled_a = filled_b = 0  # a one-legged pair has no shares on the other leg to close
+        if pair.shares_a > 0:
+            filled_a = await self._marketable_leg(
+                pair.sym_a, action_a, pair.shares_a, gate_spread=False
+            )
+        if pair.shares_b > 0:
+            filled_b = await self._marketable_leg(
+                pair.sym_b, action_b, pair.shares_b, gate_spread=False
+            )
         pair.shares_a -= filled_a
         pair.shares_b -= filled_b
         if pair.shares_a > 0 or pair.shares_b > 0:
@@ -685,14 +706,21 @@ class PairsStatArbAlgo:
 
     async def _reconcile(self) -> None:
         """Adopt pairs whose two legs are still on the book with opposite
-        signs, so a restart manages them instead of re-entering on top."""
+        signs, so a restart manages them instead of re-entering on top; and a
+        single owned leg (an unwind that missed, the other leg closed) as a
+        one-legged pair, which the next cycle or a flatten closes."""
         positions = await self.backend.owned_positions()
         for sym_a, sym_b in PAIRS:
             pos_a = float(positions.get(sym_a, {}).get("position") or 0)
             pos_b = float(positions.get(sym_b, {}).get("position") or 0)
-            if pos_a == 0 or pos_b == 0 or (pos_a > 0) == (pos_b > 0):
+            if pos_a == 0 and pos_b == 0:
                 continue
-            direction = "short_a" if pos_a < 0 else "long_a"
+            if pos_a != 0 and pos_b != 0 and (pos_a > 0) == (pos_b > 0):
+                continue
+            if pos_a != 0:
+                direction = "short_a" if pos_a < 0 else "long_a"
+            else:  # only leg B: long_a pairs hold B short
+                direction = "long_a" if pos_b < 0 else "short_a"
             saved = self._saved_entry_time((sym_a, sym_b))
             self.open_pairs[(sym_a, sym_b)] = OpenPair(
                 sym_a=sym_a,
@@ -703,7 +731,8 @@ class PairsStatArbAlgo:
                 entry_time=saved or now_ny(),
             )
             log(
-                f"[{sym_a}/{sym_b}] adopted open pair ({direction}) "
+                f"[{sym_a}/{sym_b}] adopted "
+                f"{'open pair' if pos_a and pos_b else 'one-legged pair'} ({direction}) "
                 f"{int(abs(pos_a))}/{int(abs(pos_b))} shares, "
                 + (
                     f"entered {saved:%Y-%m-%d %H:%M}"
