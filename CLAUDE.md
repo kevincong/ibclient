@@ -1015,7 +1015,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   recorded scans see what the live algo would; no universe if any scan
   failed / wasn't recorded. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
   short under SEC Rule 201 (`client.ssr()` True, or None = unknown) is skipped for the next
-  candidate. `GAP_EXIT_MOC` (default on since 2026-12-12, `0` = off; it netted more than the 15:55 close in the backtest on the recorded scan days):
+  candidate. Research options (off by default) `GAP_BE_ATR` (at +a ATR an IB adjustable stop moves to
+  break-even after all costs, no trail) and `GAP_BASKET_GIVEBACK` (the day's positions as one basket: net-of-costs
+  open P&L arms at `GAP_BASKET_ARM` x the summed stop risk, then all close after that share of its peak is given
+  back). `GAP_EXIT_MOC` (default on since 2026-12-12, `0` = off; it netted more than the 15:55 close in the backtest on the recorded scan days):
   at 15:45 (close-shifted) a market-on-close order per position joins its stop's
   OCA group (the entry bracket then carries `oca_type` 1), so the closing
   auction takes the exit; a refused / cancelled MOC or a position without a
