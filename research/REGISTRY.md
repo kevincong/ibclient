@@ -103,6 +103,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R64 | 2026-12-13 | - | - | - | yes | OPEN | pre-registered locally | none |
 | R65 | 2026-12-13 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R66 | 2026-12-13 | - | - | - | yes | FAIL | pre-registered locally | none |
+| R67 | 2026-12-13 | - | - | - | yes | OPEN | pre-registered locally | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
