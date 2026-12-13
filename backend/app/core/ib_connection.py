@@ -30,7 +30,8 @@ def _not_a_scanner_cancel(record: logging.LogRecord) -> bool:
     return not (msg.startswith("Error 162,") and SCANNER_CANCELLED_TEXT in msg.lower())
 
 
-# Module level: the backend and the MCP servers both import this module.
+# Installed on import, so both processes that import this module get them: the backend and
+# every MCP server.
 logging.getLogger("ib_async.wrapper").addFilter(_not_an_execution_echo)
 logging.getLogger("ib_async.wrapper").addFilter(_not_a_scanner_cancel)
 
@@ -45,12 +46,13 @@ RUNTIME_SNAPSHOT_SECONDS = 3600.0
 # the HTTP request would hang forever. Every request goes through ib_request.
 REQUEST_TIMEOUT = 15.0
 
-# TWS <-> IB server connectivity (the socket to TWS stays up through these).
+# TWS's own link to IB's servers dropped or came back. Our socket to TWS stays up through these.
 ERR_SERVER_LOST = 1100
-ERR_MAX_TICKERS = 101  # the account's market-data lines are all taken
-ERR_MAX_DEPTH = 309  # IB's market-depth lines (3 per account) are all taken
-ERR_SERVER_RESTORED_DATA_LOST = 1101  # market-data subscriptions are gone
-ERR_SERVER_RESTORED = 1102
+ERR_SERVER_RESTORED_DATA_LOST = 1101  # back, but IB dropped every market-data subscription
+ERR_SERVER_RESTORED = 1102  # back, subscriptions kept
+# A request refused because the account's lines are all in use.
+ERR_MAX_TICKERS = 101  # streaming quote lines (100 per account)
+ERR_MAX_DEPTH = 309  # market-depth lines (3 per account)
 ERR_CLIENT_ID_IN_USE = 326
 # What the user has to do in TWS when a connection is refused, by IB error code.
 CONNECT_HINTS = {
@@ -94,9 +96,10 @@ def is_scanner_cancel(code, text) -> bool:
     return code == ERR_HISTORICAL_DATA and SCANNER_CANCELLED_TEXT in str(text).lower()
 
 
-# Reference symbol for the live-feed check: a delayed quote for it means the
-# live feed isn't ours (a competing session doesn't always raise 10197).
-# Only this symbol can flag that, so an unsubscribed name can't.
+# Reference symbol for the live-feed check. The account has a live subscription for it, so a
+# delayed quote for it means another login holds the live feed (a competing session doesn't
+# always send 10197). Other symbols can't be used as evidence: one without a live subscription
+# is delayed anyway (the fallback reqMarketDataType(4) asks for), which says nothing about the feed.
 DATA_REFERENCE_SYMBOL = "SPY"
 
 
@@ -109,6 +112,8 @@ async def ib_request[T](awaitable: Awaitable[T], what: str, timeout: float = REQ
 
 
 def _less_routine(errors: dict, code: str, n: int) -> dict:
+    """``errors`` with ``n`` taken off ``code``'s count (the key dropped at 0): the routine
+    end-of-scan 162s, which ib_async counts among the errors."""
     left = errors.get(code, 0) - n
     out = {k: v for k, v in errors.items() if k != code}
     if left > 0:
@@ -139,8 +144,9 @@ class IBConnection:
         self.ib: IB | None = None
         self.connected_at: float | None = None  # epoch s of the current IB session
         self.scanner_cancels = 0
-        # paper_trading | live_trading as the logged-in accounts say (account_mode), not the config
-        # section: IB_PORT=7496 (live) with IB_MODE unset read "paper_trading". None until connected.
+        # paper_trading | live_trading, from the accounts TWS is logged in to (account_mode). Not
+        # from the config section, which can be wrong: IB_PORT=7496 (the live port) with IB_MODE
+        # unset used to report "paper_trading". None until connected.
         self.mode: str | None = None
         self.client_id: int | None = None
         self.server_connected = False
@@ -158,7 +164,7 @@ class IBConnection:
         # Called with the contract of a quote request IB refused for want of a
         # market-data line (error 101): market_data takes fewer from then on.
         self.lines_full_callbacks: list = []
-        # ... and when it refuses a market-depth line (error 309)
+        # Called with the contract of a depth request IB refused for want of a depth line (error 309).
         self.depth_full_callbacks: list = []
         # Called with the stream when ib_async ends one on an error (market_data's pools).
         self.stream_ended_callbacks: list = []
@@ -217,13 +223,18 @@ class IBConnection:
         self._first_miss_at = None
         self.client_id = client_id
 
-        # Use delayed-frozen data so price requests still return a value
-        # without a live market-data subscription and outside RTH.
+        # Market data type 4 = live where it can be, with fallbacks: IB still sends live quotes for
+        # every symbol the account has a live subscription for, while that market trades. Only where
+        # live isn't available does it fall back: frozen (the last live values) while the market is
+        # shut, delayed for a symbol without a live subscription, delayed-frozen for both. Type 1
+        # (live only) would answer those with errors or empty quotes. Each ticker reports the type
+        # IB actually sent (``marketDataType``), which quotes pass on as ``data_type`` / ``live``.
         ib.reqMarketDataType(4)
         ib.disconnectedEvent += self._on_disconnected
         ib.errorEvent += self._on_error
         ib.streamErrorEvent += self._on_stream_error
-        from app.core import stop_fills  # here: it imports market data, which imports this module
+        # Imported here, not at the top: stop_fills imports market_data, which imports this module.
+        from app.core import stop_fills
 
         ib.execDetailsEvent += stop_fills.on_exec  # where each live stop fill stood
         self.ib = ib
@@ -400,8 +411,9 @@ class IBConnection:
 
     @property
     def market_data_live(self) -> bool:
-        """False from a competing-session signal (error 10197/162, or a
-        delayed reference quote) until a quote shows our live feed again."""
+        """False from a competing-session signal (a 10197 on the reference symbol, a 162 / 165
+        naming another IP address, or a delayed reference quote) until a quote from our own live
+        feed arrives after it."""
         lost = self.data_competing_at
         return lost is None or (self.live_data_at is not None and self.live_data_at > lost)
 
@@ -586,8 +598,8 @@ class IBConnection:
                 if self.connected_at
                 else None
             ),
-            # Requests by how they ended. Timed out = no answer in time: an empty
-            # answer then means nothing (see /market/history).
+            # Requests by how they ended. A timed-out request returned no data, which says nothing
+            # about whether IB has any (e.g. bars: /market/history answers it with a 504, not []).
             "requests": {
                 "opened": c.requestsOpened,
                 "answered": c.requestsAnswered,
