@@ -12,6 +12,9 @@ import os
 import re
 import sys
 
+# The in-process API tests call the app as http://test (main.ALLOWED_HOSTS is read at import).
+os.environ.setdefault("API_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],.ts.net,test")
+
 import httpx
 import pytest
 

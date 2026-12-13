@@ -308,6 +308,10 @@ contents (PR #88 wiped the backtest data this way).
   behind a trade, launches `python -m backtest` detached); `data_feed` (competing-session probe, and the `market_data` status
   block shared by `/health` and MCP `get_status`)
 - `api/`: thin routes. Every response is `{"success": true, "data": ...}`;
+  requests are answered only for the host names in `API_ALLOWED_HOSTS` (default localhost, 127.0.0.1,
+  [::1], `*.ts.net`; else 400: DNS rebinding) and a POST / PUT / DELETE carrying another site's `Origin`
+  is a 403 before any route runs (a page in the browser can't cancel-all or close positions; programs
+  send no Origin), `app/core/request_guard.py`;
   errors are `{"success": false, "detail": ...}` with the status from the
   service's typed error (400 bad request, 404 not found, 422 validation with a
   string `detail` plus `errors` list, 503 not connected / no market data,
