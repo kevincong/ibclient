@@ -43,6 +43,31 @@ def test_closing_imbalance_window_follows_an_early_close():
     assert scans.due(imb, at("15:50", friday), set()) is None
 
 
+def test_movers_into_the_close_and_the_once_a_day_option_scans():
+    friday = date(2026, 11, 27)  # 13:00 close
+    for code in ("TOP_PERC_LOSE", "TOP_PERC_GAIN"):
+        movers = job(code)
+        assert [s.strftime("%H:%M") for s in movers.slots(DAY)] == ["15:45", "15:50", "15:55"]
+        assert [s.strftime("%H:%M") for s in movers.slots(friday)] == ["12:45", "12:50", "12:55"]
+        assert movers.params == scans.CORE
+    for code in ("HIGH_OPT_IMP_VOLAT_OVER_HIST", "HOT_BY_OPT_VOLUME"):
+        once = job(code)
+        assert [s.strftime("%H:%M") for s in once.slots(DAY)] == ["15:30"]
+        assert [s.strftime("%H:%M") for s in once.slots(friday)] == ["12:30"]
+        assert scans.due(once, at("15:30"), set()) == "15:30"
+        assert scans.due(once, at("15:31"), set()) is None  # one slot a day, never backfilled
+
+
+def test_the_busiest_minute_runs_six_scans():
+    """The recorder runs its due scans one after another (about 0.3 s each)."""
+
+    def n_due(t):
+        return sum(scans.due(j, at(t), set()) is not None for j in scans.JOBS)
+
+    assert max(n_due(f"{h:02d}:{m:02d}") for h in range(9, 16) for m in range(60)) == 6
+    assert n_due("15:45") == 6
+
+
 class FakeBackend:
     def __init__(self):
         self.calls, self.answer = [], {"success": True, "data": {"symbols": ["DELL", "SNDK"]}}
