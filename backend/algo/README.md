@@ -90,7 +90,7 @@ signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
 | Signal | Effect |
 |---|---|
 | `SIGINT` (Ctrl+C) / `SIGTERM` | Stop. Positions **stay open with their broker stops**; the next run adopts them. |
-| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...`. ORB, gap and VWAP then put a protective stop back on what is still held (their own stop level, or the stop still working: never a second one) and log which symbols got one; the other algos log that none was put back (check the account: those positions may have no stop). |
+| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...`. The intraday algos and SOXL/SOXS and news then put a protective stop back on what is still held (their own stop level; a stop still working counts for the shares it has left, so a part-filled one gets a stop for the rest only) and log which symbols got one; the other algos (dual momentum, RSI, pairs, options: no stop by design) log that none was put back (check the account). |
 
 Outside regular hours a flatten's closes are marketable limits that may queue
 until the next session.

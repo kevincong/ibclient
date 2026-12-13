@@ -610,6 +610,20 @@ class NewsSentimentAlgo:
                 continue
             await self._enter(symbol, session, score)
 
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: the process is exiting, so the software stop / trail
+        goes with it. Each long still held gets a broker stop at the level the software was
+        holding (the trail's floor once $3 is locked, else -3%), or keeps the broker trail."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active.get(symbol)
+            if pos is None or shares <= 0:
+                out[symbol] = None
+                continue
+            level = pos.floor if pos.profit_locked else pos.entry_price * (1 - STOP_LOSS_PCT)
+            out[symbol] = await self.backend.protect(symbol, int(shares), round(level, 2), "SELL")
+        return out
+
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         session = market_session(now_ny())
