@@ -6,6 +6,7 @@ Every algo drives the backend over HTTP; none opens its own IBKR connection
 
 import asyncio
 import os
+import uuid
 from collections.abc import Callable
 
 import httpx
@@ -40,6 +41,12 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
 KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
+# A POST waits longer than the backend's slowest order: a 15 s contract lookup, then up to 20 s for
+# the fill (wait_fill). A POST whose answer is lost anyway is resent with the same X-Request-Id, and
+# the backend answers what the first one did instead of placing again (app/core/idempotency.py).
+POST_TIMEOUT_SECONDS = 45.0
+POST_RESENDS = 2
+POST_RESEND_PAUSE = 1.0
 # open_orders_answered: asks this many times, this many seconds apart (~1 min)
 OPEN_ORDERS_TRIES = 12
 OPEN_ORDERS_PAUSE = 5.0
@@ -157,9 +164,32 @@ class BackendClient:
                 f"{(clock.monotonic() - state[0]) / 60:.0f} min"
             )
 
+    async def _send_post(self, path: str, payload: dict | None = None) -> httpx.Response:
+        """POST once, as far as the backend is concerned: a request that never connected is sent
+        again as it was, and one whose answer was lost (timeout, dropped connection) is resent
+        marked ``X-Request-Retry``, so the backend returns the first one's answer, or a 409 when it
+        doesn't know it, rather than placing a second order. Raises the last error."""
+        headers = {**self.headers, "X-Request-Id": uuid.uuid4().hex}
+        error: Exception | None = None
+        for attempt in range(POST_RESENDS + 1):
+            try:
+                return await self.http.post(
+                    path, json=payload, headers=headers, timeout=POST_TIMEOUT_SECONDS
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                error = e  # never reached the backend
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                error = e
+                headers["X-Request-Retry"] = "1"  # it may have run
+            if attempt < POST_RESENDS:
+                self.log(f"POST {path}: {describe(error)}; resending with the same request id")
+                await asyncio.sleep(POST_RESEND_PAUSE)
+        assert error is not None
+        raise error
+
     async def post(self, path: str, payload: dict | None = None) -> dict | None:
         try:
-            r = await self.http.post(path, json=payload, headers=self.headers)
+            r = await self._send_post(path, payload)
             r.raise_for_status()
             return r.json()
         except Exception as e:
@@ -702,7 +732,7 @@ class BackendClient:
         an empty position list is not proof enough to forget a position."""
         path = f"/positions/close/{symbol}"
         try:
-            r = await self.http.post(path, headers=self.headers)
+            r = await self._send_post(path)
         except Exception as e:
             self.log(f"POST {path} failed: {describe(e)}")
             return False

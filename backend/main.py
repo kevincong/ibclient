@@ -23,6 +23,7 @@ from app.api import (
 from app.core import conn_events, request_guard
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
+from app.core.idempotency import IdempotentPosts
 from app.core.order_tags import ORDER_REF, clean
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -111,6 +112,11 @@ async def unhandled_error_middleware(request: Request, call_next):
     except Exception as e:
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
         return _error(500, str(e))
+
+
+# Outside the error middleware, so a resent POST gets the first one's answer, errors included;
+# inside the request guard, so a refused request is never stored.
+app.add_middleware(IdempotentPosts)
 
 
 CORS_ORIGINS = [
