@@ -196,6 +196,9 @@ class _PoolIB:
     def isConnected(self):
         return self._connected
 
+    def managedAccounts(self):
+        return ["DU1"]
+
     def disconnect(self):
         self._connected = False
 

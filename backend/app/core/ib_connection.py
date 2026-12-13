@@ -116,6 +116,14 @@ def _less_routine(errors: dict, code: str, n: int) -> dict:
     return out
 
 
+def account_mode(accounts: list[str]) -> str | None:
+    """paper_trading when every account TWS is logged in to is a paper one (IBKR numbers them DU...),
+    live_trading when any is not, None when TWS reported none."""
+    if not accounts:
+        return None
+    return "paper_trading" if all(a.startswith("DU") for a in accounts) else "live_trading"
+
+
 class IBConnection:
     """The process's single IB session, reconnected automatically.
 
@@ -131,6 +139,8 @@ class IBConnection:
         self.ib: IB | None = None
         self.connected_at: float | None = None  # epoch s of the current IB session
         self.scanner_cancels = 0
+        # paper_trading | live_trading as the logged-in accounts say (account_mode), not the config
+        # section: IB_PORT=7496 (live) with IB_MODE unset read "paper_trading". None until connected.
         self.mode: str | None = None
         self.client_id: int | None = None
         self.server_connected = False
@@ -183,7 +193,7 @@ class IBConnection:
             return self.ib
 
         settings = get_connection_settings()
-        self.mode = settings["mode"]
+        self.mode = None  # until this session's accounts say which
         base, pool = settings["client_id"], settings["client_id_pool"]
         ib = None
         errors: list[tuple[int | None, str]] = []
@@ -217,6 +227,14 @@ class IBConnection:
 
         ib.execDetailsEvent += stop_fills.on_exec  # where each live stop fill stood
         self.ib = ib
+        self.mode = account_mode(ib.managedAccounts())
+        if self.mode != settings["mode"]:
+            log.warning(
+                "config says %s, but TWS's %d account(s) say %s: reporting that",
+                settings["mode"],
+                len(ib.managedAccounts()),
+                self.mode or "unknown",
+            )
         self.connected_at = time.time()
         self.scanner_cancels = 0  # this session's routine 162s (ib_async counts them as errors)
         self.server_connected = True

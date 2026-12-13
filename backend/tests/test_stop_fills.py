@@ -242,6 +242,9 @@ def test_the_connection_routes_live_fills_to_the_recorder(streaming, monkeypatch
         def reqMarketDataType(self, kind):
             pass
 
+        def managedAccounts(self):
+            return ["DU1"]
+
     monkeypatch.setattr(conn_mod, "IB", FakeIB)
     conn = conn_mod.IBConnection()
     ib = asyncio.run(conn.connect())
