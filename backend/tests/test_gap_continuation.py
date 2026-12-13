@@ -336,7 +336,8 @@ def test_a_1555_close_that_fails_is_retried_after_the_close(broker, monkeypatch)
     asyncio.run(run())
 
 
-def test_moc_exit_is_off_by_default_and_flatten_owned_cancels_it(broker, monkeypatch):
+def test_moc_exit_switched_off_sends_none_and_flatten_owned_cancels_it(broker, monkeypatch):
+    monkeypatch.setattr(gap, "EXIT_MOC", False)  # GAP_EXIT_MOC=0
     broker.history["UP"] = daily(100.0, 104.0)
     broker.quotes["UP"] = quote("UP", 104.0)
     algo = make_algo(broker, monkeypatch, ["UP"])

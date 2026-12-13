@@ -415,8 +415,9 @@ unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread.
 the largest gap-downs open more than 10% down and trigger the restriction at once; IB
 then works the short above the bid. Longs are never asked about.
 
-Closing-auction exit (off in the script; pinned on in its paper `run_env` since 2026-12-12, after it netted
-+$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days 11-25..12-11): `GAP_EXIT_MOC=1` puts
+Closing-auction exit (on by default, `GAP_EXIT_MOC=0` = the 15:55 close; on in its paper `run_env` since 2026-12-12 and
+in the script since, after it netted +$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days
+11-25..12-11): it puts
 each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
 a market-on-close order for the position into that group (`POST
 /orders/on-close`): the auction fills it at the official close without paying
@@ -754,7 +755,7 @@ If you start/stop them manually:
 | `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
-| `GAP_EXIT_MOC`        | `0` (`1`: exit in the closing auction) | gap continuation |
+| `GAP_EXIT_MOC`        | `1` (`0`: close at 15:55 instead of the closing auction) | gap continuation |
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
