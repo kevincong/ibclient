@@ -4,7 +4,8 @@
 Usage: python research/check_registry.py            (exit 1 and the problems if anything is off)
 
 Also checks a local, git-ignored registry (PRIVATE below) against its own judges when it exists: each of its rows
-has a stub here with the same ID (question `-`, script `none`), so the numbering stays append-only.
+has a stub here with the same ID (question `-`, script `none`), so the numbering stays append-only, and the stub
+carries the local row's verdict (a judged row left OPEN here reads as a judge still to come).
 
 Checks: nine columns; IDs R<number>, unique and in order; ISO dates; Verdict in PASS / FAIL / OPEN /
 MEASURED / EXPLORED; Pre-reg in yes / no / n/a; Script is `judges/<file>` (the file must exist),
@@ -12,7 +13,8 @@ MEASURED / EXPLORED; Pre-reg in yes / no / n/a; Script is `judges/<file>` (the f
 or `none` stated; and every judge in `judges/` is listed by at least one row (the helpers excepted),
 so no judge script goes unrecorded. The variants-per-dataset table (between its markers) has a whole
 `Count` per dataset, and a PASS row's Evidence shows a t at or above the multiplicity bar for the
-variants it names on a dataset of that table (judges/multiplicity.py).
+variants it names on a dataset of that table (judges/multiplicity.py); a stub's PASS is checked on its
+local row instead, which holds the evidence.
 """
 
 import os
@@ -90,7 +92,7 @@ def check(path: str = REGISTRY, judges_dir: str | None = None) -> list[str]:
             problems.append(
                 f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>' or 'none'"
             )
-        if verdict == "PASS":
+        if verdict == "PASS" and _q != "-":  # a stub's evidence is on its local row (check_private)
             problems += multiplicity.pass_problems(rid, evidence, counts)
         if verdict in {"PASS", "FAIL"} and pre == "n/a":
             problems.append(f"{rid}: a PASS / FAIL needs pre-reg yes or no, not n/a")
@@ -116,6 +118,8 @@ def check_private(public: str = REGISTRY, private: str = PRIVATE) -> list[str]:
             problems.append(f"{rid}: local row needs a public stub (question '-', script 'none')")
         elif pub[rid][2] != "-":
             problems.append(f"{rid}: in both registries in full: keep one (publish = replace the stub)")
+        elif pub[rid][6] != priv[rid][6]:
+            problems.append(f"{rid}: public stub says {pub[rid][6]}, the local row {priv[rid][6]}: copy the verdict to the stub")
     return problems
 
 
