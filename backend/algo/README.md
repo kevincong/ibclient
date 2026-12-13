@@ -90,7 +90,7 @@ signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
 | Signal | Effect |
 |---|---|
 | `SIGINT` (Ctrl+C) / `SIGTERM` | Stop. Positions **stay open with their broker stops**; the next run adopts them. |
-| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, then exits. |
+| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...` (check the account: those positions may have no stop). |
 
 Outside regular hours a flatten's closes are marketable limits that may queue
 until the next session.
@@ -343,7 +343,9 @@ fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: break-even at +1R (after all costs: both
 commissions, the exit's half-spread and 2 bp, `app/core/costs.breakeven_stop`;
 it waits while the price hasn't cleared them), trailing (one R wide) at +2R.
-One attempt per symbol per day; entries end 11:30; flat by 15:55. Ranges
+One attempt per symbol per day; entries end 11:30; flat by 15:55 (a close that
+fails puts a stop back at once and is retried next cycle; the algo stops acting
+at 16:00, so a position still held then keeps that stop overnight). Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
 The paper forward test runs 20 symbols; the dashboard's Start sets them
 (`run_env` in `algo_service.ALGOS`), the script's own default is still six.
@@ -415,8 +417,9 @@ unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread.
 the largest gap-downs open more than 10% down and trigger the restriction at once; IB
 then works the short above the bid. Longs are never asked about.
 
-Closing-auction exit (off in the script; pinned on in its paper `run_env` since 2026-12-12, after it netted
-+$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days 11-25..12-11): `GAP_EXIT_MOC=1` puts
+Closing-auction exit (on by default, `GAP_EXIT_MOC=0` = the 15:55 close; on in its paper `run_env` since 2026-12-12 and
+in the script since, after it netted +$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days
+11-25..12-11): it puts
 each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
 a market-on-close order for the position into that group (`POST
 /orders/on-close`): the auction fills it at the official close without paying
@@ -754,7 +757,7 @@ If you start/stop them manually:
 | `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
-| `GAP_EXIT_MOC`        | `0` (`1`: exit in the closing auction) | gap continuation |
+| `GAP_EXIT_MOC`        | `1` (`0`: close at 15:55 instead of the closing auction) | gap continuation |
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |

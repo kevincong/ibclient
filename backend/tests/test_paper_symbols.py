@@ -99,8 +99,8 @@ def test_the_pairs_residual_default_is_the_pinned_universe():
 
 def test_gap_exits_in_the_closing_auction_on_paper():
     """2026-12-12: the closing-auction exit netted more than the 15:55 close in the backtest on the
-    recorded scan days (R46): gap's paper run pins it on; the script's own default stays off."""
+    recorded scan days (R46): on by default, so a run by hand exits as the paper run does."""
     from algo import gap_continuation_algo as gap
 
     assert _env("gap_continuation").get("GAP_EXIT_MOC") == "1"
-    assert gap.EXIT_MOC is False or __import__("os").environ.get("GAP_EXIT_MOC") == "1"
+    assert gap.EXIT_MOC is True or __import__("os").environ.get("GAP_EXIT_MOC") == "0"
