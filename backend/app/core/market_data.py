@@ -276,6 +276,13 @@ class _Pool:
         """Current IB, forgetting subscriptions from a dead/reset session."""
         ib = ib_connection.get_ib()
         if ib is not self._ib or ib_connection.epoch != self._epoch:
+            if ib is self._ib:
+                # The same session in a new epoch: notice 1101 on an ib_async that doesn't
+                # resubscribe (before 3.2). IB dropped the streams but ib_async still lists
+                # them, and would hand their frozen Tickers back to a new request without
+                # asking IB. Cancel them: that clears its record.
+                for key, sub in list(self._subs.items()):
+                    self._drop(key, sub)
             for sub in self._subs.values():
                 if sub.expiry:
                     sub.expiry.cancel()

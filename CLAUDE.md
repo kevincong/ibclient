@@ -253,7 +253,11 @@ contents (PR #88 wiped the backtest data this way).
 
 - `core/`: `ib_connection` (single IB session + auto-reconnect, client-id
   pool, `ib_request` timeout wrapper — every IB request goes through it,
-  timeout → 504; tracks TWS↔IB server connectivity codes 1100/1101/1102 and
+  timeout → 504; tracks TWS↔IB server connectivity codes 1100/1101/1102 (on 1101, "data
+  lost", IB drops every subscription: ib_async 3.2+ re-requests them itself on the same Tickers,
+  `IB.resubscribeOnDataLoss`, and the stream pools keep theirs; before 3.2 the pools cancel
+  theirs, which clears ib_async's record of them, and ask again on the next read;
+  `/health` `ib_runtime.streams_resubscribed` counts ib_async's) and
   the live-data state; `order_ib()` refuses new orders, 503, while the servers
   are unreachable, before a close cancels any stop — cancels still go out; order rows read
   TWS-owned fields such as the OCA group TWS renamed from ib_async's `trade.serverOrder`), `market_data` (shared,

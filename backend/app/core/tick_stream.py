@@ -85,6 +85,11 @@ class TickStreams:
     def _session(self):
         ib = ib_connection.get_ib()
         if ib is not self._ib or ib_connection.epoch != self._epoch:
+            if ib is self._ib:
+                # Notice 1101 before ib_async 3.2 (see market_data._Pool._session): cancel,
+                # so ib_async forgets the dropped streams and the next read asks IB again.
+                for key, stream in list(self._streams.items()):
+                    self._drop(key, stream)
             for stream in self._streams.values():
                 if stream.expiry:
                     stream.expiry.cancel()

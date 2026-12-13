@@ -124,8 +124,9 @@ class IBConnection:
     backend recovers without a manual restart.
 
     ``epoch`` increments whenever streaming subscriptions are invalidated (a
-    new session, or TWS reporting "connectivity restored - data lost"), so
-    subscription caches know to start over.
+    new session, or TWS reporting "connectivity restored - data lost" to an
+    ib_async that doesn't resubscribe them itself), so subscription caches
+    know to start over.
     """
 
     def __init__(self):
@@ -470,10 +471,27 @@ class IBConnection:
             conn_events.record("server_lost", code=errorCode)
         elif errorCode in (ERR_SERVER_RESTORED, ERR_SERVER_RESTORED_DATA_LOST):
             self.server_connected = True
-            if errorCode == ERR_SERVER_RESTORED_DATA_LOST:
+            library = self.library_resubscribes()
+            if errorCode == ERR_SERVER_RESTORED_DATA_LOST and not library:
                 self.epoch += 1
-            log.info("TWS connectivity to IB servers restored (%s)", errorCode)
+            log.info(
+                "TWS connectivity to IB servers restored (%s)%s",
+                errorCode,
+                ": ib_async resubscribed the streams"
+                if errorCode == ERR_SERVER_RESTORED_DATA_LOST and library
+                else "",
+            )
             conn_events.record("server_restored", code=errorCode)
+
+    def library_resubscribes(self) -> bool:
+        """Whether ib_async re-requests every live subscription itself on notice 1101
+        (3.2+, ``IB.resubscribeOnDataLoss``, on by default): under a new reqId, on the
+        same Ticker, so the stream caches keep theirs. Forgetting them as well
+        (a new epoch) would leave those re-requested quote lines, books and tick
+        streams live with nobody to cancel them, beside the caches' fresh ones.
+        Before 3.2 IB has dropped them and nothing re-requests them: the caches
+        start over."""
+        return bool(getattr(self.ib, "resubscribeOnDataLoss", False))
 
     def _on_stream_error(self, stream, _errorCode, _errorString, ended):
         if ended:
@@ -587,6 +605,9 @@ class IBConnection:
                 "pnl": s.pnl + s.pnlSingle,
             },
             "streams_refused": c.subscriptionsRefused,
+            # Re-requested by ib_async under a new reqId after notice 1101 or a
+            # bust event (3.2+; None before).
+            "streams_resubscribed": getattr(c, "subscriptionsResubscribed", None),
             # IB's error codes, less the routine end-of-scan 162s (``routine``).
             "errors": _less_routine(
                 {str(e.code): e.count for e in c.errors}, "162", self.scanner_cancels
