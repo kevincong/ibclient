@@ -520,7 +520,9 @@ z-scored hedged spread: per pair (default XLK:QQQ and EWA:EWC), a rolling
 short-rich at ~$1,000 per leg (equal dollars), and the trade closes on
 convergence (|z| ≤ 0.5), a structural-break stop (|z| ≥ 3.5), a −$60
 combined-leg dollar stop, or a 15-day time stop. A missed second leg is
-unwound immediately — the algo never sits one-legged, and a partial fill that leaves the legs
+unwound immediately; what that unwind leaves (no quote, a partial fill) is tracked as a
+one-legged pair, closed on the next cycle or by Stop & flatten, and a restart adopts a single
+owned leg the same way. A partial fill that leaves the legs
 more than 15% apart in dollars is trimmed back to equal dollars. **Needs a margin
 account that can short the B-side ETFs** (defaults are easy borrows). Holds
 ride overnight by design and are re-adopted on restart, keeping their entry time

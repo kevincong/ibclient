@@ -78,3 +78,61 @@ def test_a_closed_pair_is_forgotten(broker, monkeypatch):
     algo.open_pairs.clear()
     algo._persist_entries()
     assert algo._saved_entry_time(("XLK", "QQQ")) is None
+
+
+def test_a_single_owned_leg_is_adopted_one_legged_and_flatten_closes_it(broker, monkeypatch):
+    ps, algo = _algo(broker, monkeypatch, NOW)
+    broker.positions.clear()
+    broker.positions["XLK"] = {
+        "symbol": "XLK",
+        "position": -10,
+        "avgCost": 100.0,
+        "marketPrice": 100.0,
+    }
+    broker.quotes["XLK"] = {
+        "symbol": "XLK",
+        "bid": 99.99,
+        "ask": 100.01,
+        "last": 100.0,
+        "spread_pct": 0.0002,
+    }
+    algo.backend.ledger.add("XLK", -10)
+    monkeypatch.setattr(ps, "RES_ENABLED", False)
+
+    async def run():
+        await algo._reconcile()
+        p = algo.open_pairs[("XLK", "QQQ")]
+        adopted = (p.direction, p.shares_a, p.shares_b)  # flatten then closes it to 0
+        await algo.flatten_owned()
+        await algo.backend.aclose()
+        return adopted
+
+    adopted = asyncio.run(run())
+    assert adopted == ("short_a", 10, 0)
+    assert not algo.open_pairs
+    (buy,) = broker.orders_of("limit")
+    assert (buy["symbol"], buy["action"], buy["quantity"]) == ("XLK", "BUY", 10)
+
+
+def test_a_single_leg_b_is_adopted_with_the_matching_direction(broker, monkeypatch):
+    _ps, algo = _algo(broker, monkeypatch, NOW)
+    broker.positions.clear()
+    broker.positions["QQQ"] = {
+        "symbol": "QQQ",
+        "position": -7,
+        "avgCost": 100.0,
+        "marketPrice": 100.0,
+    }
+    algo.backend.ledger.add("QQQ", -7)
+
+    async def run():
+        await algo._reconcile()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    pair = algo.open_pairs[("XLK", "QQQ")]
+    assert (pair.direction, pair.shares_a, pair.shares_b) == (
+        "long_a",
+        0,
+        7,
+    )  # long_a holds B short
