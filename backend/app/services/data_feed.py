@@ -1,4 +1,4 @@
-"""Is our live market-data feed ours? Probes for a competing session.
+"""Is the live market-data feed ours, or has another login taken it? Probes for a competing session.
 
 IBKR streams a username's market data to one session at a time; when the
 same username is logged in elsewhere (e.g. the IBKR mobile app) quotes go
@@ -79,6 +79,8 @@ def market_data_status() -> dict:
 
 
 def probe_due() -> bool:
+    """Whether a probe is due: every 60 s while the feed is ours, 15 s while it isn't (or a
+    heartbeat went unanswered), 5 min while TWS has lost IB's servers; never while disconnected."""
     healthy = ib_connection.market_data_live and ib_connection.heartbeat_misses == 0
     every = (
         PROBE_SERVER_DOWN_SECONDS
@@ -145,7 +147,8 @@ async def probe(fresh: bool = False) -> None:
     try:
         quote = await market_service.get_quote("SPY")
         # Historical data is the other channel a competing session blocks
-        # (error 162/165 "different IP address"); 1-min bars aren't paced.
+        # (error 162/165 "different IP address"). IB's strict history pacing covers bars of
+        # 30 s and less, so a 1-min request every probe stays clear of it.
         await market_service.get_history("SPY", "1 min", "1800 S", False)
         await asyncio.sleep(PROBE_SETTLE_SECONDS)  # let a 10197/162/165 arrive
         if (
