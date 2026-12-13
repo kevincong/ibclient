@@ -308,6 +308,10 @@ contents (PR #88 wiped the backtest data this way).
   string `detail` plus `errors` list, 503 not connected / no market data,
   504 IB timeout, 500 otherwise). Order `action` must be BUY/SELL
   (case-insensitive) and symbols are upper-cased at the API boundary
+- Resent POSTs: a POST with an `X-Request-Id` seen on the same path in the last 15 min gets that
+  request's stored answer and doesn't run again (`app/core/idempotency.py`; the first runs in its own
+  task, so a client that timed out doesn't cancel it); an unknown id sent with `X-Request-Retry: 1`
+  is a 409 and runs nothing
 - Order tags: a middleware puts the request's `X-Order-Ref` header in a
   context variable and the services stamp it on every order they place (MCP
   tools set `manual:mcp`). Open orders and executions return `orderRef`
@@ -819,8 +823,12 @@ run_algo, ...`; patch a name in its defining module, e.g.
 `utils.ledger.OWNED_SETTLE_SECONDS`). Algos import `clock` from `utils` too,
 never `app.*` directly: `utils` puts `backend/` on the path. Shared mechanics: `BackendClient` (`utils/client.py`, the async HTTP
 wrapper for the backend REST API; idle connections expire after 3 s, before
-uvicorn's 5 s keep-alive, and a GET that loses its connection is resent once,
-never a POST; a GET path that keeps failing is logged on its first failure, then once per 15 min
+uvicorn's 5 s keep-alive, and a GET that loses its connection is resent once; a POST waits 45 s
+(above the backend's slowest order: a 15 s contract lookup + the 20 s fill wait) and carries an
+`X-Request-Id`: one that never connected is sent again, one whose answer was lost is resent marked
+`X-Request-Retry`, and the backend (`app/core/idempotency.py`) answers it from the first request,
+waiting for it if it still runs, or with a 409 when it doesn't know the id (a restart in between),
+so an order is never placed twice and a slow fill isn't reported as a failure; a GET path that keeps failing is logged on its first failure, then once per 15 min
 with the count, then once when it answers again, each failure in one line with the HTTP status and the backend's `detail`; a close answered 404 (the account holds none: a broker stop filled first) is logged as "already flat?", not as a failure, and `close_outcome(symbol)` words the caller's line the same way (`close_found_flat(symbol)` tells it apart: top trade rate's flip / time close then re-reads positions and puts its stop back only for the shares still held, none if flat, since a full-size stop on a flat account would open the reverse position) (httpx's own text adds a second line, a link that error alerts then quoted) — market data, positions, orders incl.
 `fill_limit` (marketable limit that cancels and re-reads the remainder) and
 `buy_with_stop`, cancels, closes, `market_data_live()`, and the option calls
