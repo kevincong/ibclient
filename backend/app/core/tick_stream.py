@@ -163,3 +163,4 @@ class TickStreams:
 
 tick_streams = TickStreams()
 ib_connection.data_restored_callbacks.append(tick_streams.drop_all)
+ib_connection.subscriptions_lost_callbacks.append(tick_streams.drop_all)

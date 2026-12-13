@@ -506,6 +506,13 @@ ib_connection.data_restored_callbacks.append(option_data.drop_all)
 depth_lines = _DepthBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
 market_depth = _DepthPool(depth_lines)
 ib_connection.depth_full_callbacks.append(depth_lines.refused)
+# Notice 1101: IB dropped every subscription. A cancel, not just forgetting: ib_async still
+# lists the streams and would hand their frozen Tickers back without asking IB again.
+ib_connection.subscriptions_lost_callbacks += [
+    market_data.drop_all,
+    option_data.drop_all,
+    market_depth.drop_all,
+]
 ib_connection.stream_ended_callbacks += [
     market_data.stream_ended,
     option_data.stream_ended,

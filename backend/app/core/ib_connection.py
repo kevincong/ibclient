@@ -123,9 +123,8 @@ class IBConnection:
     reset), a background task retries with exponential backoff, so the
     backend recovers without a manual restart.
 
-    ``epoch`` increments whenever streaming subscriptions are invalidated (a
-    new session, or TWS reporting "connectivity restored - data lost"), so
-    subscription caches know to start over.
+    ``epoch`` increments with each new session, so subscription caches know to
+    start over.
     """
 
     def __init__(self):
@@ -143,6 +142,9 @@ class IBConnection:
         self.data_lost_reasons: set[str] = set()  # "quotes" / "historical"
         # Called when the live feed comes back (e.g. drop stale subscriptions).
         self.data_restored_callbacks: list = []
+        # Called on notice 1101 ("restored - data lost"): IB dropped every subscription,
+        # so each stream pool cancels and forgets its own and asks again on the next read.
+        self.subscriptions_lost_callbacks: list = []
         # Called with the contract of a quote request IB refused for want of a
         # market-data line (error 101): market_data takes fewer from then on.
         self.lines_full_callbacks: list = []
@@ -470,10 +472,14 @@ class IBConnection:
             conn_events.record("server_lost", code=errorCode)
         elif errorCode in (ERR_SERVER_RESTORED, ERR_SERVER_RESTORED_DATA_LOST):
             self.server_connected = True
-            if errorCode == ERR_SERVER_RESTORED_DATA_LOST:
-                self.epoch += 1
             log.info("TWS connectivity to IB servers restored (%s)", errorCode)
             conn_events.record("server_restored", code=errorCode)
+            if errorCode == ERR_SERVER_RESTORED_DATA_LOST:
+                for callback in self.subscriptions_lost_callbacks:
+                    try:
+                        callback()
+                    except Exception as e:  # never let a hook break the error handler
+                        log.warning("subscriptions-lost hook failed: %s", e)
 
     def _on_stream_error(self, stream, _errorCode, _errorString, ended):
         if ended:
