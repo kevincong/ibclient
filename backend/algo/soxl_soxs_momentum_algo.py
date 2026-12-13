@@ -592,6 +592,29 @@ class SoxlSoxsMomentumAlgo:
                 return
             await self._enter(target, session)
 
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: the holding gets a GTC stop-limit that IB works
+        04:00-20:00, at the disaster stop's level, or the software stop's (-3%) when the
+        disaster stop is off: the process is exiting, so its software stop goes with it."""
+        out: dict[str, str | None] = {}
+        holding = await self._current_holding()
+        for symbol, shares in held.items():
+            if holding is None or holding.symbol != symbol or shares <= 0:
+                out[symbol] = None
+                continue
+            pct = DISASTER_STOP_PCT if DISASTER_STOP_PCT > 0 else STOP_LOSS_PCT
+            level = round(holding.entry_price * (1 - pct), 2)
+            out[symbol] = await self.backend.protect(
+                symbol,
+                int(shares),
+                level,
+                "SELL",
+                tif="GTC",
+                limit_price=round(level * (1 - DISASTER_LIMIT_PCT), 2),
+                outside_rth=True,
+            )
+        return out
+
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         holding = await self._current_holding()

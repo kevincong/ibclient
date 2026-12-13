@@ -1675,6 +1675,21 @@ class TopTradeRateAlgo:
 
     # --- position monitoring ---
 
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close (``runtime.flatten_until_flat``): each position still
+        held on its side gets its protective stop back (break-even once ratcheted, else the
+        vol-scaled stop), or keeps the stop / trail still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active_positions.get(symbol)
+            if pos is None or shares == 0 or (shares > 0) != (pos.side > 0):
+                out[symbol] = None
+                continue
+            out[symbol] = await self.backend.protect(
+                symbol, int(abs(shares)), self._protective_stop_price(pos), pos.exit_action
+            )
+        return out
+
     async def _flatten_all(self) -> None:
         """End-of-day liquidation of *this algo's* positions only: cancel our
         protective stops then close each symbol we hold. Never uses close-all,

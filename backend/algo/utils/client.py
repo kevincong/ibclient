@@ -8,6 +8,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 
@@ -637,17 +638,25 @@ class BackendClient:
         return group or None  # TWS kept our name (or reported none)
 
     async def protect(
-        self, symbol: str, shares: int, level: float, action: str = "SELL"
+        self,
+        symbol: str,
+        shares: int,
+        level: float,
+        action: str = "SELL",
+        **stop_kwargs: Any,
     ) -> str | None:
-        """Make sure one of this client's own ``action`` stops covers ``symbol``: keep one still
-        working (a stop or trail, not one being cancelled), else place a stop at ``level`` for
-        ``shares``. Returns what covers it, or None when nothing does: open orders unreadable
-        (a stop cancelled moments ago may still work, and a second next to it could over-close)
-        or the stop refused. For a process about to exit (``runtime.flatten_until_flat``)."""
+        """Make sure this client's own ``action`` stops cover ``shares`` of ``symbol``: count the
+        shares its stops / trails still working (not being cancelled) have left to fill, and place a
+        stop at ``level`` for the rest (``stop_kwargs`` go to ``place_stop``: tif, limit_price,
+        outside_rth). A part-filled stop covers only its remainder. Returns what covers it, or None
+        when nothing does: open orders unreadable (a stop cancelled moments ago may still work, and
+        a second next to it could over-close) or no stop could be placed for the shortfall. For a
+        process about to exit (``runtime.flatten_until_flat``)."""
         listed = await self.open_orders()
         if listed is None:
             return None
         ref = self.headers.get("X-Order-Ref")
+        working, covered = [], 0.0
         for o in listed:
             if (
                 o.get("symbol") == symbol
@@ -657,11 +666,24 @@ class BackendClient:
                 in ("STP", "STP LMT", "TRAIL", "TRAIL LIMIT")
                 and o.get("status") not in ("PendingCancel", "Cancelled", "ApiCancelled")
             ):
-                return f"existing {o.get('orderType')} {o.get('orderId')}"
-        if shares < 1 or level <= 0:
+                left = float(o.get("remaining") or 0) or max(
+                    float(o.get("quantity") or 0) - float(o.get("filled") or 0), 0.0
+                )
+                if left > 0:
+                    working.append(f"{o.get('orderType')} {o.get('orderId')} ({left:g})")
+                    covered += left
+        short = int(shares - covered)
+        if short < 1:
+            return ("existing " + ", ".join(working)) if working else None
+        if level <= 0:
             return None
-        order_id = await self.place_stop(symbol, shares, level, action)
-        return f"stop {order_id} @ {level:.2f}" if order_id is not None else None
+        order_id = await self.place_stop(symbol, short, level, action, **stop_kwargs)
+        if order_id is None:
+            return None
+        placed = f"stop {order_id} @ {level:.2f}"
+        if working:
+            return f"existing {', '.join(working)} + {placed} for {short}"
+        return placed
 
     async def cancel(self, order_id: int | None) -> None:
         if order_id is None:
