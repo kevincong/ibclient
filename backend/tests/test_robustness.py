@@ -224,21 +224,22 @@ def _resting(contract, action, order_id, account="DU1"):
     return FakeTrade(contract, order)
 
 
-def test_close_cancels_protective_stop_first(close_ib):
-    """A SELL stop left behind on a closed long would later open a short."""
+def test_close_cancels_protective_stop_and_working_entry_first(close_ib):
+    """A SELL stop left behind on a closed long would later open a short; a BUY still working
+    (a partly filled bracket entry) would fill into a new long with no stop after the close."""
     aapl = Stock("AAPL", "", "USD", conId=265598)
     other = Stock("MSFT", "", "USD", conId=272093)
     ib = close_ib([_pos(aapl, 10)])
     ib.resting = [
         _resting(aapl, "SELL", 50),  # protective stop -> cancel
-        _resting(aapl, "BUY", 51),  # same symbol, adds to the long -> leave
+        _resting(aapl, "BUY", 51),  # our entry's remainder, adds to the long -> cancel
         _resting(other, "SELL", 52),  # other symbol -> leave
     ]
 
     result = asyncio.run(position_service.close_position("AAPL"))
 
-    assert ib.cancelled == [50]
-    assert result["cancelledOrders"] == [50]
+    assert ib.cancelled == [50, 51]
+    assert result["cancelledOrders"] == [50, 51]
     _, order = ib.placed[0]
     assert order.action == "SELL" and order.totalQuantity == 10
 
@@ -261,6 +262,75 @@ def test_close_is_noop_when_stop_filled_during_cancel(close_ib):
 
     assert result["status"] == "AlreadyFlat"
     assert ib.placed == []
+
+
+def test_close_refuses_when_the_stops_cancel_is_not_confirmed(close_ib):
+    """A full-size close sent while the stop may still fill can oversell into a short: an
+    unconfirmed cancel refuses the close (503, try again) and places nothing."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    ib.resting = [_resting(aapl, "SELL", 50)]
+
+    def no_confirmation(trade):
+        trade.orderStatus.status = "PendingCancel"
+
+    ib.on_cancel = no_confirmation
+
+    with pytest.raises(NotConnectedError, match=r"AAPL: not closed.*\[50\]"):
+        asyncio.run(position_service.close_position("AAPL"))
+    assert ib.placed == []
+
+
+def test_close_sizes_from_the_position_as_it_stands_after_the_refresh(close_ib, monkeypatch):
+    """Two closes of one position: the first filled while the second waited for the open-orders
+    refresh. Sizing the second from what it read before would sell 10 again: short 10."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+
+    async def first_close_fills():
+        ib._positions = []
+
+    monkeypatch.setattr(order_service, "refresh_open_orders", first_close_fills)
+
+    result = asyncio.run(position_service.close_position("AAPL"))
+
+    assert result["status"] == "AlreadyFlat" and ib.placed == []
+
+
+def test_two_closes_of_one_position_place_one_order(close_ib, monkeypatch):
+    """Concurrent closes are serialized per contract: the second sees the first's fill."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    ib.next_status = "Filled"
+
+    async def refresh():
+        await asyncio.sleep(0.01)
+
+    real_place = ib.placeOrder
+
+    def place_and_fill(contract, order):
+        trade = real_place(contract, order)
+        ib._positions = []  # the market order fills at once
+        return trade
+
+    real_session_order = position_mod.session_orders.session_order
+
+    async def priced_slowly(*args):  # outside RTH the close is priced off a quote: an await
+        await asyncio.sleep(0.02)
+        return await real_session_order(*args)
+
+    monkeypatch.setattr(order_service, "refresh_open_orders", refresh)
+    monkeypatch.setattr(position_mod.session_orders, "session_order", priced_slowly)
+    ib.placeOrder = place_and_fill
+
+    async def run():
+        return await asyncio.gather(
+            position_service.close_position("AAPL"), position_service.close_position("AAPL")
+        )
+
+    results = asyncio.run(run())
+    assert len(ib.placed) == 1
+    assert sorted(r["status"] for r in results) == ["AlreadyFlat", "Filled"]
 
 
 # --- request timeouts / error envelope ---
