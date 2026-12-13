@@ -136,6 +136,60 @@ def test_orb_reads_the_quote_before_each_end_of_day_close(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_orb_puts_a_stop_back_when_its_1555_close_fails(broker, monkeypatch):
+    """The cycle stops at 16:00: a 15:55 close that kept failing left the position overnight with
+    its stop cancelled. A failed close re-arms the stop (the break-even one once ratcheted); a stop
+    still working is taken over, never doubled, and one being cancelled isn't taken for one."""
+    import opening_range_breakout_algo as orb
+
+    monkeypatch.setattr(orb, "now_ny", lambda: FAKE_NOW.replace(hour=15, minute=56))
+    algo = orb.OpeningRangeBreakoutAlgo()
+    algo.backend.http = broker.client()
+    broker.close_status["TSLA"] = 503
+    broker.close_status["NVDA"] = 503
+    broker.positions = {
+        s: {"symbol": s, "position": 10, "avgCost": 100.0, "marketPrice": 101.0}
+        for s in ("TSLA", "NVDA")
+    }
+    for s in ("TSLA", "NVDA"):
+        algo.backend.ledger.add(s, 10)
+        algo.active[s] = orb.ActivePosition(
+            symbol=s, shares=10, entry_price=100.0, stop_price=99.0, entry_time=FAKE_NOW,
+            hard_stop_id=7 if s == "TSLA" else 8,
+        )  # fmt: skip
+    algo.active["NVDA"].breakeven_moved, algo.active["NVDA"].breakeven_price = True, 100.2
+    broker.open_orders = [
+        {"orderId": 7, "symbol": "TSLA", "action": "SELL", "orderType": "STP", "auxPrice": 99.0,
+         "orderRef": orb.ORDER_REF, "status": "PendingCancel", "secType": "STK"},
+    ]  # fmt: skip
+
+    async def run():
+        await algo._flatten_all()
+        stops = {o["symbol"]: o for o in broker.orders if o["_kind"] == "stop"}
+        assert set(stops) == {"TSLA", "NVDA"}
+        assert stops["TSLA"]["stop_price"] == 99.0 and stops["NVDA"]["stop_price"] == 100.2
+        assert {"TSLA", "NVDA"} <= set(algo.active)
+        assert algo.active["TSLA"].hard_stop_id not in (None, 7)
+
+        broker.orders.clear()  # the next try: NVDA's re-armed stop shows as working
+        nvda_stop = algo.active["NVDA"].hard_stop_id
+        broker.open_orders = [
+            {"orderId": nvda_stop, "symbol": "NVDA", "action": "SELL", "orderType": "STP",
+             "auxPrice": 100.2, "orderRef": orb.ORDER_REF, "status": "Submitted", "secType": "STK"},
+        ]  # fmt: skip
+        monkeypatch.setattr(algo.backend, "cancel", _no_cancel)
+        await algo._flatten_all()
+        assert [o["symbol"] for o in broker.orders if o["_kind"] == "stop"] == ["TSLA"]
+        assert algo.active["NVDA"].hard_stop_id == nvda_stop
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+async def _no_cancel(order_id):  # the cancel hasn't reached the listing yet
+    return None
+
+
 def test_orb_loss_limit_reads_the_fills_and_survives_a_restart(broker, monkeypatch):
     """11-23: a stop filled at 347.56 with $2.03 fees lost $12.71, but the
     estimate from the last position price (348.07, no fees) said -$8.65. The

@@ -951,7 +951,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   costs at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
   before the close (a quote read before each close so its arrival quote is stamped
-  for `execq`). A restart adopts its longs with the stop or trail already
+  for `execq`; a close that fails puts a stop back at once, the break-even one once ratcheted, or takes over
+  the stop still working, and is retried next cycle: the cycle stops at 16:00). A restart adopts its longs with the stop or trail already
   working (never a second one). Its exit line logs `realized=` at the closing fills' average
   (`fills.read_exit_fill`: a close just sent waits up to ~5 s for its fills; the last position price seen,
   `~@ ... est.`, only if they don't arrive), which

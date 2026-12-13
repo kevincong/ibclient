@@ -343,7 +343,9 @@ fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: break-even at +1R (after all costs: both
 commissions, the exit's half-spread and 2 bp, `app/core/costs.breakeven_stop`;
 it waits while the price hasn't cleared them), trailing (one R wide) at +2R.
-One attempt per symbol per day; entries end 11:30; flat by 15:55. Ranges
+One attempt per symbol per day; entries end 11:30; flat by 15:55 (a close that
+fails puts a stop back at once and is retried next cycle; the algo stops acting
+at 16:00, so a position still held then keeps that stop overnight). Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
 The paper forward test runs 20 symbols; the dashboard's Start sets them
 (`run_env` in `algo_service.ALGOS`), the script's own default is still six.

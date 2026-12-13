@@ -447,12 +447,32 @@ class OpeningRangeBreakoutAlgo:
             # have none, so 4 of the 5 end-of-day closes of 11-30..12-04 went out unmeasured by
             # `execq` (the fifth, NVDA, is one the Quote Recorder streams). The read only measures: the close goes out whatever it returns.
             await self.backend.quote(symbol)
-            if await self.backend.close_symbol(symbol):
+            if await self._close(symbol, pos):
                 await self._handle_exit(symbol, pos)
-            else:
-                log(
-                    f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick"
-                )
+
+    async def _close(self, symbol: str, pos: ActivePosition) -> bool:
+        """Close ``symbol`` (its stop and trail already cancelled). A close that fails puts a stop
+        back at once: the cycle stops running at 16:00, so a 15:55 close that kept failing used to
+        leave the position overnight with no stop. The next attempt cancels it again."""
+        if await self.backend.close_symbol(symbol):
+            return True
+        if self.backend.close_found_flat(symbol):
+            log(f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick")
+            return False
+        # The stop / trail cancelled just before the close can still be listed while its cancel is
+        # on its way: never take that one over as the protection.
+        working = [
+            o
+            for o in await self.backend.open_orders()
+            if o.get("status") not in ("PendingCancel", "Cancelled", "ApiCancelled")
+        ]
+        kept = await self._adopt_exit_orders(pos, working)
+        if kept is None:
+            level = pos.breakeven_price if pos.breakeven_moved else pos.stop_price
+            pos.hard_stop_id = await self.backend.place_stop(symbol, pos.shares, level)
+            kept = f"stop re-armed @ {level:.2f}"
+        log(f"[{symbol}] EOD close failed; {kept}; will retry next tick")
+        return False
 
     # --- startup reconciliation ---
 
