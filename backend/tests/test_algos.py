@@ -181,6 +181,12 @@ def test_orb_puts_a_stop_back_when_its_1555_close_fails(broker, monkeypatch):
         await algo._flatten_all()
         assert [o["symbol"] for o in broker.orders if o["_kind"] == "stop"] == ["TSLA"]
         assert algo.active["NVDA"].hard_stop_id == nvda_stop
+
+        broker.orders.clear()  # open orders unreadable: no stop placed, the position kept
+        broker.open_orders_fail = True
+        await algo._flatten_all()
+        assert [o for o in broker.orders if o["_kind"] == "stop"] == []
+        assert {"TSLA", "NVDA"} <= set(algo.active)
         await algo.backend.aclose()
 
     asyncio.run(run())
