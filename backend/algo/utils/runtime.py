@@ -16,6 +16,51 @@ from utils.market_hours import now_ny
 #                               later run adopts them
 #   SIGUSR1                  -> close this algo's own positions, then stop
 FLATTEN_SIGNAL = signal.SIGUSR1
+# A flatten's close can fail or go unfilled (outside RTH a marketable limit can miss the touch, a
+# backend blip refuses it). The process used to exit after one try, leaving the position held and its
+# stop already cancelled. It now closes again every FLATTEN_RETRY_S until a positions read shows
+# nothing of its own held, for at most FLATTEN_DEADLINE_S, then says what is still held.
+FLATTEN_RETRY_S = 10.0
+FLATTEN_DEADLINE_S = 120.0
+
+
+async def still_held(algo) -> dict[str, float] | None:
+    """What the algo still holds of its own, ``{symbol: shares}``; None when the positions read
+    failed. An algo without a share ledger (options) waits for its own closes in ``flatten_owned``:
+    nothing to check here."""
+    backend = getattr(algo, "backend", None)
+    if backend is None or getattr(backend, "ledger", None) is None:
+        return {}
+    positions = await backend.positions_or_none()
+    if positions is None:
+        return None
+    return {s: float(p.get("position") or 0) for s, p in backend.ledger.owned(positions).items()}
+
+
+async def flatten_until_flat(algo, log: Callable[[str], None]) -> bool:
+    """``algo.flatten_owned()``, again every FLATTEN_RETRY_S while its own positions are still
+    held, until FLATTEN_DEADLINE_S; True once flat."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + FLATTEN_DEADLINE_S
+    await algo.flatten_owned()
+    while True:
+        held = await still_held(algo)
+        if held == {}:
+            return True
+        what = "unknown (positions unreadable)" if held is None else _shares(held)
+        if loop.time() + FLATTEN_RETRY_S > deadline:
+            log(
+                f"flatten error: still holding {what} after {FLATTEN_DEADLINE_S:.0f} s of closes; "
+                "check the account"
+            )
+            return False
+        await asyncio.sleep(FLATTEN_RETRY_S)
+        log(f"flatten: still holding {what}; closing again")
+        await algo.flatten_owned()
+
+
+def _shares(held: dict[str, float]) -> str:
+    return ", ".join(f"{s} {q:g}" for s, q in sorted(held.items()))
 
 
 def run_algo(algo, log: Callable[[str], None]) -> None:
@@ -23,7 +68,8 @@ def run_algo(algo, log: Callable[[str], None]) -> None:
 
     On FLATTEN_SIGNAL the run loop is cancelled, then ``algo.flatten_owned()``
     closes only the positions this algo holds (never close-all: other algos
-    share the account), then the process exits. ``algo.close()`` always runs.
+    share the account), again while they are still held (``flatten_until_flat``),
+    then the process exits. ``algo.close()`` always runs.
     """
 
     async def runner() -> None:
@@ -44,8 +90,8 @@ def run_algo(algo, log: Callable[[str], None]) -> None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
-                await algo.flatten_owned()
-                log("flatten finished; stopping")
+                if await flatten_until_flat(algo, log):
+                    log("flatten finished; stopping")
             elif not task.cancelled():
                 task.result()  # surface a crash
             else:

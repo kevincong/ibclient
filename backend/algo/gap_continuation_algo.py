@@ -30,8 +30,7 @@ Rules:
     stop, not a trade-management tool: tighter stops lost money in testing,
     because a gap name's noise is wide and the edge is in holding to the close.
   * Exit: flatten 5 minutes before the (real) close. Nothing is held overnight.
-    With ``GAP_EXIT_MOC=1`` (off by default; under test) each position instead
-    gets a market-on-close order at MOC_AT (15:45, close-shifted) in its stop's
+    By default (``GAP_EXIT_MOC=0`` turns it off) each position instead gets a market-on-close order at MOC_AT (15:45, close-shifted) in its stop's
     OCA group, so it exits in the closing auction without paying the spread;
     a position whose MOC wasn't accepted still closes at FLATTEN_AT.
   * After the close: any position still held (a failed 15:55 close, one the
@@ -90,9 +89,9 @@ RTH_CLOSE = time(16, 0)
 DECISION_TIME = time(10, 0)  # the open's noise is over; the gap's drift is not
 ENTRY_END = time(10, 30)  # started later than this: no trades today
 FLATTEN_AT = time(15, 55)
-# Exit in the closing auction instead (research switch, off by default): an MOC at MOC_AT,
-# before the exchanges' cutoffs (NYSE 15:50, Nasdaq 15:55), joining the stop's OCA group.
-EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "0") == "1"
+# Exit in the closing auction (default on since 2026-12-12; GAP_EXIT_MOC=0 = the 15:55 close): an MOC at
+# MOC_AT, before the exchanges' cutoffs (NYSE 15:50, Nasdaq 15:55), joining the stop's OCA group.
+EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "1") != "0"
 MOC_AT = time(15, 45)
 MOC_SETTLE = 120  # seconds after the close before a position the MOC left is closed by hand
 

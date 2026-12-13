@@ -291,10 +291,13 @@ contents (PR #88 wiped the backtest data this way).
   history/shortable/flow/RVOL/contract info); `order_service` only
   places/tracks orders (TWS's open-order list only through `all_open_orders`, one
   request at a time, each sent fresh: a caller that has just cancelled needs a
-  list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (first cancels
-  resting orders on the exit side — e.g. protective stops; one already being
-  cancelled is only waited for, IB refuses a second cancel, 10148 — and re-reads the
-  size; refused with a 400 while another client's exit-side order works,
+  list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (one close at a time per contract,
+  `close_lock`, so two closes of one position can't both sell it; first cancels this process's
+  working orders on the contract: the exit side — e.g. protective stops, an earlier close; one already being
+  cancelled is only waited for, IB refuses a second cancel, 10148 — and the same side, e.g. a partly
+  filled entry whose remainder would reopen it unprotected; a cancel IB hasn't confirmed within 3 s
+  refuses the close, 503, since the stop could still fill; then sizes the order from the position as it
+  stands now; refused with a 400 while another client's exit-side order works,
   since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
@@ -503,7 +506,7 @@ contents (PR #88 wiped the backtest data this way).
     regime can't be read is retried at most every 5 min (quotes fall back to
     a 35% IV estimate meanwhile)
   - Positions: `GET /options/positions`; `POST
-    /options/positions/close/{conId}` (cancels exit-side resting orders,
+    /options/positions/close/{conId}` (cancels resting orders as a stock close does,
     limit at the touch or mid). `/positions/close-all` still closes stock
     only, and a combo is closed leg by leg here — or in one order by sending
     the reversed legs to `POST /options/order`. Equity options only (no index
@@ -830,7 +833,8 @@ the algo stops with an error rather than guess), `market_data_live()`, and the o
 — regime, chain, strategy / legs preview, combo order, option positions —
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
 `run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
-run loop and calls the algo's `flatten_owned()`), `make_logger` (console +
+run loop and calls the algo's `flatten_owned()`, again every 10 s while its own positions are still held,
+up to 2 min, then logs `flatten error: still holding ...` if not flat), `make_logger` (console +
 per-run file logs; `[MM-DD HH:MM:SS]` stamps for the algos running past midnight or deciding once a day: soxl,
 news, dual momentum, pairs, RSI, options, so `scripts/pnl_check.py` dates each line without guessing), `breakeven_stop` / `half_spread` (`app/core/costs.py`:
 a break-even stop is where a stop-out nets >= 0 after both IBKR Pro
@@ -954,7 +958,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   costs at +1R and
   trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
   before the close (a quote read before each close so its arrival quote is stamped
-  for `execq`). A restart adopts its longs with the stop or trail already
+  for `execq`; a close that fails puts a stop back at once, the break-even one once ratcheted, or takes over
+  the stop still working, and is retried next cycle: the cycle stops at 16:00). A restart adopts its longs with the stop or trail already
   working (never a second one). Its exit line logs `realized=` at the closing fills' average
   (`fills.read_exit_fill`: a close just sent waits up to ~5 s for its fills; the last position price seen,
   `~@ ... est.`, only if they don't arrive), which
@@ -988,7 +993,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   recorded scans see what the live algo would; no universe if any scan
   failed / wasn't recorded. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
   short under SEC Rule 201 (`client.ssr()` True, or None = unknown) is skipped for the next
-  candidate. `GAP_EXIT_MOC=1` (off in the script; pinned on in its paper `run_env` since 2026-12-12: it netted more than the 15:55 close in the backtest on the recorded scan days):
+  candidate. `GAP_EXIT_MOC` (default on since 2026-12-12, `0` = off; it netted more than the 15:55 close in the backtest on the recorded scan days):
   at 15:45 (close-shifted) a market-on-close order per position joins its stop's
   OCA group (the entry bracket then carries `oca_type` 1), so the closing
   auction takes the exit; a refused / cancelled MOC or a position without a
