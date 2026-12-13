@@ -76,7 +76,7 @@ class FakeSmoke(sm.Smoke):
         super().__init__("http://x")
         self.answers, self.asked = answers, []
 
-    def req(self, method, path, body=None, timeout=120):
+    def req(self, method, path, body=None, timeout=120, headers=None):
         self.asked.append((method, path))
         return 200, self.answers[path.split("?")[0]], b"", 0.0
 
@@ -326,3 +326,73 @@ def test_every_backend_route_is_called_by_smoke_or_listed_with_its_reason():
     called = {sm.route_of(m, p, routes) for m, p in _paths_in_smoke()} - {None}
     missing = sm.uncovered(routes, called, orders=True)
     assert missing == [], f"call these in read_sweep or list them in NOT_CALLED: {missing}"
+
+
+class GuardedBackend(sm.Smoke):
+    """The request guard and the resent-POST store as the backend runs them, each switchable off."""
+
+    def __init__(self, guard=True, store=True, health=None):
+        super().__init__("http://x")
+        self.guard, self.store, self.seen = guard, store, {}
+        self.health = health if health is not None else {**HEALTH, "server_version": 228,
+                                                          "portfolio": {"synced": True}, "ib_runtime": {}}  # fmt: skip
+
+    def req(self, method, path, body=None, timeout=120, headers=None):
+        h = headers or {}
+        if self.guard and h.get("Host", "localhost") != "localhost":
+            return 400, {"success": False}, b"", 0.0
+        if self.guard and method == "POST" and "Origin" in h:
+            return 403, {"success": False}, b"", 0.0
+        rid = h.get("X-Request-Id")
+        if self.store and rid:
+            if rid in self.seen:
+                return self.seen[rid]
+            if h.get("X-Request-Retry") == "1":
+                return 409, {"success": False}, b"", 0.0
+        if path == "/health":
+            return 200, self.health, b"", 0.0
+        ans = (200, {"success": True, "data": {"cancelled": False, "n": len(self.seen)}}, b"", 0.0)
+        if self.store and rid:
+            self.seen[rid] = ans
+        return ans
+
+
+def _fails(s):
+    s.protections()
+    return [r[1] for r in s.results if r[3]]
+
+
+def test_protections_pass_on_a_guarded_backend():
+    assert _fails(GuardedBackend()) == []
+
+
+def test_protections_fail_without_the_request_guard():
+    assert set(_fails(GuardedBackend(guard=False))) == {
+        "foreign Host refused",
+        "cross-site POST refused",
+    }
+
+
+def test_protections_fail_without_the_resent_post_store():
+    """A no-op cancel answers alike whether it ran once or twice, so the 409 for an unknown id is
+    what shows the store is there; the resend check shows a known id isn't refused."""
+    assert _fails(GuardedBackend(store=False)) == ["unknown request id resent: 409, nothing runs"]
+
+
+def test_a_known_request_id_refused_as_unknown_fails():
+    s = GuardedBackend()
+    s.seen = type("Forgets", (dict,), {"__setitem__": lambda self, k, v: None})()
+    assert "resent POST gets the first answer" in _fails(s)
+
+
+def test_protections_flag_an_old_tws_and_an_unsynced_portfolio():
+    health = {**HEALTH, "server_version": 220, "portfolio": {"synced": False, "missing": ["T"]},
+              "ib_runtime": {}}  # fmt: skip
+    assert _fails(GuardedBackend(health=health)) == ["/health blocks"]
+
+
+def test_protections_flag_missing_health_blocks():
+    s = GuardedBackend(health=dict(HEALTH))
+    s.protections()
+    (row,) = [r for r in s.results if r[1] == "/health blocks"]
+    assert "/health lacks ib_runtime" in row[3] and "/health lacks server_version" in row[3]

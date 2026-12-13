@@ -38,6 +38,14 @@ is neither called nor listed in `NOT_CALLED` with its reason fails the run. A GE
 passes on a second try is `FLKY`: reported, not failed. Several FLAKY lines on one data source
 are worth a look.
 
+Then the protections, harmless if one were missing (each POST cancels an order id that doesn't
+exist, answered `cancelled: false`): a foreign `Host` is a 400 and a cross-site POST a 403 (the
+request guard), a program's POST passes; an unknown `X-Request-Id` resent with `X-Request-Retry: 1`
+is a 409 and a known one gets the first answer (resent POSTs never run twice); `/health` carries
+`mode`, `accounts`, `server_version` (>= 228, TWS 10.53, for overnight `includeEarly`), `portfolio`
+(synced) and `ib_runtime`. A probe can't tell a no-op cancel that ran twice from one that ran once:
+the 409 is what shows the resend store is there.
+
 Pass: exit 0. Session matters: outside RTH the scanners and top-trade-rate list are empty (allowed),
 and no depth book streams after hours (then `peek` must answer 404).
 
@@ -130,6 +138,8 @@ the API; "act" = it sends something. A row that keeps passing by hand is a candi
 | Options positions | open the tab | lists option positions (or empty) |
 | Order book card | open it while a book streams | ladder, spread, imbalance; no new depth line taken (`/market/depth/active`) |
 | Algo cards | open a log (filters "Trades & risk" and "All"), look at owned / protection lines | log tails; protection status matches `/algos/` |
+| Algo restart | after a deploy: `scripts/restart_algos.py --stale` (plan), then `--yes` (paper) | each algo back on current code, its owned symbols and stops re-adopted (one stop per position, `protection` ok) |
+| Stop & flatten | only when an algo holds a paper position you want closed: Stop & flatten on its card | log ends `flatten finished; stopping`; if a close keeps failing, after 2 min `flatten error: still holding ...` then a `put back` line per symbol (its own stop, or the one still working for its remaining shares). Unit tests cover the failing close (`tests/test_restore_stops.py`) |
 | Data recorders | look | last write recent; amber only when actually stale |
 | Scorecard card | switch days | totals change with the day and match `python -m backtest scorecard` |
 | Backtests panel | open a run; open the New backtest form, then Escape (don't run) | charts render; the form lists the algos and the bar coverage |
@@ -168,3 +178,4 @@ finding. If a step should have caught something and didn't, change the step in t
 | 2026-12-03 | first paper order runs after the ib_async 3 check (smoke `--orders`, e2e `E2E_ORDERS=1`) | backend sound: buy filled, the close cancelled the stop and sold, flat. Smoke read the position once right after the fill and missed it (IB reports it a moment later); the e2e order test looked for a "Buy T limit" button, but the ticket reads "Buy 1 T limit", so it had never placed an order | this PR: smoke polls the position after the fill as it already did after the close; the spec names the button as the ticket does. Both re-run on paper: 0 FAIL / passed |
 | 2026-12-05 | Python 3.14 → 3.15 and a fresh venv on the latest releases (34 packages: fastapi 0.165.2, opentelemetry 1.46.1, pydantic 2.14.4, httpx2 2.18.0 ...) | all green outside RTH (Saturday): 1012 tests, ruff, mypy, frontend lint + build; smoke 53 checks 0 FAIL (43 of 61 routes), backend log clean; e2e 11 passed (orders skipped); every read-only MCP tool answered on client 101 with live data. Hygiene: `requirements.txt` still allowed fastapi 0.165.0 / 0.165.1 and the telemetry test kept a fallback for 0.165.1's logs entry point. Not run: paper orders (`--orders` needs RTH, `--session-orders` a session; none on a Saturday) and the by-hand browser rows | this PR: fastapi floor 0.165.2, fallback dropped. Paper orders: `--session-orders` Sun 12-06 evening (the OVERNIGHT → SMART cutover), `--orders` + `E2E_ORDERS=1` Mon 12-07 RTH |
 | 2026-12-11 | the RTH paper-order part left open since the 12-05 upgrade | backend sound: smoke `--orders T` 77 checks, 0 FAIL (resting limit and GTC stop-limit listed and cancelled; the 1-share buy filled with its arrival quote, the close cancelled the stop and sold, flat); e2e `E2E_ORDERS=1` 11 of 12 passed, the ticket's far limit shown and cancelled. The failure was the test's: the order book card peeked PFE just after the Book Recorder's 5-minute turn on it ended (its book rows 14:36:12-14:41:11; the card's peeks answered 200, then 404), the 404 the card is built to show as "book gone" | this PR: the e2e accepts a peek 404 only for a book the page was told was streaming |
+| 2026-12-13 | the robustness batch (#414-#442: request guard, resent POSTs, close lock, stops put back on a failed flatten, open orders unreadable vs empty, mode from the account) | all green on a Sunday (CLOSED): CI gates + frontend 7 of 7 (1276 tests); smoke 60 checks 0 FAIL (44 of 63 routes) incl. the new protections (Host 400, cross-site POST 403, unknown resend 409, known resend = first answer, `/health` blocks: paper, server_version 228, portfolio synced); backend log since the restart: only the warnings smoke itself causes; e2e 11 passed (order test skipped); 17 algos restarted on current code with their stops re-adopted. The smoke had no check of the guard or the resend store: added. A no-op probe can't show a POST ran once, only that the store answers (the 409). Not run: paper orders (no session on a Sunday), MCP tools (the MCP server still ran the old code) and the by-hand browser rows | this PR (smoke protections phase, docs); paper orders + Stop & flatten log check Mon 12-14 RTH |
