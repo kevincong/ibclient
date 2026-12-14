@@ -7,7 +7,17 @@ IB's 5-second ``BID_ASK`` and ``TRADES`` bars (``data/ttr_5s/<day>/``, from
 ``fetch``), and 1-minute bars (``data/ttr_dyn``) where those end, to the 15:55
 flatten. The initial stop, the trail trigger and the trail's starting price are
 the ones the algo really placed, read from its run logs (the stop is priced off
-the entry *limit*, so it is not fill +- R). Trade-bar highs and lows are clipped
+the entry *limit*, so it is not fill +- R). R is the distance the stop was sized
+for, limit -> stop, with the limit recovered from the logged stop and the journal's
+``stop_pct`` (the trigger no longer gives it: a short's converts a tick past the
+all-cost line since XS1, 12-08, and any trade's does where the costs reach past
++0.5 R).
+
+Shorts entered from 2026-11-30 (ST10) close at the touch once ``SHORT_TIME_STOP``
+seconds have passed with the best price short of +0.5 R (the algo's ``stop_pct``
+of the fill) and, for the exit as logged, IB's stop not yet converted; a challenger
+ladder gets the same time stop (as PR #314 keeps ST10's own +0.5 R arm). These
+trades (journal reason ``time``) are in the sample. Trade-bar highs and lows are clipped
 to the bar's bid / ask range (bad prints). A stop fills at its price, or at the
 bar's open if the bar gapped through it, less the half spread; the flatten
 fills at the touch.
@@ -49,7 +59,10 @@ FIVE_SEC_DIR = os.path.join(DATA_DIR, "ttr_5s")
 MINUTE_DIR = os.path.join(DATA_DIR, "ttr_dyn")
 FLATTEN = "15:55"
 TIERS = ((1.0, 1.00), (2.0, 1.00), (3.3, 1.33), (5.3, 2.00), (8.0, 2.66))  # the algo's TRAIL_TIERS
-MODELLED = ("stop", "trail", "eod")  # exits the replay models (not hand / outage closes)
+MODELLED = ("stop", "trail", "eod", "time")  # exits the replay models (not hand / outage closes)
+SHORT_TIME_STOP = 600  # seconds: the algo's ST10 short time stop (TTR_SHORT_TIME_STOP) ...
+SHORT_TIME_STOP_FROM = "2026-11-30"  # ... on its paper runs from this day
+BREAKEVEN_FRACTION = 0.5  # the algo's: the time stop spares a short whose best reached +0.5 R
 
 FILL = re.compile(
     r"\[(\d\d:\d\d:\d\d)\] \[(\w+)\] filled (long|short) (\d+) @ ([\d.]+) \| vol-scaled stop @ "
@@ -206,20 +219,48 @@ def _width(mfe: float, tiers) -> float:
     return w
 
 
-def replay(trade: dict, ladder: Ladder, path: list[Bar], order: dict | None) -> dict | None:
-    """One trade under ``ladder`` along ``path`` (the symbol's day)."""
+def sized_risk(side: int, stop: float, stop_pct: float) -> float:
+    """$ per share the stop was sized for: limit -> stop, the limit recovered from the stop the algo
+    placed, ``round(limit * (1 - side * stop_pct), 2)`` (``stop_pct`` in percent, as journaled)."""
+    pct = stop_pct / 100
+    return abs(stop / (1 - side * pct) - stop)
+
+
+def time_stop_at(trade: dict, short_time_stop: int | None) -> str | None:
+    """'YYYY-MM-DD HH:MM:SS' when the short time stop is due, None if it doesn't apply (a long, a day
+    before ST10, or ``short_time_stop`` 0). ``short_time_stop`` None = as the algo ran."""
+    if trade["side"] == "long":
+        return None
+    if short_time_stop is None:
+        if trade["date"] < SHORT_TIME_STOP_FROM:
+            return None
+        short_time_stop = SHORT_TIME_STOP
+    if short_time_stop <= 0:
+        return None
+    t = dt.datetime.fromisoformat(f"{trade['date']}T{trade['entry_time'][:8]}")
+    return str(t + dt.timedelta(seconds=short_time_stop))
+
+
+def replay(
+    trade: dict,
+    ladder: Ladder,
+    path: list[Bar],
+    order: dict | None,
+    short_time_stop: int | None = None,
+) -> dict | None:
+    """One trade under ``ladder`` along ``path`` (the symbol's day); ``short_time_stop`` in seconds
+    (None = as the algo ran, 0 = none)."""
     side = 1 if trade["side"] == "long" else -1
     entry = float(trade["entry_price"])
     shares = int(float(trade["shares"]))
-    risk_r = entry * float(trade["stop_pct"]) / 100
+    pct = float(trade["stop_pct"])
+    risk_r = entry * pct / 100
     stop = entry - side * risk_r
     if order:  # the real stop; R = the distance it was sized for (limit -> stop)
         stop = order["stop"]
-        risk_r = (
-            abs(order["trigger"] - order["stop"]) / 1.5
-            if order.get("trigger")
-            else abs(entry - stop)
-        )
+        risk_r = sized_risk(side, stop, pct)
+    due = time_stop_at(trade, short_time_stop)
+    arm = BREAKEVEN_FRACTION * pct / 100 * entry  # the algo's own time-stop arm ($ per share)
     start = f"{trade['date']} {trade['entry_time'][:8]}"
     first = max((i for i, b in enumerate(path) if b.ts <= start), default=None)
     if first is None or not risk_r or not shares:
@@ -236,6 +277,16 @@ def replay(trade: dict, ladder: Ladder, path: list[Bar], order: dict | None) -> 
     exit_px, why, when = None, "eod", bars[-1].ts
     for n, b in enumerate(bars):
         adverse, favourable = (b.low, b.high) if side > 0 else (b.high, b.low)
+        if (
+            n > 0
+            and due
+            and b.ts >= due
+            and side * (best - entry) < arm
+            and not (ladder.exact and armed)
+        ):  # the short time stop: closed at the touch when it falls due
+            exit_px = (b.open + b.close) / 2 - side * b.half_spread
+            why, when = "time", b.ts
+            break
         if (
             n > 0 and side * (adverse - stop) <= 0
         ):  # the stop first within a bar; never on the entry bar
@@ -313,7 +364,13 @@ def corr(a: list[float], b: list[float]) -> float:
     )
 
 
-def run(days: list[str], ladder: Ladder, logs_dir: str = LOGS_DIR, **dirs) -> list[dict]:
+def run(
+    days: list[str],
+    ladder: Ladder,
+    logs_dir: str = LOGS_DIR,
+    short_time_stop: int | None = None,
+    **dirs,
+) -> list[dict]:
     orders = logged_orders(logs_dir)
     paths: dict = {}
     out = []
@@ -321,7 +378,7 @@ def run(days: list[str], ladder: Ladder, logs_dir: str = LOGS_DIR, **dirs) -> li
         key = (t["symbol"], t["date"])
         if key not in paths:
             paths[key] = day_path(t["symbol"], t["date"], **dirs)
-        x = replay(t, ladder, paths[key], find_order(orders, t))
+        x = replay(t, ladder, paths[key], find_order(orders, t), short_time_stop)
         if x:
             out.append(x)
     return out

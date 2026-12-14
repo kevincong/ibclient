@@ -684,11 +684,19 @@ merged per symbol-day; 11 s apart for IB's pacing) into `data/ttr_5s/<day>/`.
 trade from its real entry along those bars (1-minute `ttr_dyn` bars where they
 end), with the stop, trail trigger and trail start the algo really placed (read
 from its run logs: the stop is priced off the entry limit, not fill +- R) and
-trade prints clipped to the bid / ask range. It prints:
+trade prints clipped to the bid / ask range. R is the distance the stop was sized
+for, limit -> stop (the limit recovered from the logged stop and the journal's
+`stop_pct`): a short's trigger sits a tick past the all-cost line since XS1 (12-08),
+so the trigger no longer gives R. Shorts from 11-30 close at the touch once 600 s
+have passed short of +0.5 R (ST10; under the exit as logged, also only while IB's
+stop hasn't converted), for a challenger ladder too; those trades (journal reason
+`time`) are in the sample. It prints:
 
 - **validity**: the shipped exit as logged vs the journal's real R (11-24 / 11-25:
-  corr +0.99, mean gap -0.024 R, mean |gap| 0.051 R over 54 trades). Trust a
-  ladder's numbers only on days where this holds.
+  corr +0.99, mean gap -0.024 R, mean |gap| 0.051 R over 54 trades; 12-08..12-11:
+  longs corr +0.992, mean |gap| 0.040 R over 52, shorts +0.921, 0.044 R over 53, one
+  of them -1.00 R: a trail starting a tick past its trigger, whose order inside a
+  5-s bar the replay can't see). Trust a ladder's numbers only on days where this holds.
 - per exit: mean / median R, **failure** (never above entry + all costs: the
   entry's doing), **give-back** (above the cost line, then a loss), **capture**
   (net / peak gain of the trades that got above the cost line).
@@ -700,7 +708,7 @@ line; `be_entry` counts from entry, as the shipped exit), `lock=AT:LOCK` (lock
 entry + LOCK R once the best is AT R past entry; repeatable), `trail` (R where
 the trail starts), `w` (its width in R below the third tier; the algo's tiers
 above). Limits: fills are modelled (stop or gapped open, less the half spread),
-manual / outage exits are not modelled (`stop`, `trail`, `eod` only).
+manual / outage exits are not modelled (`stop`, `trail`, `eod`, `time` only).
 
 
 ## IB connection outages (`ib_events.py`)
