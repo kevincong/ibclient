@@ -53,6 +53,9 @@ def test_state_and_results_are_not_recordings():
     assert classify("backtest/results/some_study").tier == "derived"
     assert classify("backtest/results/reconcile_tally.csv").tier == "recording"  # first match wins
     assert classify("backtest/data/ttr_dyn").tier == "market"
+    # an intraday Treasury folder is described as what it holds, not as the daily tsy_* sets
+    assert "1-min" in classify("backtest/data/tsy_tlt1m").what
+    assert "daily" in classify("backtest/data/tsy_raw").what
     assert classify("backtest/data/something_new") is None
 
 
