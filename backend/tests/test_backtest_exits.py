@@ -40,14 +40,14 @@ def append_bar(path, row):
 BAR_FIELDS = ["date", "open", "high", "low", "close", "volume"]
 
 
-def bars5(path, start_hms, prices, spread=0.02):
+def bars5(path, start_hms, prices, spread=0.02, day=DAY):
     """5-s TRADES bars at `prices` (o=h=l=c) and BID_ASK bars around them."""
     h, m, s = map(int, start_hms.split(":"))
     t0 = h * 3600 + m * 60 + s
     trades, quotes = [], []
     for i, p in enumerate(prices):
         t = t0 + 5 * i
-        ts = f"{DAY} {t // 3600:02d}:{t % 3600 // 60:02d}:{t % 60:02d}-05:00"
+        ts = f"{day} {t // 3600:02d}:{t % 3600 // 60:02d}:{t % 60:02d}-05:00"
         o, hi, lo, c = p if isinstance(p, tuple) else (p, p, p, p)
         trades.append([ts, o, hi, lo, c, 100])
         quotes.append(
@@ -191,3 +191,79 @@ def test_ladder_parse():
     assert not exits.Ladder.parse("be_entry=0.5").be_from_cost
     with pytest.raises(ValueError):
         exits.Ladder.parse("nope=1")
+
+
+def _short_world(tmp_path, day):
+    """A short at 100.00 sized for 1% (limit 100.00, stop 101.00) whose IB stop converts a tick past the
+    all-cost line (XS1: 'at 99.95'), not at +0.5 R (99.50): the trigger no longer gives R."""
+    logs = tmp_path / "logs"
+    os.makedirs(logs)
+    trade = dict.fromkeys(JOURNAL_FIELDS, "")
+    trade.update(
+        date=day, symbol="BBB", side="short", entry_time="10:00:00", exit_time="10:10:00",
+        reason="time", shares="100", entry_price="100.00", stop_pct="1.0", risk_usd="100",
+        commission="2.0", r_multiple="-0.3",
+    )  # fmt: skip
+    write_csv(
+        logs / "top_trade_rate_journal.csv", JOURNAL_FIELDS, [[trade[k] for k in JOURNAL_FIELDS]]
+    )
+    stamp = day.replace("-", "")
+    (logs / f"top_trade_rate_{stamp}_084002.log").write_text(
+        "[10:00:00] [BBB] filled short 100 @ 100.00 | vol-scaled stop @ 101.00 (1.00%) | broker exits: "
+        "take 0 @ 99.50, stop -> trail from 99.96 at 99.95\n"
+    )
+    dirs = {"five_sec_dir": str(tmp_path / "5s"), "minute_dir": str(tmp_path / "min")}
+    return str(logs), dirs
+
+
+def test_an_xs1_short_is_sized_by_its_stop_distance_not_its_trigger(tmp_path):
+    """R = limit -> stop = 1.00 (the trigger gave |99.95 - 101.00| / 1.5 = 0.70). Down to 98.00
+    (+2 R), the shipped trail sits 1 R above the best: 99.00, so the bounce to 98.80 keeps it and
+    the bar up to 99.10 stops it out at 99.00 (with R 0.70 the stop was 98.70: out at 98.80)."""
+    assert exits.sized_risk(-1, 101.00, 1.0) == pytest.approx(1.00)
+    assert exits.sized_risk(1, 99.05, 0.95) == pytest.approx(0.95)
+    logs, dirs = _short_world(tmp_path, DAY)
+    bars5(
+        os.path.join(dirs["five_sec_dir"], DAY, "BBB"),
+        "10:00:00",
+        [100.0, 99.8, 99.0, 98.0, 98.8, (98.8, 99.1, 98.8, 99.1), 99.5],
+    )
+    (x,) = exits.run([DAY], exits.Ladder(exact=True), logs, **dirs)
+    assert x["why"] == "stop" and x["exit_time"] == f"{DAY} 10:00:25"
+    assert x["net"] == pytest.approx((100.0 - (99.00 + 0.01)) * 100 - 2.0)
+
+
+def test_a_short_past_600_s_short_of_break_even_closes_as_a_time_stop(tmp_path):
+    """From 11-30 (ST10): a short that never got +0.5 R closes at the touch 600 s in, kept in the
+    sample (journal reason 'time'), under the exit as logged and a challenger alike; before
+    ST10's first day, or with the time stop off, it rides to the flatten."""
+    day = "2026-12-09"
+    logs, dirs = _short_world(tmp_path, day)
+    flat = [100.0, 100.1] * 70  # 700 s around the entry, never near 99.95
+    bars5(os.path.join(dirs["five_sec_dir"], day, "BBB"), "10:00:00", flat, day=day)
+    for ladder in (
+        exits.Ladder(exact=True),
+        exits.Ladder.parse("be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"),
+    ):
+        (x,) = exits.run([day], ladder, logs, **dirs)
+        assert x["why"] == "time" and x["exit_time"] == f"{day} 10:10:00"
+        assert x["net"] == pytest.approx(
+            -(100.0 + 0.01 - 100.0) * 100 - 2.0
+        )  # the 10:10:00 bar: 100.00 + half spread
+    (x,) = exits.run([day], exits.Ladder(exact=True), logs, short_time_stop=0, **dirs)
+    assert x["why"] == "eod"
+    assert (
+        exits.time_stop_at({"side": "short", "date": "2026-11-27", "entry_time": "10:00:00"}, None)
+        is None
+    )
+
+
+def test_a_short_whose_stop_converted_keeps_riding_past_600_s(tmp_path):
+    """IB converted the stop (99.95 reached) though the best stayed short of +0.5 R: the algo's
+    trail is placed, so no time stop under the exit as logged."""
+    day = "2026-12-09"
+    logs, dirs = _short_world(tmp_path, day)
+    path = [100.0, 99.9, 99.8] + [99.85, 99.9] * 70
+    bars5(os.path.join(dirs["five_sec_dir"], day, "BBB"), "10:00:00", path, day=day)
+    (x,) = exits.run([day], exits.Ladder(exact=True), logs, **dirs)
+    assert x["why"] != "time"
