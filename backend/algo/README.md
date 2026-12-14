@@ -861,7 +861,11 @@ read from the repo-root `.env` (git-ignored, never logged):
   recorder that should be recording but has gone quiet; the account's daily P&L (`/account/pnl`
   `dailyPnL`, the day's change in base currency: today's realized plus the open positions' move since the prior
   close) at or below -`DN_DAILY_LOSS_ALERT` (750; 0 = off) for `DN_DAILY_LOSS_GRACE_SECONDS` (30: IB's value dips
-  for a moment at fills), which then stays open until the loss is back under 80% of that line. An alert that clears before its
+  for a moment at fills), which then stays open until the loss is back under 80% of that line; IB requests
+  going unanswered (`/health` `ib_runtime`: abandoned + timed out + failed over the last hour at or above
+  `DN_IB_REQUESTS_ALERT` (200; 0 = off) and a quarter of the requests sent, with the IB error codes that grew
+  most; outside two incidents an hour had at most 169 (8% of those sent), the 12-10 night ~740 an hour with
+  error 366, 12-12 midday up to 1,902). An alert that clears before its
   re-alert time drops the repeat it had queued (an algo's new error lines and a stopped algo excepted: those
   still post). Alert only: nothing is stopped.
 - `DISCORD_WEBHOOK_CLAUDE`: never posted by the loop; `python
