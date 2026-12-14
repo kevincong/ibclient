@@ -88,3 +88,68 @@ def test_entry_with_a_partial_leg_opens_the_pair_at_balanced_shares(broker, monk
 
 async def _true():
     return True
+
+
+def _entry_with_leg_b_missing(ps, algo, unwound):
+    """Enter XLK/QQQ (long_a: BUY 9 XLK, SELL QQQ): leg A fills 9, leg B nothing, the unwind
+    of leg A fills ``unwound`` shares."""
+    algo.backend.market_data_live = lambda: _true()
+
+    async def stats(a, b):
+        return ps.SpreadStats(beta=1.0, z=-2.4, price_a=107.8, price_b=108.9)
+
+    async def leg(symbol, action, shares, gate_spread):
+        if gate_spread:
+            return shares if symbol == "XLK" else 0
+        return unwound
+
+    algo._spread_stats = stats
+    algo._marketable_leg = leg
+
+    async def run():
+        await algo._try_enter("XLK", "QQQ")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_a_leg_a_unwind_that_misses_is_kept_as_a_one_legged_pair(broker, monkeypatch):
+    ps, algo = _algo(broker, monkeypatch)
+    _entry_with_leg_b_missing(ps, algo, unwound=0)  # e.g. the unwind's quote failed
+    pair = algo.open_pairs[("XLK", "QQQ")]
+    assert (pair.direction, pair.shares_a, pair.shares_b) == ("long_a", 9, 0)
+    assert algo._saved_entry_time(("XLK", "QQQ")) == NOW  # persisted: a restart keeps it
+
+
+def test_a_partly_filled_unwind_keeps_the_rest(broker, monkeypatch):
+    ps, algo = _algo(broker, monkeypatch)
+    _entry_with_leg_b_missing(ps, algo, unwound=4)
+    pair = algo.open_pairs[("XLK", "QQQ")]
+    assert (pair.shares_a, pair.shares_b) == (5, 0)
+
+
+def test_a_full_unwind_leaves_nothing_tracked(broker, monkeypatch):
+    ps, algo = _algo(broker, monkeypatch)
+    _entry_with_leg_b_missing(ps, algo, unwound=9)
+    assert not algo.open_pairs
+
+
+def test_closing_a_one_legged_pair_sends_only_the_held_leg(broker, monkeypatch):
+    ps, algo = _algo(broker, monkeypatch)
+    pair = ps.OpenPair("XLK", "QQQ", "long_a", 9, 0, NOW)
+    algo.open_pairs[("XLK", "QQQ")] = pair
+    broker.positions["XLK"] = {
+        "symbol": "XLK",
+        "position": 9,
+        "avgCost": 107.8,
+        "marketPrice": 107.8,
+    }
+
+    async def run():
+        await algo._close_pair(pair, "one-legged")
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (sell,) = broker.orders_of("limit")
+    assert (sell["symbol"], sell["action"], sell["quantity"]) == ("XLK", "SELL", 9)
+    assert not algo.open_pairs

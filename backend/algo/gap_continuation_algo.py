@@ -30,8 +30,7 @@ Rules:
     stop, not a trade-management tool: tighter stops lost money in testing,
     because a gap name's noise is wide and the edge is in holding to the close.
   * Exit: flatten 5 minutes before the (real) close. Nothing is held overnight.
-    With ``GAP_EXIT_MOC=1`` (off by default; under test) each position instead
-    gets a market-on-close order at MOC_AT (15:45, close-shifted) in its stop's
+    By default (``GAP_EXIT_MOC=0`` turns it off) each position instead gets a market-on-close order at MOC_AT (15:45, close-shifted) in its stop's
     OCA group, so it exits in the closing auction without paying the spread;
     a position whose MOC wasn't accepted still closes at FLATTEN_AT.
   * After the close: any position still held (a failed 15:55 close, one the
@@ -56,8 +55,11 @@ from utils import (
     DEAD_ORDER_STATES,
     BackendClient,
     algo_ref,
+    breakeven_stop,
     close_shifted,
+    commission,
     fills,
+    half_spread,
     is_rth,
     make_logger,
     now_ny,
@@ -90,9 +92,9 @@ RTH_CLOSE = time(16, 0)
 DECISION_TIME = time(10, 0)  # the open's noise is over; the gap's drift is not
 ENTRY_END = time(10, 30)  # started later than this: no trades today
 FLATTEN_AT = time(15, 55)
-# Exit in the closing auction instead (research switch, off by default): an MOC at MOC_AT,
-# before the exchanges' cutoffs (NYSE 15:50, Nasdaq 15:55), joining the stop's OCA group.
-EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "0") == "1"
+# Exit in the closing auction (default on since 2026-12-12; GAP_EXIT_MOC=0 = the 15:55 close): an MOC at
+# MOC_AT, before the exchanges' cutoffs (NYSE 15:50, Nasdaq 15:55), joining the stop's OCA group.
+EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "1") != "0"
 MOC_AT = time(15, 45)
 MOC_SETTLE = 120  # seconds after the close before a position the MOC left is closed by hand
 
@@ -111,6 +113,16 @@ SKIP_SSR_SHORTS = os.environ.get("GAP_SKIP_SSR_SHORTS", "0") == "1"
 # Sizing / risk
 NOTIONAL = float(os.environ.get("GAP_NOTIONAL", "1500"))  # $ per position
 STOP_ATR_MULT = 1.0  # disaster stop: this many daily ATRs from entry
+# Research options (off by default; the 2026-11-25 pre-registered gap test, variants BE and BK):
+# BE: once a position is GAP_BE_ATR daily ATRs in profit, IB moves its stop to break-even after
+# all costs (an IB adjustable stop, so it works while the algo is down; the half-spread is the
+# entry's: IB can't read a quote at the trigger). No trail.
+BE_ATR = float(os.environ.get("GAP_BE_ATR", "0"))
+# BK: the basket's open P&L net of all costs (both commissions and the exit's half-spread,
+# marked at the mid) arms once it reaches GAP_BASKET_ARM x the basket's summed stop risk; then
+# every position closes when it falls to (1 - GAP_BASKET_GIVEBACK) of its peak.
+BASKET_GIVEBACK = float(os.environ.get("GAP_BASKET_GIVEBACK", "0"))
+BASKET_ARM = float(os.environ.get("GAP_BASKET_ARM", "0.5"))
 ATR_DAYS = 14
 MIN_ATR_DAYS = 3  # fewer prior daily bars than this: no stop width, no trade
 DAILY_BARS = "30 D"
@@ -147,6 +159,23 @@ class ActivePosition:
     stop_id: int | None = None
     oca_group: str | None = None  # the stop's OCA group as TWS named it (GAP_EXIT_MOC)
     moc_id: int | None = None  # the accepted market-on-close order
+
+    @property
+    def risk(self) -> float:
+        """$ lost if the disaster stop fills at its level."""
+        return abs(self.entry_price - self.stop_price) * self.shares
+
+
+def net_open_pnl(pos: ActivePosition, quote: dict) -> float | None:
+    """``pos``'s open P&L at the mid, net of both commissions and the exit's half-spread
+    (the BK basket's mark); None without a two-sided quote."""
+    bid, ask = quote.get("bid"), quote.get("ask")
+    if not bid or not ask or ask < bid:
+        return None
+    mid = (bid + ask) / 2
+    gross = pos.side * (mid - pos.entry_price) * pos.shares
+    fees = commission(pos.shares, pos.entry_price) + commission(pos.shares, mid)
+    return gross - fees - half_spread(quote) * pos.shares
 
 
 def scan_codes(value: str | list[str]) -> list[str]:
@@ -191,6 +220,8 @@ class GapContinuationAlgo:
         self.active: dict[str, ActivePosition] = {}
         self.entered_today = False  # the day's one entry pass has run
         self.daily_pnl: float = 0.0
+        self.basket_peak: float | None = None  # BK: the armed basket's best net P&L
+        self.basket_exit = False  # BK: the give-back fired; close what is left
         self._day: date | None = None
         self._running = False
 
@@ -225,6 +256,7 @@ class GapContinuationAlgo:
             self._day = today
             self.entered_today = False
             self.daily_pnl = 0.0
+            self.basket_peak, self.basket_exit = None, False
             log("new session: entry pass / daily P&L reset")
 
     # --- signal ---
@@ -340,9 +372,10 @@ class GapContinuationAlgo:
         # Entry and disaster stop go out as one bracket: the stop is live at
         # IB the instant the entry fills.
         # With the auction exit the stop goes out in an explicit OCA group for the MOC to join.
-        exits = {"oca_type": 1} if EXIT_MOC else None
+        exits = {"oca_type": 1} if EXIT_MOC else {}
+        exits |= self._be_exits(side, limit_price, shares, cand.atr, (ask - bid) / 2)
         result = await self.backend.enter_with_stop(
-            symbol, action, shares, limit_price, stop_price, exits
+            symbol, action, shares, limit_price, stop_price, exits or None
         )
         if result is None:
             return False
@@ -366,7 +399,56 @@ class GapContinuationAlgo:
         )
         return True
 
+    @staticmethod
+    def _be_exits(side: int, limit: float, shares: int, atr: float, spread_half: float) -> dict:
+        """BE's adjustable-stop fields for the bracket (empty when off): at entry + BE_ATR x ATR
+        the stop moves to break-even after all costs, priced off the limit (worst-case fill)."""
+        if BE_ATR <= 0:
+            return {}
+        level = breakeven_stop(limit, side, shares, spread_half)
+        trigger = round(limit + side * BE_ATR * atr, 2)
+        if side * (trigger - level) <= 0:  # costs reach past the trigger: move once past them
+            trigger = round(level + side * 0.01, 2)
+        return {"stop_adjust_trigger_price": trigger, "stop_adjust_stop_price": level}
+
     # --- position management ---
+
+    async def _basket(self) -> None:
+        """BK: track the basket's net P&L; once armed, close every position when it gives back
+        GAP_BASKET_GIVEBACK of its peak. Acts only on live data and a quote for every position."""
+        if BASKET_GIVEBACK <= 0 or not self.active:
+            return
+        if self.basket_exit:
+            await self._close_basket()
+            return
+        if not await self.backend.market_data_live():
+            return
+        net = 0.0
+        for symbol, pos in self.active.items():
+            one = net_open_pnl(pos, await self.backend.quote(symbol) or {})
+            if one is None:
+                return  # an unknown mark: no decision this cycle
+            net += one
+        risk = sum(p.risk for p in self.active.values())
+        if self.basket_peak is None:
+            if risk > 0 and net >= BASKET_ARM * risk:
+                self.basket_peak = net
+                log(f"basket armed: net {net:+.2f} >= {BASKET_ARM:g} x risk {risk:.2f}")
+            return
+        self.basket_peak = max(self.basket_peak, net)
+        if net <= (1 - BASKET_GIVEBACK) * self.basket_peak:
+            log(
+                f"basket give-back: net {net:+.2f} <= {1 - BASKET_GIVEBACK:g} x peak "
+                f"{self.basket_peak:+.2f}; closing {len(self.active)} position(s)"
+            )
+            self.basket_exit = True
+            await self._close_basket()
+
+    async def _close_basket(self) -> None:
+        for pos in list(self.active.values()):
+            await self.backend.cancel(pos.moc_id)
+            pos.moc_id = None
+            await self._close(pos, "basket give-back")
 
     async def _monitor(self, positions: dict[str, dict]) -> None:
         for symbol, pos in list(self.active.items()):
@@ -514,7 +596,7 @@ class GapContinuationAlgo:
         if not positions:
             return
         self.entered_today = True  # today's entry pass already ran
-        orders = await self.backend.open_orders()
+        orders = await self.backend.open_orders_answered()
         for symbol, item in positions.items():
             size = int(item.get("position") or 0)
             entry = float(item.get("avgCost") or item.get("marketPrice") or 0.0)
@@ -586,6 +668,7 @@ class GapContinuationAlgo:
         enter = self._entry_window() and not self.entered_today
         positions = await self.backend.positions() if self.active or enter else {}
         await self._monitor(positions)
+        await self._basket()
         if enter:
             held = {s for s, p in positions.items() if (p.get("position") or 0) != 0}
             await self._enter_gappers(held)
@@ -593,6 +676,21 @@ class GapContinuationAlgo:
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         await self._flatten_all()
+
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: each position still held gets its disaster stop back
+        (one ATR away, as entered), or keeps the one still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active.get(symbol)
+            if pos is None or shares == 0 or (shares > 0) != (pos.side > 0):
+                out[symbol] = None
+                continue
+            action = "SELL" if pos.side > 0 else "BUY"
+            out[symbol] = await self.backend.protect(
+                symbol, int(abs(shares)), pos.stop_price, action
+            )
+        return out
 
     async def run(self) -> None:
         await self._reconcile()

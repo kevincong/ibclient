@@ -89,3 +89,40 @@ def test_signals_are_logged_with_the_warmup_off(algo, monkeypatch):
     assert [(r["symbol"], r["arm"], r["event"], r["imbalance_mean"]) for _, r in rows] == [
         ("AAA", "-", "signal", 0.7)
     ]
+
+
+def test_a_short_signal_on_a_rule_201_name_is_skipped(algo, broker, monkeypatch):
+    """TTR_SKIP_SSR_SHORTS (default on): a short signal on a restricted name, or one whose state
+    is unknown, enters nothing; an unrestricted short and a long on a restricted name go on to
+    the entry as before. Off: /market/ssr is never asked."""
+    import asyncio
+
+    tt, a, _ = algo
+    assert tt.SKIP_SSR_SHORTS
+    entered = []
+
+    async def open_position(symbol, *args, side=1, **kwargs):
+        entered.append((symbol, side))
+        return False
+
+    async def no_blocker():
+        return None
+
+    monkeypatch.setattr(a, "_open_position", open_position)
+    monkeypatch.setattr(a, "_entry_blocker", no_blocker)
+    broker.ssr = {"RST": True, "OK": False}  # UNK: the route answers 404 -> None
+
+    def signal(symbol, side):
+        watch = tt.Watch(symbol, price=10.0, shares=10, stop_pct=0.01, vol30=0.01)
+        watch.samples.extend([0.7 * side] * tt.IMBALANCE_WINDOW)
+        asyncio.run(a._enter_on_signal(watch, side))
+
+    for symbol, side in (("RST", -1), ("UNK", -1), ("OK", -1), ("RST", 1)):
+        signal(symbol, side)
+    assert entered == [("OK", -1), ("RST", 1)]
+    entered.clear()
+    broker.requests.clear()
+    monkeypatch.setattr(tt, "SKIP_SSR_SHORTS", False)
+    signal("RST", -1)
+    assert entered == [("RST", -1)]
+    assert not any("/market/ssr/" in r.url.path for r in broker.requests)

@@ -285,7 +285,11 @@ class SoxlSoxsMomentumAlgo:
         live SELLs / accumulated to 2-3x the intended notional because unfilled
         DAY limits filled later)."""
         cancelled = 0
-        for o in await self.backend.open_orders():
+        orders = await self.backend.open_orders()
+        if orders is None:
+            log(f"open orders unreadable: stray orders for {','.join(symbols)} not checked")
+            return 0
+        for o in orders:
             if o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES:
                 await self.backend.cancel(o.get("orderId"))
                 cancelled += 1
@@ -294,9 +298,11 @@ class SoxlSoxsMomentumAlgo:
             for _ in range(
                 int(CANCEL_CONFIRM_SECONDS / 0.5)
             ):  # a new stop must not join an old one
-                if not any(  # PendingCancel can still fill: wait for a final state
+                # PendingCancel can still fill: wait for a final state (an unreadable list isn't one)
+                orders = await self.backend.open_orders()
+                if orders is not None and not any(
                     o.get("symbol") in symbols and o.get("status") not in DONE_STATES
-                    for o in await self.backend.open_orders()
+                    for o in orders
                 ):
                     break
                 await asyncio.sleep(0.5)
@@ -585,6 +591,29 @@ class SoxlSoxsMomentumAlgo:
                 log(f"[{target}] entry suppressed (cooldown)")
                 return
             await self._enter(target, session)
+
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: the holding gets a GTC stop-limit that IB works
+        04:00-20:00, at the disaster stop's level, or the software stop's (-3%) when the
+        disaster stop is off: the process is exiting, so its software stop goes with it."""
+        out: dict[str, str | None] = {}
+        holding = await self._current_holding()
+        for symbol, shares in held.items():
+            if holding is None or holding.symbol != symbol or shares <= 0:
+                out[symbol] = None
+                continue
+            pct = DISASTER_STOP_PCT if DISASTER_STOP_PCT > 0 else STOP_LOSS_PCT
+            level = round(holding.entry_price * (1 - pct), 2)
+            out[symbol] = await self.backend.protect(
+                symbol,
+                int(shares),
+                level,
+                "SELL",
+                tif="GTC",
+                limit_price=round(level * (1 - DISASTER_LIMIT_PCT), 2),
+                outside_rth=True,
+            )
+        return out
 
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""

@@ -90,7 +90,7 @@ signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
 | Signal | Effect |
 |---|---|
 | `SIGINT` (Ctrl+C) / `SIGTERM` | Stop. Positions **stay open with their broker stops**; the next run adopts them. |
-| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, then exits. |
+| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...`. The intraday algos and SOXL/SOXS and news then put a protective stop back on what is still held (their own stop level; a stop still working counts for the shares it has left, so a part-filled one gets a stop for the rest only) and log which symbols got one; the other algos (dual momentum, RSI, pairs, options: no stop by design) log that none was put back (check the account). |
 
 Outside regular hours a flatten's closes are marketable limits that may queue
 until the next session.
@@ -255,7 +255,11 @@ distance, capped at $1,500 notional:
   120 shorts), with its tune days 11-24..12-01 at +0.190 R. Its take-profit,
   when the scale-out is on, stays at +0.5×; the software ladder below
   keeps +0.5× for both sides. With the X5 ladder on, shorts take its
-  0.05× break-even step instead. No
+  0.05× break-even step instead. A short signal on a name under SEC Rule 201
+  (`GET /market/ssr`; unknown counts as restricted) enters nothing
+  (`TTR_SKIP_SSR_SHORTS`, default `1`): on ttr's real shorts at Tiered those
+  netted less than the rest on 11-25..12-04 and summed $-9.57 over 14 on
+  12-07..12-11. No
   5-second polling delay and no cancel/replace window without a stop.
   `TTR_NATIVE_EXITS=0` (or a partial entry fill, or a rejected stop) falls
   back to the software ladder: ratchet to the same all-cost break-even,
@@ -295,9 +299,9 @@ distance, capped at $1,500 notional:
   book lean shows no direction past ~10 min for either side, and shorts held
   against the scanner names' up-drift ran into their stops (11-24/25: 1 win in
   28 shorts). A 5-s replay of the rule on the real shorts: +$171 on 27 trades,
-  positive on each day, stable at 5-20 min; on longs it loses. Judged once on
-  the first 5 RTH days from 2026-11-30. 600 is the default ahead of that judge
-  (user 11-27); if ST10 fails it, the default goes back to 0 (off).
+  positive on each day, stable at 5-20 min; on longs it loses. It passed its
+  pre-registered forward judge (paper, 12-02..12-08, 5 RTH days): +$165.91 over
+  120 shorts against no short time stop, better on 4 of the 5 days.
 - **A time / flip close that fails** puts the protective stop back. If the close
   found no position (the backend answered 404: a broker exit filled first), the
   algo re-reads positions and sizes that stop to the shares still held, or places
@@ -351,7 +355,9 @@ fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: break-even at +1R (after all costs: both
 commissions, the exit's half-spread and 2 bp, `app/core/costs.breakeven_stop`;
 it waits while the price hasn't cleared them), trailing (one R wide) at +2R.
-One attempt per symbol per day; entries end 11:30; flat by 15:55. Ranges
+One attempt per symbol per day; entries end 11:30; flat by 15:55 (a close that
+fails puts a stop back at once and is retried next cycle; the algo stops acting
+at 16:00, so a position still held then keeps that stop overnight). Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
 The paper forward test runs 20 symbols; the dashboard's Start sets them
 (`run_env` in `algo_service.ALGOS`), the script's own default is still six.
@@ -423,7 +429,18 @@ unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread.
 the largest gap-downs open more than 10% down and trigger the restriction at once; IB
 then works the short above the bid. Longs are never asked about.
 
-Closing-auction exit (research option, off by default): `GAP_EXIT_MOC=1` puts
+Profit protection (research options, off by default; for the pre-registered test on the
+recorded scan days): `GAP_BE_ATR=a` makes each bracket's stop an IB adjustable stop that
+moves to break-even after all costs once the position is `a` daily ATRs in profit (no trail;
+the half-spread is the entry's). `GAP_BASKET_GIVEBACK=g` watches the day's positions as one
+basket: its open P&L at the mid, net of both commissions and the exit's half-spread, arms
+once it reaches `GAP_BASKET_ARM` (0.5) x the basket's summed stop risk, and then every
+position closes when the basket falls to (1 - g) of its peak. It acts only on live data and a
+quote for every position.
+
+Closing-auction exit (on by default, `GAP_EXIT_MOC=0` = the 15:55 close; on in its paper `run_env` since 2026-12-12 and
+in the script since, after it netted +$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days
+11-25..12-11): it puts
 each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
 a market-on-close order for the position into that group (`POST
 /orders/on-close`): the auction fills it at the official close without paying
@@ -524,7 +541,9 @@ z-scored hedged spread: per pair (default XLK:QQQ and EWA:EWC), a rolling
 short-rich at ~$1,000 per leg (equal dollars), and the trade closes on
 convergence (|z| ≤ 0.5), a structural-break stop (|z| ≥ 3.5), a −$60
 combined-leg dollar stop, or a 15-day time stop. A missed second leg is
-unwound immediately — the algo never sits one-legged, and a partial fill that leaves the legs
+unwound immediately; what that unwind leaves (no quote, a partial fill) is tracked as a
+one-legged pair, closed on the next cycle or by Stop & flatten, and a restart adopts a single
+owned leg the same way. A partial fill that leaves the legs
 more than 15% apart in dollars is trimmed back to equal dollars. **Needs a margin
 account that can short the B-side ETFs** (defaults are easy borrows). Holds
 ride overnight by design and are re-adopted on restart, keeping their entry time
@@ -761,8 +780,10 @@ If you start/stop them manually:
 | `GAP_UNIVERSE_TOP`    | `20` (names per scan)       | gap continuation |
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
-| `GAP_EXIT_MOC`        | `0` (`1`: exit in the closing auction) | gap continuation |
+| `GAP_EXIT_MOC`        | `1` (`0`: close at 15:55 instead of the closing auction) | gap continuation |
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
+| `GAP_BE_ATR` | `0` (off; `a`: stop to all-cost break-even at +a ATR) | gap continuation |
+| `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
@@ -781,6 +802,7 @@ If you start/stop them manually:
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_EXIT_LADDER`     | `1` (X5 exit ladder; `0`: the exits before it) | top trade rate|
 | `TTR_SHORT_BE_AT_COST`| `1` (`0`: shorts at +0.5×; only without the ladder) | top trade rate|
+| `TTR_SKIP_SSR_SHORTS` | `1` (`0`: shorts on Rule 201 names too) | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|
 | `TTR_ENTER_LAST_MIN`  | `0.45`                      | top trade rate|
 | `TTR_DEPTH_LINES`     | `3`                         | top trade rate|
@@ -849,7 +871,12 @@ read from the repo-root `.env` (git-ignored, never logged):
   expected, for at least `DN_PROT_GRACE_SECONDS` (20: an algo's own exit cancels its
   stop seconds before the close fills); an algo that stopped; new error lines in an algo's run log (at
   most once per algo per `DN_REALERT_MINUTES`, and not while TWS is down: those are its 503s); a data
-  recorder that should be recording but has gone quiet.
+  recorder that should be recording but has gone quiet; the account's daily P&L (`/account/pnl`
+  `dailyPnL`, the day's change in base currency: today's realized plus the open positions' move since the prior
+  close) at or below -`DN_DAILY_LOSS_ALERT` (750; 0 = off) for `DN_DAILY_LOSS_GRACE_SECONDS` (30: IB's value dips
+  for a moment at fills), which then stays open until the loss is back under 80% of that line. An alert that clears before its
+  re-alert time drops the repeat it had queued (an algo's new error lines and a stopped algo excepted: those
+  still post). Alert only: nothing is stopped.
 - `DISCORD_WEBHOOK_CLAUDE`: never posted by the loop; `python
   backend/algo/utils/discord_notifier.py note "text"` posts one status note
   (the research loop's updates); it prints instead of logging, so it never opens a run log or

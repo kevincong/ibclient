@@ -13,12 +13,15 @@ cd backend
 python -m backtest fetch --scanner --days 20            # today's scanner names
 python -m backtest fetch --symbols SPY,QQQ,NVDA --days 20
 python -m backtest info
-# `fetch` pages back 5 trading days a request. IB sometimes answers a page with
+# `fetch` pages back 5 trading days a request, holding the pages in memory and
+# saving them 20 at a time (each save rewrites the symbol's file). IB sometimes answers a page with
 # no bars (an end on a holiday): the page is asked again twice, then its end
 # steps back a week (up to 3 times) before the symbol is given up, and each step
 # is printed. An error (e.g. a 504: IB's history farm didn't answer) asked again
-# twice stops the symbol at that page instead, printed with "stopped at": re-run
-# to go on. Still check `info`'s first dates after a long fetch.
+# twice stops the symbol at that page instead, printed with "stopped at" and the
+# arguments that resume it (`--symbols X --end YYYY-MM-DD --days N`: `--end` starts
+# the walk on that day instead of now); the fetch then lists what is INCOMPLETE and
+# exits 1. Still check `info`'s first dates after a long fetch.
 
 # 2. One backtest
 python -m backtest run top_trade_rate
@@ -185,6 +188,11 @@ as BIL looks flat, so a "beat T-bills" hurdle becomes "beat 0%"). `fetch
 simulator serves whatever daily bars the folder holds, and intraday fills still
 use the unadjusted 1-minute bars.
 
+IB answers a daily request reaching back before a symbol's history starts (a
+new listing) with no bars at all. `fetch --daily` then asks again over 6 M, 3 M,
+1 M and 2 W (the spans shorter than the one asked) and says so; a backend error
+is not retried that way.
+
 `option_regime` (no historical option chains) is not supported.
 `news_sentiment` runs on the headline archive (see News headlines below). `--hours` sets the simulated clock per day (default
 `09:25-16:05`); `--continuous` forces a single run across days. A continuous
@@ -249,6 +257,27 @@ exists). `vol_managed`: SPY weight min(1, `target` / yesterday's VIX), the
 rest BIL. On 2011-12..2026-11 they reproduce the 2026-11-20 scratch test
 (term 1.00/1 day Sharpe 0.78 / 0.54 vs SPY 1.06 / 0.65 before / after
 2019-07; vol-managed 15: 0.97 / 0.63).
+
+A held symbol without a price that day (or the day before) earns 0 that day: bars that start
+later than the run, a missing bar, a bar `--drop-suspect` blanked. The run prints a warning per
+strategy and symbol with the day count and span (`warning: dual_momentum: held IEF on 408 day(s)
+without a price (2008-07-03..2016-06-28)`; `--json` gets them as `unpriced`), so a flat stretch
+never passes for the asset's return. Fetch the bars, or start the run where they start.
+
+### Factor exposure (`--factors`)
+
+Is a daily strategy's return more than known factor exposure? `--factors` regresses each strategy's
+daily excess return (return - rf) on the Fama-French five factors plus momentum
+(`backtest/data/ff_factors`, Kenneth R. French Data Library; `factors.py`), per period of the run:
+
+    python -m backtest daily dual_momentum --data backtest/data/dm_adj --schedule daily \
+        --split 2017-01-01 --vs hold:SPY --vs hold:IEF --factors
+
+It prints alpha per year with its Newey-West t (5 lags: a strategy that holds for weeks has
+autocorrelated daily returns, which inflates the plain t), each factor's beta (t) and R^2, and how
+many of the period's days the factor file covers: the library is updated monthly, so the last
+weeks of a run have no factors and are left out. `--json` also gets the numbers. A strategy whose
+alpha t stays near 0 earns its return from the betas (`hold:SPY` reads beta 1, alpha ~0, R^2 0.99).
 
 ### Point-in-time universe (`--universe`)
 
@@ -792,6 +821,17 @@ restricted when the previous trading day's regular-session low was <= 0.9 x the 
 before the order had a low <= 0.9 x the previous close (the trigger is set in regular hours only,
 [SEC Rule 201 FAQ](https://www.sec.gov/divisions/marketreg/rule201faq.htm) 1.2). Missing bars
 give unknown, and IB's bar lows can differ by cents from the listing market's trigger price.
+
+Stop fills get their own section: each order whose fills carry `stopOrderType` / `stopPrice`
+(saved from 2026-12-07; the level TWS last reported before the fill, a trail's ratcheted
+`trailStopPrice`) is measured against that level, `side x (fill - stop) / stop` in bp (positive =
+filled past the stop) and in dollars, by owner and by stop type, with the costliest three. A trail's
+(TRAIL / TRAIL LIMIT / FIX PEGGED) reported level can lag its last ratchet, which reads as a fill
+better than the stop. Beside it, the fill against the mid of the quote already streaming when the
+stop filled (`stopBid` / `stopAsk`), in half-spreads; a quote older than 5 s, or whose mid is more
+than 0.5% from the fill (a line that stopped updating can carry a young age), is counted, not used.
+On 12-08..12-10 (55 stop orders): median +2.2 bp, mean +3.6 bp past the stop (the break-even stop's
+model assumes 2 bp slippage, `app/core/costs.py`).
 
 ## Markouts after the fill (`markout.py`)
 

@@ -98,7 +98,12 @@ def test_mid0_is_the_arrival_quote_else_the_stop_quote(tmp_path):
         "arrivalAgeS": 0.2,
         "arrivalSource": "quote",
     }
-    stop = fill("s", "SLD", 9.95, "10:00:02", pnl=-5.0) | {"stopBid": 9.98, "stopAsk": 10.0}
+    stop = fill("s", "SLD", 9.95, "10:00:02", pnl=-5.0) | {
+        "stopOrderType": "STP",
+        "stopPrice": 9.96,
+        "stopBid": 9.98,
+        "stopAsk": 10.0,
+    }
     ex = setup(tmp_path, [arrival, stop])
     rows = {
         r["order"]: r
@@ -217,3 +222,30 @@ def test_the_cell_mean_is_the_mean_of_daily_means_like_its_t():
     order_mean = sum(v for _, v in pairs) / len(pairs)
     assert order_mean < 0 < mean and t > 0
     assert round(mean, 2) == round((-9.05 + 10.1 + 10.0) / 3, 2)
+
+
+def test_a_stop_quote_execq_rejects_is_not_the_mid_a_stop_paid_against(tmp_path):
+    """A quote streaming at the stop whose mid is more than 0.5% from the fill (older than the move) or
+    stale is the one execq doesn't use: mid0 falls back to the bar before, never books the move as cost."""
+    write_quotes(tmp_path, "markout_5s", "AAA", [("09:59:55", 9.96, 9.98), ("10:00:05", 9.9, 9.92)])
+    stop = {"stopOrderType": "STP", "stopPrice": 9.96}
+    off = fill("o", "SLD", 9.95, "10:00:02", pnl=-5.0) | stop | {"stopBid": 10.2, "stopAsk": 10.22}
+    stale = (
+        fill("st", "SLD", 9.95, "10:00:03", pnl=-5.0)
+        | stop
+        | {
+            "stopBid": 9.98,
+            "stopAsk": 10.0,
+            "stopQuoteAgeS": 120.0,
+        }
+    )
+    ex = setup(tmp_path, [off, stale])
+    rows = {
+        r["order"]: r
+        for r in markout.measure(
+            markout.load([DAY], ex), markout.MidBook(markout.quote_dirs(str(tmp_path)))
+        )
+    }
+    for order in ("o", "st"):
+        assert (rows[order]["mid0"], rows[order]["mid0_source"]) == (9.97, "bar_before"), order
+    assert round(rows["o"]["paid"], 6) == round((9.97 - 9.95) / 9.97 * 1e4, 6)  # not ~270 bp

@@ -114,7 +114,7 @@ settings you may want:
 
 | Variable | Meaning |
 |---|---|
-| `IB_MODE` | `paper_trading` (default) or `live_trading`: which `config.json` section to use |
+| `IB_MODE` | `paper_trading` (default) or `live_trading`: which `config.json` section to use (`/health` `mode` comes from the accounts TWS is logged in to, `DU...` = paper; a mismatch is warned in `logs/backend.log`) |
 | `IB_HOST`, `IB_PORT`, `IB_CLIENT_ID` | Override the selected section |
 | `IB_MAX_MKT_LINES` | Streaming quote lines this process may hold (backend 50, MCP server 10; IBKR's total is 100) |
 | `IB_MAX_DEPTH_LINES` | Level 2 books this process may hold (IBKR's total is 3) |
@@ -165,7 +165,8 @@ quote, skips wide spreads, and pauses when data isn't live.
 The Discord notifier posts to your phone: every fill, an hourly summary
 (04:00-20:00 New York on trading days: health, P&L per algo, positions and
 whether each has a stop) and immediate alerts (TWS disconnected, data lost,
-missing or doubled stop, an algo died, new errors in a log). It places no
+missing or doubled stop, an algo died, new errors in a log, the account's daily P&L
+below -750 for 30 s, `DN_DAILY_LOSS_ALERT`). It places no
 orders. A restart or redeploy doesn't alert: backend / TWS / algo-stopped
 alerts wait 3 minutes (`DN_GRACE_SECONDS`), and a missing or doubled stop waits 20 seconds
 (`DN_PROT_GRACE_SECONDS`): an algo's own exit leaves a position without a stop for a few seconds.
@@ -195,7 +196,7 @@ Make a **private** server just for yourself:
    *alerts* on for everything, *fills* and *highlights* as you like.
 
 Options (`.env`, defaults shown): `DN_POLL_SECONDS=5`,
-`DN_HIGHLIGHT_HOURS=4,21`, `DN_REALERT_MINUTES=30`, `DN_GRACE_SECONDS=180`, `DN_PROT_GRACE_SECONDS=20`.
+`DN_HIGHLIGHT_HOURS=4,21`, `DN_REALERT_MINUTES=30`, `DN_GRACE_SECONDS=180`, `DN_PROT_GRACE_SECONDS=20`, `DN_DAILY_LOSS_ALERT=750` (0 = off), `DN_DAILY_LOSS_GRACE_SECONDS=30`.
 
 ## Claude, phone and the research loop (optional)
 
@@ -290,6 +291,10 @@ docker run -d --name ibclient -p 8000:8000 \
   -v "$(pwd)/.env:/app/.env" \
   ibclient
 ```
+
+The backend answers only the host names in `API_ALLOWED_HOSTS` (default `localhost,127.0.0.1,[::1],.ts.net`;
+a leading `.` matches the suffix): reached as anything else (another machine's name for it, a LAN address),
+add that name there, or requests get a 400.
 
 The container has to reach TWS / Gateway on the host:
 

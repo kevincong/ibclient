@@ -52,6 +52,15 @@ personal paths: `backend/backtest/redact.py` masks them in output, and the tests
   values) may count as their effective number, measured from their daily results
   (`multiplicity.effective_variants`, `multiplicity.py effective RESULTS.csv`); `check_registry.py` fails a PASS row whose
   t is under the bar its own Evidence names, or whose N is under the dataset's count.
+- **Count day spans, don't type them.** Write a test's days as `[days: SOURCE START..END = N]`
+  (`trading`, `scans:CODE` = days the Scan Recorder saved that scan, `dir:NAME` = date folders in
+  `backend/backtest/data/NAME`); `check_registry.py` counts the span (recorded days in the past,
+  trading days from today on) and fails when N differs, naming the past days with no recording.
+  It checks the count, not where the span starts: an overlap between two spans is still read by eye.
+- **A change to a running algo is judged relative to it** (owner's rule, 2026-12-11): it passes when it
+  nets more than the shipped configuration on the same data and costs (Tiered decides), and fails when
+  it nets less. Its PASS Evidence says `better than current: +<margin>` (e.g. `$+0.075 a trade`); the t
+  and the multiplicity bar are reported beside it, not decisive. New strategies keep the bar above.
 - **Do not mix regimes.** Trading hours are planned to extend from December 2026: a test
   pre-registered on the days before that change is judged on them alone, and later days are a
   separate sample with its own pre-registration.

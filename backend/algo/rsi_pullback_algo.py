@@ -65,7 +65,9 @@ NOTIONAL = float(os.environ.get("RSI_NOTIONAL", "2000"))
 QUOTE_BUFFER_PCT = 0.0005  # cross the touch by 0.05%
 MAX_SPREAD_PCT = 0.0015  # these books are penny-wide; wider means bad data
 
-log = make_logger("rsi_pullback")
+# Dated lines: it decides about the same minute each day, so a time-only stamp wouldn't wrap
+# between days and scripts/pnl_check.py would read one day's lines as the next's (12-09 -> 12-10).
+log = make_logger("rsi_pullback", time_fmt="%m-%d %H:%M:%S")
 
 
 def rsi(closes: list[float], period: int = RSI_PERIOD) -> float | None:

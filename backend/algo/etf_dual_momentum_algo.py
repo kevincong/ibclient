@@ -95,7 +95,9 @@ QUOTE_BUFFER_PCT = 0.0005  # cross the touch by 0.05%
 LIMIT_SLIPPAGE_PCT = 0.002  # fallback buffer when no live bid/ask
 MAX_SPREAD_PCT = 0.0015  # these books are penny-wide; wider means bad data
 
-log = make_logger("etf_dual_momentum")
+# Dated lines: it decides about the same minute each day, so a time-only stamp wouldn't wrap
+# between days and scripts/pnl_check.py would read one day's lines as the next's (12-09 -> 12-10).
+log = make_logger("etf_dual_momentum", time_fmt="%m-%d %H:%M:%S")
 
 
 def decide_window_label(now=None) -> str:

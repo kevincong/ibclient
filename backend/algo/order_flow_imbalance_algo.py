@@ -447,6 +447,19 @@ class OrderFlowImbalanceAlgo:
             except Exception as e:
                 log(f"[{symbol}] entry error: {e}")
 
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: each long scalp still held gets its disaster stop back
+        (as entered), or keeps the one still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            scalp = self.active.get(symbol)
+            if scalp is None or shares <= 0:
+                out[symbol] = None
+                continue
+            level = round(scalp.entry_price * (1 - DISASTER_STOP_PCT), 2)
+            out[symbol] = await self.backend.protect(symbol, int(shares), level, "SELL")
+        return out
+
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         for scalp in list(self.active.values()):

@@ -140,8 +140,20 @@ CATALOG: list[Dataset] = [
         "point-in-time S&P 500 membership (github.com/fja05680/sp500, MIT)",
         "download the commit in backtest/data/sp500/SOURCE.txt (components.csv, ticker_start_end.csv)",
     ),
+    _mkt(
+        "ff_factors",
+        "Fama-French daily 5 factors + momentum (Kenneth R. French Data Library; `daily --factors`)",
+        "download the library's daily 5-factor and momentum zips into ff_factors/raw (README.txt) and join"
+        " them on date into factors_daily (percent per day)",
+    ),
     _mkt("bars30", "30-day 1-min bars"),
     _mkt("orb20y", "ORB 20-name set, bars"),
+    _mkt(
+        "spyqqq1m",
+        "SPY / QQQ regular-session 1-min bars from 2015-01 (long-history intraday studies)",
+        "python -m backtest fetch --data backtest/data/spyqqq1m --symbols SPY,QQQ --days 3010"
+        " (IB serves 1-min bars back to 2015; ~600 requests a symbol)",
+    ),
     _mkt("orb1123", "ORB 11-23 set, bars"),
     _mkt("orb1123partial", "ORB 11-23 partial set, bars"),
     _mkt("orbtoday", "ORB reconcile bars"),
@@ -151,6 +163,19 @@ CATALOG: list[Dataset] = [
     _mkt("audit1124", "11-24 audit set, bars"),
     _mkt("al20", "Avellaneda-Lee 20-year daily"),
     _mkt("dm*", "dual-momentum daily (raw / adjusted)"),
+    _mkt("sector_adj", "sector ETFs daily, adjusted (XLB..XLY, XLRE, XLC)"),
+    _mkt("tsy_*", "Treasury ETF daily (raw / adjusted)"),
+    _mkt(
+        "svxy_adj",
+        "SVXY / BIL / SPY daily, adjusted",
+        "python -m backtest fetch --data backtest/data/svxy_adj --symbols SVXY,BIL,SPY --days 1"
+        " --daily '15 Y' --adjusted",
+    ),
+    _mkt(
+        "vix",
+        "CBOE VIX / VIX3M / VIX9D daily closes (signals; not tradable)",
+        "python -m backtest fetch --data backtest/data/vix --daily '20 Y' --index VIX,VIX3M,VIX9D",
+    ),
     _mkt("pairs20_*", "pairs daily (raw / adjusted)"),
     _mkt("rsi*", "RSI pullback daily"),
     _mkt("soxl_*", "SOXL / SOXS bars"),

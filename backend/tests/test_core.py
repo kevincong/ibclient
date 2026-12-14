@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime
 from typing import ClassVar
 
+import pytest
 from eventkit import Event
 
 from app.core import ib_connection as conn_mod
@@ -123,6 +124,7 @@ class FakeConnIB:
 
     attempts: ClassVar[list] = []
     instances: ClassVar[list] = []
+    accounts: ClassVar[list] = ["DU1"]
 
     def __init__(self):
         self.up = False
@@ -145,6 +147,9 @@ class FakeConnIB:
 
     def reqMarketDataType(self, kind):
         pass
+
+    def managedAccounts(self):
+        return list(FakeConnIB.accounts)
 
     def drop(self):
         """Simulate TWS going away (restart / nightly reset)."""
@@ -181,6 +186,53 @@ def test_reconnects_after_startup_failure_and_after_drop(monkeypatch):
         await conn.disconnect()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "accounts, mode",
+    [(["DU1"], "paper_trading"), (["DU1", "DU2"], "paper_trading"), (["U1"], "live_trading"),
+     (["DU1", "U1"], "live_trading"), ([], None)],
+)  # fmt: skip
+def test_account_mode_is_read_from_the_accounts(accounts, mode):
+    assert conn_mod.account_mode(accounts) == mode
+
+
+def test_mode_is_the_logged_in_accounts_not_the_config_label(monkeypatch, caplog):
+    """IB_PORT=7496 (TWS live) with IB_MODE unset connected under the paper config section and
+    /health said paper_trading: top trade rate's daily loss limit went off on a live account."""
+    monkeypatch.setattr(conn_mod, "IB", FakeConnIB)
+    monkeypatch.setattr(
+        conn_mod,
+        "get_connection_settings",
+        lambda: {
+            "mode": "paper_trading",
+            "client_id": 1,
+            "client_id_pool": 1,
+            "host": "x",
+            "port": 7496,
+        },
+    )
+    FakeConnIB.instances, FakeConnIB.attempts, FakeConnIB.accounts = [], [True, True], ["U1"]
+    conn = conn_mod.IBConnection()
+
+    async def run():
+        await conn.connect()
+        assert conn.mode == "live_trading"
+        await conn.disconnect()
+        FakeConnIB.accounts = ["DU1"]
+        await conn.connect()
+        assert conn.mode == "paper_trading"
+        await conn.disconnect()
+
+    try:
+        with caplog.at_level("WARNING"):
+            asyncio.run(run())
+    finally:
+        FakeConnIB.accounts = ["DU1"]
+    warned = [r.getMessage() for r in caplog.records if "config says" in r.getMessage()]
+    assert warned == [
+        "config says paper_trading, but TWS's 1 account(s) say live_trading: reporting that"
+    ]
 
 
 def test_mcp_server_registers_tools_and_calls_services(monkeypatch):

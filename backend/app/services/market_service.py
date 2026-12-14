@@ -27,12 +27,15 @@ log = logging.getLogger(__name__)
 # return as soon as the data lands (instant on a warm subscription, typically
 # a few hundred ms on a cold one), with this as the ceiling.
 SNAPSHOT_TIMEOUT = 1.5
+# The same for tick 236 (shortable shares); unanswered, is_shortable assumes shortable.
 SHORTABLE_TIMEOUT = 0.5
 # A new depth subscription fills in bursts: about 10 rows per side at once, the
 # rest up to about 3 s later. How long after subscribing a book may still grow.
 DEPTH_FILL_SECONDS = 3.5
 HISTORY_TIMEOUT = 30.0
-# IB market data types (ticker.marketDataType).
+# IB market data types: the type IB actually sent on a stream (ticker.marketDataType). The backend
+# asks for 4 (ib_connection.connect), and IB still sends 1 (live) wherever the account has a live
+# subscription and the market trades; 2-4 are its fallbacks.
 DATA_TYPES = {1: "live", 2: "frozen", 3: "delayed", 4: "delayed-frozen"}
 # Order flow comes from IB historical ticks: one request returns at most 1000
 # ticks (about 15 s of trades on a name like NVDA mid-session). Results are
@@ -76,9 +79,10 @@ def _ib_end(end: str | None) -> str:
 
 
 def _ticker_price(ticker):
-    """Mid or last trade. Not IB's ``close`` tick: between sessions that can
-    be a session older than the latest trade (a Sunday TSLA read Thursday's
-    close, 8% off Friday's), so callers fall back to the latest 1-min bar
+    """The last trade when it lies inside the spread (or there is no two-sided quote), else
+    the mid (ib_async's ``marketPrice``); else the last trade. Not IB's ``close`` tick:
+    between sessions that can be a session older than the latest trade (a Sunday TSLA read
+    Thursday's close, 8% off Friday's), so callers fall back to the latest 1-min bar
     (extended hours included) and only then to ``close``."""
     return _first_valid(ticker.marketPrice(), ticker.last)
 
@@ -103,7 +107,7 @@ class MarketService:
         if cached and time.monotonic() - cached[0] < FLOW_CACHE_SECONDS:
             return cached[1]
         contract = await contracts.stock(symbol)
-        ib = ib_connection.get_ib()
+        ib = ib_connection.history_ib()
         now = datetime.now(UTC)
 
         def ticks(what: str):
@@ -140,7 +144,7 @@ class MarketService:
         if cached and time.monotonic() - cached[0] < RVOL_CACHE_SECONDS:
             return cached[1]
         contract = await contracts.stock(symbol)
-        ib = ib_connection.get_ib()
+        ib = ib_connection.history_ib()
         bars = await ib_request(
             ib.reqHistoricalDataAsync(
                 contract,
@@ -239,8 +243,9 @@ class MarketService:
         return info
 
     async def get_contract_price(self, contract) -> float:
-        """Live/delayed price (mid or last trade) for a qualified contract.
-        Without one it raises, carrying IB's close tick as ``error.close``."""
+        """The price streaming for a qualified contract (``_ticker_price``), whatever its data
+        type (live, frozen or delayed). Without one it raises, carrying IB's close tick as
+        ``error.close``."""
         async with market_data.ticker(contract) as ticker:
             await poll_until(lambda: _ticker_price(ticker) is not None, SNAPSHOT_TIMEOUT)
             price = _ticker_price(ticker)
@@ -254,15 +259,15 @@ class MarketService:
     async def get_price(self, symbol: str) -> float:
         """Current market price for a symbol.
 
-        Prefers a live/delayed quote; falls back to the most recent historical
-        bar close when no streaming quote is available (e.g. no market-data
-        subscription, or extended/overnight hours).
+        The streaming price (live where subscribed, else IB's delayed or frozen fallback);
+        without one (e.g. no quotes on the stream, between sessions or overnight), the most
+        recent 1-min bar close, extended hours included; then IB's close tick.
         """
         return await self.get_contract_price_or_last(await contracts.stock(symbol))
 
     async def get_contract_price_or_last(self, contract) -> float:
-        """Live/delayed price, else the latest 1-min bar close (weekends,
-        overnight, symbols without a streaming feed), else IB's close tick."""
+        """The streaming price, else the latest 1-min bar close (weekends, overnight, a
+        stream with no prices), else IB's close tick."""
         try:
             return await self.get_contract_price(contract)
         except MarketDataError as e:
@@ -277,14 +282,14 @@ class MarketService:
         return await self.get_contract_quote(await contracts.stock(symbol))
 
     async def get_contract_quote(self, contract) -> dict:
-        """Live bid/ask/last snapshot for marketable-limit pricing.
+        """Bid/ask/last snapshot for marketable-limit pricing, with the data type IB sent.
 
         Exposing the touch lets clients buy at the ask and sell at the bid
         instead of chasing a stale "last" (which tracks the wrong side of a
         wide book in thin sessions). Fields may be None when the venue isn't
-        publishing that side; ``last`` falls back to the mid, then the most
-        recent 1-min bar close, then IB's close tick, so the quote is never
-        completely empty.
+        publishing that side. ``last`` is the last trade when inside the spread, else the mid
+        (``_ticker_price``), then the most recent 1-min bar close, then IB's close tick, so
+        the quote is never completely empty.
         """
         async with market_data.ticker(contract) as ticker:
             await poll_until(
@@ -450,6 +455,8 @@ class MarketService:
             # top trade rate's and the Book Recorder's reading: 5 prices a side, level i x 0.6^i
             "imbalance": book_imbalance(bids, asks, 5, 0.6),
             "microprice": microprice(bids, asks),
+            # Seconds since the subscription started (market_depth.age). Not get_depth's age_s,
+            # which is seconds since IB last changed a row (book_age).
             "age_s": round(market_depth.age(contract), 1),
         }
 
@@ -509,8 +516,9 @@ class MarketService:
     ) -> list:
         """Bars for a qualified contract. ``what``: IB whatToShow, e.g. TRADES
         or OPTION_IMPLIED_VOLATILITY (the underlying's 30-day implied vol as
-        an annualized decimal, one bar per period)."""
-        ib = ib_connection.get_ib()
+        an annualized decimal, one bar per period). Refused (503) at once while TWS has lost IB's
+        servers (``history_ib``)."""
+        ib = ib_connection.history_ib()
         # reqHistoricalDataAsync's own timeout returns [] (and cancels the request), which
         # reads as "no bars": e.g. backtest fetch then skipped a week. It is off; ib_request's
         # ceiling raises UpstreamTimeoutError (504) and its cancel makes ib_async cancel the
@@ -562,6 +570,10 @@ class MarketService:
             raise
 
     async def _read_last_bar_close(self, contract):
+        if not ib_connection.server_connected:
+            # TWS has lost IB's servers: the request could only time out (30 s) and its cancel draws
+            # error 366. 12-10 00:15-07:35: 360 an hour from the Quote Recorder's 6 symbols alone.
+            return None
         try:
             bars = await self.get_contract_history(contract, "1 min", "1 D", use_rth=False)
         except UpstreamTimeoutError as e:  # a fallback: the quote / price go on without it
@@ -573,8 +585,8 @@ class MarketService:
         """Whether a stock can be sold short, defaulting to True when unknown.
 
         Generic tick 236 reports shortable share counts; only an explicit
-        "no shares available" answer counts as not shortable. (The field
-        starts as NaN in ib_async 2 and None in 3, so "unknown" is either.)
+        "no shares available" answer counts as not shortable. Unknown is None (ib_async 3's
+        unset value) or NaN (what market_data resets it to when a subscription starts).
         """
         try:
             async with market_data.ticker(contract) as ticker:

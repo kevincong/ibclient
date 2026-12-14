@@ -301,6 +301,34 @@ def test_local_rows_are_matched_by_public_stubs(tmp_path):
     assert any("in both registries in full" in p for p in reg.check_private(str(pub), str(loc)))
 
 
+def test_a_public_stub_carries_its_local_rows_verdict(tmp_path):
+    """A judged local row whose stub still says OPEN reads as a judge still to come (12-12: 20 stubs had
+    stayed OPEN after their judges). A PASS stub is valid: its evidence is checked on the local row."""
+    reg = _registry()
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    end = "<!-- registry:end -->\n"
+    stub = "| R2 | 2026-11-29 | - | - | - | yes | {v} | pre-registered before its data | none |\n"
+    full = "| R2 | 2026-11-29 | the idea | data | 6 | yes | {v} | {e} | judges/x_judge.py |\n"
+    pub, loc = tmp_path / "REGISTRY.md", tmp_path / "local" / "REGISTRY.md"
+    (tmp_path / "judges").mkdir()
+    (tmp_path / "local" / "judges").mkdir(parents=True)
+    (tmp_path / "local" / "judges" / "x_judge.py").write_text("")
+    pub.write_text(head + stub.format(v="OPEN") + end)
+    loc.write_text(head + full.format(v="FAIL", e="judge: FAIL") + end)
+    assert any(
+        "public stub says OPEN, the local row FAIL" in p
+        for p in reg.check_private(str(pub), str(loc))
+    )
+    pub.write_text(head + stub.format(v="FAIL") + end)
+    assert reg.check_private(str(pub), str(loc)) == []
+    pub.write_text(head + stub.format(v="PASS") + end)
+    loc.write_text(head + full.format(v="PASS", e="better than current: +9.57") + end)
+    assert reg.check(str(pub)) == []  # the stub holds no evidence: its local row does
+    assert reg.check_private(str(pub), str(loc)) == []
+    loc.write_text(head + full.format(v="PASS", e="looked good") + end)
+    assert any("a PASS needs" in p for p in reg.check_private(str(pub), str(loc)))
+
+
 def test_a_dataset_name_with_parentheses_is_read_whole():
     """Seven datasets' names hold parentheses (e.g. 'sp500px (point-in-time S&P 500)'): the PASS text
     must name them whole, or a valid PASS reads as an unknown dataset."""
@@ -322,3 +350,55 @@ def test_a_dataset_name_with_parentheses_is_read_whole():
         n = m.counts()[real] + 1
         text = f"t 99.00 >= bar {m.t_bar(n):.2f} ({n} variants on {real})"
         assert m.pass_problems("R1", text, m.counts()) == [], real
+
+
+def test_a_change_to_a_running_algo_passes_on_a_positive_margin():
+    """Owner's rule 2026-12-11: a change to a running algo passes when it nets more than the shipped
+    configuration; the t is reported beside, not decisive. A zero or negative margin is no PASS."""
+    m = _multiplicity()
+    ok = "better than current: $+0.075 a trade at Tiered (t 0.06 vs bar 2.72 beside)"
+    assert m.pass_problems("R46", ok, {}) == []
+    assert m.pass_problems("R44", "better than current: +9.57 on the judge days", {}) == []
+    for bad in ("better than current: -0.40", "better than current: 0"):
+        assert any("not better" in p for p in m.pass_problems("R9", bad, {}))
+    assert any(
+        "a PASS needs" in p for p in m.pass_problems("R9", "nets more", {})
+    )  # no margin stated
+
+
+def test_a_day_span_is_counted_from_the_recordings_not_trusted(tmp_path):
+    """11-24..11-30: 11-26 Thanksgiving and the weekend aren't trading days; 11-24 / 11-25 recorded, 11-27 past and
+    not recorded (not counted, named), 11-30 = today, not recorded yet (expected)."""
+    from datetime import date
+
+    reg = _registry()
+    data = tmp_path / "data"
+    for day in ("2026-11-24", "2026-11-25"):
+        (data / "scans" / day).mkdir(parents=True)
+        (data / "scans" / day / "HOT_BY_VOLUME.parquet").write_text("")
+    (data / "ttr_5s" / "2026-11-25").mkdir(parents=True)
+    today = date(2026, 11, 30)
+
+    def problems(tag):
+        return reg.span_problems(f"text {tag} more", str(data), today)
+
+    assert problems("[days: scans:HOT_BY_VOLUME 2026-11-24..2026-11-30 = 3]") == []
+    wrong = problems("[days: scans:HOT_BY_VOLUME 2026-11-24..2026-11-30 = 4]")
+    assert (
+        len(wrong) == 1
+        and "says 4, the data gives 3" in wrong[0]
+        and "not recorded: 2026-11-27" in wrong[0]
+    )
+    assert problems("[days: trading 2026-11-24..2026-11-30 = 4]") == []
+    assert problems("[days: trading 2026-11-24..2026-11-30 = 5]") != []
+    assert problems("[days: dir:ttr_5s 2026-11-24..2026-11-25 = 1]") == []
+    assert problems("[days: scans:OTHER 2026-12-01..2026-12-04 = 4]") == []  # all future: expected
+    assert "source must be" in problems("[days: somewhere 2026-11-24..2026-11-25 = 2]")[0]
+    # check() reads the spans in a registry's whole text
+    path = tmp_path / "REGISTRY.md"
+    head = "<!-- registry:start -->\n| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+    path.write_text(
+        head + "| R1 | 2026-11-28 | q | d | 1 | yes | OPEN | e | none |\n<!-- registry:end -->\n"
+        "tune [days: trading 2026-11-24..2026-11-30 = 5]\n"
+    )
+    assert any("says 5" in p for p in reg.check(str(path), str(tmp_path / "judges"), str(data)))

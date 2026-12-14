@@ -69,7 +69,16 @@ MIN_LINES = 10
 # which the next symbol's polls were all rejected.
 MAX_DEPTH_LINES = int(os.environ.get("IB_MAX_DEPTH_LINES", "3"))
 DEPTH_MIN_IDLE = 3.0
+# IB refused a depth line (error 309) while this process held fewer than 3: something else
+# holds the rest. Stay at what is held for this long, then ask IB once more. 12-09: retried
+# every ~2.5 s instead, 2,860 refused requests in 2.3 h.
+DEPTH_BACKOFF = 60.0
+# While IB keeps refusing (each re-probe refused again), the back-off doubles up to this; the first refusal of an
+# episode logs a warning, the rest only at debug. 12-10: one warning a minute, 277 in the day, with the 60 s fixed.
+DEPTH_BACKOFF_MAX = 900.0
 
+# Ticker fields cleared when a subscription starts, so values left from an earlier subscription
+# of the same contract can't pass for fresh ones (problem 2 above).
 _RESET_FIELDS = ("bid", "ask", "last", "close", "bidSize", "askSize", "lastSize", "shortableShares")
 _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
 
@@ -77,12 +86,12 @@ _RESET_GREEKS = ("bidGreeks", "askGreeks", "lastGreeks", "modelGreeks")
 @dataclass(eq=False)
 class _Sub:
     contract: object
-    params: tuple
+    params: tuple  # what the request asked for (route, depth rows); other params = another request
     ticker: object
-    refs: int = 0
-    expiry: asyncio.TimerHandle | None = None
-    idle_since: float = 0.0
-    dead: bool = False  # IB refused it: its ticker will never fill
+    refs: int = 0  # callers reading it now
+    expiry: asyncio.TimerHandle | None = None  # the linger timer, set while nobody reads it
+    idle_since: float = 0.0  # when the last reader left (event-loop time)
+    dead: bool = False  # IB refused or ended it: its ticker gets no more data
     # ib_async ended it on an error (STREAM_ENDING_CODES: 101, 354, 10089, ...): IB holds no
     # line for it, so there is nothing to cancel (a cancel only logs "No subscription")
     ended: bool = False
@@ -99,7 +108,8 @@ DEPTH_FULL = (
 
 
 class _LineBudget:
-    """One cap on the streaming lines held by several pools."""
+    """One cap on the lines several pools hold together: stock and option quotes share
+    ``lines``; the books have their own, ``depth_lines`` (_DepthBudget)."""
 
     def __init__(self, limit: int, min_idle: float = 0.0, full: str = LINES_FULL) -> None:
         self._limit = max(1, limit)
@@ -121,7 +131,7 @@ class _LineBudget:
     def refused(self, contract) -> None:
         """IB had no line left for ``contract`` (error 101): stay below what
         was held, and retire the request so its next reader asks again."""
-        held = max(0, self.used() - 1)
+        held = max(0, self.used() - 1)  # less the refused request, which is counted in used()
         cap = max(MIN_LINES, held - LINES_SPARE)
         if self._cap is None or time.monotonic() >= self._cap_until or cap < self._cap:
             self._cap = cap
@@ -155,14 +165,88 @@ class _LineBudget:
         pool._drop(key, sub)
         return True
 
+    def full_message(self) -> str:
+        text = self.full.format(limit=self.limit)
+        if self.limit < self._limit:
+            left = max(0.0, self._cap_until - time.monotonic())
+            text += f" (lowered from {self._limit} after IB refused a line, for {left:.0f} s more)"
+        return text
+
     async def make_room(self, started: float) -> None:
-        """Free a line now, or wait a moment for one; raise after LINE_WAIT."""
+        """Free a line now, or wait a moment for one; raise after LINE_WAIT (at once when
+        IB left this process no line at all)."""
         if self.release_idle():
             return
         loop = asyncio.get_running_loop()
-        if loop.time() - started >= LINE_WAIT:
-            raise MarketDataError(self.full.format(limit=self.limit))
+        if self.limit == 0 or loop.time() - started >= LINE_WAIT:
+            raise MarketDataError(self.full_message())
         await asyncio.sleep(0.05)
+
+
+class _DepthBudget(_LineBudget):
+    """IB's 3 market-depth lines. A refusal (error 309) while this process holds fewer means
+    another client or a TWS window holds the others: asking again every poll only repeats the
+    refusal. Stay at the lines held (0 included) for DEPTH_BACKOFF, then ask IB once more; while
+    the re-probes keep being refused the wait doubles, up to DEPTH_BACKOFF_MAX."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._backoff = DEPTH_BACKOFF  # the current wait
+        self._refusals = 0  # refusals in the current episode
+        self._last_refusal = -math.inf
+
+    def _episode_over(self, now: float) -> bool:
+        """The re-probe after the last wait drew no refusal: past the wait plus DEPTH_BACKOFF,
+        the window in which a refusal still counts as the same episode (``refused``)."""
+        return now - self._last_refusal > self._backoff + DEPTH_BACKOFF
+
+    @property
+    def backoff(self) -> float:
+        """The current wait (s): DEPTH_BACKOFF again once the episode is over."""
+        return DEPTH_BACKOFF if self._episode_over(time.monotonic()) else self._backoff
+
+    @property
+    def episode_refusals(self) -> int:
+        """Refusals in the current episode; 0 once it is over (/health then shows no stale one)."""
+        return 0 if self._episode_over(time.monotonic()) else self._refusals
+
+    def refused(self, contract) -> None:
+        key = getattr(contract, "conId", None)
+        held = sum(
+            1 for pool in self.pools for k, sub in pool._subs.items() if k != key and not sub.dead
+        )
+        now = time.monotonic()
+        capped = self.limit < self._limit
+        # The same episode: refused again while capped, or at the first re-probe after the wait
+        # (within a minute of it ending). Later than that, the lines had been free: a new episode.
+        again = capped or not self._episode_over(now)
+        if not again:
+            self._backoff, self._refusals = DEPTH_BACKOFF, 0
+        elif not capped:  # a re-probe refused: wait longer before the next one
+            self._backoff = min(self._backoff * 2, DEPTH_BACKOFF_MAX)
+        self._refusals += 1
+        self._last_refusal = now
+        self._cap = held if self._cap is None or not capped else min(self._cap, held)
+        # A refusal during a wait (a duplicate, or a request already in flight) keeps its end.
+        if not capped:
+            self._cap_until = now + self._backoff
+        (log.warning if self._refusals == 1 else log.debug)(
+            "IB refused a market-depth line for %s (error 309) with %d held here: another "
+            "client or a TWS window holds the rest; using at most %d for %d s (refusal %d of "
+            "this episode; while refused the wait doubles to %d s, later ones log at debug)",
+            getattr(contract, "symbol", "?"),
+            held,
+            self.limit,
+            self._backoff,
+            self._refusals,
+            DEPTH_BACKOFF_MAX,
+        )
+        for pool in self.pools:
+            sub = pool._subs.get(key)
+            if sub is not None:
+                sub.dead = sub.ended = True  # refused: IB holds no line to cancel
+                if sub.refs == 0:
+                    pool._drop(key, sub)
 
 
 class _Pool:
@@ -304,7 +388,8 @@ class _MktDataPool(_Pool):
 
     def _subscribe(self, ib, contract, params):
         ticker = ib.reqMktData(contract, self.generic_ticks, False, False)
-        # No await between request and reset, so no fresh tick can be wiped.
+        # IB's first ticks can only arrive once this returns to the event loop, and nothing here
+        # awaits, so the reset can't wipe a fresh tick.
         for name in _RESET_FIELDS:
             setattr(ticker, name, math.nan)
         for name in _RESET_GREEKS:
@@ -316,13 +401,15 @@ class _MktDataPool(_Pool):
         ib.cancelMktData(contract)
 
     def ticker(self, contract):
-        """``async with market_data.ticker(contract) as t`` — a live Ticker."""
+        """``async with market_data.ticker(contract) as t``: the contract's streaming Ticker.
+        Keyed by the contract's exchange too: the same stock routed elsewhere (e.g. OVERNIGHT)
+        is a separate subscription."""
         return self.use(contract, (contract.exchange,))
 
 
 class _OptionDataPool(_MktDataPool):
-    """Option quotes + IB model greeks (default tick set: tick 236 is a
-    stock-only generic tick)."""
+    """Option quotes and IB's model greeks. IB's default tick set only: generic tick 236
+    (shortable shares) is for stocks, so the stock pool's tick list can't be used."""
 
     linger = OPTION_LINGER
     generic_ticks = ""
@@ -421,8 +508,16 @@ ib_connection.lines_full_callbacks.append(lines.refused)
 ib_connection.data_restored_callbacks.append(market_data.drop_all)
 option_data = _OptionDataPool(lines)
 ib_connection.data_restored_callbacks.append(option_data.drop_all)
-depth_lines = _LineBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
+depth_lines = _DepthBudget(MAX_DEPTH_LINES, DEPTH_MIN_IDLE, DEPTH_FULL)
 market_depth = _DepthPool(depth_lines)
+ib_connection.depth_full_callbacks.append(depth_lines.refused)
+# Notice 1101: IB dropped every subscription. A cancel, not just forgetting: ib_async still
+# lists the streams and would hand their frozen Tickers back without asking IB again.
+ib_connection.subscriptions_lost_callbacks += [
+    market_data.drop_all,
+    option_data.drop_all,
+    market_depth.drop_all,
+]
 ib_connection.stream_ended_callbacks += [
     market_data.stream_ended,
     option_data.stream_ended,

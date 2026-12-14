@@ -52,6 +52,10 @@ MIN_ROWS = 10  # fewer units than this: the raw variant count stands
 NULL_DRAWS = 21  # independent-noise draws for the small-sample correction
 PASS_HEAD = re.compile(r"t (-?\d+(?:\.\d+)?) >= bar (\d+(?:\.\d+)?) \((\d+) variants on ")
 PASS_TAIL = re.compile(r"(?:, df (\d+))?(?:, own (\d+) effective of (\d+))?\)")
+# A change to an algo that already runs passes when it nets more than the shipped configuration on the
+# same data and costs (owner's rule, 2026-12-11: "fail only means it's worse than current, pass means
+# it's better than current"): its Evidence states the margin. The t and its bar go beside, not decisive.
+RELATIVE = re.compile(r"better than current: \$?([+-]?\d+(?:\.\d+)?)")
 
 
 def effective_variants(results) -> int:
@@ -244,7 +248,13 @@ def _dataset_and_tail(rest: str, counts: dict[str, int]):
 
 
 def pass_problems(rid: str, evidence_text: str, counts: dict[str, int]) -> list[str]:
-    """A PASS row's Evidence must show a t at or above the bar for the variants it names."""
+    """A PASS row's Evidence must show a t at or above the bar for the variants it names, or, for a
+    change to a running algo, a positive margin over the shipped configuration (``RELATIVE``)."""
+    rel = RELATIVE.search(evidence_text)
+    if rel:
+        if float(rel[1]) > 0:
+            return []
+        return [f"{rid}: 'better than current: {rel[1]}' is not better: a PASS needs a margin > 0"]
     head = PASS_HEAD.search(evidence_text)
     parsed = head and _dataset_and_tail(evidence_text[head.end() :], counts)
     if not head or not parsed:

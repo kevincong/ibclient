@@ -6,7 +6,9 @@ Every algo drives the backend over HTTP; none opens its own IBKR connection
 
 import asyncio
 import os
+import uuid
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 
@@ -40,6 +42,20 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 DATA_LIVE_CACHE_SECONDS = 5.0
 KEEPALIVE_SECONDS = 3.0  # below the backend's 5 s keep-alive timeout
+# A POST waits longer than the backend's slowest order: a 15 s contract lookup, then up to 20 s for
+# the fill (wait_fill). A POST whose answer is lost anyway is resent with the same X-Request-Id, and
+# the backend answers what the first one did instead of placing again (app/core/idempotency.py).
+POST_TIMEOUT_SECONDS = 45.0
+POST_RESENDS = 2
+POST_RESEND_PAUSE = 1.0
+# cancel_confirmed: how long a cancel is waited for, polled this often (the backend answers a
+# cancel as soon as it is sent, before IB confirms it)
+CANCEL_CONFIRM_SECONDS = 3.0
+CANCEL_POLL_SECONDS = 0.25
+ORDER_DONE_STATES = {"Cancelled", "ApiCancelled", "Inactive", "Filled"}
+# open_orders_answered: asks this many times, this many seconds apart (~1 min)
+OPEN_ORDERS_TRIES = 12
+OPEN_ORDERS_PAUSE = 5.0
 # A GET that keeps failing (the backend without IB over a weekend: 1,755 identical lines
 # from one algo, 2026-11-27..29) is logged once, then once per this many seconds, then
 # once when it answers again.
@@ -154,9 +170,32 @@ class BackendClient:
                 f"{(clock.monotonic() - state[0]) / 60:.0f} min"
             )
 
+    async def _send_post(self, path: str, payload: dict | None = None) -> httpx.Response:
+        """POST once, as far as the backend is concerned: a request that never connected is sent
+        again as it was, and one whose answer was lost (timeout, dropped connection) is resent
+        marked ``X-Request-Retry``, so the backend returns the first one's answer, or a 409 when it
+        doesn't know it, rather than placing a second order. Raises the last error."""
+        headers = {**self.headers, "X-Request-Id": uuid.uuid4().hex}
+        error: Exception | None = None
+        for attempt in range(POST_RESENDS + 1):
+            try:
+                return await self.http.post(
+                    path, json=payload, headers=headers, timeout=POST_TIMEOUT_SECONDS
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                error = e  # never reached the backend
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                error = e
+                headers["X-Request-Retry"] = "1"  # it may have run
+            if attempt < POST_RESENDS:
+                self.log(f"POST {path}: {describe(error)}; resending with the same request id")
+                await asyncio.sleep(POST_RESEND_PAUSE)
+        assert error is not None
+        raise error
+
     async def post(self, path: str, payload: dict | None = None) -> dict | None:
         try:
-            r = await self.http.post(path, json=payload, headers=self.headers)
+            r = await self._send_post(path, payload)
             r.raise_for_status()
             return r.json()
         except Exception as e:
@@ -317,14 +356,31 @@ class BackendClient:
         if self.ledger is not None and filled:
             self.ledger.add(symbol, filled if action == "BUY" else -filled)
 
-    async def open_orders(self) -> list[dict]:
-        """Open stock orders. Option / combo orders share the underlying's
-        symbol, so they're left out: an algo reconciling "its" symbol's
-        orders must never cancel or count an options order."""
+    async def open_orders(self) -> list[dict] | None:
+        """Open stock orders; None (not []) when the backend couldn't be asked: a
+        restart that read a failed read as "no stop working" placed a second
+        full-size stop. Option / combo orders share the underlying's symbol, so
+        they're left out: an algo reconciling "its" symbol's orders must never
+        cancel or count an options order."""
         data = await self.get("/orders/open")
         if not data or not data.get("success"):
-            return []
+            return None
         return [o for o in data.get("data", []) if _is_stock(o)]
+
+    async def open_orders_answered(self) -> list[dict]:
+        """``open_orders`` asked again until the backend answers; raises after
+        OPEN_ORDERS_TRIES (a restart's reconcile then stops the algo rather than guess
+        what is working)."""
+        for attempt in range(OPEN_ORDERS_TRIES):
+            orders = await self.open_orders()
+            if orders is not None:
+                return orders
+            if attempt + 1 < OPEN_ORDERS_TRIES:
+                await asyncio.sleep(OPEN_ORDERS_PAUSE)
+        raise RuntimeError(
+            f"open orders unreadable after {OPEN_ORDERS_TRIES} tries: not adopting positions without "
+            "knowing which stops already work"
+        )
 
     # --- news ---
 
@@ -586,10 +642,89 @@ class BackendClient:
                 await asyncio.sleep(0.5)
         return group or None  # TWS kept our name (or reported none)
 
+    async def protect(
+        self,
+        symbol: str,
+        shares: int,
+        level: float,
+        action: str = "SELL",
+        **stop_kwargs: Any,
+    ) -> str | None:
+        """Make sure this client's own ``action`` stops cover ``shares`` of ``symbol``: count the
+        shares its stops / trails still working (not being cancelled) have left to fill, and place a
+        stop at ``level`` for the rest (``stop_kwargs`` go to ``place_stop``: tif, limit_price,
+        outside_rth). A part-filled stop covers only its remainder. Returns what covers it, or None
+        when nothing does: open orders unreadable (a stop cancelled moments ago may still work, and
+        a second next to it could over-close) or no stop could be placed for the shortfall. For a
+        process about to exit (``runtime.flatten_until_flat``)."""
+        listed = await self.open_orders()
+        if listed is None:
+            return None
+        ref = self.headers.get("X-Order-Ref")
+        working, covered = [], 0.0
+        for o in listed:
+            if (
+                o.get("symbol") == symbol
+                and str(o.get("action", "")).upper() == action
+                and o.get("orderRef") == ref
+                and str(o.get("orderType", "")).upper()
+                in ("STP", "STP LMT", "TRAIL", "TRAIL LIMIT")
+                and o.get("status") not in ("PendingCancel", "Cancelled", "ApiCancelled")
+            ):
+                left = float(o.get("remaining") or 0) or max(
+                    float(o.get("quantity") or 0) - float(o.get("filled") or 0), 0.0
+                )
+                if left > 0:
+                    working.append(f"{o.get('orderType')} {o.get('orderId')} ({left:g})")
+                    covered += left
+        short = int(shares - covered)
+        if short < 1:
+            return ("existing " + ", ".join(working)) if working else None
+        if level <= 0:
+            return None
+        order_id = await self.place_stop(symbol, short, level, action, **stop_kwargs)
+        if order_id is None:
+            return None
+        placed = f"stop {order_id} @ {level:.2f}"
+        if working:
+            return f"existing {', '.join(working)} + {placed} for {short}"
+        return placed
+
     async def cancel(self, order_id: int | None) -> None:
         if order_id is None:
             return
         await self.post(f"/orders/cancel/{order_id}")
+
+    async def cancel_confirmed(
+        self, order_id: int | None, symbol: str = "", held: float = 0.0
+    ) -> str:
+        """Cancel ``order_id`` and wait for IB to say how it ended, before anything replaces it.
+
+        "done": it no longer works and filled nothing, so a replacement can't trade beside it.
+        "filled": it filled (all or part) before the cancel landed: the position changed, so a
+        replacement sized for it would over-close (a break-even stop placed after the old stop
+        filled opens the reverse position). "unknown": not confirmed within CANCEL_CONFIRM_SECONDS:
+        treat it as still working. An order the backend can't look up (placed before a backend
+        restart) and no longer lists counts as "done" only while the account still holds
+        ``held`` shares (signed) of ``symbol``: a stop that filled would have changed that."""
+        if order_id is None:
+            return "done"
+        await self.cancel(order_id)
+        deadline = clock.monotonic() + CANCEL_CONFIRM_SECONDS
+        while True:
+            order = await self.order(order_id)
+            if order is not None:
+                if order.get("status") in ORDER_DONE_STATES:
+                    return "filled" if float(order.get("filled") or 0) > 0 else "done"
+            elif symbol and held:
+                listed = await self.open_orders()
+                if listed is not None and all(o.get("orderId") != order_id for o in listed):
+                    positions = await self.positions_or_none()
+                    now = float(((positions or {}).get(symbol) or {}).get("position") or 0)
+                    return "done" if positions is not None and now == held else "unknown"
+            if clock.monotonic() >= deadline:
+                return "unknown"
+            await asyncio.sleep(CANCEL_POLL_SECONDS)
 
     # --- options ---
 
@@ -682,7 +817,7 @@ class BackendClient:
         an empty position list is not proof enough to forget a position."""
         path = f"/positions/close/{symbol}"
         try:
-            r = await self.http.post(path, headers=self.headers)
+            r = await self._send_post(path)
         except Exception as e:
             self.log(f"POST {path} failed: {describe(e)}")
             return False

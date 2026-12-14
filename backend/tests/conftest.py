@@ -12,6 +12,9 @@ import os
 import re
 import sys
 
+# The in-process API tests call the app as http://test (main.ALLOWED_HOSTS is read at import).
+os.environ.setdefault("API_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],.ts.net,test")
+
 import httpx
 import pytest
 
@@ -42,9 +45,11 @@ class MockBroker:
         self.fill_on_cancel = 0  # shares of a limit that fill while its cancel is in flight
         self.dead_stops = False  # attached stops come back rejected
         self.status = {}  # orderId -> broker status
+        self.cancel_ends = {}  # orderId -> (status, filled) a cancelled order reports instead of Cancelled
         self.contracts = {}  # symbol -> /market/contract data (default: COMMON stock)
         self.executions = []  # /orders/executions rows
         self.open_orders = []  # /orders/open rows
+        self.open_orders_fail = 0  # this many /orders/open reads answer 500 first
         self.report_oca = True  # TWS echoes (and renames) bracket OCA groups
         self.flow = {}  # symbol -> /market/flow data (absent: endpoint fails)
         self.rvol = {}  # symbol -> rvol value (absent: endpoint fails)
@@ -138,6 +143,9 @@ class MockBroker:
                     self._apply_fill(order, late)
             return ok({"cancelled": True})
         if path == "/orders/open":
+            if self.open_orders_fail:
+                self.open_orders_fail -= 1
+                return httpx.Response(500, json={"success": False, "detail": "TWS busy"})
             return ok(self.open_orders)
         if request.method == "GET" and re.fullmatch(r"/orders/\d+", path):
             oid = int(path.rsplit("/", 1)[1])
@@ -145,12 +153,15 @@ class MockBroker:
             if order is None:
                 return httpx.Response(404)
             status = "Cancelled" if oid in self.cancelled else self.status.get(oid, "Submitted")
+            filled = order.get("_filled", 0)
+            if oid in self.cancelled and oid in self.cancel_ends:
+                status, filled = self.cancel_ends[oid]
             return ok(
                 {
                     "orderId": oid,
                     "status": status,
                     "ocaGroup": order.get("_oca_group") or order.get("oca_group"),
-                    "filled": order.get("_filled", 0),
+                    "filled": filled,
                     "avgFillPrice": order.get("limit_price", 0.0),
                 }
             )

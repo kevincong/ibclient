@@ -236,3 +236,56 @@ def test_the_simulator_serves_the_same_ssr_state_at_sim_time(tmp_path, monkeypat
     }
     assert ssr("CARRY", "07:00:00")["restricted"] is True
     assert ssr("GAP", "09:31:00")["restricted"] is None
+
+
+def _stop_fill(
+    eid, order, side, shares, price, kind, stop, bid=None, ask=None, age=0.2, ref="algo:ttr"
+):
+    f = _fill(eid, order, side, shares, price, ref=ref)
+    f |= {"stopOrderType": kind, "stopPrice": stop, "stopBid": bid, "stopAsk": ask}
+    f["stopQuoteAgeS"] = age if bid is not None else None
+    return f
+
+
+def test_stop_fills_are_measured_against_their_level_and_the_quote_at_the_stop():
+    rows = _by_order(
+        [
+            # a long's sell stop at 10.00 filled 2 c under it: 20 bp past, $2 on 100 sh
+            _stop_fill("a", 1, "SLD", 100, 9.98, "STP", 10.00, 9.98, 10.00),
+            # a short's buy stop at 20.00 filled at 20.01, in two fills
+            _stop_fill("b", 2, "BOT", 30, 20.01, "FIX PEGGED", 20.00, 20.00, 20.02),
+            _stop_fill("c", 2, "BOT", 20, 20.01, "FIX PEGGED", 20.00),
+            # a trail whose reported level lagged: filled above the sell stop (better)
+            _stop_fill("d", 3, "SLD", 10, 50.10, "TRAIL", 50.00, 49.00, 49.02),  # quote 2% off
+            _stop_fill(
+                "e", 4, "SLD", 10, 30.00, "STP", 30.00, 29.99, 30.01, age=9.0
+            ),  # stale quote
+            _fill("f", 5, "SLD", 10, 30.00),  # not a stop
+        ]
+    )
+    a, b, d, e, f = rows[1], rows[2], rows[3], rows[4], rows[5]
+    assert a["stop_bp"] == pytest.approx(20.0) and a["stop_usd"] == pytest.approx(2.0)
+    assert a["stop_quote"] == "used" and a["stop_hs"] == pytest.approx(1.0)  # sold at the bid
+    assert (
+        b["shares"] == 50
+        and b["stop_bp"] == pytest.approx(5.0)
+        and b["stop_usd"] == pytest.approx(0.5)
+    )
+    assert b["stop_hs"] == pytest.approx(0.0)  # bought at the mid 20.01
+    assert (
+        d["stop_bp"] == pytest.approx(-20.0) and d["stop_quote"] == "off" and d["stop_hs"] is None
+    )
+    assert e["stop_bp"] == pytest.approx(0.0) and e["stop_quote"] == "stale"
+    assert f["stop_type"] is None and f["stop_bp"] is None
+    text = execq.report(
+        [
+            _stop_fill("a", 1, "SLD", 100, 9.98, "STP", 10.00, 9.98, 10.00),
+            _stop_fill("d", 3, "SLD", 10, 50.10, "TRAIL", 50.00, 49.00, 49.02),
+            _stop_fill("e", 4, "SLD", 10, 30.00, "STP", 30.00, 29.99, 30.01, age=9.0),
+        ]
+    )
+    assert "stop fills vs their stop level: 3 of 3 with a level: median +0.0 bp" in text
+    assert "past the stop, $+1.00; 1 past it, 1 at it, 1 better" in text  # +$2, -$1, $0
+    assert "vs the quote at the stop: 1 measured, median +1.00 half-spreads" in text
+    assert "(2 quote(s) stale or off the fill)" in text
+    assert "  type TRAIL: 1 of 1 with a level: median -20.0 bp" in text

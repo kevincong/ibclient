@@ -34,6 +34,7 @@ from . import (
     daily_strategies,
     edge,
     exits,
+    factors,
     fetch,
     news,
     quotes,
@@ -272,7 +273,13 @@ def cmd_fetch(args) -> None:
         fetch_scans(args, scan_days)
     if not symbols and not args.scanner and not indexes:
         return
-    fetch.fetch(
+    end = None
+    if args.end:
+        try:
+            end = date.fromisoformat(args.end)
+        except ValueError:
+            raise SystemExit(f"--end takes YYYY-MM-DD, got {args.end!r}") from None
+    incomplete = fetch.fetch(
         DataStore(args.data),
         args.backend,
         symbols,
@@ -284,7 +291,11 @@ def cmd_fetch(args) -> None:
         scanner=args.scanner,
         indexes=indexes,
         index_exchange=args.index_exchange,
+        end=end,
     )
+    if incomplete:
+        print("INCOMPLETE:\n  " + "\n  ".join(incomplete))
+        sys.exit(1)
 
 
 def fetch_scans(args, days: list[str], transport=None) -> None:
@@ -404,13 +415,21 @@ def cmd_daily(args) -> None:
     if split:
         before = split - timedelta(days=1)
         periods = [("before split", start, before), ("after split", split, end), *periods]
-    out = {}
+    out, results = {}, {}
     for spec, strategy, _ in built:
         schedule = args.schedule if spec == args.strategy else "monthly"
         result = daily.backtest(
             dates, prices, strategy, start, end, schedule, args.cost_bps, args.cash or None, members
         )
+        results[spec] = result
         out[spec] = {name: result.stats(a, b) for name, a, b in periods}
+        for line in result.unpriced_warnings():
+            print(f"warning: {spec}: {line}")
+        if result.unpriced:
+            out[spec]["unpriced"] = {
+                s: {"days": n, "first": str(a), "last": str(b)}
+                for s, (n, a, b) in result.unpriced.items()
+            }
         if members is not None and spec == args.strategy and (cov := result.coverage_stats()):
             out[spec]["coverage"] = cov
             print(
@@ -431,6 +450,18 @@ def cmd_daily(args) -> None:
                 f"  {spec[:28]:28s} {s['cagr']:+7.1%} {s['vol']:6.1%} {s['sharpe']:6.2f} "
                 f"{s['max_dd']:6.1%} {s['turnover_per_year']:6.1f}"
             )
+    if args.factors:
+        table = factors.load(args.factor_file)
+        print(
+            f"Fama-French 5 + momentum (Newey-West t, {factors.NW_LAGS} lags; "
+            f"factors {min(table)}..{max(table)}): excess return on the factors"
+        )
+        for name, a, b in periods:
+            print(f"== factors, {name}")
+            for spec, result in results.items():
+                res = factors.regress(result.dates, result.returns, table, a, b)
+                out[spec][name]["factors"] = res
+                print(factors.describe(spec, res))
     if args.json:
         with open(args.json, "w") as f:
             json.dump(out, f, indent=1)
@@ -754,6 +785,11 @@ def main() -> None:
         type=int,
         help="trading days of 1-minute bars (default 20; 5 with --scans; 0 = none, e.g. with --daily)",
     )
+    p.add_argument(
+        "--end",
+        metavar="YYYY-MM-DD",
+        help="the 1-minute walk ends on this day instead of now (resume a stopped fetch)",
+    )
     p.add_argument("--ext", action="store_true", help="include extended-hours bars")
     p.add_argument(
         "--quotes",
@@ -825,6 +861,12 @@ def main() -> None:
     p.add_argument("--cost-bps", type=float, default=5.0, help="cost per unit of traded weight")
     p.add_argument("--cash", default="BIL", help="what idle weight earns ('' for nothing)")
     p.add_argument("--json", help="also write the stats as JSON")
+    p.add_argument(
+        "--factors",
+        action="store_true",
+        help="also regress each strategy's daily excess return on the Fama-French 5 factors + momentum",
+    )
+    p.add_argument("--factor-file", default=factors.FACTOR_FILE, help="factor table (ff_factors)")
     p.add_argument(
         "--universe",
         help="point-in-time membership CSV (date,tickers), e.g. backtest/data/sp500/components.csv: "

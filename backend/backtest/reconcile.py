@@ -418,8 +418,11 @@ EXPECTATIONS = {
     "vwap_reversion": Expectation(
         -2.2, 2.0, (0, 6), 10.0, 40, source=ALL_PAPER, run_env="a367f337"
     ),
+    # run_env 2026-12-12: GAP_EXIT_MOC=1 pinned. The band still holds: it only moves the 15:55 close of
+    # the positions left at 15:45 into the closing auction, +$0.075 a trade in the backtest on the
+    # recorded scan days 11-25..12-11 (R46), far inside the $45 sd; entries and stops unchanged.
     "gap_continuation": Expectation(
-        -2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER, run_env="a6ac0ab2"
+        -2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER, run_env="3e018e0e"
     ),
     # Re-set 2026-12-04 for SOXX (#140 moved it off XLF 11-26 without a new expectation, so the
     # check pooled both symbols against XLF's one-day sd: -2.57 over 186 trades, OUTSIDE -2.49..-1.91;

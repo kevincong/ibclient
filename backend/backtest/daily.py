@@ -101,6 +101,17 @@ class Result:
     turnover: list[float] = field(default_factory=list)  # traded weight that day
     # With a universe: (rebalance day, index members, members with a bar).
     coverage: list[tuple[date, int, int]] = field(default_factory=list)
+    # Symbol -> [days held without a price that day or the day before (counted as a 0 return),
+    # first such day, last such day]: a symbol whose bars start later than the run (dm_adj's IEF
+    # starts 2017-08-03, the run 2006) was otherwise a flat asset, silently.
+    unpriced: dict[str, list] = field(default_factory=dict)
+
+    def unpriced_warnings(self) -> list[str]:
+        """One line per symbol held on days without a price."""
+        return [
+            f"held {s} on {n} day(s) without a price ({first}..{last}): counted as a 0 return"
+            for s, (n, first, last) in sorted(self.unpriced.items())
+        ]
 
     def coverage_stats(self) -> dict | None:
         """Share of the index the strategy could see: min / median / last."""
@@ -270,11 +281,20 @@ def backtest(
     if first is None:
         return result
 
-    def day_return(symbol: str, i: int) -> float:
+    def day_return(symbol: str, i: int) -> float | None:
         series = prices.get(symbol)
         if not series or series[i] is None or series[i - 1] is None:
-            return 0.0
+            return None
         return series[i] / series[i - 1] - 1.0  # type: ignore[operator]
+
+    def held_return(symbol: str, i: int) -> float:
+        r = day_return(symbol, i)
+        if r is not None:
+            return r
+        seen = result.unpriced.setdefault(symbol, [0, dates[i], dates[i]])
+        seen[0] += 1
+        seen[2] = dates[i]
+        return 0.0
 
     weights: dict[str, float] = {}
     pending = 0.0  # traded weight on the first day, charged on the first return
@@ -282,8 +302,8 @@ def backtest(
         if end is not None and dates[i] > end:
             break
         if i > first:
-            cash_r = day_return(cash, i) if cash else 0.0
-            asset_r = {s: day_return(s, i) for s in weights}
+            cash_r = (day_return(cash, i) or 0.0) if cash else 0.0
+            asset_r = {s: held_return(s, i) for s in weights}
             invested = sum(weights.values())
             port = sum(w * asset_r[s] for s, w in weights.items()) + (1 - invested) * cash_r
             if 1 + port > 0:  # drift the weights with prices

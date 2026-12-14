@@ -149,9 +149,9 @@ FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") != "0"
 # then is closed. The book lean has no measurable direction past ~10 min for
 # either side, and shorts held against the universe's up-drift ran into their
 # stops (paper 11-24/25: 1 win in 28; 5-s replay of the rule +$171 on 27 shorts,
-# every day positive; longs worse with it). Pre-registered ST10: judged on the
-# first 5 RTH days from 2026-11-30. Default 600 at the user's request (11-27)
-# ahead of that judge; if ST10 fails it, the default goes back to 0 (off).
+# every day positive; longs worse with it). Pre-registered ST10 passed its forward
+# judge (paper 12-02..12-08): +$165.91 over 120 shorts vs no short time stop, 4 of 5
+# days better.
 SHORT_TIME_STOP = int(os.environ.get("TTR_SHORT_TIME_STOP", "600"))
 FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
 FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
@@ -231,6 +231,12 @@ TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop wid
 # judged once on the ttr shorts of 12-02..12-08 replayed on 5-s bars: +0.159 R per short vs
 # the +0.5 R arm (t 3.38, n 120; +0.151 R without the largest; tune days 11-24..12-01 +0.190 R).
 SHORT_BE_AT_COST = os.environ.get("TTR_SHORT_BE_AT_COST", "1") != "0"
+# No short entry on a name under SEC Rule 201 (TTR_SKIP_SSR_SHORTS, default on; "0" = off): there a
+# short can't take the bid, so it rests above it and fills when buyers lift it. Unknown state (None)
+# counts as restricted. Real ttr shorts at Tiered: those entered under the restriction netted less
+# than the rest on the tune days 11-25..12-04 (21 shorts, $-6.22 a trade vs $-2.27) and summed $-9.57
+# over 14 on the judge days 12-07..12-11 ($-0.68 vs $-0.64): skipping them nets more on both.
+SKIP_SSR_SHORTS = os.environ.get("TTR_SKIP_SSR_SHORTS", "1") != "0"
 # Dynamic trail tiers, in stop-width multiples: the further the runner goes,
 # the wider the (widen-only) trail. Thresholds/widths scale with the position's
 # stop width so quiet and wild symbols get equivalent treatment.
@@ -844,7 +850,7 @@ class TopTradeRateAlgo:
         """Adopt any positions of ours (long or short) still at the broker so we
         don't double up on restart, and ensure each has a protective stop."""
         positions = await self.backend.owned_positions()
-        open_orders = await self.backend.open_orders()
+        open_orders = (await self.backend.open_orders_answered()) if positions else []
 
         for symbol, item in positions.items():
             held = int(item.get("position") or 0)
@@ -1431,6 +1437,13 @@ class TopTradeRateAlgo:
         if symbol in self.active_positions or symbol in await self._held_symbols():
             self.watching.pop(symbol, None)
             return
+        if side < 0 and SKIP_SSR_SHORTS:
+            restricted = await self.backend.ssr(symbol)
+            if restricted is not False:
+                log(
+                    f"[{symbol}] short skipped: Rule 201 {'restricted' if restricted else 'unknown'}"
+                )
+                return
         features = {
             "imbalance": round(mean, 3),
             "imbalance_last": round(last, 3),
@@ -1709,6 +1722,21 @@ class TopTradeRateAlgo:
         return True
 
     # --- position monitoring ---
+
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close (``runtime.flatten_until_flat``): each position still
+        held on its side gets its protective stop back (break-even once ratcheted, else the
+        vol-scaled stop), or keeps the stop / trail still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active_positions.get(symbol)
+            if pos is None or shares == 0 or (shares > 0) != (pos.side > 0):
+                out[symbol] = None
+                continue
+            out[symbol] = await self.backend.protect(
+                symbol, int(abs(shares)), self._protective_stop_price(pos), pos.exit_action
+            )
+        return out
 
     async def _flatten_all(self) -> None:
         """End-of-day liquidation of *this algo's* positions only: cancel our
@@ -2301,7 +2329,8 @@ class TopTradeRateAlgo:
         sell_shares = scale_out_qty(pos.shares, BREAKEVEN_FRACTION * r)
         keep_shares = pos.shares - sell_shares
 
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id, "stop"):
+            return
         pos.hard_stop_id = None
 
         if sell_shares >= 1 and keep_shares >= 1:
@@ -2381,15 +2410,18 @@ class TopTradeRateAlgo:
         await self._move_stop(pos, want)
 
     async def _move_stop(self, pos: ActivePosition, level: float) -> None:
-        """Replace the broker stop with one at ``level``: cancel first (two live exit-side stops
-        would over-close), put the old level back if the new one fails."""
+        """Replace the broker stop with one at ``level``: only once IB confirmed the old one
+        ended unfilled (two live exit-side stops would over-close; one that filled changed the
+        position), else nothing moves this pass; put the old level back if the new one fails."""
+        if pos.hard_stop_id is not None and not await self._cancel_for_replace(
+            pos, pos.hard_stop_id, "ladder stop"
+        ):
+            return
+        pos.hard_stop_id = None
         if pos.tp_id is not None:  # a stop placed alone leaves the take-profit's OCA group
             await self.backend.cancel(pos.tp_id)
             pos.tp_id, pos.tp_remaining = None, 0
         old = pos.stop_at or pos.stop_level()
-        if pos.hard_stop_id is not None:
-            await self.backend.cancel(pos.hard_stop_id)
-            pos.hard_stop_id = None
         new_id = await self.backend.place_stop(pos.symbol, pos.shares, level, pos.exit_action)
         if new_id is None:
             pos.hard_stop_id = await self.backend.place_stop(
@@ -2412,6 +2444,18 @@ class TopTradeRateAlgo:
         if pos.breakeven_moved:
             return pos.breakeven_level()
         return pos.stop_level()
+
+    async def _cancel_for_replace(
+        self, pos: ActivePosition, order_id: int | None, what: str
+    ) -> bool:
+        """Cancel an exit order that is about to be replaced; True once IB confirmed it ended
+        unfilled. A cancel not yet confirmed keeps the old order (still working: a replacement
+        beside it would over-close), and one that filled means the position changed: either
+        way nothing is replaced this pass, and the monitor's next positions read decides."""
+        outcome = await self.backend.cancel_confirmed(order_id, pos.symbol, pos.side * pos.shares)
+        if outcome != "done":
+            log(f"[{pos.symbol}] {what} {order_id} cancel {outcome}: not replaced this pass")
+        return outcome == "done"
 
     async def _rearm_hard_stop(self, pos: ActivePosition, reason: str) -> None:
         """Fallback when a trailing stop can't be placed: drop back to a hard
@@ -2444,7 +2488,8 @@ class TopTradeRateAlgo:
     ) -> None:
         # Cancel hard stop, then place trailing. Brief unprotected window is the
         # simplest safe transition (two live SELL stops would over-sell).
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id, "stop"):
+            return
         pos.hard_stop_id = None
 
         trail = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
@@ -2471,10 +2516,12 @@ class TopTradeRateAlgo:
         if pos.tp_id is not None:
             # The standalone replacement trail leaves the OCA group; a
             # still-resting take-profit next to it could over-sell.
-            await self.backend.cancel(pos.tp_id)
+            if not await self._cancel_for_replace(pos, pos.tp_id, "take-profit"):
+                return
             pos.tp_id, pos.tp_remaining = None, 0
         # Cancel-then-replace (brief unprotected window, same as graduation).
-        await self.backend.cancel(pos.trailing_id)
+        if not await self._cancel_for_replace(pos, pos.trailing_id, "trail"):
+            return
         new_id = await self.backend.place_trailing(
             pos.symbol, pos.shares, target, action=pos.exit_action
         )

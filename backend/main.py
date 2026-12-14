@@ -20,9 +20,10 @@ from app.api import (
     positions,
     watchlist,
 )
-from app.core import conn_events
+from app.core import conn_events, request_guard
 from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
+from app.core.idempotency import IdempotentPosts
 from app.core.order_tags import ORDER_REF, clean
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -113,14 +114,40 @@ async def unhandled_error_middleware(request: Request, call_next):
         return _error(500, str(e))
 
 
+# Outside the error middleware, so a resent POST gets the first one's answer, errors included;
+# inside the request guard, so a refused request is never stored.
+app.add_middleware(IdempotentPosts)
+
+
+CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://localhost:3000",
+]  # Vite default port and common React port
+ALLOWED_HOSTS = request_guard.allowed_hosts()
+
+
+@app.middleware("http")
+async def refuse_foreign_requests(request: Request, call_next):
+    """Only this machine's host names, and no state change sent by another site's page
+    (app/core/request_guard.py)."""
+    refused = request_guard.refusal(
+        request.method,
+        request.headers.get("host", ""),
+        request.headers.get("origin"),
+        CORS_ORIGINS,
+        ALLOWED_HOSTS,
+    )
+    if refused:
+        log.warning("Refused %s %s: %s", request.method, request.url.path, refused[1])
+        return _error(*refused)
+    return await call_next(request)
+
+
 # Added after the error middleware so CORS is outermost and error responses
 # still carry CORS headers.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:3000",
-    ],  # Vite default port and common React port
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

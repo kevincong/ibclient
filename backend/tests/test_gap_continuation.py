@@ -336,7 +336,8 @@ def test_a_1555_close_that_fails_is_retried_after_the_close(broker, monkeypatch)
     asyncio.run(run())
 
 
-def test_moc_exit_is_off_by_default_and_flatten_owned_cancels_it(broker, monkeypatch):
+def test_moc_exit_switched_off_sends_none_and_flatten_owned_cancels_it(broker, monkeypatch):
+    monkeypatch.setattr(gap, "EXIT_MOC", False)  # GAP_EXIT_MOC=0
     broker.history["UP"] = daily(100.0, 104.0)
     broker.quotes["UP"] = quote("UP", 104.0)
     algo = make_algo(broker, monkeypatch, ["UP"])
@@ -500,3 +501,144 @@ def test_a_1555_close_is_logged_at_its_fills_reported_after_the_close(broker, mo
         await algo.backend.aclose()
 
     asyncio.run(run())
+
+
+# --- research options BE / BK (the 2026-11-25 pre-registered variants; off by default) ---
+
+
+def test_be_off_by_default_adds_no_adjustable_stop(broker, monkeypatch):
+    broker.history["UP"], broker.quotes["UP"] = daily(100.0, 104.0), quote("UP", 104.0)
+    algo = make_algo(broker, monkeypatch, ["UP"])
+
+    async def run():
+        await algo._cycle()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    (stop,) = broker.orders_of("stop")
+    assert not any(k.startswith("stop_adjust_") for k in stop)
+
+
+def test_be_moves_the_stop_to_all_cost_break_even_at_its_trigger(broker, monkeypatch):
+    monkeypatch.setattr(gap, "BE_ATR", 0.5)
+    broker.history["UP"], broker.quotes["UP"] = daily(100.0, 104.0), quote("UP", 104.0)
+    broker.history["DN"], broker.quotes["DN"] = daily(100.0, 95.0), quote("DN", 95.0)
+    algo = make_algo(broker, monkeypatch, ["UP", "DN"])
+
+    async def run():
+        await algo._cycle()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    stops = {o["symbol"]: o for o in broker.orders_of("stop")}
+    for sym, side in (("UP", 1), ("DN", -1)):
+        stop, q = stops[sym], broker.quotes[sym]
+        limit = (q["ask"] if side > 0 else q["bid"]) * (1 + side * gap.QUOTE_BUFFER_PCT)
+        level = stop["stop_adjust_stop_price"]
+        assert side * (level - limit) > 0  # past the entry: costs covered, never the raw entry
+        assert abs(stop["stop_adjust_trigger_price"] - (limit + side * 0.5 * 2.0)) < 0.02  # ATR $2
+        assert "stop_adjust_trailing_amount" not in stop  # BE has no trail
+
+
+def test_net_open_pnl_marks_at_the_mid_after_all_costs():
+    pos = gap.ActivePosition("X", -1, 100, 50.0, 52.0, NOW)
+    q = {"bid": 48.98, "ask": 49.02}
+    want = 100 * (50.0 - 49.0) - gap.commission(100, 50.0) - gap.commission(100, 49.0) - 0.02 * 100
+    assert abs(gap.net_open_pnl(pos, q) - want) < 1e-9
+    assert gap.net_open_pnl(pos, {"bid": 49.0}) is None
+    assert pos.risk == 200.0
+
+
+def _basket(broker, monkeypatch):
+    monkeypatch.setattr(gap, "BASKET_GIVEBACK", 0.5)
+    monkeypatch.setattr(gap, "BASKET_ARM", 0.5)
+    monkeypatch.setattr(gap, "TOP_N", 2)
+    monkeypatch.setattr(gap, "MAX_ATTEMPTS", 4)
+    lines = []
+    monkeypatch.setattr(gap, "log", lines.append)
+    broker.history["UP"], broker.quotes["UP"] = daily(100.0, 104.0), quote("UP", 104.0)
+    broker.history["DN"], broker.quotes["DN"] = daily(100.0, 95.0), quote("DN", 95.0)
+    return make_algo(broker, monkeypatch, ["UP", "DN"]), lines
+
+
+def _move(broker, algo, atrs: float) -> None:
+    """Both positions `atrs` ATRs ($2 each) in their favour from entry."""
+    for sym, pos in algo.active.items():
+        broker.quotes[sym] = quote(sym, pos.entry_price + pos.side * atrs * 2.0)
+
+
+def test_basket_arms_late_then_closes_everything_after_half_its_peak_is_given_back(
+    broker, monkeypatch
+):
+    algo, lines = _basket(broker, monkeypatch)
+
+    async def run():
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "DN"}
+        _move(broker, algo, 0.3)  # up, but under 0.5 x the summed risk: not armed
+        await algo._cycle()
+        assert algo.basket_peak is None
+        _move(broker, algo, -0.4)  # a loss before arming closes nothing
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "DN"}
+        _move(broker, algo, 0.8)  # armed
+        await algo._cycle()
+        armed = algo.basket_peak
+        assert armed is not None and armed > 0
+        _move(broker, algo, 1.2)  # new peak
+        await algo._cycle()
+        assert algo.basket_peak > armed
+        _move(broker, algo, 0.7)  # gave back < half of the peak: still held
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "DN"}
+        _move(broker, algo, 0.5)  # more than half given back: all closed
+        await algo._cycle()
+        assert not algo.active and not broker.positions
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert any("basket give-back" in line for line in lines)
+
+
+def test_basket_decides_nothing_without_a_quote_for_every_position(broker, monkeypatch):
+    algo, _ = _basket(broker, monkeypatch)
+
+    async def run():
+        await algo._cycle()
+        _move(broker, algo, 1.0)
+        await algo._cycle()
+        assert algo.basket_peak is not None
+        broker.quotes.pop("DN")
+        _move_one = algo.active["UP"]
+        broker.quotes["UP"] = quote("UP", _move_one.entry_price)  # UP alone gave it all back
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "DN"}  # DN unknown: no decision
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_runs_in_the_backtester_with_be_and_the_basket(tmp_path):
+    day = date(2026, 11, 13)
+    store = DataStore(str(tmp_path / "gen"))
+    fetch.generate(store, ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"], 6, day, seed=5, say=str)
+    (label, start, end) = runner.windows(
+        store, day, day, (datetime.min.time().replace(hour=9, minute=25), _t(16, 5)), False
+    )[0]
+    result = runner.run_window(
+        {
+            "algo": "gap_continuation",
+            "data_dir": store.root,
+            "label": label,
+            "start": start,
+            "end": end,
+            "overrides": {
+                "MIN_GAP_PCT": 0.0,
+                "MIN_PRICE": 0.0,
+                "BE_ATR": 0.5,
+                "BASKET_GIVEBACK": 0.5,
+            },
+        }
+    )
+    assert result["error"] is None and result["open"] == []
+    assert result["trades"], "no gap trade was taken"

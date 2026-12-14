@@ -1,4 +1,4 @@
-"""Is our live market-data feed ours? Probes for a competing session.
+"""Is the live market-data feed ours, or has another login taken it? Probes for a competing session.
 
 IBKR streams a username's market data to one session at a time; when the
 same username is logged in elsewhere (e.g. the IBKR mobile app) quotes go
@@ -16,14 +16,18 @@ from datetime import datetime
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
+from app.core.market_data import depth_lines, market_data
 from app.core.market_data import lines as market_data_lines
-from app.core.market_data import market_data
 from app.services.market_service import market_service
 
 log = logging.getLogger(__name__)
 
 PROBE_LOST_SECONDS = 15.0  # while the feed isn't ours
 PROBE_LIVE_SECONDS = 60.0  # while it is
+# While TWS has lost IB's servers (1100) a probe proves nothing: its history request only times out, and the
+# cancel draws IB error 366. 12-10 00:15-07:35: ~500 an hour at the 15 s pace. Slow, not off: a missed 1102
+# would otherwise leave the feed flagged until a reconnect.
+PROBE_SERVER_DOWN_SECONDS = 300.0
 PROBE_SETTLE_SECONDS = 2.0  # wait for a competing-session error on a fresh request
 CONFIRM_MIN_SECONDS = 15.0  # at most one confirmation probe per this many seconds
 
@@ -64,12 +68,27 @@ def market_data_status() -> dict:
         "blocked": link_down + (sorted(ib_connection.data_lost_reasons) if competing else []),
         # Streaming quote lines this process holds, of its IB_MAX_MKT_LINES budget.
         "lines": {"used": market_data_lines.used(), "limit": market_data_lines.limit},
+        # Market-depth lines (IBKR allows 3 per account); limit < 3 = lowered after IB refused one.
+        "depth_lines": {
+            "used": depth_lines.used(),
+            "limit": depth_lines.limit,
+            "refusals": depth_lines.episode_refusals,  # IB 309s in the current episode
+            "backoff_s": depth_lines.backoff,
+        },
     }
 
 
 def probe_due() -> bool:
+    """Whether a probe is due: every 60 s while the feed is ours, 15 s while it isn't (or a
+    heartbeat went unanswered), 5 min while TWS has lost IB's servers; never while disconnected."""
     healthy = ib_connection.market_data_live and ib_connection.heartbeat_misses == 0
-    every = PROBE_LIVE_SECONDS if healthy else PROBE_LOST_SECONDS
+    every = (
+        PROBE_SERVER_DOWN_SECONDS
+        if not ib_connection.server_connected
+        else PROBE_LIVE_SECONDS
+        if healthy
+        else PROBE_LOST_SECONDS
+    )
     return ib_connection.connected and time.monotonic() - _last_probe > every
 
 
@@ -128,7 +147,8 @@ async def probe(fresh: bool = False) -> None:
     try:
         quote = await market_service.get_quote("SPY")
         # Historical data is the other channel a competing session blocks
-        # (error 162/165 "different IP address"); 1-min bars aren't paced.
+        # (error 162/165 "different IP address"). IB's strict history pacing covers bars of
+        # 30 s and less, so a 1-min request every probe stays clear of it.
         await market_service.get_history("SPY", "1 min", "1800 S", False)
         await asyncio.sleep(PROBE_SETTLE_SECONDS)  # let a 10197/162/165 arrive
         if (

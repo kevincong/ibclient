@@ -966,11 +966,15 @@ class OptionService:
         )
         if position is None:
             raise NotFoundError(f"No option position with conId {con_id}")
+        async with position_service.close_lock(con_id):
+            return await self._close_option(position, price_mode, limit_price)
+
+    async def _close_option(self, position, price_mode: str, limit_price: float | None) -> dict:
+        ib = ib_connection.order_ib()
+        con_id = position.contract.conId
         await order_service.refresh_open_orders()
         cancelled = await position_service.cancel_resting_exits(position)
-        qty = (
-            position_service.live_quantity(position) if cancelled else num(position.position) or 0.0
-        )
+        qty = position_service.live_quantity(position)  # as it stands now (see _close)
         if not qty:
             return {"conId": con_id, "status": "AlreadyFlat", "cancelledOrders": cancelled}
         action = "SELL" if qty > 0 else "BUY"

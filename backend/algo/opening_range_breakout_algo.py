@@ -364,7 +364,8 @@ class OpeningRangeBreakoutAlgo:
             return  # not past the costs yet: keep the current stop, retry next pass
         # Cancel-then-place (brief unprotected window) — two live SELL stops
         # would over-sell.
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id):
+            return
         pos.hard_stop_id = None
         new_id = await self.backend.place_stop(pos.symbol, pos.shares, stop_price)
         if new_id is None:
@@ -376,12 +377,22 @@ class OpeningRangeBreakoutAlgo:
         pos.breakeven_moved, pos.breakeven_price = True, stop_price
         log(f"[{pos.symbol}] +{r_multiple:.1f}R -> stop ratcheted to breakeven @ {stop_price:.2f}")
 
+    async def _cancel_for_replace(self, pos: ActivePosition, order_id: int | None) -> bool:
+        """Cancel the stop about to be replaced; True once IB confirmed it ended unfilled. Not
+        confirmed = still working, and filled = the position changed: nothing is replaced this
+        pass (a break-even stop placed after the old stop filled would open a short)."""
+        outcome = await self.backend.cancel_confirmed(order_id, pos.symbol, pos.shares)
+        if outcome != "done":
+            log(f"[{pos.symbol}] stop {order_id} cancel {outcome}: not replaced this pass")
+        return outcome == "done"
+
     async def _graduate_to_trailing(self, pos: ActivePosition, r_multiple: float) -> None:
         # Trail width = one R expressed as a percent of price, clamped sane.
         trail_pct = min(
             max(pos.r_per_share / pos.entry_price * 100.0, TRAIL_MIN_PCT), TRAIL_MAX_PCT
         )
-        await self.backend.cancel(pos.hard_stop_id)
+        if not await self._cancel_for_replace(pos, pos.hard_stop_id):
+            return
         pos.hard_stop_id = None
         trail_id = await self.backend.place_trailing(pos.symbol, pos.shares, round(trail_pct, 2))
         if trail_id is None:
@@ -447,12 +458,39 @@ class OpeningRangeBreakoutAlgo:
             # have none, so 4 of the 5 end-of-day closes of 11-30..12-04 went out unmeasured by
             # `execq` (the fifth, NVDA, is one the Quote Recorder streams). The read only measures: the close goes out whatever it returns.
             await self.backend.quote(symbol)
-            if await self.backend.close_symbol(symbol):
+            if await self._close(symbol, pos):
                 await self._handle_exit(symbol, pos)
-            else:
-                log(
-                    f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick"
-                )
+
+    async def _close(self, symbol: str, pos: ActivePosition) -> bool:
+        """Close ``symbol`` (its stop and trail already cancelled). A close that fails puts a stop
+        back at once: the cycle stops running at 16:00, so a 15:55 close that kept failing used to
+        leave the position overnight with no stop. The next attempt cancels it again."""
+        if await self.backend.close_symbol(symbol):
+            return True
+        if self.backend.close_found_flat(symbol):
+            log(f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick")
+            return False
+        # The stop / trail cancelled just before the close can still be listed while its cancel is
+        # on its way: never take that one over as the protection.
+        listed = await self.backend.open_orders()
+        if listed is None:
+            # Unreadable: the stop just cancelled may still be working, and a second one next to
+            # it could over-sell. The next tick (before the cycle ends at 16:00) tries again.
+            log(f"[{symbol}] EOD close failed; open orders unreadable: no stop placed; "
+                "will retry next tick")  # fmt: skip
+            return False
+        working = [
+            o
+            for o in listed
+            if o.get("status") not in ("PendingCancel", "Cancelled", "ApiCancelled")
+        ]
+        kept = await self._adopt_exit_orders(pos, working)
+        if kept is None:
+            level = pos.breakeven_price if pos.breakeven_moved else pos.stop_price
+            pos.hard_stop_id = await self.backend.place_stop(symbol, pos.shares, level)
+            kept = f"stop re-armed @ {level:.2f}"
+        log(f"[{symbol}] EOD close failed; {kept}; will retry next tick")
+        return False
 
     # --- startup reconciliation ---
 
@@ -463,7 +501,7 @@ class OpeningRangeBreakoutAlgo:
         would leave two live SELL stops: an over-sell into a short if both
         fire); extra ones are cancelled, keeping the most protective."""
         positions = await self.backend.owned_positions()
-        orders = (await self.backend.open_orders()) if positions else []
+        orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
             # A scan universe isn't known until 09:46, so every owned long is
             # adopted (the ledger holds only this algo's own fills).
@@ -561,6 +599,19 @@ class OpeningRangeBreakoutAlgo:
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
         await self._flatten_all()
+
+    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
+        """A flatten that couldn't close: each long still held gets its stop back (the
+        break-even one once ratcheted), or keeps the one still working."""
+        out: dict[str, str | None] = {}
+        for symbol, shares in held.items():
+            pos = self.active.get(symbol)
+            if pos is None or shares <= 0:
+                out[symbol] = None
+                continue
+            level = pos.breakeven_price if pos.breakeven_moved else pos.stop_price
+            out[symbol] = await self.backend.protect(symbol, int(shares), level, "SELL")
+        return out
 
     async def run(self) -> None:
         await self._reconcile()

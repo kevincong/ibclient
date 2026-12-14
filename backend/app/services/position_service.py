@@ -1,11 +1,17 @@
 import asyncio
 import logging
 import math
+from collections import defaultdict
 
 from ib_async import OrderStatus
 
 from app.core import arrivals, clock, market_calendar
-from app.core.errors import BadRequestError, NotFoundError, PortfolioNotSyncedError
+from app.core.errors import (
+    BadRequestError,
+    NotConnectedError,
+    NotFoundError,
+    PortfolioNotSyncedError,
+)
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
@@ -172,6 +178,15 @@ async def settled_portfolio_items() -> list[dict]:
 
 
 class PositionService:
+    def __init__(self) -> None:
+        # One close at a time per contract: two closes of one position (a double click, flatten-all
+        # while an algo's own close runs, the dashboard and an algo at once) each read the size, and
+        # the second could sell it again after the first filled, flipping the position.
+        self._close_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def close_lock(self, con_id: int) -> asyncio.Lock:
+        return self._close_locks[con_id]
+
     async def get_positions(self):
         return await settled_portfolio_items()
 
@@ -189,27 +204,31 @@ class PositionService:
         if not position:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
         ib_connection.order_ib()  # offline: fail now, not after a 15 s refresh timeout
-        await order_service.refresh_open_orders()
-        return await self._close(position, _current_session())
+        async with self.close_lock(position.contract.conId):
+            await order_service.refresh_open_orders()
+            return await self._close(position, _current_session())
 
     async def cancel_resting_exits(self, position) -> list[int]:
-        """Cancel open orders that would trade *against* this position (e.g.
-        a protective SELL stop on a long, or an earlier close still working).
+        """Cancel this process's open orders on the position's contract before it is closed.
 
-        Once the position is flat those orders are orphans: a stop that
-        triggers later opens a fresh short (or long) nobody asked for, and a
-        second close request would double-sell. Cancelling first and waiting
-        for confirmation also tells us whether one of them filled meanwhile,
-        so the close quantity is re-read afterwards.
+        Exit side (a protective SELL stop on a long, an earlier close still working): once the
+        position is flat a stop that triggers opens a fresh short nobody asked for, and a second
+        close would double-sell. Same side (a partly filled entry still working): its remainder
+        would fill into a new position after the close, with no stop. Another client's exit-side
+        order refuses the close (our cancel can't remove it); another client's same-side order is
+        left alone. Every cancel must be confirmed: a close sent while a stop may still fill can
+        oversell into the reverse position, so an unconfirmed cancel refuses the close (503).
         """
         ib = ib_connection.get_ib()
         exit_action = "SELL" if qty(position.position) > 0 else "BUY"
-        resting = [
+        on_contract = [
             t
             for t in ib.openTrades()
             if t.contract.conId == position.contract.conId
-            and t.order.action == exit_action
             and (not t.order.account or t.order.account == position.account)
+        ]
+        resting = [
+            t for t in on_contract if t.order.action == exit_action or not is_foreign(ib, t.order)
         ]
         foreign = [t for t in resting if is_foreign(ib, t.order)]
         if foreign:
@@ -226,8 +245,14 @@ class PositionService:
             # for the close) is only waited for: IB refuses a second one (error 10148).
             if t.orderStatus.status != OrderStatus.PendingCancel:
                 ib.cancelOrder(t.order)
-        if resting:
-            await poll_until(lambda: all(t.isDone() for t in resting), CANCEL_CONFIRM_TIMEOUT)
+        if resting and not await poll_until(
+            lambda: all(t.isDone() for t in resting), CANCEL_CONFIRM_TIMEOUT
+        ):
+            waiting = [t.order.orderId for t in resting if not t.isDone()]
+            raise NotConnectedError(
+                f"{position.contract.symbol}: not closed, IB hasn't confirmed the cancel of "
+                f"order(s) {waiting} within {CANCEL_CONFIRM_TIMEOUT:g} s; try again"
+            )
         return [t.order.orderId for t in resting]
 
     @staticmethod
@@ -258,7 +283,9 @@ class PositionService:
                 "doesn't accept fractional orders via the API. Close it in TWS."
             )
         cancelled = await self.cancel_resting_exits(position)
-        signed_qty = self.live_quantity(position) if cancelled else held
+        # Always the size as it stands now, not as read before the open-orders refresh (up to
+        # 15 s) and the cancels: a fill meanwhile (another client's close, a stop) changed it.
+        signed_qty = self.live_quantity(position)
         if not signed_qty or (signed_qty > 0) != (held > 0):
             return {
                 "orderId": None,
@@ -303,7 +330,8 @@ class PositionService:
         results = []
         for position in self._stock_positions():
             try:
-                results.append(await self._close(position, session))
+                async with self.close_lock(position.contract.conId):
+                    results.append(await self._close(position, session))
             except Exception as e:
                 results.append(
                     {

@@ -163,6 +163,7 @@ def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     from app.services import data_feed
 
     conn = IBConnection()
+    conn.server_connected = True  # TWS linked to IB's servers (a fresh object starts unlinked)
     conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
     monkeypatch.setattr(health, "ib_connection", conn)
     monkeypatch.setattr(data_feed, "ib_connection", conn)
@@ -643,6 +644,43 @@ def test_index_contract_is_qualified_on_its_exchange_and_cached(monkeypatch):
         raise AssertionError("an unknown index must be a 404")
 
 
+def test_contract_lookups_fail_at_once_while_tws_has_lost_ibs_servers(monkeypatch):
+    """12-12: TWS lost IB's servers for hours (Saturday); every quote poll of a symbol not yet cached
+    sent a contract lookup that waited its 15 s and was abandoned (~4,900 in 2.5 h). Without the
+    servers a lookup can't be answered: a 503 at once, no request. A cached contract needs none."""
+    from app.core import contracts as contracts_mod
+    from app.core.errors import NotConnectedError
+
+    asked = []
+
+    async def qualify(contract):
+        asked.append(contract.symbol)
+        contract.conId = 1
+
+    async def details(contract):
+        asked.append(contract.symbol)
+        return []
+
+    ib = SimpleNamespace(qualifyContractsAsync=qualify, reqContractDetailsAsync=details)
+    monkeypatch.setattr(contracts_mod.ib_connection, "get_ib", lambda: ib)
+    cache = contracts_mod.ContractCache()
+    held = asyncio.run(cache.stock("SPY"))  # cached while the servers were there
+    monkeypatch.setattr(contracts_mod.ib_connection, "server_connected", False)
+    for lookup in (
+        lambda: cache.stock("AAA"),
+        lambda: cache.index("VIX"),
+        lambda: cache.options("AAA", [("20270115", 100.0, "C")]),
+        lambda: cache.expiry_strikes("AAA", "20270115"),
+    ):
+        with pytest.raises(NotConnectedError, match="contract lookups are unavailable"):
+            asyncio.run(lookup())
+    assert asked == ["SPY"], "asked IB without its servers"
+    assert asyncio.run(cache.stock("SPY")) is held  # the cache still answers
+    monkeypatch.setattr(contracts_mod.ib_connection, "server_connected", True)
+    asyncio.run(cache.stock("AAA"))
+    assert asked == ["SPY", "AAA"]
+
+
 def test_history_route_passes_index(monkeypatch):
     seen = {}
 
@@ -737,3 +775,47 @@ def test_a_new_session_starts_responsive():
     conn.heartbeat_misses, conn.unresponsive_since = 5, 1.0
     conn.note_heartbeat(True)
     assert conn.responsive and conn.heartbeat_misses == 0
+
+
+def test_the_probe_slows_down_while_tws_has_lost_ibs_servers(monkeypatch):
+    """12-10 00:15-07:35 TWS was cut off from IB's servers: the 15 s probe's SPY history timed out each
+    time and its cancel drew error 366 (~500 an hour). While that link is down it probes every 5 min;
+    back to 15 s / 60 s once it returns."""
+    from app.services import data_feed
+
+    monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
+    conn = IBConnection()
+    conn.data_competing_at, conn.heartbeat_misses = 1.0, 0  # feed lost (not live)
+    monkeypatch.setattr(data_feed, "ib_connection", conn)
+    monkeypatch.setattr(data_feed, "_last_probe", 1000.0)
+    clock = [1000.0 + data_feed.PROBE_LOST_SECONDS + 1]
+    monkeypatch.setattr(data_feed.time, "monotonic", lambda: clock[0])
+    conn.server_connected = False
+    assert not data_feed.probe_due()  # 16 s: the lost feed's pace would probe, the servers are gone
+    clock[0] = 1000.0 + data_feed.PROBE_SERVER_DOWN_SECONDS - 1
+    assert not data_feed.probe_due()
+    clock[0] = 1000.0 + data_feed.PROBE_SERVER_DOWN_SECONDS + 1
+    assert data_feed.probe_due()  # still probes, slowly (a missed 1102 can't strand the flag)
+    conn.server_connected = True
+    clock[0] = 1000.0 + data_feed.PROBE_LOST_SECONDS + 1
+    assert data_feed.probe_due()  # link back: the lost feed's 15 s again
+    assert data_feed.PROBE_SERVER_DOWN_SECONDS == 300.0
+
+
+def test_the_quote_fallback_asks_no_history_while_tws_has_lost_ibs_servers(monkeypatch):
+    """12-10 00:15-07:35: each of the Quote Recorder's 6 symbols tried the bar-close fallback ~120 times an
+    hour, each request timing out (30 s) and its cancel drawing error 366. Without IB's servers it can't
+    answer: no request, no close."""
+    service = market_mod.MarketService()
+    calls = []
+
+    async def history(contract, *args, **kwargs):
+        calls.append(contract.symbol)
+        return [{"close": 10.0}]
+
+    monkeypatch.setattr(service, "get_contract_history", history)
+    monkeypatch.setattr(market_mod.ib_connection, "server_connected", False)
+    aaa = SimpleNamespace(symbol="AAA", conId=1)
+    assert asyncio.run(service._read_last_bar_close(aaa)) is None and calls == []
+    monkeypatch.setattr(market_mod.ib_connection, "server_connected", True)
+    assert asyncio.run(service._read_last_bar_close(aaa)) == 10.0 and calls == ["AAA"]

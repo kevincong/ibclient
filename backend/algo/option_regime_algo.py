@@ -150,7 +150,9 @@ ADVERSE = {
     "volatile": set(),
 }
 
-log = make_logger(KEY)
+# Dated lines: it decides about the same minute each day, so a time-only stamp wouldn't wrap
+# between days and scripts/pnl_check.py would read one day's lines as the next's (12-09 -> 12-10).
+log = make_logger(KEY, time_fmt="%m-%d %H:%M:%S")
 
 
 def days_to(expiry: str, today: date) -> int:

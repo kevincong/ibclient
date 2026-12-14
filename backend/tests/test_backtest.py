@@ -726,6 +726,55 @@ def test_fetch_adjusted_asks_for_dividend_adjusted_daily_bars(tmp_path):
     assert len(store.bars("BIL", "1day")) == 1
 
 
+def _daily_handler(calls, answers):
+    """A backend whose daily answer depends on the duration asked: ``answers`` maps a
+    duration to "bars", "empty" or "error" (anything unlisted: empty)."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        if params.get("bar_size") != "1 day":
+            return httpx.Response(200, json={"success": True, "data": []})
+        calls.append(params["duration"])
+        answer = answers.get(params["duration"], "empty")
+        if answer == "error":
+            return httpx.Response(504, json={"success": False, "detail": "IB timeout"})
+        rows = [{"date": "2026-11-12", "open": 1, "high": 2, "low": 1, "close": 2, "volume": 9}]
+        return httpx.Response(200, json={"success": True, "data": rows if answer == "bars" else []})
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    ("asked", "answers", "expect_calls", "saved"),
+    [
+        # a new listing: IB has nothing over a span reaching before its history starts
+        ("1 Y", {"1 M": "bars"}, ["1 Y", "6 M", "3 M", "1 M"], True),
+        ("3 M", {"2 W": "bars"}, ["3 M", "1 M", "2 W"], True),
+        # a backend error is not "no bars": no shorter asks, the symbol is reported
+        ("1 Y", {"1 Y": "error", "1 M": "bars"}, ["1 Y"], False),
+        # nothing over any span
+        ("1 Y", {}, ["1 Y", "6 M", "3 M", "1 M", "2 W"], False),
+        ("2 W", {}, ["2 W"], False),
+        ("1 Y", {"1 Y": "bars"}, ["1 Y"], True),
+    ],
+)
+def test_fetch_daily_asks_shorter_spans_for_a_new_listing(
+    tmp_path, asked, answers, expect_calls, saved
+):
+    import httpx
+
+    calls, said = [], []
+    store = DataStore(str(tmp_path / "d"))
+    incomplete = fetch.fetch(
+        store, "http://backend", ["CLBK"], days=0, daily=asked,
+        say=said.append, transport=httpx.MockTransport(_daily_handler(calls, answers)),
+    )  # fmt: skip
+    assert calls == expect_calls
+    assert (len(store.bars("CLBK", "1day")) == 1) is saved
+    assert any("daily bars failed" in line for line in incomplete) is not saved
+
+
 def _lean_persistence(tmp_path, price, lag=120):
     """Correlation of the simulated book's lean with itself ``lag`` seconds on."""
     flat = [(m, price, price + 0.02, price - 0.02, price, 60000) for m in range(60)]
@@ -927,7 +976,7 @@ def test_fetch_stops_on_a_backend_error_instead_of_leaving_a_hole(tmp_path, monk
         return httpx.Response(200, json={"success": True, "data": bars})
 
     store, said = DataStore(str(tmp_path / "f")), []
-    fetch.fetch(
+    incomplete = fetch.fetch(
         store, "http://b", ["SOXL"], days=25, say=said.append,
         transport=httpx.MockTransport(handler),
     )  # fmt: skip
@@ -935,6 +984,79 @@ def test_fetch_stops_on_a_backend_error_instead_of_leaving_a_hole(tmp_path, monk
     assert asked.count("2026-10-18") == fetch.EMPTY_RETRIES + 1
     assert "2026-10-11" not in asked, "stepped back over the error: a hole"
     assert any("stopped at 2026-10-18" in s for s in said)
+    # the caller learns it stopped early, with the arguments that resume it from there
+    # (3 pages of 5 trading days were stored: 10 of the 25 are left)
+    assert incomplete == [
+        "SOXL: 1-minute bars stopped at 2026-10-18; resume: --symbols SOXL --end 2026-10-18 --days 10"
+    ]
+
+
+def test_fetch_cli_resumes_from_end_and_fails_when_a_symbol_stopped(monkeypatch, tmp_path, capsys):
+    """12-12: a 10-year fetch stopped on one IB timeout said "re-run to go on" but exited 0, and a
+    re-run could only start again from today. `--end` resumes it; a stopped symbol exits 1."""
+    import backtest.__main__ as cli
+
+    seen = []
+
+    def fake(store, backend, symbols, days, **kw):
+        seen.append(kw.get("end"))
+        return (
+            ["QQQ: 1-minute bars stopped at 2016-11-24; resume: ..."]
+            if kw.get("end") is None
+            else []
+        )
+
+    monkeypatch.setattr(cli.fetch, "fetch", fake)
+    base = ["backtest", "fetch", "--data", str(tmp_path), "--symbols", "QQQ"]
+    monkeypatch.setattr(sys, "argv", base)
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 1
+    assert "INCOMPLETE" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", [*base, "--end", "2016-11-24"])
+    cli.main()
+    assert seen[-1] == date(2016, 11, 24)
+    monkeypatch.setattr(sys, "argv", [*base, "--end", "11/24/2016"])
+    with pytest.raises(SystemExit, match="YYYY-MM-DD"):
+        cli.main()
+
+
+def test_fetch_saves_pages_in_batches_not_one_write_per_page(tmp_path, monkeypatch):
+    """store.save rewrites the symbol's whole file: once per 5-day page, a 10-year fetch spent
+    most of its time rewriting (12-12: 12 s a save at 3,000 days held). Pages are saved
+    SAVE_EVERY_PAGES at a time and at the symbol's end, every page still stored."""
+    import httpx
+
+    pages = 25
+    ends = [None] + [str(date(2026, 11, 30) - timedelta(days=7 * i + 1)) for i in range(pages - 1)]
+    day_of = {e: str(date(2026, 11, 30) - timedelta(days=7 * i)) for i, e in enumerate(ends)}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/market/contract/"):
+            return httpx.Response(200, json={"success": True, "data": {}})
+        day = day_of[dict(request.url.params).get("end")]
+        bar = {
+            "date": f"{day} 09:30:00-05:00",
+            "open": 5,
+            "high": 6,
+            "low": 4,
+            "close": 5,
+            "volume": 1,
+        }
+        return httpx.Response(200, json={"success": True, "data": [bar]})
+
+    store, saves = DataStore(str(tmp_path / "f")), []
+    real = store.save
+    monkeypatch.setattr(
+        store, "save", lambda sym, rows, kind="1min": saves.append(kind) or real(sym, rows, kind)
+    )
+    fetch.fetch(
+        store, "http://b", ["SPY"], days=pages * fetch.CHUNK_DAYS, quotes=True, say=lambda s: None,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert saves.count("1min") == saves.count("1min_bidask") == 2  # page 20 and the end
+    assert len(store.days(["SPY"])) == pages
+    assert len(store.bars("SPY", "1min_bidask")) == pages
 
 
 def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):

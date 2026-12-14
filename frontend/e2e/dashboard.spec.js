@@ -1,6 +1,7 @@
 // The dashboard against the live backend: every card renders and asks the backend
 // successfully. Read-only unless E2E_ORDERS=1 (paper only, guarded). docs/full-check.md.
 import { expect, test } from '@playwright/test'
+import { PEEK, settle } from './ended.js'
 
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:8000'
 
@@ -17,15 +18,34 @@ const IGNORED_CONSOLE = [/Download the React DevTools/i, /tradingview/i]
 // POSTs that change nothing (previews price an order without placing it).
 const READ_ONLY_POSTS = ['/options/strategy/preview', '/options/order/preview']
 
-/** Console errors and backend responses >= 400 seen while the page is open. */
+/** Console errors and backend responses >= 400 seen while the page is open.
+ *
+ * One 404 is the backend's documented answer, not a failure: the order book card's peek of a
+ * book that ended between the card's /market/depth/active poll (2 s) and its next peek (1 s), as
+ * when the Book Recorder rotates its symbol (every 5 min) or top trade rate moves its line to
+ * another name (its turns last about a minute) in the regular session. Such a 404 (and the
+ * browser's console line for it) is set aside in `ended` and
+ * accepted by `settle` only if an EARLIER /market/depth/active answer on this page listed that
+ * symbol; a peek of a book the page was never told about stays a failure. */
 function watch(page) {
-  const seen = { console: [], failed: [], posts: [] }
+  const seen = { console: [], failed: [], posts: [], ended: [], actives: [] }
   page.on('console', (m) => {
-    if (m.type() === 'error' && !IGNORED_CONSOLE.some((rx) => rx.test(m.text()))) seen.console.push(m.text())
+    if (m.type() !== 'error' || IGNORED_CONSOLE.some((rx) => rx.test(m.text()))) return
+    const path = m.location()?.url ? apiPath(m.location().url) : null
+    if (path !== null && PEEK.test(path) && /status of 404/.test(m.text())) seen.ended.push({ console: m.text(), path })
+    else seen.console.push(m.text())
   })
   page.on('pageerror', (e) => seen.console.push(String(e)))
   page.on('response', (r) => {
-    if (apiPath(r.url()) !== null && r.status() >= 400) seen.failed.push(`${r.status()} ${r.request().method()} ${r.url()}`)
+    const path = apiPath(r.url())
+    if (path === null) return
+    if (path.split('?')[0] === '/market/depth/active' && r.status() === 200) {
+      seen.actives.push(r.json().then((j) => (j.data ?? []).map((b) => b.symbol), () => []))
+    }
+    const peek = path.match(PEEK)
+    if (peek && r.status() === 404) {
+      seen.ended.push({ failed: `404 GET ${r.url()}`, path, symbol: decodeURIComponent(peek[1]), after: seen.actives.length })
+    } else if (r.status() >= 400) seen.failed.push(`${r.status()} ${r.request().method()} ${r.url()}`)
   })
   page.on('request', (r) => {
     const path = apiPath(r.url())?.split('?')[0]
@@ -55,7 +75,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.afterEach(async () => {
-  // Read-only tests send nothing but GETs; every one of them answered.
+  // Read-only tests send nothing but GETs; every one of them answered (a book that ended aside).
+  await settle(seen)
   expect(seen.console, 'console errors').toEqual([])
   expect(seen.failed, 'backend calls that failed').toEqual([])
   if (!process.env.E2E_ORDERS) expect(seen.posts, 'requests that change something').toEqual([])

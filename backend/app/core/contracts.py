@@ -34,7 +34,7 @@ class ContractCache:
         if cached is not None:
             return cached
 
-        ib = ib_connection.get_ib()
+        ib = ib_connection.server_ib("contract lookups are unavailable")
         contract = Stock(symbol, exchange, "USD")
         await ib_request(ib.qualifyContractsAsync(contract), f"contract lookup for {symbol}")
         if not contract.conId:
@@ -51,7 +51,7 @@ class ContractCache:
         cached = self._cache.get(key)
         if cached is not None:
             return cached  # type: ignore[return-value]
-        ib = ib_connection.get_ib()
+        ib = ib_connection.server_ib("contract lookups are unavailable")
         contract = Index(symbol, exchange, "USD")
         await ib_request(ib.qualifyContractsAsync(contract), f"index lookup for {symbol}")
         if not contract.conId:
@@ -74,7 +74,7 @@ class ContractCache:
         keys = [(symbol, e, float(k), r, trading_class) for e, k, r in specs]
         missing = list(dict.fromkeys(k for k in keys if k not in self._options))
         if missing:
-            ib = ib_connection.get_ib()
+            ib = ib_connection.server_ib("contract lookups are unavailable")
             requests = [
                 Option(
                     symbol,
@@ -117,7 +117,7 @@ class ContractCache:
         cached = self._expiry_strikes.get(key)
         if cached is not None:
             return cached
-        ib = ib_connection.get_ib()
+        ib = ib_connection.server_ib("contract lookups are unavailable")
         request = Option(
             symbol,
             expiry,

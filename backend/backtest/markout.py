@@ -13,8 +13,10 @@ the per-order diagnostic of *why* fills lose, apart from where the exit happened
 ``drift`` takes the spread out: side x (mid(t + h) - mid0) / mid0, where ``mid0`` is a quote known at
 the fill, never the fill's own 5-second bar (a stop fires inside a fast move, whose bar average still
 holds the quotes from before it): the order's arrival quote (market / limit orders, ``execq``), else the
-quote when a stop filled (``stopBid`` / ``stopAsk``), else the bar *before* the fill's. The source is
-counted per group, with what the fill paid against it.
+quote when a stop filled (``stopBid`` / ``stopAsk``) if ``execq`` uses it (``stop_quote`` "used": not
+stale, mid within 0.5% of the fill; a quote older than the move, e.g. 156 bp from a fill 1.4 bp past its
+stop, would book the move as cost), else the bar *before* the fill's. The source is counted per group,
+with what the fill paid against it.
 
 Mid = the average bid / ask of IB's 5-second BID_ASK bar holding ``t + h`` (open = average bid,
 close = average ask): ``backtest/data/markout_5s`` (``markout fetch``), else ``ttr_5s`` (``exits
@@ -85,7 +87,7 @@ def _mid0(r: dict, book: MidBook) -> tuple[float | None, str]:
     if r.get("status") == "measured" and r.get("bid") and r.get("ask"):
         return (r["bid"] + r["ask"]) / 2, "arrival"
     bid, ask = r.get("stop_bid"), r.get("stop_ask")
-    if bid and ask and ask >= bid:
+    if r.get("stop_quote") == "used" and bid and ask and ask >= bid:
         return (bid + ask) / 2, "stop"
     m = book.mid(r["symbol"], r["t"] - BAR_S)
     return (m, "bar_before") if m is not None else (None, "none")

@@ -143,11 +143,68 @@ def test_a_warning_ends_nothing(ib, monkeypatch):
     asyncio.run(run())
 
 
+def test_after_1101_each_stream_is_requested_from_ib_again(ib, monkeypatch):
+    """IB drops every subscription on notice 1101. Through ib_async's real handling of it,
+    each quote, book and tick stream is asked of IB again on its next read, and the Ticker a
+    pool hands out is the one ib_async streams: one live stream per symbol, none frozen."""
+    from app.core import tick_stream
+
+    monkeypatch.setattr(tick_stream, "ib_connection", md.ib_connection)
+    for name in ("reqTickByTickData", "cancelTickByTickData"):
+        setattr(ib.client, name, lambda *a, _n=name, **k: ib.sent.append((_n, a[0])))
+    stocks, books = pools(
+        monkeypatch, md._MktDataPool(md._LineBudget(10)), md._DepthPool(md._LineBudget(3))
+    )
+    stocks.linger = books.linger = 60.0
+    ticks = tick_stream.TickStreams()
+    monkeypatch.setattr(ib_connection, "ib", ib)
+    monkeypatch.setattr(ib_connection, "server_connected", True)
+    monkeypatch.setattr(
+        ib_connection,
+        "subscriptions_lost_callbacks",
+        [stocks.drop_all, books.drop_all, ticks.drop_all],
+    )
+    ib.errorEvent += ib_connection._on_error
+
+    def live(kind):
+        return [s for s in ib.streams().values() if type(s).__name__ == kind and s.contract == SPY]
+
+    async def run():
+        async with stocks.ticker(SPY), books.ticker(SPY, 5, True):
+            pass
+        ticks.read(SPY)
+        ib.sent.clear()
+        ib.wrapper.error(
+            -1, 1101, "Connectivity between IB and TWS has been restored - data lost.", ""
+        )
+        async with stocks.ticker(SPY) as quote, books.ticker(SPY, 5, True) as book:
+            pass
+        ticks.read(SPY)
+        sent = [n for n, _ in ib.sent]
+        for kind in ("reqMktData", "reqMktDepth", "reqTickByTickData"):
+            assert kind in sent, f"{kind} not asked of IB again"
+        assert [s.ticker for s in live("MarketDataStream")] == [quote]
+        assert [s.ticker for s in live("MarketDepthStream")] == [book]
+        assert len(live("TickByTickStream")) == 2 and ticks.active() == 1
+        stocks.drop_all()
+        books.drop_all()
+        ticks.drop_all()
+
+    asyncio.run(run())
+
+
 def test_the_backend_pools_listen_to_ended_streams():
     from app.core import market_data
+    from app.core.tick_stream import tick_streams
 
     assert {f.__self__ for f in ib_connection.stream_ended_callbacks} >= {
         market_data.market_data,
         market_data.option_data,
         market_data.market_depth,
+    }
+    assert {f.__self__ for f in ib_connection.subscriptions_lost_callbacks} >= {
+        market_data.market_data,
+        market_data.option_data,
+        market_data.market_depth,
+        tick_streams,
     }

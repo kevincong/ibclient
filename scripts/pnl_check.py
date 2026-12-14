@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo
 PNL = re.compile(r"(?:\bpnl=|realized=)([+-]?\d+(?:\.\d+)?)")
 STAMP = re.compile(r"^\[(?:(\d\d)-(\d\d) )?(\d\d):(\d\d):(\d\d)\]")
 RUN_FILE = re.compile(r"_(\d{8})_\d{6}\.log$")
+# An exit line's verb: dual momentum's rotation sell says "rotated out" (12-10: its realized -53.34 went uncounted).
+EXIT_WORDS = ("exited", "closed", "rotated out")
 NY = ZoneInfo("America/New_York")
 
 
@@ -75,7 +77,7 @@ def logged(key: str, day: str, logs: str) -> tuple[float, int]:
     """Sum and count of ``key``'s exit lines (``pnl=`` / ``realized=``) dated ``day``."""
     total, n = 0.0, 0
     for line in day_lines(key, day, logs):
-        if "exited" not in line and "closed" not in line:
+        if not any(word in line for word in EXIT_WORDS):
             continue
         p = PNL.search(line)
         if p:

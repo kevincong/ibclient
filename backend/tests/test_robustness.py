@@ -224,21 +224,22 @@ def _resting(contract, action, order_id, account="DU1"):
     return FakeTrade(contract, order)
 
 
-def test_close_cancels_protective_stop_first(close_ib):
-    """A SELL stop left behind on a closed long would later open a short."""
+def test_close_cancels_protective_stop_and_working_entry_first(close_ib):
+    """A SELL stop left behind on a closed long would later open a short; a BUY still working
+    (a partly filled bracket entry) would fill into a new long with no stop after the close."""
     aapl = Stock("AAPL", "", "USD", conId=265598)
     other = Stock("MSFT", "", "USD", conId=272093)
     ib = close_ib([_pos(aapl, 10)])
     ib.resting = [
         _resting(aapl, "SELL", 50),  # protective stop -> cancel
-        _resting(aapl, "BUY", 51),  # same symbol, adds to the long -> leave
+        _resting(aapl, "BUY", 51),  # our entry's remainder, adds to the long -> cancel
         _resting(other, "SELL", 52),  # other symbol -> leave
     ]
 
     result = asyncio.run(position_service.close_position("AAPL"))
 
-    assert ib.cancelled == [50]
-    assert result["cancelledOrders"] == [50]
+    assert ib.cancelled == [50, 51]
+    assert result["cancelledOrders"] == [50, 51]
     _, order = ib.placed[0]
     assert order.action == "SELL" and order.totalQuantity == 10
 
@@ -261,6 +262,75 @@ def test_close_is_noop_when_stop_filled_during_cancel(close_ib):
 
     assert result["status"] == "AlreadyFlat"
     assert ib.placed == []
+
+
+def test_close_refuses_when_the_stops_cancel_is_not_confirmed(close_ib):
+    """A full-size close sent while the stop may still fill can oversell into a short: an
+    unconfirmed cancel refuses the close (503, try again) and places nothing."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    ib.resting = [_resting(aapl, "SELL", 50)]
+
+    def no_confirmation(trade):
+        trade.orderStatus.status = "PendingCancel"
+
+    ib.on_cancel = no_confirmation
+
+    with pytest.raises(NotConnectedError, match=r"AAPL: not closed.*\[50\]"):
+        asyncio.run(position_service.close_position("AAPL"))
+    assert ib.placed == []
+
+
+def test_close_sizes_from_the_position_as_it_stands_after_the_refresh(close_ib, monkeypatch):
+    """Two closes of one position: the first filled while the second waited for the open-orders
+    refresh. Sizing the second from what it read before would sell 10 again: short 10."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+
+    async def first_close_fills():
+        ib._positions = []
+
+    monkeypatch.setattr(order_service, "refresh_open_orders", first_close_fills)
+
+    result = asyncio.run(position_service.close_position("AAPL"))
+
+    assert result["status"] == "AlreadyFlat" and ib.placed == []
+
+
+def test_two_closes_of_one_position_place_one_order(close_ib, monkeypatch):
+    """Concurrent closes are serialized per contract: the second sees the first's fill."""
+    aapl = Stock("AAPL", "", "USD", conId=265598)
+    ib = close_ib([_pos(aapl, 10)])
+    ib.next_status = "Filled"
+
+    async def refresh():
+        await asyncio.sleep(0.01)
+
+    real_place = ib.placeOrder
+
+    def place_and_fill(contract, order):
+        trade = real_place(contract, order)
+        ib._positions = []  # the market order fills at once
+        return trade
+
+    real_session_order = position_mod.session_orders.session_order
+
+    async def priced_slowly(*args):  # outside RTH the close is priced off a quote: an await
+        await asyncio.sleep(0.02)
+        return await real_session_order(*args)
+
+    monkeypatch.setattr(order_service, "refresh_open_orders", refresh)
+    monkeypatch.setattr(position_mod.session_orders, "session_order", priced_slowly)
+    ib.placeOrder = place_and_fill
+
+    async def run():
+        return await asyncio.gather(
+            position_service.close_position("AAPL"), position_service.close_position("AAPL")
+        )
+
+    results = asyncio.run(run())
+    assert len(ib.placed) == 1
+    assert sorted(r["status"] for r in results) == ["AlreadyFlat", "Filled"]
 
 
 # --- request timeouts / error envelope ---
@@ -312,8 +382,12 @@ def test_server_connectivity_tracking():
     epoch = conn.epoch
     conn._on_error(-1, 1100, "Connectivity lost", None)
     assert conn.server_connected is False
+    lost = []
+    conn.subscriptions_lost_callbacks = [lambda: lost.append(1)]
+    conn._on_error(-1, 1102, "Restored, data maintained", None)
+    assert conn.server_connected is True and lost == []
     conn._on_error(-1, 1101, "Restored, data lost", None)
-    assert conn.server_connected is True and conn.epoch == epoch + 1
+    assert lost == [1] and conn.epoch == epoch  # the session goes on
 
 
 # --- bracket orders ---
@@ -732,3 +806,147 @@ def test_every_share_of_the_lines_fits_the_account_limit():
     mcp = Path(__file__).parents[1] / "mcp_server.py"
     share = int(re.search(r'IB_MAX_MKT_LINES", "(\d+)"', mcp.read_text()).group(1))
     assert md.MAX_LINES + 4 * share <= 90
+
+
+def test_a_refused_depth_line_backs_off_instead_of_asking_every_poll(monkeypatch):
+    """12-09: IB refused every book (error 309) while this backend held 1 of the 3 lines, and
+    each poll asked again: 2,860 refused requests in 2.3 h. After a refusal the backend stays at
+    the books it holds for DEPTH_BACKOFF (a book it holds keeps working), then asks IB once more."""
+    from app.core import market_data as md
+    from app.core.errors import MarketDataError
+
+    asked: list[int] = []
+
+    class IB:
+        def isConnected(self):
+            return True
+
+        def reqMktDepth(self, contract, numRows, isSmartDepth):
+            asked.append(contract.conId)
+            return SimpleNamespace(domBids=[], domAsks=[])
+
+        def cancelMktDepth(self, contract, isSmartDepth=False):
+            asked.append(-contract.conId)
+
+    ib = IB()
+    monkeypatch.setattr(md, "ib_connection", SimpleNamespace(get_ib=lambda: ib, epoch=1))
+    budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
+    pool = md._DepthPool(budget)
+
+    def c(con_id):
+        return SimpleNamespace(conId=con_id, symbol=f"S{con_id}", exchange="SMART")
+
+    async def run():
+        async with pool.ticker(c(1), 10, True):  # the book this process holds
+            async with pool.ticker(c(2), 10, True):
+                budget.refused(c(2))  # IB: 309 for book 2, with only book 1 held here
+            assert budget.limit == 1 and pool.active() == 1
+            assert -2 not in asked, "cancelled a book IB never opened"
+            for _ in range(5):  # every poll of book 2 in the backoff: refused here, not by IB
+                with pytest.raises(MarketDataError, match="after IB refused a line"):
+                    async with pool.ticker(c(2), 10, True):
+                        pass
+            assert asked == [1, 2], "asked IB again inside the backoff"
+            async with pool.ticker(c(1), 10, True):  # the held book still reads
+                pass
+        budget._cap_until = 0.0  # DEPTH_BACKOFF later: IB is asked once more
+        async with pool.ticker(c(2), 10, True):
+            assert asked[-1] == 2 and budget.limit == 3
+        budget.refused(c(3))  # a refusal with none held elsewhere: no book at all, at once
+        async with pool.ticker(c(2), 10, True):  # ... except one already held
+            pass
+        pool.drop_all()
+        budget.refused(c(4))
+        assert budget.limit == 0
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        with pytest.raises(MarketDataError):
+            async with pool.ticker(c(5), 10, True):
+                pass
+        assert loop.time() - t0 < 0.5, "waited LINE_WAIT for a line IB won't give"
+
+    asyncio.run(run())
+
+
+def test_error_309_reaches_the_depth_budget(monkeypatch):
+    from app.core import market_data as md
+
+    assert md.depth_lines.refused in ib_connection.depth_full_callbacks  # wired at import
+    seen = []
+    monkeypatch.setattr(ib_connection, "depth_full_callbacks", [seen.append])
+    contract = SimpleNamespace(symbol="CNC", conId=13878278)
+    ib_connection._on_error(
+        442699, 309, "Max number (3) of market depth requests has been reached", contract
+    )
+    assert seen == [contract]
+
+
+def test_a_lasting_depth_refusal_backs_off_longer_and_warns_once(monkeypatch, caplog):
+    """12-10: another client held a depth line all day; the fixed 60 s back-off re-asked IB and
+    logged a warning every minute (277). While each re-probe is refused the wait doubles up to
+    DEPTH_BACKOFF_MAX and only the episode's first refusal warns; lines free for a while = a new
+    episode, back to the short wait and one warning."""
+    import logging
+
+    from app.core import market_data as md
+
+    clock = [1000.0]
+    monkeypatch.setattr(md.time, "monotonic", lambda: clock[0])
+    budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
+    c = SimpleNamespace(conId=7, symbol="RKT")
+    waits = []
+    with caplog.at_level(logging.DEBUG, logger="app.core.market_data"):
+        for _ in range(7):  # refused at every re-probe, right after each wait ends
+            budget.refused(c)
+            waits.append(budget.backoff)
+            assert budget.limit == 0
+            clock[0] += budget.backoff - 1.0
+            assert budget.limit == 0, "re-asked IB before the wait ended"
+            clock[0] += 2.0
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert waits == [60.0, 120.0, 240.0, 480.0, 900.0, 900.0, 900.0]
+        assert len(warnings) == 1 and budget.episode_refusals == 7
+        assert budget.limit == 3  # the last wait is over
+        clock[0] += 3600  # an hour with the lines free
+        budget.refused(c)  # a new episode
+        assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 1
+        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+        end = budget._cap_until
+        for _ in range(
+            5
+        ):  # refused again inside the 60 s wait (duplicate callbacks, requests in flight)
+            clock[0] += 10.0
+            budget.refused(c)
+            assert budget._cap_until == end, "a refusal during the wait pushed its end out"
+        assert budget.backoff == md.DEPTH_BACKOFF and budget.episode_refusals == 6
+        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+        clock[0] = end + 1.0
+        assert budget.limit == 3  # the wait ends on time
+
+
+def test_a_depth_episode_ends_in_health_once_the_re_probe_is_not_refused(monkeypatch):
+    """PR #401 kept the episode's refusal count and doubled wait until the NEXT refusal started a
+    new episode, so after the lines came back /health depth_lines still showed the last episode
+    (refusals 5, backoff_s 900). Once the re-probe after the wait draws no refusal for
+    DEPTH_BACKOFF (the window in which a refusal still counts as the same episode) it reads 0 /
+    DEPTH_BACKOFF; a refusal inside that window still continues the episode."""
+    from app.core import market_data as md
+
+    clock = [1000.0]
+    monkeypatch.setattr(md.time, "monotonic", lambda: clock[0])
+    budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
+    c = SimpleNamespace(conId=7, symbol="RKT")
+    for _ in range(3):  # refused at each re-probe: waits 60, 120, 240
+        budget.refused(c)
+        clock[0] += budget.backoff + 1.0
+    assert (budget.episode_refusals, budget.backoff) == (3, 240.0)  # re-probing now
+    clock[0] += md.DEPTH_BACKOFF - 2.0
+    assert (budget.episode_refusals, budget.backoff) == (3, 240.0)  # still inside the window
+    clock[0] += 2.0  # the re-probe went unrefused: the episode is over
+    assert (budget.episode_refusals, budget.backoff) == (0, md.DEPTH_BACKOFF)
+    assert budget.limit == 3
+    budget.refused(c)  # a later refusal is a new episode, as before
+    assert (budget.episode_refusals, budget.backoff) == (1, md.DEPTH_BACKOFF)
+    clock[0] += md.DEPTH_BACKOFF + 1.0  # refused again at its re-probe: the same episode
+    budget.refused(c)
+    assert (budget.episode_refusals, budget.backoff) == (2, 2 * md.DEPTH_BACKOFF)

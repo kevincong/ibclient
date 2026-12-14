@@ -27,7 +27,18 @@ on an opening fill, a number on a closing one; account-level, so a sell that red
 owner's long counts as a close). On 11-30..12-03 gap continuation's 15:55 closes were 1 of
 17 measured: nothing streamed their quote when they were sent.
 Arrivals older than ``STALE_S`` seconds are counted, not measured: the line may have
-moved since. The fills in ``excluded.json`` (e2e tests, fee probes) are reported on
+moved since.
+
+Stop fills: an order whose fills carry ``stopOrderType`` / ``stopPrice`` (``app/core/stop_fills.py``:
+the stop level TWS last reported before the fill, a trail's ratcheted ``trailStopPrice``) is
+measured against that level: ``stop_bp`` = side x (fill - stop) / stop in bp, positive = filled
+past the stop (paid), and ``stop_usd`` = shares x that distance; grouped by owner and by stop
+type, since a trail's (TRAIL / TRAIL LIMIT / FIX PEGGED) reported level can lag its last ratchet,
+which reads as a fill better than the stop. Beside it, the fill vs the mid of the quote already
+streaming when the stop filled (``stopBid`` / ``stopAsk``), in half-spreads, when that quote is
+fresh (``STALE_S``) and its mid within ``STOP_QUOTE_OFF`` of the fill: a line that had stopped
+updating can carry a young age and a price 1% away (ttr 12-09, MSTR 70.36 vs a 69.27 fill), so
+those are counted, not measured. The fills in ``excluded.json`` (e2e tests, fee probes) are reported on
 their own.
 
 Short sales and SSR: a sell is a short sale when the account's position in the symbol
@@ -59,6 +70,7 @@ from .reconcile import _when
 from .scorecard import EXECUTIONS_DIR, load_excluded, saved_days
 
 STALE_S = 5.0
+STOP_QUOTE_OFF = 0.005  # a stop-time quote whose mid is further than this from the fill: not used
 SSR_DROP = 0.9
 BARS_DIRS = ("backtest/data/scans_bars", "backtest/data/ttr_dyn")
 
@@ -201,6 +213,7 @@ def order_rows(fills: list[dict]) -> list[dict]:
             "ssr": None,
             "leg": "close" if any(_num(f.get("realizedPNL")) for f in fs) else "open",
         }
+        row.update(_stop_fields(fs, side, sh, price))
         if bid is None or ask is None or ask < bid or not sh or side is None:
             row["status"] = "no arrival" if bid is None else "unusable"
         elif age is not None and age > STALE_S:
@@ -213,6 +226,77 @@ def order_rows(fills: list[dict]) -> list[dict]:
             row["cost_usd"] = dist * sh
         rows.append(row)
     return rows
+
+
+def _stop_fields(fs: list[dict], side: int | None, sh: float, price: float) -> dict:
+    """A stop fill's level, its slippage past it and its fill vs the quote at the stop."""
+    with_stop = next((f for f in fs if f.get("stopOrderType")), None)
+    out: dict = {"stop_type": None, "stop_price": None, "stop_bp": None, "stop_usd": None}
+    out |= {"stop_hs": None, "stop_quote": "none"}
+    if with_stop is None:
+        return out
+    out["stop_type"] = with_stop["stopOrderType"]
+    stop = _num(with_stop.get("stopPrice"))
+    out["stop_price"] = stop
+    if stop is None or not stop > 0 or side is None or not sh:
+        return out
+    out["stop_bp"] = (
+        side * (price - stop) / stop * 1e4 + 0.0
+    )  # + 0.0: a sell at the stop reads 0, not -0
+    out["stop_usd"] = side * (price - stop) * sh + 0.0
+    bid, ask = _num(with_stop.get("stopBid")), _num(with_stop.get("stopAsk"))
+    age = _num(with_stop.get("stopQuoteAgeS"))
+    if bid is None or ask is None or not ask > bid:
+        return out
+    mid = (bid + ask) / 2
+    if age is not None and age > STALE_S:
+        out["stop_quote"] = "stale"
+    elif abs(price - mid) > STOP_QUOTE_OFF * mid:
+        out["stop_quote"] = "off"
+    else:
+        out["stop_quote"] = "used"
+        out["stop_hs"] = side * (price - mid) / ((ask - bid) / 2)
+    return out
+
+
+def _stop_summary(rows: list[dict]) -> str:
+    m = [r for r in rows if r["stop_bp"] is not None]
+    if not m:
+        return f"{len(rows)} stop orders, none with a level"
+    bps = [r["stop_bp"] for r in m]
+    worse, better = sum(b > 0 for b in bps), sum(b < 0 for b in bps)
+    quoted = [r["stop_hs"] for r in m if r["stop_quote"] == "used"]
+    off = sum(r["stop_quote"] in ("off", "stale") for r in m)
+    return (
+        f"{len(m)} of {len(rows)} with a level: median {statistics.median(bps):+.1f} bp, "
+        f"mean {statistics.mean(bps):+.1f} bp past the stop, ${sum(r['stop_usd'] for r in m):+.2f}; "
+        f"{worse} past it, {len(m) - worse - better} at it, {better} better; vs the quote at the "
+        f"stop: {len(quoted)} measured, median {_fmt(_median(quoted), '+.2f')} half-spreads"
+        f" ({off} quote(s) stale or off the fill)"
+    )
+
+
+def _stop_lines(day: list[dict]) -> list[str]:
+    stops = [r for r in day if r["stop_type"]]
+    if not stops:
+        return []
+    lines = [f"stop fills vs their stop level: {_stop_summary(stops)}"]
+    for title, key in (("owner", lambda r: r["owner"]), ("type", lambda r: r["stop_type"])):
+        groups: dict = {}
+        for r in stops:
+            groups.setdefault(key(r), []).append(r)
+        lines += [f"  {title} {g}: {_stop_summary(rs)}" for g, rs in sorted(groups.items())]
+    worst = sorted((r for r in stops if r["stop_usd"] is not None), key=lambda r: -r["stop_usd"])[
+        :3
+    ]
+    if worst:
+        lines.append("  costliest stop fills:")
+        lines += [
+            f"    {r['symbol']:<6} {r['stop_type']:<10} {r['shares']:>6g} sh @ {r['price']:.4f} "
+            f"stop {r['stop_price']:.4f} {r['owner']:<24} {r['stop_bp']:+.1f} bp ${r['stop_usd']:+.2f}"
+            for r in worst
+        ]
+    return lines
 
 
 def _median(values: list) -> float | None:
@@ -278,6 +362,7 @@ def report(
     if measured:
         lines.append("  costliest orders:")
         lines += [_row(r) for r in sorted(measured, key=lambda r: -r["cost_usd"])[:5]]
+    lines += _stop_lines(day)
     if test:
         lines.append(f"excluded (e2e / probe) orders: {_summary(test)}")
         lines += [_row(r) for r in test if r["status"] == "measured"]

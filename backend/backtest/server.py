@@ -75,7 +75,7 @@ class SimHTTP:
     async def get(self, path, params=None, headers=None) -> SimResponse:
         return await self.request("GET", path, params=params, headers=headers)
 
-    async def post(self, path, json=None, headers=None) -> SimResponse:
+    async def post(self, path, json=None, headers=None, timeout=None) -> SimResponse:
         return await self.request("POST", path, json=json, headers=headers)
 
     async def aclose(self) -> None:

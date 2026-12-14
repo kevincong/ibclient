@@ -118,9 +118,8 @@ ALGOS = [
             "TTR_EXCLUDE": PAPER_EXCLUDE,
             "TTR_DEPTH_LINES": "1",
             "TTR_RECORD_BOOKS": "1",  # the books it really traded on
-            # ST10 forward test from 2026-11-30 (user 11-27; also the script's
-            # default since 11-27): close a short
-            # that hasn't reached the break-even arm within 10 min.
+            # ST10 (the script's default too; passed its forward judge 12-08): close
+            # a short that hasn't reached the break-even arm within 10 min.
             "TTR_SHORT_TIME_STOP": "600",
             # The turn warm-up A/B (TTR_WARMUP_SECONDS / TTR_WARMUP_AB, 11-30..12-01)
             # is stopped (user 12-01): turns lasted a median 62 s instead of 180 s,
@@ -170,6 +169,9 @@ ALGOS = [
         "run_env": {
             "GAP_EXCLUDE": PAPER_EXCLUDE,
             "GAP_UNIVERSE_SCANS": "HIGH_OPEN_GAP,LOW_OPEN_GAP",
+            # exit in the closing auction (2026-12-12): nets more than the 15:55 close in the
+            # backtest on the recorded scan days 11-25..12-11 (+$0.075 a trade at Tiered)
+            "GAP_EXIT_MOC": "1",
         },
     },
     {

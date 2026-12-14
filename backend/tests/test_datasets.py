@@ -142,3 +142,9 @@ def test_the_sp500_membership_download_is_backed_up_as_market_data():
     entry = datasets.classify("backtest/data/sp500")
     assert entry is not None and entry.tier == "market" and not entry.sensitive
     assert "SOURCE.txt" in entry.regen
+
+
+def test_the_long_spy_qqq_minute_history_is_backed_up_as_market_data():
+    entry = classify("backtest/data/spyqqq1m")
+    assert entry is not None and entry.tier == "market" and not entry.sensitive
+    assert "--symbols SPY,QQQ" in entry.regen

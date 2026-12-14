@@ -56,3 +56,32 @@ def test_the_quotes_bar_close_fallback_survives_a_timeout(silent_ib):
     tick: a history timeout there must not fail the quote."""
     market_service._last_close.clear()
     assert asyncio.run(market_service._last_bar_close(SPY)) is None
+
+
+def test_history_fails_fast_while_tws_has_lost_ibs_servers(silent_ib, monkeypatch):
+    """12-10 night: with TWS cut off from IB's servers the data feed probe's SPY history (every
+    5 min) and any other bar / tick request still went to IB, waited out the 30 s timeout and its
+    cancel drew error 366. Now refused at once with a 503 (not [], which reads as "no bars"),
+    nothing sent; the same requests go out again once the link is back."""
+    from app.core.errors import NotConnectedError
+
+    async def stock(symbol):
+        return SPY
+
+    monkeypatch.setattr(ms.contracts, "stock", stock)
+    market_service._rvol_cache.clear()
+    market_service._flow_cache.clear()
+    monkeypatch.setattr(ib_connection, "server_connected", False)
+    for call in (
+        market_service.get_contract_history(SPY, "1 min", "1 D", use_rth=False),
+        market_service.get_history("SPY", "1 min", "1800 S", False),
+        market_service.get_relative_volume("SPY"),
+        market_service.get_order_flow("SPY"),
+    ):
+        with pytest.raises(NotConnectedError, match="IBKR's servers"):
+            asyncio.run(call)
+    assert silent_ib.sent == []  # nothing asked of IB
+    monkeypatch.setattr(ib_connection, "server_connected", True)
+    with pytest.raises(UpstreamTimeoutError):
+        asyncio.run(market_service.get_contract_history(SPY, "1 min", "1 D", use_rth=False))
+    assert silent_ib.sent[0][0] == "req"
