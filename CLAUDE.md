@@ -918,8 +918,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   signals go to `logs/top_trade_rate_turns.csv`. Pinned on paper 2026-11-30..12-01,
   then stopped: turns lasted a median 62 s instead of the 180 s it assumed, so a W
   turn had about 2 s left after its warm-up. To be redone once turns run full length.
-  Short time stop `TTR_SHORT_TIME_STOP` (seconds, default 600; 0 = off; the
-  ST10 forward test from 2026-11-30, back to 0 if it fails its judge) closes a
+  Short time stop `TTR_SHORT_TIME_STOP` (seconds, default 600; 0 = off; ST10,
+  which passed its forward judge on paper 12-02..12-08) closes a
   short that hasn't reached the break-even arm by then; longs have no time stop. Cooldown 10 min after losers, 5 min after winners
   (in memory: a restart clears them). The lean must be new
   (`TTR_FRESH_LEAN_BELOW`: the 5-read mean seen inside ±0.25 during the

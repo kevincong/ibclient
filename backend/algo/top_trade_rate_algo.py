@@ -149,9 +149,9 @@ FLIP_EXIT = os.environ.get("TTR_FLIP_EXIT", "0") != "0"
 # then is closed. The book lean has no measurable direction past ~10 min for
 # either side, and shorts held against the universe's up-drift ran into their
 # stops (paper 11-24/25: 1 win in 28; 5-s replay of the rule +$171 on 27 shorts,
-# every day positive; longs worse with it). Pre-registered ST10: judged on the
-# first 5 RTH days from 2026-11-30. Default 600 at the user's request (11-27)
-# ahead of that judge; if ST10 fails it, the default goes back to 0 (off).
+# every day positive; longs worse with it). Pre-registered ST10 passed its forward
+# judge (paper 12-02..12-08): +$165.91 over 120 shorts vs no short time stop, 4 of 5
+# days better.
 SHORT_TIME_STOP = int(os.environ.get("TTR_SHORT_TIME_STOP", "600"))
 FLIP_LINES = int(os.environ.get("TTR_FLIP_LINES", "2"))
 FLIP_MIN_PROFIT = float(os.environ.get("TTR_FLIP_MIN_PROFIT", "0"))  # $ net of fees
