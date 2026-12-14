@@ -871,7 +871,9 @@ stops) while market data isn't live, and follow a cancel-then-place
 convention for protective stops (never two live SELL stops on one position; ttr and ORB replace a
 stop only after `BackendClient.cancel_confirmed` says IB ended the old one unfilled: the backend answers
 a cancel when it sends it, and a stop that filled meanwhile, or is still cancelling, keeps its id and is
-looked at again on the next pass).
+looked at again on the next pass; VWAP, news and order flow confirm the cancel the same way before an exit sell, which
+is sized from their own count, so a stop or trail that filled while cancelling never leads to a second sell: what it
+sold is read back from the positions, the rest re-protected).
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
 `close_shifted`. The RTH entry algos (ORB, VWAP, gap continuation, top trade rate, order flow)
 enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective

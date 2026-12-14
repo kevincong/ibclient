@@ -488,16 +488,52 @@ class NewsSentimentAlgo:
             return
         # Outside RTH the broker TRAIL won't execute: cancel it and trail in-loop.
         if pos.broker_trail_id is not None:
-            await self.backend.cancel(pos.broker_trail_id)
-            pos.broker_trail_id = None
+            if not await self._release_trail(pos):
+                return
             log(f"[{pos.symbol}] left RTH -> managing trailing stop in software")
         if price <= floor:
             await self._exit(pos, session, "trailing")
 
-    async def _exit(self, pos: ActivePosition, session: str, reason: str) -> None:
-        if pos.broker_trail_id is not None:
-            await self.backend.cancel(pos.broker_trail_id)
+    async def _release_trail(self, pos: ActivePosition) -> bool:
+        """Cancel the broker trail before the software takes over or sells; True once IB
+        confirmed it ended unfilled. Not confirmed: it may still be working, so nothing is sold
+        this tick. Filled (all or part) before the cancel landed: selling pos.shares would open
+        a short, so nothing is sold; pos.shares becomes what the account still holds (the trail
+        is re-placed for it on the next RTH tick), and a flat position is booked from its fills
+        by the next positions read. Positions unreadable or not yet showing the fill (they lag
+        ~1 s): the trail id is kept and the next tick asks again."""
+        outcome = await self.backend.cancel_confirmed(pos.broker_trail_id, pos.symbol, pos.shares)
+        if outcome == "done":
             pos.broker_trail_id = None
+            return True
+        if outcome == "unknown":
+            log(
+                f"[{pos.symbol}] trail {pos.broker_trail_id} cancel not confirmed: retried next tick"
+            )
+            return False
+        positions = await self.backend.positions_or_none()
+        held = (
+            None
+            if positions is None
+            else int((positions.get(pos.symbol) or {}).get("position") or 0)
+        )
+        if held is None or held >= pos.shares:
+            log(
+                f"[{pos.symbol}] trail {pos.broker_trail_id} filled; positions not read yet: retried next tick"
+            )
+            return False
+        pos.broker_trail_id = None
+        if held > 0:
+            log(f"[{pos.symbol}] trail sold {pos.shares - held} before its cancel; {held} left")
+            pos.shares = held
+        else:
+            log(f"[{pos.symbol}] trail filled before its cancel: exit booked from its fills")
+        return False
+
+    async def _exit(self, pos: ActivePosition, session: str, reason: str) -> None:
+        if pos.broker_trail_id is not None and not await self._release_trail(pos):
+            pos.pending_exit = reason
+            return
         limit_price = await self._marketable_limit(pos.symbol, "SELL", session)
         if limit_price is None:
             pos.pending_exit = reason
