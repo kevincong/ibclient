@@ -23,7 +23,9 @@ Discord server through incoming webhooks, one per channel, from the repo-root
   session, an owned position whose stops cover it not exactly once for DN_PROT_GRACE_SECONDS
   (20; where a stop is expected: an algo's own exit leaves seconds without one), an algo that
   stopped running, new error lines in an algo's log (once per algo per DN_REALERT_MINUTES, not
-  while TWS is down).
+  while TWS is down), IB requests going unanswered (/health ``ib_runtime``: abandoned + timed
+  out + failed over the last hour at or above DN_IB_REQUESTS_ALERT and a quarter of the requests
+  sent, with the IB error codes that grew most).
 
 - ``DISCORD_WEBHOOK_CLAUDE``: never posted by the loop. ``note`` posts one
   status note there (the research loop's updates):
@@ -91,6 +93,14 @@ DAILY_LOSS_CLEAR = 0.8
 # fill and read -832..-2,502 while realized and unrealized barely moved; twice it read about -600 5-40 s later.
 # The alert waits until the loss has lasted this long (polls every DN_POLL_SECONDS).
 DAILY_LOSS_GRACE_SECONDS = float(os.environ.get("DN_DAILY_LOSS_GRACE_SECONDS", "30"))
+
+# IB requests that ended unanswered (ib_async's abandoned + timed_out + failed, /health ib_runtime) over the
+# last hour at or above this, and at least IB_REQUESTS_SHARE of the requests sent, alert; 0 = off. 12-02..12-13
+# hourly records (backtest/data/ib_events): outside two incidents at most 169 an hour (8% of those sent); 12-10
+# 01-08h ~740 of ~1,750 an hour (IB error 366 ~500 an hour), 12-12 12-16h 231-1,902 of 241-1,914.
+IB_REQUESTS_ALERT = int(os.environ.get("DN_IB_REQUESTS_ALERT", "200"))
+IB_REQUESTS_SHARE = 0.25
+IB_REQUESTS_WINDOW_SECONDS = 3600.0
 
 log = make_logger("discord_notifier")
 
@@ -207,6 +217,35 @@ def health_alerts(health: dict | None, now: datetime) -> dict[str, str]:
     return found
 
 
+def runtime_sample(health: dict | None, at: float) -> tuple | None:
+    """(time, IB session start, unanswered, sent, error counts) from /health ib_runtime; None without one."""
+    rt = (health or {}).get("ib_runtime")
+    if not isinstance(rt, dict) or not isinstance(rt.get("requests"), dict):
+        return None
+    req = rt["requests"]
+    bad = sum(int(req.get(k) or 0) for k in ("abandoned", "timed_out", "failed"))
+    return at, rt.get("since"), bad, int(req.get("opened") or 0), dict(rt.get("errors") or {})
+
+
+def request_alerts(samples: list[tuple]) -> dict[str, str]:
+    """Alert when IB requests went unanswered between the first and the last sample (one IB session,
+    oldest first): at least IB_REQUESTS_ALERT of them and IB_REQUESTS_SHARE of those sent."""
+    if not IB_REQUESTS_ALERT or len(samples) < 2:
+        return {}
+    t0, _, bad0, sent0, err0 = samples[0]
+    t1, _, bad1, sent1, err1 = samples[-1]
+    bad, sent = bad1 - bad0, sent1 - sent0
+    if bad < IB_REQUESTS_ALERT or bad < IB_REQUESTS_SHARE * max(sent, 1):
+        return {}
+    grew = {c: n - int(err0.get(c) or 0) for c, n in err1.items() if n - int(err0.get(c) or 0) > 0}
+    codes = ", ".join(f"{c} x{n}" for c, n in sorted(grew.items(), key=lambda x: -x[1])[:3])
+    return {
+        "ib_requests": f"🟠 IB requests going unanswered: {bad} of {sent} in the last "
+        f"{max(1, round((t1 - t0) / 60))} min (abandoned / timed out / failed)"
+        + (f"; IB errors {codes}" if codes else "")
+    }
+
+
 def pnl_alerts(
     rows: list[dict] | None, limit: float = DAILY_LOSS_ALERT, active: frozenset[str] = frozenset()
 ) -> dict[str, str]:
@@ -284,6 +323,7 @@ class DiscordNotifier:
         self.failures: dict[str, int] = {}  # channel -> posts failed in a row
         self.paused_until: dict[str, float] = {}  # channel -> monotonic time of the next try
         self.errors_seen: dict[str, tuple] = {}
+        self.runtime: list[tuple] = []  # runtime_sample()s of the last hour, one IB session
         self.pending_alerts: dict[
             str, str
         ] = {}  # alert key -> text not posted yet  # algo -> (run log file, error count)
@@ -411,6 +451,7 @@ class DiscordNotifier:
     ) -> list[str]:
         """Post the alerts that are new, or due again; returns what was posted."""
         found = health_alerts(health, now_ny())
+        found |= self._request_alerts(health)
         found |= pnl_alerts(pnl, active=frozenset(self.since))
         for a in algos or []:
             found |= protection_alerts(a)
@@ -453,6 +494,18 @@ class DiscordNotifier:
                     self.was_running.discard(key.split(":", 1)[1])  # told once
             return list(due.values())
         return []
+
+    def _request_alerts(self, health: dict | None) -> dict[str, str]:
+        """request_alerts over the last hour's /health samples of the current IB session."""
+        sample = runtime_sample(health, clock.monotonic())
+        if sample is None:
+            return {}
+        if self.runtime and self.runtime[-1][1] != sample[1]:
+            self.runtime = []  # a new IB session: its counts start again
+        self.runtime.append(sample)
+        cutoff = sample[0] - IB_REQUESTS_WINDOW_SECONDS
+        self.runtime = [s for s in self.runtime if s[0] >= cutoff]
+        return request_alerts(self.runtime)
 
     def _change_alerts(self, algos: list[dict] | None) -> dict[str, str]:
         """Alerts that compare with the previous poll: new error lines in an

@@ -596,3 +596,48 @@ def test_queued_error_counts_and_a_stopped_algo_still_post_after_their_key_clear
     down["ok"] = True
     lines = run(n.check_alerts(ok, [algo(4)]))  # restarted before the post went out
     assert any("orb stopped running" in x for x in lines)  # still told once
+
+
+def _rt(since, opened, abandoned, errors=None, timed_out=0):
+    return {"ib_connected": True, "ib_server_connected": True, "market_data": {"live": True},
+            "ib_runtime": {"since": since, "errors": errors or {},
+                           "requests": {"opened": opened, "abandoned": abandoned,
+                                        "timed_out": timed_out, "failed": 0}}}  # fmt: skip
+
+
+def test_ib_requests_going_unanswered_alert_and_a_normal_hour_does_not(dn, monkeypatch):
+    """The hourly ib_runtime records of 12-04 00h (77 of 1,846 abandoned: normal) and 12-10 01h
+    (701 of 1,516 abandoned, IB error 366 x399): only the second alerts, naming the error."""
+    mod, n = dn
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
+    s = "2026-12-03T23:46:00-05:00"
+    assert not any("unanswered" in x for x in run(n.check_alerts(_rt(s, 5000, 100), [])))
+    t["now"] += 3500
+    assert not any("unanswered" in x for x in run(n.check_alerts(_rt(s, 6846, 177), [])))
+    s = "2026-12-09T23:45:19-05:00"
+    run(n.check_alerts(_rt(s, 825, 15, {"162": 7}), []))
+    t["now"] += 3500
+    lines = run(n.check_alerts(_rt(s, 2341, 716, {"162": 19, "366": 399}), []))
+    hit = [x for x in lines if "unanswered" in x]
+    assert hit and "701 of 1516" in hit[0] and "366 x399" in hit[0]
+
+
+def test_ib_request_counts_restart_with_a_new_session_and_age_out(dn, monkeypatch):
+    mod, n = dn
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mod.clock, "monotonic", lambda: t["now"])
+    run(n.check_alerts(_rt("a", 1000, 900), []))
+    t["now"] += 60
+    # a new IB session's counts start at 0: never a negative or a carried-over delta
+    assert not any("unanswered" in x for x in run(n.check_alerts(_rt("b", 300, 250), [])))
+    t["now"] += 60
+    lines = run(n.check_alerts(_rt("b", 600, 500), []))
+    assert any("250 of 300" in x for x in lines)  # timed_out counts too: see the next case
+    # an hour later the burst has aged out: the alert clears
+    t["now"] += mod.IB_REQUESTS_WINDOW_SECONDS + 1
+    run(n.check_alerts(_rt("b", 700, 501), []))
+    assert "ib_requests" not in n.since
+    assert mod.request_alerts([(0, "c", 0, 300, {}), (60, "c", 210, 300, {})])  # timed out / failed
+    assert not mod.request_alerts([(0, "c", 0, 0, {}), (60, "c", 199, 200, {})])  # under 200
+    assert not mod.request_alerts([(0, "c", 0, 0, {}), (60, "c", 300, 2000, {})])  # under a quarter
