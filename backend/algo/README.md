@@ -287,9 +287,9 @@ distance, capped at $1,500 notional:
   book lean shows no direction past ~10 min for either side, and shorts held
   against the scanner names' up-drift ran into their stops (11-24/25: 1 win in
   28 shorts). A 5-s replay of the rule on the real shorts: +$171 on 27 trades,
-  positive on each day, stable at 5-20 min; on longs it loses. Judged once on
-  the first 5 RTH days from 2026-11-30. 600 is the default ahead of that judge
-  (user 11-27); if ST10 fails it, the default goes back to 0 (off).
+  positive on each day, stable at 5-20 min; on longs it loses. It passed its
+  pre-registered forward judge (paper, 12-02..12-08, 5 RTH days): +$165.91 over
+  120 shorts against no short time stop, better on 4 of the 5 days.
 - **A time / flip close that fails** puts the protective stop back. If the close
   found no position (the backend answered 404: a broker exit filled first), the
   algo re-reads positions and sizes that stop to the shares still held, or places
