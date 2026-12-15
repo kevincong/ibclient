@@ -916,12 +916,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   size). Set to 0.5 it adds a half-size take-profit at +0.5×stop joining the
   stop's OCA group after the fill. The software ladder (all-cost break-even
   at +0.5×stop, trail at +1×stop) is the fallback.
-  Turn warm-up A/B (`TTR_WARMUP_SECONDS`, `TTR_WARMUP_AB=1`; off in the
-  script): each depth turn is randomly arm A (as before) or W (no entry in the
-  turn's first 60 s; the reads still accumulate); turns, signals and W-blocked
-  signals go to `logs/top_trade_rate_turns.csv`. Pinned on paper 2026-11-30..12-01,
-  then stopped: turns lasted a median 62 s instead of the 180 s it assumed, so a W
-  turn had about 2 s left after its warm-up. To be redone once turns run full length.
+  A turn warm-up A/B (no entry in a turn's first 60 s) ran on paper 2026-11-30..12-01 and was
+  removed: turns lasted a median 62 s, not the 180 s it assumed (a new test needs new code).
   Short time stop `TTR_SHORT_TIME_STOP` (seconds, default 600; 0 = off; ST10,
   which passed its forward judge on paper 12-02..12-08) closes a
   short that hasn't reached the break-even arm by then; longs have no time stop. Cooldown 10 min after losers, 5 min after winners
