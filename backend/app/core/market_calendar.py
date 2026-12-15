@@ -3,7 +3,9 @@
 Pure Python (no IB imports) so both the backend and the standalone algos
 (via ``algo/utils``) share one definition, including exchange holidays and
 1 pm early closes. The tables are hardcoded from the NYSE calendar; extend
-them each year.
+them each year. 2015-2025 are listed too, so backtests and judges on historical bars see the
+holidays and 13:00 closes those years had (taken from the regular-session 1-min bars, SPY
+2015-2024 and TLT 2025, and checked against NYSE's holiday rules).
 """
 
 from datetime import date, datetime, time, timedelta
@@ -20,9 +22,124 @@ EXT_PRE_OPEN = time(4, 0)
 EXT_POST_CLOSE = time(20, 0)
 EARLY_EXT_POST_CLOSE = time(17, 0)
 
-# NYSE full-day closures.
+# NYSE full-day closures (two special ones: national days of mourning, 2018-12-05 and 2025-01-09).
 HOLIDAYS = frozenset(
     {
+        # 2015
+        date(2015, 1, 1),
+        date(2015, 1, 19),
+        date(2015, 2, 16),
+        date(2015, 4, 3),
+        date(2015, 5, 25),
+        date(2015, 7, 3),
+        date(2015, 9, 7),
+        date(2015, 11, 26),
+        date(2015, 12, 25),
+        # 2016
+        date(2016, 1, 1),
+        date(2016, 1, 18),
+        date(2016, 2, 15),
+        date(2016, 3, 25),
+        date(2016, 5, 30),
+        date(2016, 7, 4),
+        date(2016, 9, 5),
+        date(2016, 11, 24),
+        date(2016, 12, 26),
+        # 2017
+        date(2017, 1, 2),
+        date(2017, 1, 16),
+        date(2017, 2, 20),
+        date(2017, 4, 14),
+        date(2017, 5, 29),
+        date(2017, 7, 4),
+        date(2017, 9, 4),
+        date(2017, 11, 23),
+        date(2017, 12, 25),
+        # 2018
+        date(2018, 1, 1),
+        date(2018, 1, 15),
+        date(2018, 2, 19),
+        date(2018, 3, 30),
+        date(2018, 5, 28),
+        date(2018, 7, 4),
+        date(2018, 9, 3),
+        date(2018, 11, 22),
+        date(2018, 12, 5),  # national day of mourning (G. H. W. Bush)
+        date(2018, 12, 25),
+        # 2019
+        date(2019, 1, 1),
+        date(2019, 1, 21),
+        date(2019, 2, 18),
+        date(2019, 4, 19),
+        date(2019, 5, 27),
+        date(2019, 7, 4),
+        date(2019, 9, 2),
+        date(2019, 11, 28),
+        date(2019, 12, 25),
+        # 2020
+        date(2020, 1, 1),
+        date(2020, 1, 20),
+        date(2020, 2, 17),
+        date(2020, 4, 10),
+        date(2020, 5, 25),
+        date(2020, 7, 3),
+        date(2020, 9, 7),
+        date(2020, 11, 26),
+        date(2020, 12, 25),
+        # 2021
+        date(2021, 1, 1),
+        date(2021, 1, 18),
+        date(2021, 2, 15),
+        date(2021, 4, 2),
+        date(2021, 5, 31),
+        date(2021, 7, 5),
+        date(2021, 9, 6),
+        date(2021, 11, 25),
+        date(2021, 12, 24),
+        # 2022
+        date(2022, 1, 17),
+        date(2022, 2, 21),
+        date(2022, 4, 15),
+        date(2022, 5, 30),
+        date(2022, 6, 20),
+        date(2022, 7, 4),
+        date(2022, 9, 5),
+        date(2022, 11, 24),
+        date(2022, 12, 26),
+        # 2023
+        date(2023, 1, 2),
+        date(2023, 1, 16),
+        date(2023, 2, 20),
+        date(2023, 4, 7),
+        date(2023, 5, 29),
+        date(2023, 6, 19),
+        date(2023, 7, 4),
+        date(2023, 9, 4),
+        date(2023, 11, 23),
+        date(2023, 12, 25),
+        # 2024
+        date(2024, 1, 1),
+        date(2024, 1, 15),
+        date(2024, 2, 19),
+        date(2024, 3, 29),
+        date(2024, 5, 27),
+        date(2024, 6, 19),
+        date(2024, 7, 4),
+        date(2024, 9, 2),
+        date(2024, 11, 28),
+        date(2024, 12, 25),
+        # 2025
+        date(2025, 1, 1),
+        date(2025, 1, 9),  # national day of mourning (J. Carter)
+        date(2025, 1, 20),
+        date(2025, 2, 17),
+        date(2025, 4, 18),
+        date(2025, 5, 26),
+        date(2025, 6, 19),
+        date(2025, 7, 4),
+        date(2025, 9, 1),
+        date(2025, 11, 27),
+        date(2025, 12, 25),
         # 2026
         date(2026, 1, 1),
         date(2026, 1, 19),
@@ -61,6 +178,41 @@ HOLIDAYS = frozenset(
 # NYSE 1:00 pm early closes (extended hours end 5:00 pm).
 EARLY_CLOSES = frozenset(
     {
+        # 2015
+        date(2015, 11, 27),
+        date(2015, 12, 24),
+        # 2016
+        date(2016, 11, 25),
+        # 2017
+        date(2017, 7, 3),
+        date(2017, 11, 24),
+        # 2018
+        date(2018, 7, 3),
+        date(2018, 11, 23),
+        date(2018, 12, 24),
+        # 2019
+        date(2019, 7, 3),
+        date(2019, 11, 29),
+        date(2019, 12, 24),
+        # 2020
+        date(2020, 11, 27),
+        date(2020, 12, 24),
+        # 2021
+        date(2021, 11, 26),
+        # 2022
+        date(2022, 11, 25),
+        # 2023
+        date(2023, 7, 3),
+        date(2023, 11, 24),
+        # 2024
+        date(2024, 7, 3),
+        date(2024, 11, 29),
+        date(2024, 12, 24),
+        # 2025
+        date(2025, 7, 3),
+        date(2025, 11, 28),
+        date(2025, 12, 24),
+        # 2026
         date(2026, 11, 27),
         date(2026, 12, 24),
         date(2027, 11, 26),
