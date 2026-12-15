@@ -121,9 +121,6 @@ ALGOS = [
             # ST10 (the script's default too; passed its forward judge 12-08): close
             # a short that hasn't reached the break-even arm within 10 min.
             "TTR_SHORT_TIME_STOP": "600",
-            # The turn warm-up A/B (TTR_WARMUP_SECONDS / TTR_WARMUP_AB, 11-30..12-01)
-            # is stopped (user 12-01): turns lasted a median 62 s instead of 180 s,
-            # so a W turn had ~2 s left after its 60-s warm-up. Redo after the turn fix.
         },
     },
     {

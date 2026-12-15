@@ -80,7 +80,6 @@ import asyncio
 import json
 import math
 import os
-import random
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -177,15 +176,6 @@ EXCLUDE = {s.strip().upper() for s in os.environ.get("TTR_EXCLUDE", "").split(",
 # crossed the entry threshold. A book already leaning when its turn starts
 # is a standing state, not a signal. 0: off.
 FRESH_LEAN_BELOW = float(os.environ.get("TTR_FRESH_LEAN_BELOW", "0.25"))
-# Turn warm-up A/B (user 11-27; off in the script, pinned in the paper run_env
-# from 2026-11-30): entries fire 10-60 s into a turn on too few reads to judge
-# a book's own predictability. With TTR_WARMUP_SECONDS > 0 and TTR_WARMUP_AB=1
-# each depth turn is randomly arm "A" (as before) or arm "W" (no entry in the
-# first TTR_WARMUP_SECONDS of the turn; reads still accumulate). Every turn and
-# every signal is logged to logs/top_trade_rate_turns.csv for the judge.
-# TTR_WARMUP_AB=0 with a warm-up applies it to every turn.
-WARMUP_SECONDS = int(os.environ.get("TTR_WARMUP_SECONDS", "0"))
-WARMUP_AB = os.environ.get("TTR_WARMUP_AB", "0") == "1"
 # Contract types allowed (IB ContractDetails.stockType). ETFs, leveraged and
 # inverse ones included, trade like any stock: the algo goes both ways, so an
 # inverse ETF is just another book. Unknown type (lookup failed) is allowed
@@ -451,13 +441,6 @@ class ActivePosition:
         return round(self.entry_price * (1 - self.side * self.stop_pct), 2)
 
 
-def warmup_label() -> str:
-    """The turn warm-up setting for the start banner (see WARMUP_SECONDS)."""
-    if WARMUP_SECONDS <= 0:
-        return "off"
-    return f"{WARMUP_SECONDS}s " + ("A/B" if WARMUP_AB else "every turn")
-
-
 @dataclass
 class Watch:
     """A symbol being watched for an imbalance, ready to enter at once: its
@@ -710,9 +693,7 @@ class TopTradeRateAlgo:
         self._quotes: dict[str, tuple[float, float]] = {}
         self._bars: dict[str, list[dict]] = {}
         self._turn_started: dict[str, float] = {}
-        self._turn_arm: dict[str, str] = {}  # "A" | "W" per symbol's current turn
         self._open_turns: set[str] = set()  # turns logged as started, not yet as ended
-        self._arm_rng = random.Random(now_ny().date().isoformat())
         self.ranked: list[RankCandidate] = []
         self._rank_time: float | None = None  # this scan's ranking, logged after the depth lines
 
@@ -1007,7 +988,7 @@ class TopTradeRateAlgo:
             if symbol not in self.watching:  # a new turn starts
                 self._last_watched[symbol] = clock.monotonic()
                 self._turn_started[symbol] = clock.monotonic()
-                self._start_turn_arm(symbol)
+                self._start_turn(symbol)
             watch = await self._prepare_watch(symbol)
             if watch:
                 if symbol in self.watching:  # still watched: its window stays valid
@@ -1028,16 +1009,11 @@ class TopTradeRateAlgo:
             + (f" | guarding: {', '.join(self.guarding)}" if self.guarding else "")
         )
 
-    def _start_turn_arm(self, symbol: str) -> None:
-        """Log the new turn and, with the warm-up on, pick its arm (see
-        WARMUP_SECONDS; arm "-" = no warm-up test running)."""
+    def _start_turn(self, symbol: str) -> None:
+        """Log the new turn (arm "-": the turns file keeps the column of the warm-up A/B
+        that ran 11-30..12-01, so its readers and the file's header stay as they were)."""
         self._open_turns.add(symbol)
-        if WARMUP_SECONDS <= 0:
-            self._log_turn(symbol, "-", "turn")
-            return
-        arm = "W" if (not WARMUP_AB or self._arm_rng.random() < 0.5) else "A"
-        self._turn_arm[symbol] = arm
-        self._log_turn(symbol, arm, "turn")
+        self._log_turn(symbol, "-", "turn")
 
     def _end_turns(
         self, still: set[str], held: set[str], scanned: set[str], refused: set[str]
@@ -1055,7 +1031,7 @@ class TopTradeRateAlgo:
                 why = "dropped"  # refused by _prepare_watch or the universe guard
             else:
                 why = "outranked"
-            self._log_turn(symbol, self._turn_arm.get(symbol, "-"), f"end: {why}")
+            self._log_turn(symbol, "-", f"end: {why}")
             self._open_turns.discard(symbol)
 
     def _end_session_turns(self) -> None:
@@ -1063,7 +1039,7 @@ class TopTradeRateAlgo:
         session's end cut off (12-02..12-03: they had none, so a span read from the turns file
         ran on to the name's next turn, often the next day)."""
         for symbol in sorted(self._open_turns):
-            self._log_turn(symbol, self._turn_arm.get(symbol, "-"), "end: session end")
+            self._log_turn(symbol, "-", "end: session end")
         self._open_turns.clear()
         self.watching = {}
 
@@ -1082,12 +1058,6 @@ class TopTradeRateAlgo:
             )
         except OSError as e:
             log(f"[{symbol}] turn log write failed: {e}")
-
-    def _in_warmup(self, symbol: str) -> bool:
-        """True while the symbol's turn is arm W and still inside its warm-up."""
-        if WARMUP_SECONDS <= 0 or self._turn_arm.get(symbol) != "W":
-            return False
-        return clock.monotonic() - self._turn_started.get(symbol, 0.0) < WARMUP_SECONDS
 
     async def _ranked_order(self, eligible: list[str], symbols: list[str]) -> list[str]:
         """Eligible symbols in the order they should get depth: best score
@@ -1370,11 +1340,6 @@ class TopTradeRateAlgo:
                     watch.calm = True
                 if not watch.calm:
                     side = 0  # leaning since before we looked: not a new lean
-            if (side > 0 or (side < 0 and shorts_ok)) and self._in_warmup(watch.symbol):
-                self._log_turn(
-                    watch.symbol, "W", "blocked", sum(watch.samples) / len(watch.samples)
-                )
-                continue  # warm-up arm: the reads stay, the entry waits
             if side > 0 or (side < 0 and shorts_ok):
                 signals.append((watch, side))
         if signals:
@@ -1393,7 +1358,7 @@ class TopTradeRateAlgo:
             f"{len(watch.samples)} polls -> {'long' if side > 0 else 'short'}"
         )
         # always, so signals per watch can be read from the turns file with the A/B off too
-        self._log_turn(symbol, self._turn_arm.get(symbol, "-"), "signal", mean)
+        self._log_turn(symbol, "-", "signal", mean)
         blocker = await self._entry_blocker()
         if blocker:
             log(f"[{symbol}] entry blocked: {blocker}")
@@ -2481,7 +2446,7 @@ class TopTradeRateAlgo:
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
             f"breakeven@{BREAKEVEN_FRACTION}xStop scale-out={SCALE_OUT_FRACTION} | "
-            f"short_time_stop={SHORT_TIME_STOP}s warmup={warmup_label()}"
+            f"short_time_stop={SHORT_TIME_STOP}s"
         )
         # These run independently so a slow scan or entry never starves position
         # monitoring.
