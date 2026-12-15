@@ -170,6 +170,23 @@ def test_variants_add_the_local_table_to_the_public_one(tmp_path):
     assert any("listed twice" in p for p in problems)
 
 
+def test_a_judge_counts_its_own_registered_variants_once(monkeypatch):
+    """12-14 R68: a 2-variant test on a new dataset, registered (table count 2), got N 4 and bar 2.31
+    from bar(): its own variants counted twice. A judge runs after registration, so N = the table's
+    count (the README's rule: every variant the table counts, its own included); a draft asks
+    bar_new (table + own); a test missing from the table is refused, not given a lower bar."""
+    m = _multiplicity()
+    table = {"new set": 2, "old set": 7, "unadded": 1}
+    monkeypatch.setattr(m, "variants", lambda d: table[d])
+    assert m.bar("new set", own=2, df=51) == (2, m.t_bar(2, 51))
+    assert m.t_bar(2, 51) == pytest.approx(2.008, abs=1e-3)
+    assert m.bar("old set", own=2)[0] == 7
+    assert m.bar_new("old set", own=2)[0] == 9 and m.bar_new(None, own=2)[0] == 2
+    with pytest.raises(ValueError, match="add the test's variants"):
+        m.bar("unadded", own=3)
+    assert "(2 variants on new set, df 51)" in m.evidence(2.5, "new set", 2, 51)
+
+
 def test_a_pass_must_clear_the_bar_for_every_variant_its_dataset_has_seen(tmp_path):
     reg, m = _registry(), _multiplicity()
     judges = tmp_path / "judges"
@@ -257,10 +274,11 @@ def test_a_pass_may_count_its_own_variants_effectively(tmp_path, monkeypatch):
         "must be between" in p
         for p in problems(f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 0 effective of 20)")
     )
-    monkeypatch.setattr(m, "variants", lambda dataset: {"judgeset": 19}[dataset])
+    # registered, the table holds the test's own 3 effective: 19 + 3 (counted once)
+    monkeypatch.setattr(m, "variants", lambda dataset: {"judgeset": 22}[dataset])
     text = m.evidence(3.0, "judgeset", own=3, df=None, raw=20)
     assert text == f"t 3.00 >= bar {b:.2f} (22 variants on judgeset, own 3 effective of 20)"
-    assert m.pass_problems("R1", text, {"judgeset": 19}) == []
+    assert m.pass_problems("R1", text, {"judgeset": 22}) == []
 
 
 def test_the_effective_cli_reads_a_results_csv(tmp_path):

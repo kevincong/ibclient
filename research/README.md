@@ -18,7 +18,7 @@ checkout it runs in, so run them in the main checkout where the data is.
 | `cost_frontier.py` | **H-COST**: round-trip cost (spread plus IBKR fixed commission) by order size, taker vs maker entry | `data/quotes` | `cost_frontier.py` |
 | `explore_signals.py` | the book-signal detector the book judges share | | imported |
 | `tick_synth.py` | a synthetic tick generator, to smoke-test tick judges (the numbers mean nothing) | | `tick_synth.py OUT_DIR K` |
-| `multiplicity.py` | the t a PASS needs after the variants its dataset has seen (REGISTRY's variants table, Bonferroni, Student t for few units; floor 2.0) | `REGISTRY.md` | `multiplicity.py ["DATASET" OWN DF]`; imported by judges (`bar`, `evidence`) |
+| `multiplicity.py` | the t a PASS needs after the variants its dataset has seen (REGISTRY's variants table, Bonferroni, Student t for few units; floor 2.0) | `REGISTRY.md` | `multiplicity.py ["DATASET" OWN DF]`; imported by judges (`bar`: the table's count, the test's own variants included once; `evidence`); drafts use `bar_new` (table + own) |
 
 Days are `YYYY-MM-DD`. The tune days pick one (signal, horizon) per symbol; the judge days decide.
 
