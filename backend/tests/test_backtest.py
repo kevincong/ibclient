@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from backtest import fetch, report, runner, vclock
 from backtest.broker import SimBroker
-from backtest.data import DataStore
+from backtest.data import DataStore, ny_date
 from backtest.server import SimBackend
 from backtest.synth import MarketSim, SimParams
 
@@ -988,6 +988,53 @@ def test_fetch_stops_on_a_backend_error_instead_of_leaving_a_hole(tmp_path, monk
     # (3 pages of 5 trading days were stored: 10 of the 25 are left)
     assert incomplete == [
         "SOXL: 1-minute bars stopped at 2026-10-18; resume: --symbols SOXL --end 2026-10-18 --days 10"
+    ]
+
+
+def test_fetch_asks_quotes_again_and_reports_a_page_left_without_them(tmp_path, monkeypatch):
+    """12-14: one IB timeout on a page's BID_ASK request left 5 days of TLT minutes with trades
+    but no quotes, said only in the log, and the fetch exited 0. A failed quote request is asked
+    again (a transient timeout then fills the page); one that keeps failing is INCOMPLETE with
+    the arguments that refill that page."""
+    import httpx
+
+    monkeypatch.setattr(fetch, "RETRY_PAUSE", 0.0)
+    quote_asks: dict = {}
+    flaky = iter([True])  # the first quote ask of the newest page fails once
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/market/contract/"):
+            return httpx.Response(200, json={"success": True, "data": {}})
+        params = dict(request.url.params)
+        end = params.get("end")
+        day = {None: "2026-11-09", "2026-11-08": "2026-10-26"}.get(end)
+        if day is None:
+            return httpx.Response(200, json={"success": True, "data": []})
+        if "quotes" in params:
+            quote_asks[end] = quote_asks.get(end, 0) + 1
+            timeout = {"success": False, "detail": "IBKR did not answer historical data for X"}
+            if end == "2026-11-08" or (end is None and next(flaky, False)):
+                return httpx.Response(504, json=timeout)
+        bar = {
+            "date": f"{day} 09:30:00-05:00",
+            "open": 5,
+            "high": 6,
+            "low": 4,
+            "close": 5,
+            "volume": 1,
+        }
+        return httpx.Response(200, json={"success": True, "data": [bar]})
+
+    store, said = DataStore(str(tmp_path / "f")), []
+    incomplete = fetch.fetch(
+        store, "http://b", ["TLT"], days=10, quotes=True, say=said.append,
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert quote_asks == {None: 2, "2026-11-08": fetch.EMPTY_RETRIES + 1}
+    assert [str(ny_date(b.ts)) for b in store._raw_bars("TLT", "1min_bidask")] == ["2026-11-09"]
+    assert incomplete == [
+        "TLT: no quotes for the 5 trading days to 2026-11-08; "
+        "refill: --symbols TLT --end 2026-11-08 --days 5 --quotes"
     ]
 
 

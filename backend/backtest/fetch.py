@@ -160,11 +160,25 @@ def fetch(
                 pages += 1
                 pending["1min"] += rows
                 if quotes:
-                    real, error = get(f"/market/history/{symbol}", quotes="true", **params)
+                    # asked again like the bars: one IB timeout left a page of minutes with
+                    # trades but no quotes, reported only in the log (12-14: 16 TLT pages)
+                    for attempt in range(EMPTY_RETRIES + 1):
+                        real, error = get(f"/market/history/{symbol}", quotes="true", **params)
+                        if real:
+                            break
+                        if attempt < EMPTY_RETRIES:
+                            time.sleep(RETRY_PAUSE)
                     if real:
                         pending["1min_bidask"] += real
                     else:
                         say(f"{symbol} quotes: {error or 'no bars'}")
+                        if error:
+                            page_end = params.get("end") or str(datetime.now(NY).date())
+                            incomplete.append(
+                                f"{symbol}: no quotes for the {CHUNK_DAYS} trading days to "
+                                f"{page_end}; refill: --symbols {symbol} --end {page_end} "
+                                f"--days {CHUNK_DAYS} --quotes"
+                            )
                 first = datetime.fromisoformat(str(rows[0]["date"]))
                 end = first.date() - timedelta(days=1)
                 if pages % SAVE_EVERY_PAGES == 0:

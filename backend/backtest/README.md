@@ -21,7 +21,10 @@ python -m backtest info
 # twice stops the symbol at that page instead, printed with "stopped at" and the
 # arguments that resume it (`--symbols X --end YYYY-MM-DD --days N`: `--end` starts
 # the walk on that day instead of now); the fetch then lists what is INCOMPLETE and
-# exits 1. Still check `info`'s first dates after a long fetch.
+# exits 1. With --quotes a page's BID_ASK request that fails is asked again twice too; one
+# that still fails leaves that page without quotes, listed as INCOMPLETE with the arguments
+# that refill it (`--symbols X --end YYYY-MM-DD --days 5 --quotes`). Still check `info`'s
+# first dates after a long fetch.
 
 # 2. One backtest
 python -m backtest run top_trade_rate
