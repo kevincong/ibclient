@@ -164,6 +164,11 @@ CATALOG: list[Dataset] = [
     _mkt("al20", "Avellaneda-Lee 20-year daily"),
     _mkt("dm*", "dual-momentum daily (raw / adjusted)"),
     _mkt("sector_adj", "sector ETFs daily, adjusted (XLB..XLY, XLRE, XLC)"),
+    _mkt(
+        "tsy_tlt1m",
+        "TLT regular-session 1-min TRADES + BID_ASK bars from 2023-12 (intraday Treasury studies)",
+        "python -m backtest fetch --data backtest/data/tsy_tlt1m --symbols TLT --days 760 --quotes",
+    ),
     _mkt("tsy_*", "Treasury ETF daily (raw / adjusted)"),
     _mkt(
         "svxy_adj",
