@@ -22,10 +22,12 @@ def test_every_listed_holiday_and_early_close_is_a_weekday_and_years_are_complet
     for d in mc.HOLIDAYS | mc.EARLY_CLOSES:
         assert d.weekday() < 5, d
     assert not mc.HOLIDAYS & mc.EARLY_CLOSES
-    by_year = {y: sum(d.year == y for d in mc.HOLIDAYS) for y in {d.year for d in mc.HOLIDAYS}}
+    special = {date(2018, 12, 5), date(2025, 1, 9)}  # national days of mourning
+    regular = mc.HOLIDAYS - special
+    by_year = {y: sum(d.year == y for d in regular) for y in {d.year for d in regular}}
     assert all(9 <= n <= 10 for n in by_year.values()), (
         by_year
-    )  # 9 when New Year's Day falls on a Saturday
+    )  # 9 when New Year's Day falls on a Saturday, 10 with Juneteenth (from 2022)
 
 
 def test_the_session_on_the_2028_early_close():
