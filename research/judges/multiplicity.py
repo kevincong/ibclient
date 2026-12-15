@@ -26,11 +26,12 @@ fewer variants: the estimate is scaled up by raw / what independent noise of the
 
 Usage:
     python research/judges/multiplicity.py                      # every dataset: count and bar
-    python research/judges/multiplicity.py "DATASET" [OWN] [DF] # the bar for a new test on it,
+    python research/judges/multiplicity.py "DATASET" [OWN] [DF] # the bar a new (unregistered) test will need,
                                                                 # and the Evidence text a PASS row needs
     python research/judges/multiplicity.py effective RESULTS.csv  # raw and effective variants of a
                                                                 # CSV: a column per variant, a row per day
-In a judge:  from multiplicity import bar, evidence   (research/judges on sys.path)
+In a judge:  from multiplicity import bar, evidence   (research/judges on sys.path; the test's own
+variants are already in the table then, counted once). In a draft: bar_new (the table plus OWN).
 A PASS row's Evidence must contain `t <t> >= bar <bar> (<N> variants on <dataset>)`, as
 `evidence()` writes it; research/check_registry.py checks the arithmetic and the dataset.
 """
@@ -218,8 +219,24 @@ def variants(dataset: str, public: str = REGISTRY, private: str = PRIVATE) -> in
 
 
 def bar(dataset: str, own: int = 1, df: int | None = None) -> tuple[int, float]:
-    """(N, t bar) for a new test on ``dataset`` with ``own`` variants of its own."""
-    n = variants(dataset) + max(1, own)
+    """(N, t bar) for a REGISTERED test on ``dataset`` (what a judge calls): N = the dataset's count,
+    which already holds the test's own ``own`` variants, since a test is registered and its variants
+    counted before its judge runs. Adding ``own`` again counted them twice (R68 12-14: N 4, bar 2.31,
+    for a 2-variant test on a new dataset; 2.01 is right). A count under ``own`` means the test was
+    never added to the table: refused, rather than a bar too low."""
+    n = variants(dataset)
+    if n < max(1, own):
+        raise ValueError(
+            f"{dataset!r} has {n} variants in the table, fewer than this test's own {own}: "
+            "add the test's variants to the table before its judge runs"
+        )
+    return n, t_bar(n, df)
+
+
+def bar_new(dataset: str | None, own: int = 1, df: int | None = None) -> tuple[int, float]:
+    """(N, t bar) a test NOT yet in the table will need once registered (drafts): the dataset's
+    count (0 for a new dataset, ``None``) plus ``own``."""
+    n = (variants(dataset) if dataset is not None else 0) + max(1, own)
     return n, t_bar(n, df)
 
 
@@ -229,6 +246,10 @@ def evidence(
     """The text a PASS row's Evidence carries (check_registry.py re-checks it). ``raw`` = the
     variants the test tried when ``own`` is their effective number (``effective_variants``)."""
     n, b = bar(dataset, own, df)
+    return _evidence_text(t, n, b, dataset, own, df, raw)
+
+
+def _evidence_text(t, n, b, dataset, own, df, raw) -> str:
     tail = f", df {df}" if df is not None else ""
     if raw is not None:
         tail += f", own {max(1, own)} effective of {raw}"
@@ -300,9 +321,16 @@ def main() -> int:
     dataset = sys.argv[1]
     own = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     df = int(sys.argv[3]) if len(sys.argv) > 3 else None
-    n, b = bar(dataset, own, df)
-    print(f"{dataset}: {n} variants with this test's {own}; a PASS needs t >= {b:.2f}")
-    print("Evidence:", evidence(b, dataset, own, df).replace(f"t {b:.2f}", "t <t>", 1))
+    try:
+        variants(dataset)
+    except KeyError:
+        known = None  # a new dataset: its row comes with the test's registration
+    else:
+        known = dataset
+    n, b = bar_new(known, own, df)
+    print(f"{dataset}: {n} variants with this test's {own} (once registered); a PASS needs t >= {b:.2f}")
+    text = _evidence_text(b, n, b, dataset, own, df, None)
+    print("Evidence:", text.replace(f"t {b:.2f}", "t <t>", 1))
     return 0
 
 
