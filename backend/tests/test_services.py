@@ -870,6 +870,15 @@ def test_on_close_orders_are_moc_or_loc_and_may_join_the_stops_oca_group(fake_ib
     assert loc["orderType"] == "LIMIT_ON_CLOSE" and loc["limitPrice"] == 150.0
 
 
+def test_an_on_close_order_joins_its_oca_group_without_block_by_default(fake_ib, stub_contracts):
+    """12-14: IB refused all 5 of gap's MOCs, joined to their stops' OCA groups as type 1: "Rejected
+    by System: Invalid OCA handling method". An on-close order in a group defaults to type 3."""
+    ib = fake_ib([])
+    asyncio.run(order_service.place_on_close_order("AAPL", "SELL", 7, oca_group="stop-g"))
+    (_, m) = ib.placed[-1]
+    assert (m.orderType, m.ocaGroup, m.ocaType) == ("MOC", "stop-g", 3)
+
+
 def test_the_on_close_route_validates_and_passes_the_request(monkeypatch):
     from conftest import api_request
 

@@ -289,7 +289,7 @@ class SimBackend:
                 type="LOC" if limit is not None else "MOC",
                 limit=limit,
                 oca_group=req.oca_group,
-                oca_type=(req.oca_type or 1) if req.oca_group else None,
+                oca_type=(req.oca_type or 3) if req.oca_group else None,  # as the backend
                 **base,
             )
             extra = {"limitPrice": limit} if limit is not None else {}

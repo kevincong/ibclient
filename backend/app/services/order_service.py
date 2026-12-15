@@ -119,6 +119,9 @@ def _current_session() -> str:
     return market_calendar.session(market_calendar.now_ny())
 
 
+ON_CLOSE_OCA_TYPE = 3  # IB accepts an MOC / LOC in an OCA group only without block (12-14)
+
+
 class OrderService:
     def __init__(self) -> None:
         self._open_orders_lock = asyncio.Lock()
@@ -164,8 +167,12 @@ class OrderService:
             order.orderType = "LOC"
             order.lmtPrice = round_to_tick(limit_price)
         if oca_group:
+            # IB refuses an on-close order in a blocking OCA group (types 1 / 2): "Rejected by
+            # System: Invalid OCA handling method" (12-14: all 5 of gap's MOCs). Type 3, reduce
+            # without block: a full fill of either leg reduces the other to nothing. Every order of
+            # a group must share its type, so the stop it joins is placed with type 3 too.
             order.ocaGroup = oca_group
-            order.ocaType = oca_type or 1
+            order.ocaType = oca_type or ON_CLOSE_OCA_TYPE
         trade = arrivals.place(ib, contract, tagged(order))
         extra = {"limitPrice": order.lmtPrice} if limit_price is not None else {}
         return self._order_result(

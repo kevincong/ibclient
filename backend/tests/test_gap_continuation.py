@@ -191,7 +191,9 @@ def test_moc_exit_joins_the_stops_oca_group_and_leaves_the_close_to_the_auction(
     async def run():
         await algo._cycle()
         pos = algo.active["UP"]
-        assert broker.orders_of("limit")[0]["oca_type"] == 1  # the stop gets an OCA group
+        # the stop gets an OCA group of type 3: IB rejects an MOC in a blocking group (1 / 2),
+        # "Invalid OCA handling method" (12-14: all 5 MOCs), and a group's orders share one type
+        assert broker.orders_of("limit")[0]["oca_type"] == 3
         assert pos.oca_group == f"TWS{broker.orders_of('limit')[0]['orderId']}"  # TWS's name
         at(15, 44, 59)
         await algo._cycle()
@@ -202,6 +204,7 @@ def test_moc_exit_joins_the_stops_oca_group_and_leaves_the_close_to_the_auction(
         (moc,) = broker.orders_of("on-close")
         assert (moc["symbol"], moc["action"], moc["quantity"]) == ("UP", "SELL", pos.shares)
         assert moc["oca_group"] == pos.oca_group and pos.moc_id == moc["orderId"]
+        assert moc["oca_type"] == 3  # the same type as the stop it joins
         paths = [r.url.path for r in broker.requests]
         assert paths.index("/market/quote/UP") < paths.index("/orders/on-close")  # arrival quote
         await algo._cycle()

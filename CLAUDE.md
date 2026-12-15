@@ -340,7 +340,9 @@ contents (PR #88 wiped the backtest data this way).
     (MOC), or limit-on-close (LOC) with `limit_price`: the closing auction, no spread paid; the
     exchanges stop taking them before the close (NYSE 15:50, Nasdaq 15:55), IB refuses a late one;
     `oca_group` / `oca_type` join the position's protective stop (the first to fill cancels the
-    other); no arrival quote (benchmark = the close). Paper-tested 12-08: IB holds one placed outside
+    other; type 3 by default, reduce without block: IB rejects an on-close order in a blocking group, 1 / 2,
+    "Invalid OCA handling method", paper-tested 12-14, and a group's orders share one type, so the stop is
+    placed with type 3 too); no arrival quote (benchmark = the close). Paper-tested 12-08: IB holds one placed outside
     RTH for the session (warning 399). The backtester fills them in the auction (Backtesting, Broker)
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
@@ -1023,7 +1025,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   open P&L arms at `GAP_BASKET_ARM` x the summed stop risk, then all close after that share of its peak is given
   back). `GAP_EXIT_MOC` (default on since 2026-12-12, `0` = off; it netted more than the 15:55 close in the backtest on the recorded scan days):
   at 15:45 (close-shifted) a market-on-close order per position joins its stop's
-  OCA group (the entry bracket then carries `oca_type` 1), so the closing
+  OCA group (the entry bracket then carries `oca_type` 3, as the MOC: IB rejected every MOC joined to a
+  type-1 group on 12-14, its first day, "Invalid OCA handling method"), so the closing
   auction takes the exit; a refused / cancelled MOC or a position without a
   known group closes at 15:55, and one the auction left is closed after hours from
   2 min after the close. Any position held after the close (a failed 15:55 close
