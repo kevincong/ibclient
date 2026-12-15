@@ -1298,11 +1298,32 @@ def test_a_stop_in_the_mocs_oca_group_cancels_it_when_it_fills_first(tmp_path):
     _market, broker = make_broker(tmp_path, bars)
     broker.place(OPEN + 5, type="MKT", **order())
     stop = broker.place(
-        OPEN + 6, type="STP", stop=98.0, oca_group="g", oca_type=1, **order(action="SELL")
+        OPEN + 6, type="STP", stop=98.0, oca_group="g", oca_type=3, **order(action="SELL")
     )
-    moc = broker.place(OPEN + 7, type="MOC", oca_group="g", oca_type=1, **order(action="SELL"))
+    moc = broker.place(OPEN + 7, type="MOC", oca_group="g", oca_type=3, **order(action="SELL"))
     broker.advance(OPEN + 390 * 60 + 60)
     assert stop.status == "Filled" and moc.status == "Cancelled" and moc.filled == 0
+    assert "XYZ" not in broker.positions  # sold once, not twice
+
+
+def test_an_moc_in_a_blocking_oca_group_is_refused_and_one_without_block_cancels_the_stop(tmp_path):
+    """12-14: IB refused every MOC gap sent into its stop's OCA group of type 1, "Rejected by System:
+    Invalid OCA handling method", while the simulator filled them. Types 1 / 2 (with block) are
+    refused at once; type 3 is taken, and its fill reduces the stop to nothing."""
+    _market, broker = make_broker(tmp_path, _day_to_close(101.0))
+    broker.place(OPEN + 5, type="MKT", **order())
+    for oca_type in (1, 2):
+        bad = broker.place(
+            OPEN + 6, type="MOC", oca_group="b", oca_type=oca_type, **order(action="SELL")
+        )
+        assert bad.status == "Inactive" and bad.id not in broker.live
+    stop = broker.place(
+        OPEN + 6, type="STP", stop=90.0, oca_group="g", oca_type=3, **order(action="SELL")
+    )
+    moc = broker.place(OPEN + 7, type="MOC", oca_group="g", oca_type=3, **order(action="SELL"))
+    assert moc.status == "PreSubmitted"
+    broker.advance(OPEN + 390 * 60 + 60)
+    assert moc.status == "Filled" and stop.status == "Cancelled" and stop.filled == 0
     assert "XYZ" not in broker.positions  # sold once, not twice
 
 
@@ -1315,7 +1336,8 @@ def test_the_on_close_route_through_the_client(tmp_path):
     (moc, loc, placed), _logs = simulate(tmp_path, flat(5, 100.0), body, OPEN + 5)
     assert moc["orderType"] == "MARKET_ON_CLOSE" and moc["status"] == "PreSubmitted"
     assert loc["orderType"] == "LIMIT_ON_CLOSE" and loc["limitPrice"] == 99.0
-    assert (placed.type, placed.limit, placed.oca_group, placed.oca_type) == ("LOC", 99.0, "g", 1)
+    # joined without a type: 3, as the backend (IB refuses an on-close order in a blocking group)
+    assert (placed.type, placed.limit, placed.oca_group, placed.oca_type) == ("LOC", 99.0, "g", 3)
 
 
 def test_the_auction_fills_at_the_days_official_close_when_a_daily_bar_has_it(tmp_path):

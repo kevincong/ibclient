@@ -429,7 +429,9 @@ quote for every position.
 Closing-auction exit (on by default, `GAP_EXIT_MOC=0` = the 15:55 close; on in its paper `run_env` since 2026-12-12 and
 in the script since, after it netted +$0.075 a trade more than the 15:55 close at Tiered on the recorded scan days
 11-25..12-11): it puts
-each entry's stop in an explicit OCA group and, at 15:45 (close-shifted), sends
+each entry's stop in an explicit OCA group of type 3 (reduce without block: IB rejects
+an MOC in a blocking group, "Invalid OCA handling method", as all 5 were on 12-14, the
+first day it ran; they closed at 15:55) and, at 15:45 (close-shifted), sends
 a market-on-close order for the position into that group (`POST
 /orders/on-close`): the auction fills it at the official close without paying
 the spread, or the stop fills first and cancels it. A position whose MOC was

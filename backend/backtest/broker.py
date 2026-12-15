@@ -153,6 +153,12 @@ class SimBroker:
             order.status = "Inactive"  # too late for today's auction: the exchange refuses it
             self.orders[order.id] = order
             return order
+        if order.type in ON_CLOSE and order.oca_group and (order.oca_type or 1) in (1, 2):
+            # IB: "Rejected by System: Invalid OCA handling method" (an on-close order in a
+            # blocking OCA group; 12-14, every MOC gap sent while the simulator filled them)
+            order.status = "Inactive"
+            self.orders[order.id] = order
+            return order
         if order.type in ("STP", "TRAIL", *ON_CLOSE) or not order.active:
             order.status = "PreSubmitted"
         self.orders[order.id] = self.live[order.id] = order

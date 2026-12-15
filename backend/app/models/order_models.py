@@ -40,7 +40,9 @@ class OnCloseOrderRequest(SizedOrderRequest):
         " GET /orders/{id}): whichever fills first cancels or reduces the other",
     )
     oca_type: OcaType | None = Field(
-        None, description="1 cancel others, 2 reduce others with block, 3 reduce without block"
+        None,
+        description="Default 3, reduce without block: IB rejects an on-close order in a blocking"
+        " group (1 / 2), 'Invalid OCA handling method'; the stop it joins must carry the same type",
     )
 
 

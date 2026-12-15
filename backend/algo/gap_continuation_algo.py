@@ -95,6 +95,7 @@ FLATTEN_AT = time(15, 55)
 # Exit in the closing auction (default on since 2026-12-12; GAP_EXIT_MOC=0 = the 15:55 close): an MOC at
 # MOC_AT, before the exchanges' cutoffs (NYSE 15:50, Nasdaq 15:55), joining the stop's OCA group.
 EXIT_MOC = os.environ.get("GAP_EXIT_MOC", "1") != "0"
+MOC_OCA_TYPE = 3  # the stop + MOC group: IB takes an MOC only without block (12-14)
 MOC_AT = time(15, 45)
 MOC_SETTLE = 120  # seconds after the close before a position the MOC left is closed by hand
 
@@ -372,7 +373,9 @@ class GapContinuationAlgo:
         # Entry and disaster stop go out as one bracket: the stop is live at
         # IB the instant the entry fills.
         # With the auction exit the stop goes out in an explicit OCA group for the MOC to join.
-        exits = {"oca_type": 1} if EXIT_MOC else {}
+        # Type 3 (reduce without block): IB rejects an MOC in a blocking group, and a group's
+        # orders share one type (12-14: every MOC refused while the stop carried type 1).
+        exits = {"oca_type": MOC_OCA_TYPE} if EXIT_MOC else {}
         exits |= self._be_exits(side, limit_price, shares, cand.atr, (ask - bid) / 2)
         result = await self.backend.enter_with_stop(
             symbol, action, shares, limit_price, stop_price, exits or None
@@ -495,7 +498,7 @@ class GapContinuationAlgo:
             action = "SELL" if pos.side > 0 else "BUY"
             await self.backend.quote(symbol)  # an arrival quote for execq (see _flatten_all)
             result = await self.backend.place_on_close(
-                symbol, action, pos.shares, oca_group=pos.oca_group
+                symbol, action, pos.shares, oca_group=pos.oca_group, oca_type=MOC_OCA_TYPE
             )
             status = (result or {}).get("status")
             if result and result.get("orderId") and status not in DEAD_ORDER_STATES:

@@ -423,15 +423,20 @@ class BackendClient:
         shares: int,
         limit_price: float | None = None,
         oca_group: str | None = None,
+        oca_type: int | None = None,
     ) -> dict | None:
         """A market-on-close (or with ``limit_price`` limit-on-close) order: fills in the closing
         auction at the official close. ``oca_group`` joins the position's protective stop so the
-        first to fill cancels the other. Returns the order result dict, None if refused."""
+        first to fill cancels the other; IB takes it only in a non-blocking group (type 3, the
+        backend's default), so that stop must have been placed with ``oca_type`` 3. Returns the
+        order result dict, None if refused."""
         body: dict = {"symbol": symbol, "action": action, "quantity": shares}
         if limit_price is not None:
             body["limit_price"] = limit_price
         if oca_group:
             body["oca_group"] = oca_group
+            if oca_type:
+                body["oca_type"] = oca_type
         resp = await self.post("/orders/on-close", body)
         return resp.get("data") if resp and resp.get("success") else None
 
