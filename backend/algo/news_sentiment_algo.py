@@ -430,7 +430,9 @@ class NewsSentimentAlgo:
     async def _monitor(self) -> None:
         if not self.active:
             return
-        positions = await self.backend.positions()
+        # Its own shares only (the ledger): on a symbol others also hold, the account's position
+        # would never show this algo's exit (a trail fill) and the position would stay managed.
+        positions = await self.backend.owned_positions()
         session = market_session(now_ny())
         data_live = await self.backend.market_data_live()
         for symbol, pos in list(self.active.items()):
@@ -498,10 +500,11 @@ class NewsSentimentAlgo:
         """Cancel the broker trail before the software takes over or sells; True once IB
         confirmed it ended unfilled. Not confirmed: it may still be working, so nothing is sold
         this tick. Filled (all or part) before the cancel landed: selling pos.shares would open
-        a short, so nothing is sold; pos.shares becomes what the account still holds (the trail
-        is re-placed for it on the next RTH tick), and a flat position is booked from its fills
-        by the next positions read. Positions unreadable or not yet showing the fill (they lag
-        ~1 s): the trail id is kept and the next tick asks again."""
+        a short, so nothing is sold; what it sold is the trail order's own fill count, not the
+        account's position (on a symbol others hold too, that would count their shares as ours):
+        the ledger is capped at what is left, pos.shares becomes that (the trail is re-placed for
+        it on the next RTH tick), and a flat position is booked from its fills by the next
+        positions read. The trail's fills unreadable: its id is kept and the next tick asks again."""
         outcome = await self.backend.cancel_confirmed(pos.broker_trail_id, pos.symbol, pos.shares)
         if outcome == "done":
             pos.broker_trail_id = None
@@ -511,21 +514,19 @@ class NewsSentimentAlgo:
                 f"[{pos.symbol}] trail {pos.broker_trail_id} cancel not confirmed: retried next tick"
             )
             return False
-        positions = await self.backend.positions_or_none()
-        held = (
-            None
-            if positions is None
-            else int((positions.get(pos.symbol) or {}).get("position") or 0)
-        )
-        if held is None or held >= pos.shares:
+        trail = await self.backend.order(pos.broker_trail_id)
+        if trail is None:
             log(
-                f"[{pos.symbol}] trail {pos.broker_trail_id} filled; positions not read yet: retried next tick"
+                f"[{pos.symbol}] trail {pos.broker_trail_id} filled; its fills unreadable: retried next tick"
             )
             return False
+        sold = min(pos.shares, int(float(trail.get("filled") or 0)))
+        left = pos.shares - sold
         pos.broker_trail_id = None
-        if held > 0:
-            log(f"[{pos.symbol}] trail sold {pos.shares - held} before its cancel; {held} left")
-            pos.shares = held
+        self.backend.cap_owned(pos.symbol, left)
+        if left > 0:
+            log(f"[{pos.symbol}] trail sold {sold} before its cancel; {left} left")
+            pos.shares = left
         else:
             log(f"[{pos.symbol}] trail filled before its cancel: exit booked from its fills")
         return False

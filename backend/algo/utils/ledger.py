@@ -53,6 +53,23 @@ class OwnershipLedger:
             self._data[symbol] = {"shares": new, "updated": clock.time()}
         self._save()
 
+    def cap(self, symbol: str, shares: float) -> None:
+        """This algo owns at most ``shares`` (unsigned) of ``symbol`` now: one of its own broker
+        orders (a stop or trail) sold the rest. Idempotent, unlike ``add``: a ``sync`` that already
+        shrank it to the account's holding isn't counted twice. 0 drops the symbol. On a symbol
+        others also hold the account's position can't say what this algo still owns; this can."""
+        owned = self.shares(symbol)
+        if not owned or abs(owned) <= shares:
+            return
+        if shares <= 0:
+            self._data.pop(symbol, None)
+        else:
+            self._data[symbol] = {
+                "shares": shares if owned > 0 else -shares,
+                "updated": clock.time(),
+            }
+        self._save()
+
     def sync(self, positions: dict[str, dict]) -> None:
         """Shrink to the broker's actual holdings: drop symbols that are flat
         (or flipped), cap the rest. Never grows — manual shares added to the
