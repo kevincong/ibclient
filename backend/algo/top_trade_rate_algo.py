@@ -367,6 +367,14 @@ def trail_width_mult(r_multiple: float) -> float:
     return width
 
 
+def _ladder_adjust(stop: dict | None, key: str) -> float:
+    """An adopted plain stop's IB adjustment (``triggerPrice`` / ``adjustedStopPrice`` of the
+    open order) under the exit ladder, so a restart knows where IB moves it; 0 when none."""
+    if not (EXIT_LADDER and stop and stop.get("orderType") == "STP"):
+        return 0.0
+    return float(stop.get(key) or 0.0)
+
+
 def ladder_stop(side: int, entry: float, r: float, best: float, breakeven: float) -> float | None:
     """The stop level the exit ladder wants below the trail, for a position whose best price so
     far is ``best`` (one R = ``r`` per share; ``breakeven`` = the all-cost break-even line), or
@@ -421,6 +429,9 @@ class ActivePosition:
     adjust_trigger: float = (
         0.0  # price at which IB adjusts the stop (a trail; the ladder: break-even)
     )
+    # the level IB moves the stop to at adjust_trigger (stop_adjust_stop_price: priced off the
+    # entry's limit, the worst-case fill, so on a better fill it sits past breakeven_level())
+    adjust_stop: float = 0.0
     stop_at: float = 0.0  # the exit ladder's current broker stop level (0: the initial stop)
     # Software-managed protection (outside RTH): no broker stop is working.
     soft: bool = False
@@ -883,7 +894,10 @@ class TopTradeRateAlgo:
                 tp_id=tp["orderId"] if tp else None,
                 tp_price=float(tp.get("limitPrice") or 0.0) if tp else 0.0,
                 tp_remaining=int(tp.get("remaining") or tp.get("quantity") or 0) if tp else 0,
-                adjust_trigger=float(tp.get("limitPrice") or 0.0) if tp else 0.0,
+                adjust_trigger=float(tp.get("limitPrice") or 0.0)
+                if tp
+                else _ladder_adjust(stop, "triggerPrice"),
+                adjust_stop=_ladder_adjust(stop, "adjustedStopPrice"),
                 # The ladder starts from the stop IB holds (it may be at break-even or locked).
                 stop_at=float(stop.get("auxPrice") or 0.0)
                 if stop and not is_trail and EXIT_LADDER
@@ -1614,6 +1628,9 @@ class TopTradeRateAlgo:
             tp_price=tp_price if native else 0.0,
             tp_remaining=tp_qty,
             adjust_trigger=trigger if native else 0.0,
+            adjust_stop=float((exits or {}).get("stop_adjust_stop_price") or 0.0)
+            if native
+            else 0.0,
             half_spread=half_spread(quote),
             features={**(features or {}), "spread_pct": round(spread * 100, 3) if spread else None},
         )
@@ -1860,9 +1877,11 @@ class TopTradeRateAlgo:
                 and pos.adjust_trigger
                 and pos.side * (pos.best_price - pos.adjust_trigger) >= 0
             ):
-                # IB moved the stop to the break-even line at the trigger (no request needed).
+                # IB moved the stop to the break-even line at the trigger (no request needed): to
+                # the level the entry sent it, not one recomputed off the fill, else the lock
+                # could replace IB's stop with a looser one.
                 pos.breakeven_moved = True
-                pos.stop_at = pos.breakeven_level()
+                pos.stop_at = pos.adjust_stop or pos.breakeven_level()
                 log(
                     f"[{pos.symbol}] reached {pos.adjust_trigger:.2f}: broker stop at break-even {pos.stop_at:.2f}"
                 )
