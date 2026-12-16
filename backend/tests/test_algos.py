@@ -1613,6 +1613,7 @@ def test_news_sentiment_partial_exit_keeps_and_retries_remainder(broker, monkeyp
 
     algo = nsa.NewsSentimentAlgo()
     algo.backend.http = broker.client()
+    algo.backend.ledger.add("AAPL", 10)  # its own buy (the monitor reads owned positions)
 
     async def run():
         pos = nsa.ActivePosition(
@@ -4591,20 +4592,54 @@ def test_vwap_exit_after_a_partly_filled_stop_protects_what_is_left(broker, monk
     assert algo.daily_pnl == pytest.approx((495.0 - 500.0) * 6)
 
 
-def test_vwap_exit_asks_again_while_positions_lag_the_stop_fill(broker, monkeypatch):
+def test_vwap_exit_reads_what_its_stop_sold_from_the_stop_not_the_positions(broker, monkeypatch):
+    """The stop's own fill count says what it sold: positions that still show the shares (they lag
+    the fill) don't hold the exit back, and nothing is sold."""
     algo, pos = _vwap_pos(broker, monkeypatch)
-    broker.cancel_ends[88] = ("Filled", 10)  # the positions still show 10 (they lag the fill)
+    broker.cancel_ends[88] = ("Filled", 10)  # the positions still show 10
 
     async def run():
         assert await algo._sell_position(pos, "target") is False
         await algo.backend.aclose()
 
     asyncio.run(run())
-    assert (
-        broker.orders_of("limit", action="SELL") == []
-        and pos.hard_stop_id == 88
-        and pos.shares == 10
-    )
+    assert broker.orders_of("limit", action="SELL") == [] and len(broker.orders_of("stop")) == 1
+    assert pos.hard_stop_id is None and algo.backend.ledger.shares("DIA") == 0
+
+
+def test_vwap_exit_on_a_shared_symbol_never_counts_the_others_shares(broker, monkeypatch):
+    """The account holds 100 more DIA than VWAP's 10 (another owner). Its stop sold all 10 while
+    cancelling: no endless retry, nothing re-protected or sold, and the next positions read books
+    the exit. Sold 6 of 10: only VWAP's 4 are re-protected, not the account's 104."""
+    algo, pos = _vwap_pos(broker, monkeypatch)
+    algo.backend.ledger.add("DIA", 10)
+    broker.positions["DIA"]["position"] = 100  # the others' shares; VWAP's 10 are gone
+    broker.cancel_ends[88] = ("Filled", 10)
+
+    async def run():
+        assert await algo._sell_position(pos, "target") is False
+        assert pos.hard_stop_id is None and algo.backend.ledger.shares("DIA") == 0
+        assert "DIA" not in await algo.backend.owned_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == [] and len(broker.orders_of("stop")) == 1
+
+    broker.orders.clear()
+    algo, pos = _vwap_pos(broker, monkeypatch)
+    algo.backend.ledger.add("DIA", 10)
+    broker.positions["DIA"]["position"] = 104  # 100 others' + VWAP's 4
+    broker.cancel_ends[88] = ("Cancelled", 6)
+
+    async def partly():
+        assert await algo._sell_position(pos, "target") is False
+        await algo.backend.aclose()
+
+    asyncio.run(partly())
+    assert broker.orders_of("limit", action="SELL") == []
+    assert pos.shares == 4 and broker.orders_of("stop")[-1]["quantity"] == 4
+    assert algo.backend.ledger.shares("DIA") == 4
+    assert algo.daily_pnl == pytest.approx((495.0 - 500.0) * 6)
 
 
 def _news_pos(broker, monkeypatch, shares=10):
@@ -4684,6 +4719,41 @@ def test_news_exit_after_a_partly_filled_trail_sells_only_what_is_left_next_tick
         await algo.backend.aclose()
 
     asyncio.run(run())
+    assert [o["quantity"] for o in broker.orders_of("limit", action="SELL")] == [4]
+
+
+def test_news_exit_on_a_shared_symbol_never_counts_the_others_shares(broker, monkeypatch):
+    """The account holds 100 more AAPL than news's 10 (another owner). Its trail sold all 10 while
+    cancelling: nothing sold, no endless retry, and the next tick books the exit, though the
+    account still holds 100. Sold 6 of 10: the retry sells news's 4, not the account's 104."""
+    algo, pos = _news_pos(broker, monkeypatch)
+    algo.backend.ledger.add("AAPL", 10)
+    broker.positions["AAPL"]["position"] = 100
+    broker.cancel_ends[99] = ("Filled", 10)
+
+    async def run():
+        await algo._exit(pos, "RTH", "bearish news")
+        assert pos.broker_trail_id is None and algo.backend.ledger.shares("AAPL") == 0
+        await algo._monitor()  # owned positions: news holds none now
+        assert "AAPL" not in algo.active
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    assert broker.orders_of("limit", action="SELL") == []
+
+    broker.orders.clear()
+    algo, pos = _news_pos(broker, monkeypatch)
+    algo.backend.ledger.add("AAPL", 10)
+    broker.positions["AAPL"]["position"] = 104
+    broker.cancel_ends[99] = ("Cancelled", 6)
+
+    async def partly():
+        await algo._exit(pos, "RTH", "bearish news")
+        assert pos.shares == 4 and algo.backend.ledger.shares("AAPL") == 4
+        await algo._exit(pos, "RTH", "bearish news")
+        await algo.backend.aclose()
+
+    asyncio.run(partly())
     assert [o["quantity"] for o in broker.orders_of("limit", action="SELL")] == [4]
 
 

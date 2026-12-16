@@ -352,6 +352,12 @@ class BackendClient:
         positions = await self.positions()
         return self.ledger.owned(positions) if self.ledger is not None else positions
 
+    def cap_owned(self, symbol: str, shares: float) -> None:
+        """After one of this algo's broker stops / trails sold part or all of a position: it now
+        owns at most ``shares`` of ``symbol`` (``OwnershipLedger.cap``). No ledger: nothing."""
+        if self.ledger is not None:
+            self.ledger.cap(symbol, shares)
+
     def _record_fill(self, symbol: str, action: str, filled: float) -> None:
         if self.ledger is not None and filled:
             self.ledger.add(symbol, filled if action == "BUY" else -filled)

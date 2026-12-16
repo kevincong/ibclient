@@ -256,6 +256,7 @@ def test_algos_pause_entries_and_software_stops_when_data_not_live(broker, monke
     monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
     news = nsa.NewsSentimentAlgo()
     news.backend.http = broker.client()
+    news.backend.ledger.add("NEWS", 5)  # its own buy (the monitor reads owned positions)
     broker.data_live = False
     broker.positions["NEWS"] = {"symbol": "NEWS", "position": 5, "marketPrice": 90.0}
 

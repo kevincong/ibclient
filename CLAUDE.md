@@ -824,7 +824,9 @@ sends on each request), and each algo keeps an ownership ledger
 (`backend/algo/logs/<key>.owned.json`, `utils.ledger.OwnershipLedger`) of its
 own fills, shrunk to the broker's holdings on every positions read (never
 grown by manual shares; fresh fills protected for 60 s; a failed read never
-wipes it). Restart adoption (and SOXL/SOXS's holding check) uses
+wipes it; `cap` after one of its own stops sold part of a position, idempotent; a broker stop that fills
+between polls isn't recorded, so on a symbol another owner also holds it shows only once the account drops below the
+ledger). Restart adoption (and SOXL/SOXS's holding check) uses
 `owned_positions()`, so a position placed by hand — e.g. from the Claude app
 — never gets an algo's stops, profit-taking or end-of-day flatten.
 
@@ -875,7 +877,9 @@ stop only after `BackendClient.cancel_confirmed` says IB ended the old one unfil
 a cancel when it sends it, and a stop that filled meanwhile, or is still cancelling, keeps its id and is
 looked at again on the next pass; VWAP, news and order flow confirm the cancel the same way before an exit sell, which
 is sized from their own count, so a stop or trail that filled while cancelling never leads to a second sell: what it
-sold is read back from the positions, the rest re-protected).
+sold is the stop / trail order's own fill count (as order flow reads it), never the account's position, which on a
+symbol others also hold would count their shares; the ledger is capped at the rest (`BackendClient.cap_owned`) and the
+rest re-protected; news manages its positions from `owned_positions()`, as VWAP does).
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
 `close_shifted`. The RTH entry algos (ORB, VWAP, gap continuation, top trade rate, order flow)
 enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective

@@ -21,6 +21,32 @@ def _ledger(owner="ttr"):
     return OwnershipLedger(owner)
 
 
+def test_ledger_cap_is_idempotent_and_keeps_the_side(monkeypatch):
+    """cap(): one of the algo's own stops sold part of a position, so it owns at most what is left.
+    Unlike add() it can be applied after a sync already shrank the entry (no double count, no flip
+    to the other side); it never grows an entry, and 0 drops it."""
+    import utils
+
+    ledger = _ledger()
+    ledger.add("AAA", 10)
+    ledger.add("BBB", -8)
+    ledger.cap("AAA", 4)
+    ledger.cap("AAA", 4)  # again: still 4, not -2
+    ledger.cap("BBB", 3)  # a short stays short
+    ledger.cap("CCC", 5)  # unknown: nothing added
+    assert ledger.snapshot() == {"AAA": 4, "BBB": -3}
+    ledger.cap("AAA", 9)  # never grows
+    assert ledger.shares("AAA") == 4
+
+    monkeypatch.setattr(utils.ledger, "OWNED_SETTLE_SECONDS", 0.0)
+    ledger.sync({"AAA": {"symbol": "AAA", "position": 2}, "BBB": {"symbol": "BBB", "position": -3}})
+    ledger.cap("AAA", 2)  # the sync got there first: unchanged
+    assert ledger.snapshot() == {"AAA": 2, "BBB": -3}
+    ledger.cap("AAA", 0)
+    assert ledger.snapshot() == {"BBB": -3}
+    assert _ledger().snapshot() == {"BBB": -3}, "must survive a restart"
+
+
 def test_ledger_persists_shrinks_and_never_claims_manual_shares(monkeypatch):
     import utils
 
