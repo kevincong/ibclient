@@ -911,7 +911,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ≤$1.5k). Exits are the same for both sides, mirrored (`ActivePosition.side`),
   and broker-managed by default (`TTR_NATIVE_EXITS`) with the X5 exit ladder
   (`TTR_EXIT_LADDER`, default on; `ladder_stop`): at 0.05×stop past the all-cost break-even IB's
-  adjustable stop moves the stop there (a plain stop), at +0.5×stop the software locks +0.25×stop,
+  adjustable stop moves the stop there (a plain stop; to the level the entry sent, priced off its limit, which the
+  algo records as the stop, a restart reading it from the open order's `adjustedStopPrice`), at +0.5×stop the software locks +0.25×stop,
   from +1.5×stop a trail 0.5×stop behind, widened in tiers from 3.3×stop (only ever tighter: each trail starts no looser than the lock it replaces, `trailStopPrice`; a move
   waits for `cancel_confirmed`, the old stop restored if the new one fails; ST10 keeps its +0.5×stop arm). Without the
   ladder: an IB adjustable stop that IB converts at +0.5×stop into a trail from break-even after all

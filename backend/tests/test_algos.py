@@ -2460,6 +2460,48 @@ def test_top_trade_rate_ladder_trail_never_starts_below_the_lock(broker, monkeyp
     asyncio.run(run())
 
 
+def test_top_trade_rate_ladder_lock_never_below_ibs_break_even_move(broker, monkeypatch):
+    """IB moves the stop to the level the entry sent (priced off the limit). On a fill better
+    than the limit that level sits past the break-even recomputed off the fill: the algo must
+    record IB's level, so a +0.25 R lock under it is not placed (it would loosen the stop)."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    pos = tt.ActivePosition(
+        symbol="ABC", shares=100, entry_price=50.0, entry_time=FAKE_NOW - timedelta(minutes=1),
+        stop_pct=0.02, last_market_price=50.0, hard_stop_id=7, native=True,
+    )  # fmt: skip
+    lock = round(50.0 + 0.25 * 1.0, 2)
+    assert pos.breakeven_level() < lock  # off the fill the lock would look like a tightening
+    ib_level = round(lock + 0.05, 2)  # IB's level, off the limit: past the lock
+    pos.adjust_stop, pos.adjust_trigger = ib_level, round(ib_level + 0.05, 2)
+    algo.active_positions["ABC"] = pos
+    broker.positions["ABC"] = {
+        "symbol": "ABC",
+        "position": 100,
+        "avgCost": 50.0,
+        "marketPrice": 50.6,
+    }
+    placed = []
+    real = algo.backend.place_stop
+
+    async def place_stop(symbol, shares, price, action="SELL", **kw):
+        placed.append(price)
+        return await real(symbol, shares, price, action, **kw)
+
+    monkeypatch.setattr(algo.backend, "place_stop", place_stop)
+
+    async def run():
+        await algo.monitor_positions()  # +0.6 R: past IB's trigger and the lock's arm
+        assert pos.breakeven_moved and pos.stop_at == ib_level
+        assert placed == []  # the lock would sit under IB's stop: nothing replaced
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_top_trade_rate_ladder_failed_move_keeps_the_old_stop(broker, monkeypatch):
     """A ladder move IB refuses puts the previous stop back: the position is never naked."""
     import top_trade_rate_algo as tt
@@ -3680,6 +3722,34 @@ def test_top_trade_rate_adopts_a_converted_adjustable_stop_as_its_trail(broker, 
     pos = algo.active_positions["ABC"]
     assert pos.trailing_id == 7 and pos.trailing_placed and pos.hard_stop_id is None
     assert broker.orders_of("stop") == []
+
+
+def test_top_trade_rate_restart_reads_ibs_break_even_move_under_the_ladder(broker, monkeypatch):
+    """After a restart the ladder knows where IB moves the adopted stop (the open order's
+    triggerPrice / adjustedStopPrice): no take-profit exists under X5 to read it from."""
+    _tt, algo = _ttr_algo(broker, monkeypatch)
+    algo.backend.ledger.add("ABC", 100)
+    broker.positions["ABC"] = {
+        "symbol": "ABC",
+        "position": 100,
+        "avgCost": 50.0,
+        "marketPrice": 50.1,
+    }
+    broker.open_orders = [
+        {
+            "symbol": "ABC", "action": "SELL", "orderType": "STP", "orderId": 7, "auxPrice": 49.0,
+            "triggerPrice": 50.35, "adjustedStopPrice": 50.30, "adjustedOrderType": "STP",
+        },
+    ]  # fmt: skip
+
+    async def run():
+        await algo._reconcile_existing_positions()
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+    pos = algo.active_positions["ABC"]
+    assert pos.hard_stop_id == 7 and pos.stop_at == 49.0
+    assert (pos.adjust_trigger, pos.adjust_stop) == (50.35, 50.30)
 
 
 def _flip_setup(broker, monkeypatch, book):
