@@ -645,3 +645,61 @@ def test_runs_in_the_backtester_with_be_and_the_basket(tmp_path):
     )
     assert result["error"] is None and result["open"] == []
     assert result["trades"], "no gap trade was taken"
+
+
+def test_is_leveraged_reads_ibs_long_name_of_etfs_and_etns_only():
+    """The pre-registered classifier (2026-11-25): an ETF / ETN whose long name reads leveraged or
+    inverse. Names as IB reported them for the recorded gap lists."""
+    lev = [
+        ("ETF", "PROSHARES ULTRAPRO QQQ"),
+        ("ETF", "PROSHARES ULTRAPRO SHORT QQQ"),
+        ("ETF", "GRANITESH 2X LNG NVDA ETF"),
+        ("ETF", "DIREX DAI SEMI BE 3X ETF-USD"),
+        ("ETF", "PROSHARES SHORT S&P500"),
+        ("ETN", "MICROSECTORS FANG+ 3X LEVERAGED ETN"),
+    ]
+    plain = [
+        ("ETF", "ISHARES MSCI BRAZIL ETF"),
+        ("ETF", "UNITED STATES OIL FUND LP"),
+        ("ETF", "ARK 21SHARES BITCOIN ETF"),
+        ("COMMON", "PROSHARES ULTRA HOLDINGS"),  # a company, not a fund: never flagged
+        ("COMMON", "URBAN OUTFITTERS INC"),
+    ]
+    for stock_type, name in lev:
+        assert gap.is_leveraged({"stockType": stock_type, "longName": name}), name
+    for stock_type, name in plain:
+        assert not gap.is_leveraged({"stockType": stock_type, "longName": name}), name
+    assert not gap.is_leveraged(None) and not gap.is_leveraged({"stockType": "ETF"})
+
+
+def test_leveraged_products_are_skipped_for_the_next_gapper(broker, monkeypatch):
+    """GAP_SKIP_LEVERAGED (default on, R63 G1): a leveraged / inverse ETF on the gap list is passed
+    over and the next gapper takes its place. Off: the shipped
+    ranking before it, by gap size alone."""
+    monkeypatch.setattr(gap, "TOP_N", 2)
+    monkeypatch.setattr(gap, "MAX_ATTEMPTS", 4)
+    gaps = {"TQQQ": 120.0, "SQQQ": 80.0, "UP": 108.0, "NEXT": 104.0}
+    for symbol, opened in gaps.items():
+        broker.history[symbol] = daily(100.0, opened)
+        broker.quotes[symbol] = quote(symbol, opened)
+    broker.contracts = {
+        "TQQQ": {"stockType": "ETF", "longName": "PROSHARES ULTRAPRO QQQ"},
+        "SQQQ": {"stockType": "ETF", "longName": "PROSHARES ULTRAPRO SHORT QQQ"},
+    }
+
+    async def run():
+        assert gap.SKIP_LEVERAGED  # the default
+        algo = make_algo(broker, monkeypatch, list(gaps))
+        await algo._cycle()
+        assert set(algo.active) == {"UP", "NEXT"}
+        await algo.backend.aclose()
+
+        broker.orders.clear()
+        broker.positions.clear()
+        monkeypatch.setattr(gap, "SKIP_LEVERAGED", False)
+        shipped = make_algo(broker, monkeypatch, list(gaps))
+        await shipped._cycle()
+        assert set(shipped.active) == {"TQQQ", "SQQQ"}  # the two largest gaps
+        await shipped.backend.aclose()
+
+    asyncio.run(run())

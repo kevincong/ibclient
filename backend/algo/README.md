@@ -411,6 +411,13 @@ streaming line to stamp the order's arrival quote from (`python -m backtest
 execq` then measures the exit's cost; without it 16 of the 17 closes of
 11-30..12-03 had none). The close goes out whatever the read returns.
 
+No leveraged or inverse products (`GAP_SKIP_LEVERAGED`, default on since 2026-12-15): at the
+10:00 pass a candidate that IB describes as an ETF / ETN with a leveraged or inverse long name
+(`2X`, `3X`, `ULTRA`, `SHORT`, `INVERSE`, `BULL` / `BEAR` ...) is passed over for the next gapper. They
+gap with their index, so a basket of them is one market bet several times over. On the 15 recorded
+scan days 11-24..12-15 (backtest, Tiered) the filter lifted the mean daily net from -31.34 to -22.69,
+cut its sd from 211 to 140 and the worst day from -443 to -297, with and without 11-24/25.
+
 Rule 201 skip (research option, off by default): `GAP_SKIP_SSR_SHORTS=1` skips a
 gap-down short whose symbol is under SEC Rule 201 at the 10:00 pass, or whose state is
 unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread. Most of
@@ -771,6 +778,7 @@ If you start/stop them manually:
 | `GAP_NOTIONAL`        | `1500` ($ per position)     | gap continuation |
 | `GAP_SHORTS`          | `1` (`0`: longs only)       | gap continuation |
 | `GAP_EXIT_MOC`        | `1` (`0`: close at 15:55 instead of the closing auction) | gap continuation |
+| `GAP_SKIP_LEVERAGED` | `1` (`0`: leveraged / inverse ETFs and ETNs allowed) | gap continuation |
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `GAP_BE_ATR` | `0` (off; `a`: stop to all-cost break-even at +a ATR) | gap continuation |
 | `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
