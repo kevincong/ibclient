@@ -47,6 +47,7 @@ Run (backend must be up):
 import asyncio
 import itertools
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
 
@@ -74,6 +75,10 @@ SYMBOLS = [s.strip().upper() for s in os.environ.get("GAP_SYMBOLS", "").split(",
 # Never traded (comma-separated): names other algos trade in the same account,
 # where IB would net the two positions.
 EXCLUDE = {s.strip().upper() for s in os.environ.get("GAP_EXCLUDE", "").split(",") if s.strip()}
+# No leveraged or inverse products (default on since R63 G1, 2026-12-15; GAP_SKIP_LEVERAGED=0 = off): an ETF / ETN
+# whose IB long name reads like one (`is_leveraged`). They gap with their index, so they doubled up the basket's
+# market bet. A name IB doesn't describe is kept, as in the test.
+SKIP_LEVERAGED = os.environ.get("GAP_SKIP_LEVERAGED", "1") != "0"
 SCAN_LIMIT = 50  # scanner names considered when no fixed universe is set
 # Universe from IB scans instead (comma-separated scan codes; off when empty).
 UNIVERSE_SCANS: str | list[str] = os.environ.get("GAP_UNIVERSE_SCANS", "")
@@ -177,6 +182,18 @@ def net_open_pnl(pos: ActivePosition, quote: dict) -> float | None:
     gross = pos.side * (mid - pos.entry_price) * pos.shares
     fees = commission(pos.shares, pos.entry_price) + commission(pos.shares, mid)
     return gross - fees - half_spread(quote) * pos.shares
+
+
+# The pre-registered classifier (2026-11-25), on IB's ContractDetails long name.
+LEVERAGED_NAME = re.compile(r"(\d(\.\d+)?X\b|ULTRA|INVERSE|SHORT|\bBEAR\b|\bBULL\b|\bBE\b|\bBL\d)")
+
+
+def is_leveraged(info: dict | None) -> bool:
+    """A leveraged or inverse product: an ETF / ETN whose long name matches ``LEVERAGED_NAME``
+    (e.g. 'PROSHARES ULTRAPRO QQQ', 'GRANITESH 2X LNG NVDA ETF', 'DIREX DAI SEMI BE 3X ETF')."""
+    if not info or info.get("stockType") not in ("ETF", "ETN"):
+        return False
+    return bool(LEVERAGED_NAME.search((info.get("longName") or "").upper()))
 
 
 def scan_codes(value: str | list[str]) -> list[str]:
@@ -292,6 +309,9 @@ class GapContinuationAlgo:
         out = []
         for symbol in await self._universe():
             if symbol in EXCLUDE:
+                continue
+            if SKIP_LEVERAGED and is_leveraged(await self.backend.contract_info(symbol)):
+                log(f"[{symbol}] skipped: leveraged / inverse product")
                 continue
             daily = await self.backend.history(symbol, "1 day", DAILY_BARS, use_rth=True)
             read = gap_and_atr(daily, today)

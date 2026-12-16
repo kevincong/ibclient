@@ -1014,7 +1014,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   `HIGH_OPEN_GAP,LOW_OPEN_GAP`): the universe is the top `GAP_UNIVERSE_TOP`
   (20) of each IB scan, filtered like the Scan Recorder, so backtests on the
   recorded scans see what the live algo would; no universe if any scan
-  failed / wasn't recorded. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
+  failed / wasn't recorded. No leveraged or inverse products (`GAP_SKIP_LEVERAGED`, default on since
+  2026-12-15, `0` = off; it beat the shipped config on mean, spread and worst day of daily net on the recorded scan days):
+  an ETF / ETN whose IB long name reads like one (`is_leveraged`) is passed over for the next
+  gapper. Research option `GAP_SKIP_SSR_SHORTS=1` (off by default): a gap-down
   short under SEC Rule 201 (`client.ssr()` True, or None = unknown) is skipped for the next
   candidate. Research options (off by default) `GAP_BE_ATR` (at +a ATR an IB adjustable stop moves to
   break-even after all costs, no trail) and `GAP_BASKET_GIVEBACK` (the day's positions as one basket: net-of-costs
