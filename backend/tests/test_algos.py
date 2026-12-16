@@ -2407,6 +2407,59 @@ def test_top_trade_rate_ladder_native_lifecycle(broker, monkeypatch):
     asyncio.run(run())
 
 
+def test_top_trade_rate_ladder_trail_never_starts_below_the_lock(broker, monkeypatch):
+    """Graduation keys on the best price: one delayed a pass (a cancel IB hadn't confirmed) that
+    runs after a retrace must not start the % trail off the current price, below the +0.25 R
+    lock; the trail is floored at the lock, and so is each widened trail."""
+    import top_trade_rate_algo as tt
+
+    monkeypatch.setattr(tt, "now_ny", lambda: FAKE_NOW)
+    monkeypatch.setattr(tt, "NATIVE_EXITS", True)
+    algo = tt.TopTradeRateAlgo()
+    algo.backend.http = broker.client()
+    broker.quotes["ABC"] = {
+        "symbol": "ABC",
+        "bid": 49.99,
+        "ask": 50.0,
+        "last": 50.0,
+        "spread_pct": 0.0002,
+    }
+    real_cancel = algo.backend.cancel_confirmed
+    hold = {"on": False}
+
+    async def cancel_confirmed(order_id, symbol, signed):
+        return "pending" if hold["on"] else await real_cancel(order_id, symbol, signed)
+
+    monkeypatch.setattr(algo.backend, "cancel_confirmed", cancel_confirmed)
+
+    async def run():
+        assert await algo._open_position("ABC", 10, 50.0, 0.02)
+        pos = algo.active_positions["ABC"]
+        r = pos.entry_price * pos.stop_pct
+
+        async def at(price):
+            broker.positions["ABC"]["marketPrice"] = round(price, 2)
+            await algo.monitor_positions()
+
+        await at(pos.entry_price + 0.6 * r)  # the lock
+        lock = pos.stop_at
+        assert lock >= round(pos.entry_price + 0.25 * r, 2)
+
+        hold["on"] = True
+        await at(pos.entry_price + 1.6 * r)  # +1.5 R reached, the lock's cancel not confirmed
+        assert not pos.trailing_placed and not broker.orders_of("trailing-stop")
+        hold["on"] = False
+        await at(pos.entry_price + 0.3 * r)  # graduates next pass, after a retrace
+        trail = broker.orders_of("trailing-stop")[-1]
+        assert pos.trailing_placed and trail["stop_price"] == lock  # not 0.5 R under +0.3 R
+
+        await at(pos.entry_price + 3.4 * r)  # widened at the 3.3 R tier: still floored
+        assert broker.orders_of("trailing-stop")[-1]["stop_price"] == lock
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_top_trade_rate_ladder_failed_move_keeps_the_old_stop(broker, monkeypatch):
     """A ladder move IB refuses puts the previous stop back: the position is never naked."""
     import top_trade_rate_algo as tt

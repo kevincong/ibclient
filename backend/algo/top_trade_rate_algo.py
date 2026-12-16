@@ -2458,8 +2458,13 @@ class TopTradeRateAlgo:
         pos.hard_stop_id = None
 
         trail = self._trail_pct_for_profit(pnl_pct, pos.stop_pct)
+        # The trail starts no looser than the stop it replaces (the ladder's lock or the
+        # break-even): graduation keys on the best price, and a pass delayed by an unconfirmed
+        # cancel, or a retrace since, would otherwise start a % trail off the current price,
+        # below the lock. A floor past the price triggers at once, as that stop would have.
+        floor = self._protective_stop_price(pos)
         new_id = await self.backend.place_trailing(
-            pos.symbol, pos.shares, trail, action=pos.exit_action
+            pos.symbol, pos.shares, trail, stop_price=floor, action=pos.exit_action
         )
         if new_id is None:
             # Never leave the position naked: put the hard stop back and stay
@@ -2487,14 +2492,15 @@ class TopTradeRateAlgo:
         # Cancel-then-replace (brief unprotected window, same as graduation).
         if not await self._cancel_for_replace(pos, pos.trailing_id, "trail"):
             return
+        floor = self._protective_stop_price(pos)  # never below the lock (see graduation)
         new_id = await self.backend.place_trailing(
-            pos.symbol, pos.shares, target, action=pos.exit_action
+            pos.symbol, pos.shares, target, stop_price=floor, action=pos.exit_action
         )
         if new_id is None:
             # The old trail is already cancelled: restore it at its previous
             # width, else fall back to a hard stop (re-graduates next pass).
             restored = await self.backend.place_trailing(
-                pos.symbol, pos.shares, pos.trail_pct, action=pos.exit_action
+                pos.symbol, pos.shares, pos.trail_pct, stop_price=floor, action=pos.exit_action
             )
             if restored is None:
                 await self._rearm_hard_stop(pos, f"widen trail to {target}% failed")

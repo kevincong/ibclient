@@ -237,7 +237,8 @@ distance, capped at $1,500 notional:
   bracket's IB adjustable stop does it at its trigger (a plain stop move, no trail). (2) At
   +0.5 R past entry the stop locks +0.25 R (or stays at break-even if the costs reach past
   that). (3) From +1.5 R a trail 0.5 R behind the price, widened in the `TRAIL_TIERS` from
-  the 3.3 R tier (1.33 R, 2 R, 2.66 R). Steps 2 and 3 are software moves: cancel, then place;
+  the 3.3 R tier (1.33 R, 2 R, 2.66 R); each trail starts at the stop it replaces at the least
+  (IB's `trailStopPrice`), so one placed after a retrace never sits below the lock. Steps 2 and 3 are software moves: cancel, then place;
   a refused move puts the previous stop back. Positions adopted after a restart start from
   the stop IB holds. Outside RTH (software stops) the ladder below still applies. Why: on the
   algo's real trades of 11-27..12-03 (5-second replays, 92 trades) it beat the exits below by
