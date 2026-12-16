@@ -103,7 +103,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R64 | 2026-12-13 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R65 | 2026-12-13 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R66 | 2026-12-13 | - | - | - | yes | FAIL | pre-registered locally | none |
-| R67 | 2026-12-13 | - | - | - | yes | OPEN | pre-registered locally | none |
+| R67 | 2026-12-13 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R68 | 2026-12-14 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R69 | 2026-12-15 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R70 | 2026-12-15 | - | - | - | yes | OPEN | pre-registered locally | none |
