@@ -267,3 +267,21 @@ def test_a_short_whose_stop_converted_keeps_riding_past_600_s(tmp_path):
     bars5(os.path.join(dirs["five_sec_dir"], day, "BBB"), "10:00:00", path, day=day)
     (x,) = exits.run([day], exits.Ladder(exact=True), logs, **dirs)
     assert x["why"] != "time"
+
+
+def test_a_challenger_is_judged_against_the_baseline_ladder_given(world):
+    """``baseline`` replaces the pre-ladder exit as what the challenger is judged against: X5 on the
+    path where it keeps a mini gain the old exit gives back. X5 vs itself differs by nothing."""
+    bars5(
+        os.path.join(world["five"], DAY, "AAA"),
+        "10:00:00",
+        [100.0, 100.2, 100.4, (100.1, 100.1, 100.0, 100.0), 99.6, 99.0],
+    )
+    x5 = exits.Ladder.parse(exits.X5)
+    dirs = {"five_sec_dir": world["five"], "minute_dir": world["minute"]}
+    old = exits.compare([DAY], x5, world["logs"], **dirs)
+    assert old["diff_mean"] > 0.5  # vs the pre-ladder exit, X5 gains its mini win back
+    same = exits.compare([DAY], x5, world["logs"], baseline=x5, **dirs)
+    assert same["diff_mean"] == 0.0 and same["shipped"] == same["challenger"]
+    assert same["baseline"] == "be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"
+    assert "baseline: be=0.05" in exits.format_report([DAY], x5, same)

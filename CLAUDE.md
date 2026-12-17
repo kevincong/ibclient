@@ -173,6 +173,7 @@ python -m backtest data                          # the data catalogue (backtest/
 python -m backtest data --sync --dry-run       # S3 copy of everything backed up, finished days only: recordings/ and sensitive/ (+ memory/) per file, market/ and derived/ as one .tar.gz per set, rebuilt only when changed (TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION in .env; upload-only profile, never deletes); after_close.sh step 9
 python -m backtest exits fetch --days 2026-11-25    # 5-second BID_ASK + TRADES bars of each top_trade_rate trade window (to exit + 60 min) into backtest/data/ttr_5s (11 s pacing)
 python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5   # replay vs the real exits (validity), then a challenger exit ladder vs the shipped one: failure / give-back / capture / R
+python -m backtest exits replay --days 2026-12-16 --baseline x5 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.75   # from 12-16 the algo runs X5: judge a challenger against it (default baseline: the pre-ladder exit)
 ```
 
 `tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day through the simulated backend and checks that it finishes without error, is flat at the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. The daily algos have their own tests.

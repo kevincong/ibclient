@@ -211,6 +211,11 @@ class Ladder:
         return cls(**kw)
 
 
+# The exit ladder top_trade_rate runs from 2026-12-16 (X5, TTR_EXIT_LADDER): the baseline for an exit
+# challenger judged on those days (``exits replay --baseline x5``).
+X5 = "be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"
+
+
 def _width(mfe: float, tiers) -> float:
     w = tiers[0][1]
     for at, mult in tiers:
@@ -384,16 +389,24 @@ def run(
     return out
 
 
-def compare(days: list[str], challenger: Ladder, logs_dir: str = LOGS_DIR, **dirs) -> dict:
-    """Validity of the replay (exact shipped vs the journal), then the
-    challenger vs the shipped ladder (all-cost start) on the same trades."""
+def compare(
+    days: list[str],
+    challenger: Ladder,
+    logs_dir: str = LOGS_DIR,
+    baseline: Ladder | None = None,
+    **dirs,
+) -> dict:
+    """Validity of the replay (exact shipped vs the journal), then the challenger vs the baseline
+    on the same trades: ``baseline`` (e.g. ``X5``, the exit the algo runs from 2026-12-16), by
+    default the pre-ladder shipped exit (``Ladder()``, all-cost start)."""
     exact = run(days, Ladder(exact=True), logs_dir, **dirs)
-    shipped = run(days, Ladder(), logs_dir, **dirs)
+    shipped = run(days, baseline or Ladder(), logs_dir, **dirs)
     chal = run(days, challenger, logs_dir, **dirs)
     diff = [c["R"] - s["R"] for c, s in zip(chal, shipped, strict=True)]
     sd = st.stdev(diff) if len(diff) > 2 else 0.0
     loo = (sum(diff) - max(diff, key=abs)) / (len(diff) - 1) if len(diff) > 1 else float("nan")
     return {
+        "baseline": _label(baseline) if baseline else "pre-ladder shipped, all-cost start",
         "validity": {
             "n": len(exact),
             "corr": corr([x["R"] for x in exact], [x["real"] for x in exact])
@@ -432,7 +445,10 @@ def format_report(days: list[str], ladder: Ladder, res: dict) -> str:
     ]
     for name, key in (
         ("shipped as logged", "exact_shipped"),
-        ("shipped, all-cost start", "shipped"),
+        (
+            "baseline" if res.get("baseline", "").startswith("be") else "shipped, all-cost start",
+            "shipped",
+        ),
         ("challenger", "challenger"),
     ):
         s = res[key]
@@ -441,11 +457,14 @@ def format_report(days: list[str], ladder: Ladder, res: dict) -> str:
                 f"  {name:28}{s['mean_r']:+8.3f}{s['median_r']:+8.3f}{s['failure']:9.0%}{s['give_back']:11.0%}{s['capture']:+9.0%}"
             )
     lines.append(
-        f"  challenger ({_label(ladder)}) - shipped: {res['diff_mean']:+.3f} R/trade, without the largest "
+        f"  baseline: {res.get('baseline', 'pre-ladder shipped, all-cost start')}",
+    )
+    lines.append(
+        f"  challenger ({_label(ladder)}) - baseline: {res['diff_mean']:+.3f} R/trade, without the largest "
         f"{res['diff_without_largest']:+.3f}, paired t {res['paired_t']:+.2f}"
     )
     for d, (c, s) in res["per_day"].items():
-        lines.append(f"    {d}: challenger {c:+.3f} vs shipped {s:+.3f}")
+        lines.append(f"    {d}: challenger {c:+.3f} vs baseline {s:+.3f}")
     return "\n".join(lines)
 
 
