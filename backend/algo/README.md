@@ -215,7 +215,9 @@ category), real exit price and commissions from
 excursion in R (from 1-min bars plus the exit price, skipping the entry and
 exit minutes), hold time and exit reason (stop / breakeven-stop / trail / flip
 / eod / session-end / flatten for Stop & flatten / manual when the last exit fill
-wasn't this algo's order). Daily P&L and the loss limit use these real, after-fee numbers. Use the
+wasn't this algo's order; a broker stop that fills more than half the stop distance on the profit side of
+its initial level is labelled by its fill: IB moved it between two position reads, the ladder's breakeven-stop
+or IB's trail). Daily P&L and the loss limit use these real, after-fee numbers. Use the
 journal to tune thresholds from data. Exits the algo makes itself wait up to
 3 seconds for their fills, so these numbers are real rather than estimates.
 

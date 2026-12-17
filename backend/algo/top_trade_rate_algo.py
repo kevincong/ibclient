@@ -2024,6 +2024,17 @@ class TopTradeRateAlgo:
             return "trail"
         return "breakeven-stop" if pos.breakeven_moved else "stop"
 
+    @staticmethod
+    def _moved_stop_reason(pos: ActivePosition, exit_price: float) -> str:
+        """A "stop" exit whose fill lies more than half the stop distance on the profit side of the
+        initial stop: IB moved the stop (an adjustable stop's trigger was crossed between two
+        position reads, so the algo never saw it): the ladder's break-even, else IB's trail."""
+        if not (pos.adjust_trigger and exit_price > 0 and pos.entry_price > 0):
+            return "stop"
+        if pos.side * (exit_price - pos.entry_price) <= -0.5 * pos.stop_pct * pos.entry_price:
+            return "stop"
+        return "breakeven-stop" if pos.adjust_stop else "trail"
+
     async def _real_fills(self, symbol: str, pos: ActivePosition) -> dict | None:
         """This trade's actual fills from /orders/executions: exit VWAP, gross
         P&L on the shares closed, and every commission (entry + exits). None when
@@ -2165,6 +2176,8 @@ class TopTradeRateAlgo:
         exit_price, net, commission = await self._settle(symbol, pos, wait_for_fills)
         if pos.manual_exit:
             reason = "manual"
+        elif reason == "stop":
+            reason = self._moved_stop_reason(pos, exit_price)
         self.daily_pnl += net - pos.booked_pnl
         # Asymmetric cooldown: a stop-out means the regime likely turned (full
         # pause); a winner that trailed out often keeps trending (short pause).
