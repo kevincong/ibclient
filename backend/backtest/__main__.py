@@ -573,7 +573,10 @@ def cmd_exits(args) -> None:
         exits.fetch(days, args.backend, args.five_sec_dir, args.logs_dir)
         return
     ladder = exits.Ladder.parse(args.ladder) if args.ladder else exits.Ladder()
-    res = exits.compare(days, ladder, args.logs_dir, **dirs)
+    base = args.baseline and (exits.X5 if args.baseline.lower() == "x5" else args.baseline)
+    res = exits.compare(
+        days, ladder, args.logs_dir, baseline=exits.Ladder.parse(base) if base else None, **dirs
+    )
     print(exits.format_report(days, ladder, res))
     if args.json:
         with open(args.json, "w") as f:
@@ -940,6 +943,11 @@ def main() -> None:
     p.add_argument("--days", required=True, help="YYYY-MM-DD[,...] (journal days)")
     p.add_argument(
         "--ladder", help="challenger exit, e.g. be=0.05,lock=0.5:0.25,trail=1.5,w=0.5 (replay)"
+    )
+    p.add_argument(
+        "--baseline",
+        help="exit the challenger is judged against (replay): a ladder, or x5 = the shipped ladder"
+        " from 2026-12-16; default the pre-ladder exit",
     )
     p.add_argument("--five-sec-dir", default=exits.FIVE_SEC_DIR)
     p.add_argument("--minute-dir", default=exits.MINUTE_DIR, help="1-min fallback (ttr_dyn)")

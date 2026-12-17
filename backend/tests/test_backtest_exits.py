@@ -269,6 +269,24 @@ def test_a_short_whose_stop_converted_keeps_riding_past_600_s(tmp_path):
     assert x["why"] != "time"
 
 
+def test_a_challenger_is_judged_against_the_baseline_ladder_given(world):
+    """``baseline`` replaces the pre-ladder exit as what the challenger is judged against: X5 on the
+    path where it keeps a mini gain the old exit gives back. X5 vs itself differs by nothing."""
+    bars5(
+        os.path.join(world["five"], DAY, "AAA"),
+        "10:00:00",
+        [100.0, 100.2, 100.4, (100.1, 100.1, 100.0, 100.0), 99.6, 99.0],
+    )
+    x5 = exits.Ladder.parse(exits.X5)
+    dirs = {"five_sec_dir": world["five"], "minute_dir": world["minute"]}
+    old = exits.compare([DAY], x5, world["logs"], **dirs)
+    assert old["diff_mean"] > 0.5  # vs the pre-ladder exit, X5 gains its mini win back
+    same = exits.compare([DAY], x5, world["logs"], baseline=x5, **dirs)
+    assert same["diff_mean"] == 0.0 and same["shipped"] == same["challenger"]
+    assert same["baseline"] == "be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"
+    assert "baseline: be=0.05" in exits.format_report([DAY], x5, same)
+
+
 def test_the_sample_keeps_break_even_stop_exits(world):
     """The ladder's break-even stop is an exit the replay models: a trade can't leave the sample by
     how it ended (12-16: 11 of 54 trades, all small winners)."""
@@ -278,3 +296,25 @@ def test_the_sample_keeps_break_even_stop_exits(world):
     ]
     write_csv(os.path.join(world["logs"], "top_trade_rate_journal.csv"), JOURNAL_FIELDS, rows)
     assert [r["reason"] for r in exits.journal([DAY], world["logs"])] == ["stop", "breakeven-stop"]
+
+
+def test_the_order_as_logged_on_a_ladder_day_is_ibs_break_even_move_then_x5():
+    """From LADDER_FROM the exact replay is the X5 ladder: past the trigger IB moves the stop to the
+    logged level (priced off the limit), then X5's lock and its trail 0.5 R behind the best; the day
+    before, the same order is the pre-ladder model (a trail a full stop width behind)."""
+    day = exits.LADDER_FROM
+    trade = dict.fromkeys(JOURNAL_FIELDS, "")
+    trade.update(
+        date=day, symbol="AAA", side="long", entry_time="10:00:00", shares="100",
+        entry_price="100.00", stop_pct="1.0", risk_usd="100", commission="2.0", r_multiple="0.1",
+    )  # fmt: skip
+    order = {"stop": 99.05, "start": 100.10, "trigger": 100.15}
+    prices = [100.0, 100.2, 100.8, 101.6, 101.0, 100.5, 100.0]
+    path = [exits.Bar(f"{day} 10:00:{i * 5:02d}", p, p, p, p, 0.0) for i, p in enumerate(prices)]
+    x = exits.replay(trade, exits.Ladder(exact=True), path, order)
+    # +1.6 R: X5 trails 0.5 R behind 101.6, so the 101.0 bar gaps through it: filled at its open
+    assert x["why"] == "stop" and abs(x["net"] - (100.0 - 2.0)) < 1e-6
+    old = exits.replay(dict(trade, date="2026-12-15"), exits.Ladder(exact=True),
+                       [exits.Bar("2026-12-15" + b.ts[10:], *[getattr(b, k) for k in ("open", "high", "low", "close", "half_spread")]) for b in path],
+                       order)  # fmt: skip
+    assert old["net"] < x["net"]  # the old model trails a full stop width behind: a lower exit
