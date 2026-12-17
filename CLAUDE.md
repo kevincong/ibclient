@@ -698,7 +698,7 @@ time (about a second per trading day). `SimHTTP` replaces
   list, which becomes that day's universe). Data files are Parquet (`backtest/columnar.py`, docs/data.md):
   read one with `columnar.dict_rows("<dir>/<name>.csv")` and list a folder with `columnar.names`, never
   `open` / `glob("*.csv")`; Parquet only (a CSV raises `UnconvertedCSV`) except the recordings
-  (`recording=True`: the open day's CSV); `python -m backtest data --parquet` (nightly in tick_close.sh)
+  (`recording=True`, or a folder `datasets.py` catalogues as a recording: the open day's CSV); `python -m backtest data --parquet` (nightly in tick_close.sh)
   converts the finished CSVs. Per-second quotes and the Level 2
   book inside each bar are modelled (`synth.py`); `sim.edge` is the assumed
   correlation between book imbalance and the coming move — results for

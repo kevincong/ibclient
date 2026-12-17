@@ -118,7 +118,8 @@ minutes on one core, every file matching its CSV; two raw Fama-French downloads 
 Reading and writing: a data file keeps its CSV name in the code (`<dir>/<name>.csv`) and is read from
 `<name>.parquet` by `columnar.dict_rows`, as `csv.DictReader` rows (every value text, a number in its
 canonical spelling: `102` may read back as `102.0`). Data is read from Parquet only, with one exception:
-the recordings (books, quotes, scans, memory samples; `recording=True`), whose recorders append a CSV for
+the recordings (books, quotes, scans, memory samples; `recording=True`, or any file under a folder
+`backtest/datasets.py` catalogues as a recording, so a reader can't forget the flag), whose recorders append a CSV for
 the day they record until the nightly conversion. Anywhere else a CSV is refused (`columnar.UnconvertedCSV`,
 naming the convert command) rather than skipped, so its rows are never silently missed or overwritten: a
 downloaded file such as the S&P 500 membership list is stored with
