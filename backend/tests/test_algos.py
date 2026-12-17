@@ -4894,3 +4894,36 @@ def test_order_flow_exit_waits_while_its_stop_cancel_is_unconfirmed(broker, monk
     asyncio.run(run())
     assert broker.orders_of("limit", action="SELL") == []
     assert algo.active["SPY"].hard_stop_id == 77 and scalp.shares == 10
+
+
+def test_top_trade_rate_stop_exit_labelled_by_its_fill_when_ib_moved_it_unseen():
+    """An adjustable stop IB moved between two position reads fills near break-even: the exit is the
+    ladder's break-even stop (or IB's trail), not the initial stop (12-16: 10 of 20 "stop" exits
+    filled about +0.2 R)."""
+    import top_trade_rate_algo as tt
+
+    def pos(side, adjust_stop, trigger=100.6):
+        return tt.ActivePosition(
+            symbol="ABC",
+            shares=10,
+            entry_price=100.0,
+            entry_time=FAKE_NOW,
+            stop_pct=0.01,
+            side=side,
+            adjust_trigger=trigger,
+            adjust_stop=adjust_stop,
+        )
+
+    ladder = pos(1, 100.2)
+    assert tt.TopTradeRateAlgo._moved_stop_reason(ladder, 100.21) == "breakeven-stop"
+    assert tt.TopTradeRateAlgo._moved_stop_reason(ladder, 99.0) == "stop"  # the initial stop: -1 R
+    assert tt.TopTradeRateAlgo._moved_stop_reason(ladder, 98.9) == "stop"  # slipped past it
+    short = pos(-1, 99.8, trigger=99.4)
+    assert tt.TopTradeRateAlgo._moved_stop_reason(short, 99.79) == "breakeven-stop"
+    assert tt.TopTradeRateAlgo._moved_stop_reason(short, 101.0) == "stop"
+    assert (
+        tt.TopTradeRateAlgo._moved_stop_reason(pos(1, 0.0), 100.3) == "trail"
+    )  # IB's trail, no ladder
+    assert (
+        tt.TopTradeRateAlgo._moved_stop_reason(pos(1, 100.2, trigger=0.0), 100.3) == "stop"
+    )  # no adjustable stop
