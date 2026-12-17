@@ -48,7 +48,7 @@ import os
 import re
 import statistics as st
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.core.costs import BREAKEVEN_SLIPPAGE_BPS, commission
 
@@ -216,6 +216,9 @@ class Ladder:
 # The exit ladder top_trade_rate runs from 2026-12-16 (X5, TTR_EXIT_LADDER): the baseline for an exit
 # challenger judged on those days (``exits replay --baseline x5``).
 X5 = "be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"
+LADDER_FROM = (
+    "2026-12-16"  # from this day the order as logged is the X5 ladder (``exact`` replays it)
+)
 
 
 def _width(mfe: float, tiers) -> float:
@@ -246,6 +249,20 @@ def time_stop_at(trade: dict, short_time_stop: int | None) -> str | None:
         return None
     t = dt.datetime.fromisoformat(f"{trade['date']}T{trade['entry_time'][:8]}")
     return str(t + dt.timedelta(seconds=short_time_stop))
+
+
+def _soft_ladder(side, stop, ladder, best, mfe, cost_line, entry, risk_r) -> float:
+    """``stop`` tightened by ``ladder``'s break-even, locks and trail at the best price so far."""
+    past = side * (best - cost_line) / risk_r if ladder.be_from_cost else mfe
+    if past >= ladder.be_at:
+        stop = _tighter(side, stop, cost_line)
+    for at, lock in ladder.locks:
+        if mfe >= at:
+            stop = _tighter(side, stop, entry + side * lock * risk_r)
+    if mfe >= ladder.trail_at:
+        w = _width(mfe, ladder.tiers) * (ladder.first_w if mfe < ladder.tiers[2][0] else 1.0)
+        stop = _tighter(side, stop, best - side * w * risk_r)
+    return stop
 
 
 def replay(
@@ -280,6 +297,10 @@ def replay(
         + bars[0].half_spread
         + entry * BREAKEVEN_SLIPPAGE_BPS / 1e4
     )
+    # From LADDER_FROM the order as logged is the X5 ladder's: at the trigger IB moves the stop to the
+    # level the log records (priced off the entry limit), then the software lock and trail as X5.
+    x5 = ladder.exact and trade["date"] >= LADDER_FROM and order and order.get("trigger")
+    soft = replace(Ladder.parse(X5), be_at=math.inf) if x5 else ladder
     best, above, armed = entry, False, False
     exit_px, why, when = None, "eod", bars[-1].ts
     for n, b in enumerate(bars):
@@ -289,7 +310,7 @@ def replay(
             and due
             and b.ts >= due
             and side * (best - entry) < arm
-            and not (ladder.exact and armed)
+            and not (ladder.exact and armed and not x5)
         ):  # the short time stop: closed at the touch when it falls due
             exit_px = (b.open + b.close) / 2 - side * b.half_spread
             why, when = "time", b.ts
@@ -305,24 +326,26 @@ def replay(
         above = above or side * (best - cost_line) > 0
         mfe = side * (best - entry) / risk_r
         new = stop
-        if ladder.exact and order and order.get("trigger"):
+        if x5:
+            armed = armed or side * (best - order["trigger"]) >= 0
+            new = _soft_ladder(
+                side,
+                _tighter(side, new, order["start"]) if armed else new,
+                soft,
+                best,
+                mfe,
+                cost_line,
+                entry,
+                risk_r,
+            )
+        elif ladder.exact and order and order.get("trigger"):
             armed = armed or side * (best - order["trigger"]) >= 0
             if armed:
                 new = _tighter(
                     side, new, order["start"], best - side * _width(mfe, ladder.tiers) * risk_r
                 )
         else:
-            past = side * (best - cost_line) / risk_r if ladder.be_from_cost else mfe
-            if past >= ladder.be_at:
-                new = _tighter(side, new, cost_line)
-            for at, lock in ladder.locks:
-                if mfe >= at:
-                    new = _tighter(side, new, entry + side * lock * risk_r)
-            if mfe >= ladder.trail_at:
-                w = _width(mfe, ladder.tiers) * (
-                    ladder.first_w if mfe < ladder.tiers[2][0] else 1.0
-                )
-                new = _tighter(side, new, best - side * w * risk_r)
+            new = _soft_ladder(side, new, ladder, best, mfe, cost_line, entry, risk_r)
         stop = new
     if exit_px is None:
         last = bars[-1]

@@ -700,7 +700,9 @@ the sample is the stop / break-even stop / trail / eod / time exits, never chose
   +0.5 R, then a trail); `--baseline x5` (or any ladder) from 2026-12-16, when the algo runs the X5 ladder. On
   12-16 the X5 replay tracks the real exits closer than the pre-ladder one (corr +0.96 vs +0.91, mean |gap|
   0.077 vs 0.113 R, 43 trades).
-- **validity**: the shipped exit as logged vs the journal's real R (11-24 / 11-25:
+- **validity**: the shipped exit as logged vs the journal's real R (from 2026-12-16, `LADDER_FROM`, the order as
+  logged is the X5 ladder's: at the trigger the stop moves to the logged level, IB's, priced off the entry limit, then
+  X5's lock and trail; 12-16, 54 trades: corr +0.947, mean |gap| 0.062 R, vs +0.911 / 0.080 R under the old model) (11-24 / 11-25:
   corr +0.99, mean gap -0.024 R, mean |gap| 0.051 R over 54 trades; 12-08..12-11:
   longs corr +0.992, mean |gap| 0.040 R over 52, shorts +0.921, 0.044 R over 53, one
   of them -1.00 R: a trail starting a tick past its trigger, whose order inside a
