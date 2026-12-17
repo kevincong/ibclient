@@ -88,3 +88,22 @@ def test_a_header_only_file_and_large_files_stream_in_blocks(tmp_path, monkeypat
     out = columnar.convert(src)
     assert out["rows"] == 10 and pq.ParquetFile(out["dst"]).metadata.num_row_groups == 4
     assert columnar.fingerprint(src) == columnar.fingerprint(out["dst"])
+
+
+def test_a_catalogued_recording_reads_its_open_day_csv(tmp_path, monkeypatch):
+    """A file under a folder the data catalogue lists as a recording reads from its CSV before the nightly
+    conversion, even when the reader forgot ``recording=True`` (an exit replay and a readiness check both
+    failed on an evening's quotes / books); every other data folder stays Parquet-only."""
+    monkeypatch.setattr(columnar, "BACKEND", str(tmp_path), raising=False)
+    rec = tmp_path / "backtest" / "data" / "quotes_held" / "2026-12-16"
+    mkt = tmp_path / "backtest" / "data" / "scans_bars" / "2026-12-16"
+    for d in (rec, mkt):
+        d.mkdir(parents=True)
+        (d / "ABC.csv").write_text("ts,bid\n1,10.0\n")
+    assert [r["bid"] for r in columnar.dict_rows(str(rec / "ABC.csv"))] == ["10.0"]
+    assert columnar.names(str(rec)) == ["ABC.csv"]
+    with pytest.raises(columnar.UnconvertedCSV):
+        list(columnar.dict_rows(str(mkt / "ABC.csv")))
+    with pytest.raises(columnar.UnconvertedCSV):
+        columnar.names(str(mkt))
+    assert not columnar.is_recording(str(tmp_path.parent / "elsewhere" / "quotes_held" / "x.csv"))

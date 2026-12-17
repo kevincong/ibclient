@@ -191,13 +191,37 @@ def convert(src: str, dst: str | None = None) -> dict:
 
 # --- reading and writing the data files -------------------------------------------------------------------
 # A data file is named by its CSV path (``<dir>/<name>.csv``) and stored as ``<name>.parquet``. Data is read
-# from Parquet only, except a recording (``recording=True``: books, quotes, scans, memory samples): the recorders
-# append a CSV for the day they record, which stays a CSV until the nightly ``backtest data --parquet``.
+# from Parquet only, except a recording (``recording=True``, or any file under a folder the data catalogue lists as a
+# recording: books, quotes, scans, ticks ...): the recorders append a CSV for the day they record, which stays a CSV
+# until the nightly ``backtest data --parquet``.
 
 
 def parquet_path(path: str) -> str:
     """``<name>.parquet`` for ``<name>.csv``."""
     return path[: -len(".csv")] + ".parquet" if path.endswith(".csv") else path
+
+
+BACKEND = os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)  # the catalogue's paths are relative to it
+
+
+def is_recording(path: str) -> bool:
+    """Whether ``path`` lies under a folder the data catalogue (``backtest/datasets.py``) lists as a
+    recording, so a reader that forgot ``recording=True`` still reads a day not yet converted (12-15 / 12-16:
+    an exit replay and a readiness check failed on the evening's CSVs). Paths outside backend/ (tests' temp
+    folders) aren't."""
+    from backtest import datasets
+
+    rel = os.path.relpath(os.path.abspath(path), BACKEND)
+    if rel.startswith(".."):
+        return False
+    parts = rel.split(os.sep)
+    for n in range(1, len(parts) + 1):  # the top-level item first, as the catalogue classifies them
+        entry = datasets.classify("/".join(parts[:n]))
+        if entry is not None:
+            return entry.tier == "recording"
+    return False
 
 
 def stored(path: str, recording: bool = False) -> str | None:
@@ -207,7 +231,7 @@ def stored(path: str, recording: bool = False) -> str | None:
     if os.path.exists(pq_path):
         return pq_path
     if os.path.exists(path):
-        if not recording:
+        if not (recording or is_recording(path)):
             raise UnconvertedCSV(path)
         return path
     return None
@@ -227,7 +251,7 @@ def names(folder: str, recording: bool = False) -> list[str]:
     out = {
         f for f in files if f.endswith(".csv") and not f.endswith(".writing.csv")
     }  # not write_rows' temp file
-    if out and not recording:
+    if out and not (recording or is_recording(folder)):
         raise UnconvertedCSV(os.path.join(folder, sorted(out)[0]))
     out |= {
         f[: -len(".parquet")] + ".csv"
