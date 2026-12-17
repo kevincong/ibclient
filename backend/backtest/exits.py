@@ -59,7 +59,9 @@ FIVE_SEC_DIR = os.path.join(DATA_DIR, "ttr_5s")
 MINUTE_DIR = os.path.join(DATA_DIR, "ttr_dyn")
 FLATTEN = "15:55"
 TIERS = ((1.0, 1.00), (2.0, 1.00), (3.3, 1.33), (5.3, 2.00), (8.0, 2.66))  # the algo's TRAIL_TIERS
-MODELLED = ("stop", "trail", "eod", "time")  # exits the replay models (not hand / outage closes)
+# exits the replay models (not hand / outage closes). ``breakeven-stop`` = the ladder's broker stop at
+# break-even (X5, 12-16 on): leaving it out would drop a trade from the sample by how it ended, the small winners.
+MODELLED = ("stop", "breakeven-stop", "trail", "eod", "time")
 SHORT_TIME_STOP = 600  # seconds: the algo's ST10 short time stop (TTR_SHORT_TIME_STOP) ...
 SHORT_TIME_STOP_FROM = "2026-11-30"  # ... on its paper runs from this day
 BREAKEVEN_FRACTION = 0.5  # the algo's: the time stop spares a short whose best reached +0.5 R

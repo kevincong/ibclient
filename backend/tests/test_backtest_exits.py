@@ -285,3 +285,14 @@ def test_a_challenger_is_judged_against_the_baseline_ladder_given(world):
     assert same["diff_mean"] == 0.0 and same["shipped"] == same["challenger"]
     assert same["baseline"] == "be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"
     assert "baseline: be=0.05" in exits.format_report([DAY], x5, same)
+
+
+def test_the_sample_keeps_break_even_stop_exits(world):
+    """The ladder's break-even stop is an exit the replay models: a trade can't leave the sample by
+    how it ended (12-16: 11 of 54 trades, all small winners)."""
+    rows = [
+        [dict(world["trade"], reason=reason)[k] for k in JOURNAL_FIELDS]
+        for reason in ("stop", "breakeven-stop", "manual")
+    ]
+    write_csv(os.path.join(world["logs"], "top_trade_rate_journal.csv"), JOURNAL_FIELDS, rows)
+    assert [r["reason"] for r in exits.journal([DAY], world["logs"])] == ["stop", "breakeven-stop"]
