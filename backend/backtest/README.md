@@ -693,7 +693,8 @@ for, limit -> stop (the limit recovered from the logged stop and the journal's
 so the trigger no longer gives R. Shorts from 11-30 close at the touch once 600 s
 have passed short of +0.5 R (ST10; under the exit as logged, also only while IB's
 stop hasn't converted), for a challenger ladder too; those trades (journal reason
-`time`) are in the sample. It prints:
+`time`) are in the sample, as are the exit ladder's break-even stops (`breakeven-stop`, from 12-16):
+the sample is the stop / break-even stop / trail / eod / time exits, never chosen by how a trade ended among them. It prints:
 
 - **validity**: the shipped exit as logged vs the journal's real R (11-24 / 11-25:
   corr +0.99, mean gap -0.024 R, mean |gap| 0.051 R over 54 trades; 12-08..12-11:

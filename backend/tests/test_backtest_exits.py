@@ -267,3 +267,14 @@ def test_a_short_whose_stop_converted_keeps_riding_past_600_s(tmp_path):
     bars5(os.path.join(dirs["five_sec_dir"], day, "BBB"), "10:00:00", path, day=day)
     (x,) = exits.run([day], exits.Ladder(exact=True), logs, **dirs)
     assert x["why"] != "time"
+
+
+def test_the_sample_keeps_break_even_stop_exits(world):
+    """The ladder's break-even stop is an exit the replay models: a trade can't leave the sample by
+    how it ended (12-16: 11 of 54 trades, all small winners)."""
+    rows = [
+        [dict(world["trade"], reason=reason)[k] for k in JOURNAL_FIELDS]
+        for reason in ("stop", "breakeven-stop", "manual")
+    ]
+    write_csv(os.path.join(world["logs"], "top_trade_rate_journal.csv"), JOURNAL_FIELDS, rows)
+    assert [r["reason"] for r in exits.journal([DAY], world["logs"])] == ["stop", "breakeven-stop"]
