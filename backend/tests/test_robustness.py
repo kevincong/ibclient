@@ -287,7 +287,7 @@ def test_close_sizes_from_the_position_as_it_stands_after_the_refresh(close_ib, 
     aapl = Stock("AAPL", "", "USD", conId=265598)
     ib = close_ib([_pos(aapl, 10)])
 
-    async def first_close_fills():
+    async def first_close_fills(strict=False):
         ib._positions = []
 
     monkeypatch.setattr(order_service, "refresh_open_orders", first_close_fills)
@@ -303,7 +303,7 @@ def test_two_closes_of_one_position_place_one_order(close_ib, monkeypatch):
     ib = close_ib([_pos(aapl, 10)])
     ib.next_status = "Filled"
 
-    async def refresh():
+    async def refresh(strict=False):
         await asyncio.sleep(0.01)
 
     real_place = ib.placeOrder
