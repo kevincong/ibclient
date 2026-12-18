@@ -200,7 +200,7 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
 
   const sendQuick = (action) =>
     quick.mutate(action, {
-      onSuccess: (d) => toast('success', `Quick ${action} ${symbol}: ${d?.orders?.[0]?.type ?? 'sent'}`),
+      onSuccess: (d) => toast('success', `Quick ${action} ${symbol}: ${d?.orders?.[0]?.type ?? d?.status ?? 'sent'}`),
       onError: (e) => toast('error', e.message),
       onSettled: () => setConfirmQuick(null),
     })
