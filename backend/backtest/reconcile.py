@@ -444,8 +444,12 @@ EXPECTATIONS = {
     # Trades per day re-set 2026-12-01 (user OK): its own 40-day backtest (results/soxl_unknown_ab) trades
     # 3.3 / 10.9 a day by half; 1-4 took the first half only. Paper: 6 a day lately.
     "soxl_soxs": Expectation(-1.0, 30.0, (3, 11), 60.0, 40, source=ALL_PAPER, run_env="20a241f3"),
+    # Trades per day re-set 2026-12-18 (user OK; the per-trade and loss lines unchanged): 0-1 was written
+    # 11-24 for the two ETF pairs alone. The residual book (61 stocks vs their sector ETFs, on since 11-26)
+    # trades most days: its 20-year backtest (al1) made 562 round trips a year on 90 names, ~1.5 a day
+    # scaled to 61; paper 1.6 a day over 18 days to 12-17. 0-4 still flags a runaway.
     "pairs_stat_arb": Expectation(
-        -1.5, 30.0, (0, 1), 75.0, 10, source=ALL_PAPER, run_env="651663f7"
+        -1.5, 30.0, (0, 4), 75.0, 10, source=ALL_PAPER, run_env="651663f7"
     ),
     "rsi_pullback": Expectation(0.0, 25.0, (0, 2), 150.0, 10, source=ALL_PAPER, run_env="f2b9880a"),
 }
