@@ -343,3 +343,37 @@ def test_an_early_cut_closes_at_the_touch_only_while_the_stop_is_beyond_it():
     back = path([100.0, 100.6, 99.2])
     assert exits.replay(trade, cut, back, None)["why"] == "stop"
     assert exits._label(cut).endswith("cut=0.7")
+
+
+def test_a_software_cut_pays_its_detect_and_send_lag_and_slippage():
+    """A live cut is software: it sees the touch, then sends a marketable order (review 12-18), so
+    it fills later than a resting stop would. ``cut_lag=5``: at the open of the bar 5 s after the
+    touching bar; ``cut_lag=10``: the broker stop (1 R) is reached first and fills; ``cut_bp=10``:
+    10 bp worse than the touch. Without them the cut is the resting-stop model, unchanged."""
+    day = "2026-12-10"
+    trade = dict.fromkeys(JOURNAL_FIELDS, "")
+    trade.update(
+        date=day, symbol="AAA", side="long", entry_time="10:00:00", shares="100",
+        entry_price="100.00", stop_pct="1.0", risk_usd="100", commission="2.0", r_multiple="-1",
+    )  # fmt: skip
+    prices = [100.0, 99.6, 99.2, 99.1, 98.9]  # touches the 0.7 R cut (99.3) at 10:00:10
+    path = [exits.Bar(f"{day} 10:00:{i * 5:02d}", p, p, p, p, 0.01) for i, p in enumerate(prices)]
+
+    def run(extra):
+        return exits.replay(
+            trade, exits.Ladder.parse("be_entry=0.5,trail=1.5,cut=0.7" + extra), path, None
+        )
+
+    assert (
+        run("")["why"] == "cut" and abs(run("")["net"] - ((99.2 - 0.01 - 100) * 100 - 2.0)) < 1e-6
+    )
+    lag5 = run(",cut_lag=5")
+    assert lag5["why"] == "cut" and lag5["exit_time"].endswith("10:00:15")
+    assert abs(lag5["net"] - ((99.1 - 0.01 - 100) * 100 - 2.0)) < 1e-6
+    lag10 = run(",cut_lag=10")  # 10:00:20 opens at 98.9, through the 99.0 stop: the stop fills
+    assert lag10["why"] == "stop" and abs(lag10["net"] - ((98.9 - 0.01 - 100) * 100 - 2.0)) < 1e-6
+    slip = run(",cut_bp=10")
+    assert abs(slip["net"] - ((99.2 * (1 - 0.001) - 0.01 - 100) * 100 - 2.0)) < 1e-6
+    assert exits._label(exits.Ladder.parse("trail=1.5,cut=0.7,cut_lag=5,cut_bp=10")).endswith(
+        "cut=0.7,cut_lag=5,cut_bp=10"
+    )
