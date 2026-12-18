@@ -318,3 +318,28 @@ def test_the_order_as_logged_on_a_ladder_day_is_ibs_break_even_move_then_x5():
                        [exits.Bar("2026-12-15" + b.ts[10:], *[getattr(b, k) for k in ("open", "high", "low", "close", "half_spread")]) for b in path],
                        order)  # fmt: skip
     assert old["net"] < x["net"]  # the old model trails a full stop width behind: a lower exit
+
+
+def test_an_early_cut_closes_at_the_touch_only_while_the_stop_is_beyond_it():
+    """``cut=0.7``: 0.7 R against the entry closes at the touch (half spread paid), before the stop
+    at 1 R; once the stop has moved past the cut level (break-even), the cut never fires."""
+    day = "2026-12-10"
+    trade = dict.fromkeys(JOURNAL_FIELDS, "")
+    trade.update(
+        date=day, symbol="AAA", side="long", entry_time="10:00:00", shares="100",
+        entry_price="100.00", stop_pct="1.0", risk_usd="100", commission="2.0", r_multiple="-1",
+    )  # fmt: skip
+
+    def path(prices, hs=0.01):
+        return [exits.Bar(f"{day} 10:00:{i * 5:02d}", p, p, p, p, hs) for i, p in enumerate(prices)]
+
+    down = path([100.0, 99.6, 99.2, 98.9])
+    cut = exits.Ladder.parse("be_entry=0.5,trail=1.5,cut=0.7")
+    x = exits.replay(trade, cut, down, None)
+    assert x["why"] == "cut" and abs(x["net"] - ((99.2 - 0.01 - 100.0) * 100 - 2.0)) < 1e-6
+    base = exits.replay(trade, exits.Ladder.parse("be_entry=0.5,trail=1.5"), down, None)
+    assert base["why"] == "stop" and base["net"] < x["net"]
+    # up 0.6 R arms the break-even stop at the cost line, above the cut: the stop closes it, never the cut
+    back = path([100.0, 100.6, 99.2])
+    assert exits.replay(trade, cut, back, None)["why"] == "stop"
+    assert exits._label(cut).endswith("cut=0.7")

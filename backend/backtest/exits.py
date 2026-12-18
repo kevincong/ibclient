@@ -188,11 +188,14 @@ class Ladder:
     first_w: float = 1.0  # trail width (R) below the 3rd tier
     tiers: tuple = field(default=TIERS)
     exact: bool = False  # the shipped order as logged
+    cut: float = (
+        math.inf
+    )  # early adverse cut: closed at the touch once the price is this many R past entry against
 
     @classmethod
     def parse(cls, text: str) -> Ladder:
         """``be=0.05,lock=0.5:0.25,trail=1.5,w=0.5`` (lock may repeat; ``be`` counts R past the
-        cost line, ``be_entry`` R past entry)."""
+        cost line, ``be_entry`` R past entry; ``cut=0.7`` closes at the touch 0.7 R against)."""
         kw: dict = {"locks": []}
         for part in filter(None, (p.strip() for p in text.split(","))):
             k, v = part.split("=", 1)
@@ -207,8 +210,10 @@ class Ladder:
                 kw["trail_at"] = float(v)
             elif k == "w":
                 kw["first_w"] = float(v)
+            elif k == "cut":
+                kw["cut"] = float(v)
             else:
-                raise ValueError(f"unknown ladder field {k!r} (be, be_entry, lock, trail, w)")
+                raise ValueError(f"unknown ladder field {k!r} (be, be_entry, lock, trail, w, cut)")
         kw["locks"] = tuple(kw["locks"])
         return cls(**kw)
 
@@ -320,6 +325,13 @@ def replay(
         ):  # the stop first within a bar; never on the entry bar
             exit_px = (stop if side * (b.open - stop) > 0 else b.open) - side * b.half_spread
             why, when = "stop", b.ts
+            break
+        cut = entry - side * ladder.cut * risk_r
+        if (
+            n > 0 and side * (adverse - cut) <= 0 and side * (cut - stop) > 0
+        ):  # the early cut, while the stop is still beyond it: a marketable exit at the touch
+            exit_px = (cut if side * (b.open - cut) > 0 else b.open) - side * b.half_spread
+            why, when = "cut", b.ts
             break
         if side * (favourable - best) > 0:
             best = favourable
@@ -496,8 +508,9 @@ def format_report(days: list[str], ladder: Ladder, res: dict) -> str:
 def _label(ladder: Ladder) -> str:
     locks = ",".join(f"lock={a:g}:{b:g}" for a, b in ladder.locks)
     be = f"be={ladder.be_at:g}" if ladder.be_from_cost else f"be_entry={ladder.be_at:g}"
+    cut = f"cut={ladder.cut:g}" if math.isfinite(ladder.cut) else ""
     return ",".join(
-        x for x in (be, locks, f"trail={ladder.trail_at:g}", f"w={ladder.first_w:g}") if x
+        x for x in (be, locks, f"trail={ladder.trail_at:g}", f"w={ladder.first_w:g}", cut) if x
     )
 
 
