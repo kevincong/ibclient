@@ -191,11 +191,18 @@ class Ladder:
     cut: float = (
         math.inf
     )  # early adverse cut: closed at the touch once the price is this many R past entry against
+    # A live cut is software: it sees the touch, then sends a marketable order. ``cut_lag`` = seconds
+    # until that order fills (at the open of the first bar starting that long after the touching bar
+    # did; the broker stop works meanwhile and fills first if reached), ``cut_bp`` = extra slippage
+    # (bp of the fill) on top of the half spread. 0 / 0 = the order rests at the cut like a stop.
+    cut_lag: float = 0.0
+    cut_bp: float = 0.0
 
     @classmethod
     def parse(cls, text: str) -> Ladder:
         """``be=0.05,lock=0.5:0.25,trail=1.5,w=0.5`` (lock may repeat; ``be`` counts R past the
-        cost line, ``be_entry`` R past entry; ``cut=0.7`` closes at the touch 0.7 R against)."""
+        cost line, ``be_entry`` R past entry; ``cut=0.7`` closes at the touch 0.7 R against; ``cut_lag=S`` / ``cut_bp=B`` cost the cut's
+        software detect-and-send: filled S seconds later, B bp worse)."""
         kw: dict = {"locks": []}
         for part in filter(None, (p.strip() for p in text.split(","))):
             k, v = part.split("=", 1)
@@ -210,10 +217,12 @@ class Ladder:
                 kw["trail_at"] = float(v)
             elif k == "w":
                 kw["first_w"] = float(v)
-            elif k == "cut":
-                kw["cut"] = float(v)
+            elif k in ("cut", "cut_lag", "cut_bp"):
+                kw[k] = float(v)
             else:
-                raise ValueError(f"unknown ladder field {k!r} (be, be_entry, lock, trail, w, cut)")
+                raise ValueError(
+                    f"unknown ladder field {k!r} (be, be_entry, lock, trail, w, cut, cut_lag, cut_bp)"
+                )
         kw["locks"] = tuple(kw["locks"])
         return cls(**kw)
 
@@ -268,6 +277,31 @@ def _soft_ladder(side, stop, ladder, best, mfe, cost_line, entry, risk_r) -> flo
         w = _width(mfe, ladder.tiers) * (ladder.first_w if mfe < ladder.tiers[2][0] else 1.0)
         stop = _tighter(side, stop, best - side * w * risk_r)
     return stop
+
+
+def _cut_fill(side: int, cut: float, stop: float, ladder: Ladder, bars: list[Bar], n: int):
+    """(price, why, when) of the cut seen in ``bars[n]``: at once at the touch (``cut_lag`` 0, as a
+    resting stop), else at the open of the first bar starting ``cut_lag`` s after ``bars[n]`` did,
+    unless a bar before it reaches the broker stop (which then fills); the last bar's close if the
+    window ends first. Less the half spread, and ``cut_bp`` worse."""
+    b = bars[n]
+    px, why, when = (cut if side * (b.open - cut) > 0 else b.open), "cut", b.ts
+    hs = b.half_spread
+    if ladder.cut_lag > 0:
+        due = dt.datetime.fromisoformat(b.ts) + dt.timedelta(seconds=ladder.cut_lag)
+        px, hs, when = bars[-1].close, bars[-1].half_spread, bars[-1].ts
+        for nb in bars[n + 1 :]:
+            arrived = dt.datetime.fromisoformat(nb.ts) >= due
+            # the resting stop first: reached before the cut's order arrives, or opened through
+            # as it arrives (it was resting; the order wasn't)
+            through = (nb.low if side > 0 else nb.high) if not arrived else nb.open
+            if side * (through - stop) <= 0:
+                p = stop if side * (nb.open - stop) > 0 else nb.open
+                return p - side * nb.half_spread, "stop", nb.ts
+            if arrived:
+                px, hs, when = nb.open, nb.half_spread, nb.ts
+                break
+    return px - side * hs - side * px * ladder.cut_bp / 1e4, why, when
 
 
 def replay(
@@ -330,8 +364,7 @@ def replay(
         if (
             n > 0 and side * (adverse - cut) <= 0 and side * (cut - stop) > 0
         ):  # the early cut, while the stop is still beyond it: a marketable exit at the touch
-            exit_px = (cut if side * (b.open - cut) > 0 else b.open) - side * b.half_spread
-            why, when = "cut", b.ts
+            exit_px, why, when = _cut_fill(side, cut, stop, ladder, bars, n)
             break
         if side * (favourable - best) > 0:
             best = favourable
@@ -509,6 +542,10 @@ def _label(ladder: Ladder) -> str:
     locks = ",".join(f"lock={a:g}:{b:g}" for a, b in ladder.locks)
     be = f"be={ladder.be_at:g}" if ladder.be_from_cost else f"be_entry={ladder.be_at:g}"
     cut = f"cut={ladder.cut:g}" if math.isfinite(ladder.cut) else ""
+    if cut and ladder.cut_lag:
+        cut += f",cut_lag={ladder.cut_lag:g}"
+    if cut and ladder.cut_bp:
+        cut += f",cut_bp={ladder.cut_bp:g}"
     return ",".join(
         x for x in (be, locks, f"trail={ladder.trail_at:g}", f"w={ladder.first_w:g}", cut) if x
     )

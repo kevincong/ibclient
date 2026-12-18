@@ -697,7 +697,12 @@ stop hasn't converted), for a challenger ladder too; those trades (journal reaso
 the sample is the stop / break-even stop / trail / eod / time exits, never chosen by how a trade ended among them. A ladder's `cut=C`
 (e.g. `--ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5,cut=0.7`) adds an early adverse cut: once the price is C R
 against the entry while the stop is still beyond that level, the trade closes at the touch (the cut level, or the bar's
-open if it gapped past, less the half spread), reported as exit `cut`. It prints:
+open if it gapped past, less the half spread), reported as exit `cut`. That is a resting stop's fill; a live cut is
+software (it sees the touch, then sends a marketable order), so `cut_lag=S` fills it at the open of the first bar starting
+S seconds after the touching bar (the broker stop still works meanwhile and fills first if reached, or if that bar opens
+through it) and `cut_bp=B` adds B bp of slippage. A cut challenger's judge pre-registers both: on R72's tune days
+11-24..12-16, `cut=0.8` vs X5 was +0.001 R/trade as a resting stop, +0.002 with `cut_lag=5` and -0.003 with `cut_bp=5`.
+It prints:
 
 - **baseline**: what the challenger is judged against: by default the pre-ladder exit (break-even at
   +0.5 R, then a trail); `--baseline x5` (or any ladder) from 2026-12-16, when the algo runs the X5 ladder. On
