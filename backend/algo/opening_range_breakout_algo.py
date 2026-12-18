@@ -12,7 +12,9 @@ Management mirrors the top-trade-rate algo's asymmetric ladder:
 
 Edges that make ORB pay are concentrated early — entries are only taken until
 late morning, and everything is flattened before the close. One attempt per
-symbol per day: a failed breakout is done, not re-tried into chop.
+symbol per day: a failed breakout is done, not re-tried into chop. The day's
+attempts are saved in ``logs/orb.day.json`` (``utils.day_state``), so a restart
+keeps them; without that file, today's ORB buys in the fills stand in.
 
 This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP, so it never
@@ -52,6 +54,7 @@ from utils import (
     now_ny,
     run_algo,
 )
+from utils.day_state import DayState
 
 # Liquid, high-beta names where the opening range is well-defined and the
 # spread is a rounding error relative to the range.
@@ -151,7 +154,8 @@ class OpeningRangeBreakoutAlgo:
         self.backend = BackendClient(log=log, owner="orb")
         self.ranges: dict[str, OpeningRange] = {}
         self.active: dict[str, ActivePosition] = {}
-        self.traded_today: set[str] = set()
+        self.traded_today: set[str] = set()  # the day's one-shots, saved in day_state
+        self.day_state = DayState("orb")
         self.universe: list[str] = [] if UNIVERSE_SCAN else list(SYMBOLS)
         self.daily_pnl: float = 0.0  # what the loss limit reads
         self._estimated_pnl: float = 0.0  # this run's own sum of exit estimates
@@ -185,12 +189,23 @@ class OpeningRangeBreakoutAlgo:
         if self._day != today:
             self._day = today
             self.ranges.clear()
-            self.traded_today.clear()
+            saved = self.day_state.load(today).get("traded")
+            self.traded_today = {str(s) for s in saved} if isinstance(saved, list) else set()
             if UNIVERSE_SCAN:
                 self.universe = []
             self.daily_pnl = self._estimated_pnl = 0.0
             self._pnl_stale = True
             log("new session: ranges/one-shots/daily P&L reset")
+            if self.traded_today:
+                log(f"today's attempts so far (saved): {','.join(sorted(self.traded_today))}")
+
+    def _burn(self, symbol: str) -> None:
+        """Use up ``symbol``'s one attempt today, saved so a restart doesn't give it another."""
+        self.traded_today.add(symbol)
+        if self._day is not None and not self.day_state.save(
+            self._day, traded=sorted(self.traded_today)
+        ):
+            log(f"[{symbol}] could not save today's attempts to {self.day_state.path}")
 
     async def _load_universe(self) -> bool:
         """Today's symbols from ``UNIVERSE_SCAN`` (once, from ``UNIVERSE_AT``)."""
@@ -237,7 +252,7 @@ class OpeningRangeBreakoutAlgo:
         )
         if not (MIN_OR_RANGE_PCT <= range_pct <= MAX_OR_RANGE_PCT):
             log(f"[{symbol}] range outside tradable band; no trade today")
-            self.traded_today.add(symbol)  # burn the one-shot: range won't change
+            self._burn(symbol)  # the range won't change
         return rng
 
     # --- entries ---
@@ -297,12 +312,12 @@ class OpeningRangeBreakoutAlgo:
             log(
                 f"[{symbol}] skip: risk/share {risk_per_share:.2f} too large for ${RISK_PER_TRADE} risk"
             )
-            self.traded_today.add(symbol)
+            self._burn(symbol)
             return
 
         # One attempt per symbol per day, win or lose — mark before placing so a
         # partial/failed entry can't retry into a fading breakout.
-        self.traded_today.add(symbol)
+        self._burn(symbol)
         log(
             f"[{symbol}] ORB BUY {shares} @ {limit_price:.2f} (stop {stop_price:.2f}, "
             f"risk/share {risk_per_share:.2f})"
@@ -499,7 +514,18 @@ class OpeningRangeBreakoutAlgo:
         double-buy; ensure each has exactly one protective order. The stop or
         trail this algo already has working is kept (a fresh one next to it
         would leave two live SELL stops: an over-sell into a short if both
-        fire); extra ones are cancelled, keeping the most protective."""
+        fire); extra ones are cancelled, keeping the most protective.
+
+        Today's one-shots come back first: from the saved day state, and every
+        symbol ORB bought today by the fills (the backstop when that file is
+        missing or unreadable). Read here, before the first cycle, so the
+        day's reset doesn't clear what this adds."""
+        self._reset_day_if_needed()
+        execs = await self.backend.executions()
+        bought = fills.traded_today(execs or [], ORDER_REF, now_ny(), side="BOT")
+        for symbol in sorted(bought - self.traded_today):
+            log(f"[{symbol}] bought earlier today (fills): no second attempt")
+            self._burn(symbol)
         positions = await self.backend.owned_positions()
         orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
@@ -524,7 +550,7 @@ class OpeningRangeBreakoutAlgo:
                 pos.hard_stop_id = await self.backend.place_stop(symbol, shares, pos.stop_price)
                 kept = f"stop @ {pos.stop_price:.2f}"
             self.active[symbol] = pos
-            self.traded_today.add(symbol)
+            self._burn(symbol)
             log(f"[{symbol}] adopted {shares} @ {entry:.2f}; {kept}")
 
     async def _adopt_exit_orders(self, pos: ActivePosition, orders: list[dict]) -> str | None:

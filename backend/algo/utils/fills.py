@@ -62,6 +62,28 @@ def realized_today(execs: list[dict], order_ref: str, now: datetime) -> float:
     return total
 
 
+def traded_today(
+    execs: list[dict],
+    order_ref: str,
+    now: datetime,
+    side: str | None = None,
+    since: datetime | None = None,
+) -> set[str]:
+    """Symbols with a fill of this algo's own orders (``order_ref``) on ``now``'s day, New York
+    time: only on ``side`` ("BOT" / "SLD") and at or after ``since`` when given. What a restart
+    can still learn of the day's trading when the algo's saved day state is gone."""
+    out: set[str] = set()
+    for e in execs:
+        if e.get("orderRef") != order_ref or not e.get("time"):
+            continue
+        if side is not None and e.get("side") != side:
+            continue
+        t = datetime.fromisoformat(e["time"]).astimezone(now.tzinfo)
+        if t.date() == now.date() and (since is None or t >= since):
+            out.add(e["symbol"])
+    return out
+
+
 def exit_fill(
     execs: list[dict], symbol: str, order_ref: str, exit_side: str, shares: float, since: datetime
 ) -> float | None:

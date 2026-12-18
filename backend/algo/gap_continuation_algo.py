@@ -22,7 +22,11 @@ Rules:
     gap still ranks and gates them.
   * Signal: |gap| >= MIN_GAP_PCT; the TOP_N largest are entered at
     DECISION_TIME with a marketable limit, one attempt each. Skipped names
-    (spread too wide, no fill) are replaced by the next in the ranking.
+    (spread too wide, no fill) are replaced by the next in the ranking. One
+    entry pass a day: it is saved in ``logs/gap_continuation.day.json``
+    (``utils.day_state``), so a restart in the window doesn't run a second one;
+    without that file, a fill of the algo's own since DECISION_TIME today
+    stands in.
   * Size: a fixed notional per position. The edge is a fraction of a percent
     per trade, so commissions have to stay small against the position: at
     IBKR's $1 minimum per order, $1,500 costs 0.13% a round trip.
@@ -67,6 +71,7 @@ from utils import (
     run_algo,
     session,
 )
+from utils.day_state import DayState
 
 ORDER_REF = algo_ref("gap_continuation")  # BackendClient(owner="gap_continuation") tags our orders
 
@@ -236,7 +241,8 @@ class GapContinuationAlgo:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log, owner="gap_continuation")
         self.active: dict[str, ActivePosition] = {}
-        self.entered_today = False  # the day's one entry pass has run
+        self.entered_today = False  # the day's one entry pass has run (saved in day_state)
+        self.day_state = DayState("gap_continuation")
         self.daily_pnl: float = 0.0
         self.basket_peak: float | None = None  # BK: the armed basket's best net P&L
         self.basket_exit = False  # BK: the give-back fired; close what is left
@@ -272,10 +278,18 @@ class GapContinuationAlgo:
         today = now_ny().date()
         if self._day != today:
             self._day = today
-            self.entered_today = False
+            self.entered_today = bool(self.day_state.load(today).get("entered"))
             self.daily_pnl = 0.0
             self.basket_peak, self.basket_exit = None, False
             log("new session: entry pass / daily P&L reset")
+            if self.entered_today:
+                log("today's entry pass already ran (saved): no second one")
+
+    def _mark_entered(self) -> None:
+        """The day's one entry pass has run, saved so a restart doesn't run another."""
+        self.entered_today = True
+        if self._day is not None and not self.day_state.save(self._day, entered=True):
+            log(f"could not save today's entry pass to {self.day_state.path}")
 
     # --- signal ---
 
@@ -335,7 +349,7 @@ class GapContinuationAlgo:
         candidates = await self._candidates()
         if not candidates and not await self._universe():
             return  # scanner unreachable: try again next cycle
-        self.entered_today = True
+        self._mark_entered()
         log(
             f"{len(candidates)} gapper(s) >= {MIN_GAP_PCT * 100:.1f}%: "
             + ", ".join(f"{c.symbol} {c.gap * 100:+.1f}%" for c in candidates[:MAX_ATTEMPTS])
@@ -614,11 +628,25 @@ class GapContinuationAlgo:
 
     async def _reconcile(self) -> None:
         """Adopt this algo's own positions after a restart, keeping the stop
-        already working at the broker (never a second one)."""
+        already working at the broker (never a second one).
+
+        Whether today's entry pass ran comes back first: from the saved day
+        state, else from the fills (one of the algo's own since DECISION_TIME
+        today: the pass ran; earlier ones are last night's after-hours
+        closes). Read here, before the first cycle, so the day's reset
+        doesn't clear it."""
+        self._reset_day_if_needed()
+        if not self.entered_today:
+            now = now_ny()
+            execs = await self.backend.executions()
+            since = datetime.combine(now.date(), DECISION_TIME, now.tzinfo)
+            if fills.traded_today(execs or [], ORDER_REF, now, since=since):
+                log("traded since the decision time today (fills): no second entry pass")
+                self._mark_entered()
         positions = await self.backend.owned_positions()
         if not positions:
             return
-        self.entered_today = True  # today's entry pass already ran
+        self._mark_entered()  # today's entry pass already ran
         orders = await self.backend.open_orders_answered()
         for symbol, item in positions.items():
             size = int(item.get("position") or 0)
