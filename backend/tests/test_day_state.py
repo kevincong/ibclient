@@ -12,8 +12,9 @@ from zoneinfo import ZoneInfo
 
 import gap_continuation_algo as gap
 import opening_range_breakout_algo as orb
-from conftest import bars_for
 from test_gap_continuation import NOW, daily, make_algo, quote
+
+from conftest import bars_for
 from utils import fills
 from utils.day_state import DayState
 
