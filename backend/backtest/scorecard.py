@@ -96,12 +96,12 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
                 ):
                     # a backend restart forgets arrivals: keep the one saved before it
                     e = e | {k: old.get(k) for k in ARRIVAL_FIELDS}
-                if (
-                    old is not None
-                    and e.get("stopOrderType") is None
-                    and old.get("stopOrderType") is not None
+                if old is not None and (
+                    (e.get("stopOrderType") is None and old.get("stopOrderType") is not None)
+                    or (e.get("stopBid") is None and old.get("stopBid") is not None)
                 ):
-                    e = e | {k: old.get(k) for k in STOP_FIELDS}  # the same for a stop fill
+                    # the same for a stop fill, and a re-recorded one that lost its quote (12-08)
+                    e = e | {k: old.get(k) for k in STOP_FIELDS}
                 kept[e["execId"]] = e
         for k, e in kept.items():
             if e.get("stopOrderType") is not None and not stop_fills.is_stop_type(

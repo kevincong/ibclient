@@ -256,3 +256,32 @@ def test_the_recording_is_in_the_data_catalogue():
     """A data folder without a CATALOG entry is neither listed nor backed up."""
     rows = [d for d in datasets.CATALOG if d.path == "backtest/data/stopfills"]
     assert [d.tier for d in rows] == ["recording"]
+
+
+def test_a_fill_ib_reports_again_keeps_its_first_row_and_quote(streaming):
+    """IB re-sends executions it already reported (after a reconnect, 12-08 20:36): the quote
+    streaming then isn't the one at the stop, so the first row stands, in memory and on disk, also
+    after a reload."""
+    streaming[5] = _ticker(99.85, 99.95)
+    first = stop_fills.record(_trade(StopOrder("SELL", 10, 100.0)), _fill("E1"))
+    streaming.clear()  # hours later: no line streaming
+    again = stop_fills.record(_trade(StopOrder("SELL", 10, 100.0)), _fill("E1"))
+    assert again == first and stop_fills.fields("E1")["stopBid"] == 99.85
+    stop_fills.clear()  # a backend restart, then IB re-sends the day's executions
+    stop_fills.record(_trade(StopOrder("SELL", 10, 100.0)), _fill("E1"))
+    assert stop_fills.fields("E1")["stopBid"] == 99.85
+    path = stop_fills.DIR / f"{datetime.now(stop_fills.NY).date()}.jsonl"
+    assert len(path.read_text().splitlines()) == 1
+
+
+def test_a_later_save_that_lost_the_stop_quote_keeps_the_saved_one(tmp_path):
+    row = {
+        "execId": "E1", "time": "2026-12-08T14:34:01+00:00", "commission": 1.0,
+        "stopOrderType": "FIX PEGGED", "stopPrice": 91.38, "stopBid": 91.39, "stopAsk": 91.4,
+        "stopQuoteAgeS": 0.06,
+    }  # fmt: skip
+    scorecard.save(str(tmp_path), [row])
+    lost = row | {"stopBid": None, "stopAsk": None, "stopQuoteAgeS": None}
+    scorecard.save(str(tmp_path), [lost])
+    [saved] = json.loads((tmp_path / "2026-12-08.json").read_text())
+    assert (saved["stopBid"], saved["stopAsk"]) == (91.39, 91.4)
