@@ -276,3 +276,59 @@ def test_an_option_leg_close_is_refused_while_a_working_combo_includes_it(broker
     result = asyncio.run(option_service.close_position(call.conId, limit_price=1.5))
     assert (result["action"], result["quantity"]) == ("SELL", 2)
     assert ib.placed[0][0].conId == call.conId
+
+
+# --- flatten-all: TWS's list read again per position; positions re-read after each pass ---
+
+
+def test_flatten_all_reads_tws_list_again_before_each_close(broker):
+    """One read for the whole list aged by every close before it (each waits for its cancels)
+    while the algos keep trading (review 12-18): a TWS stop placed on MSFT after the first read
+    reached ib_async's cache only through a later read, so MSFT was sold with that stop still
+    working against it. Each close now reads the list again, and MSFT is refused."""
+    msft = Stock("MSFT", "", "USD", conId=9)
+    ib = broker([_pos(AAPL, 10), _pos(msft, 5)])
+    tws_stop = FakeTrade(msft, _order(7, 0))
+    reads = []
+
+    async def all_open():
+        reads.append(1)
+        if len(reads) == 2:  # placed in TWS while AAPL was being closed
+            ib.resting.append(tws_stop)
+        return list(ib.resting)
+
+    ib.reqAllOpenOrdersAsync = all_open
+
+    rows = {r["symbol"]: r for r in asyncio.run(position_service.close_all_positions())}
+
+    assert len(reads) == 2
+    assert rows["AAPL"]["status"] == "Submitted"
+    assert rows["MSFT"]["status"] == "Error" and "cancel it" in rows["MSFT"]["error"]
+    assert [c.conId for c, _ in ib.placed] == [1]
+
+
+def test_flatten_all_closes_a_position_opened_while_it_ran(broker):
+    """The positions were read once: one an algo opened during the closes was never looked
+    at. Each pass now re-reads them; what a pass handled isn't closed again (its close may
+    still be filling: here the fake account keeps showing AAPL), and what keeps appearing
+    after the last pass is reported, not left silently open."""
+    nvda = Stock("NVDA", "", "USD", conId=9)
+    positions = [_pos(AAPL, 10)]
+    ib = broker(positions)
+    amd, tsla = Stock("AMD", "", "USD", conId=11), Stock("TSLA", "", "USD", conId=12)
+    opened = iter([_pos(nvda, 4), _pos(amd, 3), _pos(tsla, 2)])
+
+    def place(contract, order):  # an algo enters again after every close
+        order.orderId = len(ib.placed) + 1
+        ib.placed.append((contract, order))
+        positions.append(next(opened))
+        return FakeTrade(contract, order)
+
+    ib.placeOrder = place
+
+    rows = asyncio.run(position_service.close_all_positions())
+
+    statuses = [(r["symbol"], r["status"]) for r in rows]
+    assert statuses[:3] == [("AAPL", "Submitted"), ("NVDA", "Submitted"), ("AMD", "Submitted")]
+    assert statuses[3:] == [("TSLA", "Residual")]  # opened after the third pass
+    assert [c.conId for c, _ in ib.placed] == [1, 9, 11]

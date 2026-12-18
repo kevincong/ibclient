@@ -26,6 +26,7 @@ from app.services.order_service import foreign_order_text, is_foreign, order_ser
 # How long to wait for resting exit orders to confirm cancellation before
 # re-reading the position and flattening what's left.
 CANCEL_CONFIRM_TIMEOUT = 3.0
+CLOSE_ALL_PASSES = 3  # close-all re-reads the positions after each pass for ones opened meanwhile
 
 
 def _current_session() -> str:
@@ -341,57 +342,85 @@ class PositionService:
         one failure (e.g. no price outside RTH) must not leave the remaining
         positions open. Failures are reported per symbol with status 'Error'.
 
-        The kill switch may be needed exactly while TWS is slow, so an open-order list TWS doesn't
-        answer doesn't stop it, as it stops a single close: each position whose cached list (ours
-        complete, another client's as of the last read) shows another client's order working on
-        it is refused (status 'Refused', nothing cancelled or sent), and the rest are closed, their
-        rows marked with ``warning``."""
+        Each close reads TWS's open-order list again under its position's close lock, as a single
+        close does: one read for the whole list aged by every close before it (each can wait
+        ``CANCEL_CONFIRM_TIMEOUT`` for its cancels), and the algos keep running meanwhile. The kill
+        switch may be needed exactly while TWS is slow, so a read TWS doesn't answer doesn't stop
+        it: from then on (no further read, which would cost each position the read's timeout) each
+        position whose cached list (ours complete, another client's as of the last read) shows
+        another client's order working on it is refused (status 'Refused', nothing cancelled or
+        sent), and the rest are closed, their rows marked with ``warning``.
+
+        The positions are read again after each pass: one opened meanwhile (an algo's entry) gets
+        the next pass, up to ``CLOSE_ALL_PASSES``; one a pass already handled is not closed again
+        (its close may still be filling). What is still unhandled after the last pass is reported
+        with status 'Residual'."""
         ib_connection.order_ib()
         session = _current_session()
-        try:
-            await order_service.refresh_open_orders(strict=True)  # as close_position
-            unread = None
-        except AppError as e:
-            unread = str(e)
-            log.warning("close-all on the cached open-order list: %s", unread)
+        state: dict = {"unread": None}
+        results: list[dict] = []
+        handled: set[tuple[str, int]] = set()
 
-        results = []
-        for position in self._stock_positions():
-            foreign = self._foreign_orders_on(position) if unread is not None else []
-            if foreign:
-                results.append(
-                    {
-                        "symbol": position.contract.symbol,
-                        "status": "Refused",
-                        "error": (
-                            "not closed: TWS's open-order list couldn't be read and another "
-                            f"client's order(s) {foreign} work on it; nothing was cancelled or "
-                            "sent, close it again once TWS answers"
-                        ),
-                    }
-                )
-                continue
-            try:
-                async with self.close_lock(position.contract.conId):
-                    row = await self._close(position, session)
-                if unread is not None:
-                    row = row | {
-                        "warning": (
-                            "TWS's open-order list couldn't be read: closed on the last list "
-                            "read, which showed no other client's order on it"
-                        )
-                    }
-                results.append(row)
-            except Exception as e:
-                results.append(
-                    {
-                        "symbol": position.contract.symbol,
-                        "status": "Error",
-                        "error": str(e),
-                    }
-                )
+        def todo():
+            return [
+                p for p in self._stock_positions() if (p.account, p.contract.conId) not in handled
+            ]
 
+        for _ in range(CLOSE_ALL_PASSES):
+            positions = todo()
+            if not positions:
+                return results
+            for position in positions:
+                handled.add((position.account, position.contract.conId))
+                results.append(await self._close_one(position, session, state))
+        results += [
+            {
+                "symbol": p.contract.symbol,
+                "status": "Residual",
+                "error": (
+                    f"opened while close-all ran its {CLOSE_ALL_PASSES} passes (an algo still "
+                    "entering?): not closed; stop the algos, then close again"
+                ),
+            }
+            for p in todo()
+        ]
         return results
+
+    async def _close_one(self, position, session: str, state: dict) -> dict:
+        """One close of close-all, on TWS's open-order list read now, or once a read has failed
+        (``state['unread']``) on the cached list, refused if that shows another client's order."""
+        symbol = position.contract.symbol
+        try:
+            async with self.close_lock(position.contract.conId):
+                if state["unread"] is None:
+                    try:
+                        await order_service.refresh_open_orders(strict=True)  # as close_position
+                    except AppError as e:
+                        state["unread"] = str(e)
+                        log.warning("close-all on the cached open-order list: %s", e)
+                if state["unread"] is not None:
+                    foreign = self._foreign_orders_on(position)
+                    if foreign:
+                        return {
+                            "symbol": symbol,
+                            "status": "Refused",
+                            "error": (
+                                "not closed: TWS's open-order list couldn't be read and another "
+                                f"client's order(s) {foreign} work on it; nothing was cancelled or "
+                                "sent, close it again once TWS answers"
+                            ),
+                        }
+                row = await self._close(position, session)
+            if state["unread"] is not None:
+                row = row | {
+                    "warning": (
+                        "TWS's open-order list couldn't be read: closed on the last list "
+                        "read, which showed no other client's order on it"
+                    )
+                }
+            return row
+        except Exception as e:
+            return {"symbol": symbol, "status": "Error", "error": str(e)}
 
 
 position_service = PositionService()
