@@ -296,7 +296,8 @@ contents (PR #88 wiped the backtest data this way).
   request at a time, each sent fresh: a caller that has just cancelled needs a
   list newer than its cancel, and ib_async 3 would join it to one in flight; `GET /orders/open` and every
   close read it fresh and answer 503 / 504 when TWS doesn't, never the cache, which misses other clients'
-  orders placed since the last read; a quick order against a position cancels its resting exits first,
+  orders placed since the last read (close-all, the kill switch, then closes the positions the cache shows no
+  other client's order on and refuses the rest, `Refused`); a quick order against a position cancels its resting exits first,
   as a close does, under the same lock); `position_service` closes positions (one close at a time per contract,
   `close_lock`, so two closes of one position can't both sell it; first cancels this process's
   working orders on the contract: the exit side — e.g. protective stops, an earlier close; one already being

@@ -2,7 +2,8 @@
 stop or combo still working (code review 2026-12-12, items 9 and the lower-impact list):
 
 - a close (stock or option) or the open-orders list refuses when TWS's list can't be read,
-  instead of deciding on ib_async's cache, which misses other clients' recent orders;
+  instead of deciding on ib_async's cache, which misses other clients' recent orders; flatten-all
+  then closes only the positions the cache shows no other client's order on;
 - a quick order that exits or reverses a position cancels its resting exits first, as a
   close does, and sizes from the position as it stands after the cancels;
 - an option leg close refuses while a working combo order includes the leg;
@@ -105,9 +106,24 @@ def test_a_close_is_refused_when_tws_open_order_list_cant_be_read(broker):
 
     with pytest.raises(NotConnectedError, match="nothing was cancelled or sent"):
         asyncio.run(position_service.close_position("AAPL"))
-    with pytest.raises(NotConnectedError):
-        asyncio.run(position_service.close_all_positions())
     assert ib.placed == [] and ib.cancelled == []
+
+
+def test_flatten_all_closes_what_is_safe_when_the_list_cant_be_read(broker):
+    """The kill switch may be needed exactly while TWS is slow (review on #479). On a failed
+    read it closes each position whose cached list shows no other client's order (our own are
+    complete in the cache), marked with a warning, and refuses the rest, sending nothing."""
+    msft = Stock("MSFT", "", "USD", conId=9)
+    ib = broker([_pos(AAPL, 10), _pos(msft, 5)])
+    ib.resting = [FakeTrade(AAPL, _order(5, 1)), FakeTrade(msft, _order(7, 0))]  # ours; TWS's
+    _unreadable(ib)
+
+    rows = {r["symbol"]: r for r in asyncio.run(position_service.close_all_positions())}
+
+    assert "warning" in rows["AAPL"] and rows["AAPL"]["cancelledOrders"] == [5]
+    assert rows["MSFT"]["status"] == "Refused" and "[7]" in rows["MSFT"]["error"]
+    assert ib.cancelled == [5]
+    assert [(c.conId, o.action, o.totalQuantity) for c, o in ib.placed] == [(1, "SELL", 10)]
 
 
 def test_a_close_still_goes_out_when_the_list_is_read(broker):

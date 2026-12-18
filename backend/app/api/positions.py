@@ -32,7 +32,7 @@ async def close_position(symbol: Symbol):
 @router.post("/close-all")
 async def close_all_positions():
     results = await position_service.close_all_positions()
-    failed = [r["symbol"] for r in results if r.get("status") == "Error"]
+    failed = [r["symbol"] for r in results if r.get("status") in ("Error", "Refused")]
     if failed:
         # Partial close: report it as a failure but keep the per-symbol
         # results so the caller can see what did close.

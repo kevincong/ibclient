@@ -7,6 +7,7 @@ from ib_async import OrderStatus
 
 from app.core import arrivals, clock, market_calendar
 from app.core.errors import (
+    AppError,
     BadRequestError,
     NotConnectedError,
     NotFoundError,
@@ -210,6 +211,19 @@ class PositionService:
             await order_service.refresh_open_orders(strict=True)
             return await self._close(position, _current_session())
 
+    @staticmethod
+    def _foreign_orders_on(position) -> list[int]:
+        """Ids of other clients' working orders on the position's contract and account, in
+        ib_async's open-order list as it stands (no request)."""
+        ib = ib_connection.get_ib()
+        return [
+            t.order.orderId
+            for t in ib.openTrades()
+            if t.contract.conId == position.contract.conId
+            and (not t.order.account or t.order.account == position.account)
+            and is_foreign(ib, t.order)
+        ]
+
     async def cancel_resting_exits(self, position) -> list[int]:
         """Cancel this process's open orders on the position's contract before it is closed.
 
@@ -272,7 +286,8 @@ class PositionService:
 
     async def _close(self, position, session: str) -> dict:
         """Flatten one position using its own contract (exact conId) in the
-        account that holds it. Expects open orders to be freshly synced."""
+        account that holds it. Expects open orders to be freshly synced (close-all after a failed
+        read: the cache, showing no other client's order on the contract)."""
         ib = ib_connection.order_ib()  # before any exit is cancelled
         symbol = position.contract.symbol
         # IB rejects fractional-share orders placed through the API (error
@@ -324,16 +339,49 @@ class PositionService:
     async def close_all_positions(self):
         """Close every stock position. Each symbol is attempted independently:
         one failure (e.g. no price outside RTH) must not leave the remaining
-        positions open. Failures are reported per symbol with status 'Error'."""
+        positions open. Failures are reported per symbol with status 'Error'.
+
+        The kill switch may be needed exactly while TWS is slow, so an open-order list TWS doesn't
+        answer doesn't stop it, as it stops a single close: each position whose cached list (ours
+        complete, another client's as of the last read) shows another client's order working on
+        it is refused (status 'Refused', nothing cancelled or sent), and the rest are closed, their
+        rows marked with ``warning``."""
         ib_connection.order_ib()
         session = _current_session()
-        await order_service.refresh_open_orders(strict=True)  # as close_position
+        try:
+            await order_service.refresh_open_orders(strict=True)  # as close_position
+            unread = None
+        except AppError as e:
+            unread = str(e)
+            log.warning("close-all on the cached open-order list: %s", unread)
 
         results = []
         for position in self._stock_positions():
+            foreign = self._foreign_orders_on(position) if unread is not None else []
+            if foreign:
+                results.append(
+                    {
+                        "symbol": position.contract.symbol,
+                        "status": "Refused",
+                        "error": (
+                            "not closed: TWS's open-order list couldn't be read and another "
+                            f"client's order(s) {foreign} work on it; nothing was cancelled or "
+                            "sent, close it again once TWS answers"
+                        ),
+                    }
+                )
+                continue
             try:
                 async with self.close_lock(position.contract.conId):
-                    results.append(await self._close(position, session))
+                    row = await self._close(position, session)
+                if unread is not None:
+                    row = row | {
+                        "warning": (
+                            "TWS's open-order list couldn't be read: closed on the last list "
+                            "read, which showed no other client's order on it"
+                        )
+                    }
+                results.append(row)
             except Exception as e:
                 results.append(
                     {
