@@ -108,6 +108,7 @@ git-ignored results folder of the machine that ran it (not reproducible from a c
 | R69 | 2026-12-15 | - | - | - | yes | FAIL | pre-registered locally | none |
 | R70 | 2026-12-15 | - | - | - | yes | OPEN | pre-registered locally | none |
 | R71 | 2026-12-17 | - | - | - | yes | FAIL | pre-registered locally | none |
+| R72 | 2026-12-18 | - | - | - | yes | OPEN | pre-registered locally | none |
 <!-- registry:end -->
 
 ## Variants tried per dataset
