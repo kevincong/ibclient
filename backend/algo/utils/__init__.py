@@ -6,6 +6,7 @@ the non-trading tools, live here:
   * ``client``       — ``BackendClient``, the async HTTP wrapper for the
                        backend's REST API (log-and-return-None on failure)
   * ``ledger``       — ``OwnershipLedger``: the shares each algo opened itself
+  * ``day_state``    — ``DayState``: once-a-day limits that survive a restart
   * ``runtime``      — ``run_algo`` (every algo's ``main()``, stop / flatten
                        signals) and ``make_logger``
   * ``market_hours`` — the session calendar shared with the backend and

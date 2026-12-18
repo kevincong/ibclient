@@ -359,7 +359,8 @@ fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: break-even at +1R (after all costs: both
 commissions, the exit's half-spread and 2 bp, `app/core/costs.breakeven_stop`;
 it waits while the price hasn't cleared them), trailing (one R wide) at +2R.
-One attempt per symbol per day; entries end 11:30; flat by 15:55 (a close that
+One attempt per symbol per day, saved in `logs/orb.day.json` so a restart keeps
+it (without the file, today's ORB buys in the fills stand in); entries end 11:30; flat by 15:55 (a close that
 fails puts a stop back at once and is retried next cycle; the algo stops acting
 at 16:00, so a position still held then keeps that stop overnight). Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
@@ -412,7 +413,9 @@ it cannot trade (spread above 0.3%, price under $5, no fill) are replaced by
 the next in the ranking, up to twice the target count. Each position is a
 fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
 and everything is closed at 15:55. One entry pass a day: started after 10:30
-it does nothing until tomorrow.
+it does nothing until tomorrow. The pass is saved in `logs/gap_continuation.day.json`,
+so a restart in the window doesn't run a second one (without the file, one of its own
+fills since 10:00 today stands in).
 
 Any position still held after the close (a 15:55 close that failed, or one the
 auction left) has its close resent every cycle, overnight included, until a

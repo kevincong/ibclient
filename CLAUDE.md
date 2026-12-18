@@ -69,6 +69,7 @@ backend/
   │   │   ├── __init__.py    # re-exports the common names: `from utils import ...`
   │   │   ├── client.py      # BackendClient (async REST wrapper)
   │   │   ├── ledger.py      # OwnershipLedger (<key>.owned.json)
+  │   │   ├── day_state.py   # DayState (<key>.day.json): once-a-day limits that survive a restart
   │   │   ├── runtime.py     # run_algo (stop / flatten signals), make_logger
   │   │   ├── market_hours.py # clock, session calendar, order_flags
   │   │   ├── indicators.py  # ema, rsi, book_imbalance
@@ -81,6 +82,7 @@ backend/
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
   │   ├── private/        # (git-ignored) your own algos + registry.json, never published
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
+  │   │                   #   orb.day.json / gap_continuation.day.json (the day's one-shots),
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
   │   │                   #   top_trade_rate_rank.csv (each scan's ranking),
   │   │                   #   top_trade_rate.open.json (open trades, for the journal),
@@ -996,7 +998,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   first volume-confirmed breakout above the range high, sizes off fixed dollar
   risk with the stop at the range midpoint, ratchets to break-even after all
   costs at +1R and
-  trails at +2R. One attempt per symbol per day; entries end 11:30; flat 5 min
+  trails at +2R. One attempt per symbol per day (saved in `logs/orb.day.json`, `utils.day_state`,
+  so a restart keeps it; without the file, today's ORB buys in the fills stand in); entries end 11:30; flat 5 min
   before the close (a quote read before each close so its arrival quote is stamped
   for `execq`; a close that fails puts a stop back at once, the break-even one once ratcheted, or takes over
   the stop still working, and is retried next cycle: the cycle stops at 16:00). A restart adopts its longs with the stop or trail already
@@ -1023,7 +1026,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   broker disaster stop one 14-day ATR away (tighter stops and trails lost the
   edge in backtests), flat 5 min before the close (a quote read before each close
   so its arrival quote is stamped for `execq`), one entry pass a day (none
-  if started after 10:30). On restart it adopts its positions with the stop
+  if started after 10:30; saved in `logs/gap_continuation.day.json`, so a restart in the window runs no
+  second one; without the file, one of its own fills since 10:00 today stands in). On restart it adopts its positions with the stop
   already working. An exit (stop or close) logs `realized=` at its closing fills (`fills.read_exit_fill`,
   SLD for a long, BOT for a short, waited for up to ~5 s after a close; read by `scripts/pnl_check.py`),
   the stop level or the last price seen (`~@ ... est.`) only if they don't arrive. Backtest evidence is 17 days only (see the runbook).

@@ -3,6 +3,7 @@ gap-ups, short the gap-downs, ranked by gap size), the disaster stop, the
 end-of-day flatten, restart adoption, and a simulated day end to end."""
 
 import asyncio
+import os
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -415,6 +416,7 @@ def test_ssr_skip_tries_the_next_candidate_and_leaves_longs_alone(broker, monkey
         broker.orders.clear()
         broker.positions.clear()
         broker.requests.clear()
+        os.remove(algo.day_state.path)  # a separate run of the day, not a restart of the first
         monkeypatch.setattr(gap, "SKIP_SSR_SHORTS", False)
         shipped = make_algo(broker, monkeypatch, list(gaps))
         await shipped._cycle()
@@ -696,6 +698,7 @@ def test_leveraged_products_are_skipped_for_the_next_gapper(broker, monkeypatch)
 
         broker.orders.clear()
         broker.positions.clear()
+        os.remove(algo.day_state.path)  # a separate run of the day, not a restart of the first
         monkeypatch.setattr(gap, "SKIP_LEVERAGED", False)
         shipped = make_algo(broker, monkeypatch, list(gaps))
         await shipped._cycle()
