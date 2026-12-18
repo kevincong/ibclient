@@ -694,7 +694,10 @@ so the trigger no longer gives R. Shorts from 11-30 close at the touch once 600 
 have passed short of +0.5 R (ST10; under the exit as logged, also only while IB's
 stop hasn't converted), for a challenger ladder too; those trades (journal reason
 `time`) are in the sample, as are the exit ladder's break-even stops (`breakeven-stop`, from 12-16):
-the sample is the stop / break-even stop / trail / eod / time exits, never chosen by how a trade ended among them. It prints:
+the sample is the stop / break-even stop / trail / eod / time exits, never chosen by how a trade ended among them. A ladder's `cut=C`
+(e.g. `--ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5,cut=0.7`) adds an early adverse cut: once the price is C R
+against the entry while the stop is still beyond that level, the trade closes at the touch (the cut level, or the bar's
+open if it gapped past, less the half spread), reported as exit `cut`. It prints:
 
 - **baseline**: what the challenger is judged against: by default the pre-ladder exit (break-even at
   +0.5 R, then a trail); `--baseline x5` (or any ladder) from 2026-12-16, when the algo runs the X5 ladder. On
