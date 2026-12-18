@@ -855,7 +855,9 @@ model assumes 2 bp slippage, `app/core/costs.py`).
 
 `python -m backtest markout [--days DAY,...] [--data DIR]` puts each saved stock order (fills merged,
 the first fill's time) against the mid 5, 15, 30, 60, 300 and 900 seconds after it filled, signed by
-its side, in bp, per owner x leg (open / close: IB booked realized P&L on a fill):
+its side, in bp, per owner x leg (open / close: IB booked realized P&L on a fill), with the closes a stop
+filled (`stopOrderType` on a fill, saved from 2026-12-07) in their own `close stop` group: a stop fires into a
+move, a chosen exit doesn't, so the two are never pooled:
 
 - **markout** = side x (mid(t+h) - fill) / fill: what the fill was worth h later, the spread paid
   included. Positive = the price went the order's way.

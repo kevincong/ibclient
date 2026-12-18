@@ -136,7 +136,10 @@ def _stats(pairs: list[tuple[str, float]]) -> tuple[float, float | None, int]:
 
 
 def _group(r: dict) -> str:
-    return f"{r['owner'].removeprefix('algo:')} {r['leg']} {r.get('session') or '?'}"
+    """owner leg session, and ``stop`` for an order a stop filled (``stopOrderType`` on a fill, saved from
+    2026-12-07): a stop fires into a move, so its markout is a different question from a chosen exit's."""
+    stop = " stop" if r.get("stop") else ""
+    return f"{r['owner'].removeprefix('algo:')} {r['leg']}{stop} {r.get('session') or '?'}"
 
 
 TITLES = {
@@ -230,6 +233,7 @@ def load(days: list[str], folder: str = EXECUTIONS_DIR) -> list[dict]:
             )
             r["stop_bid"] = stop.get("stopBid") if stop else None
             r["stop_ask"] = stop.get("stopAsk") if stop else None
+            r["stop"] = any(by_exec[e].get("stopOrderType") for e in r["exec_ids"])
             rows.append(r)
     return rows
 
