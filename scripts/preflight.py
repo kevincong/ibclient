@@ -271,6 +271,59 @@ def tiered_model_check(stock: list[dict]) -> tuple[str, str]:
     return OK, text
 
 
+def check_stop_quotes(days: list[tuple[str, list[dict]]], min_n: int = 3) -> list[tuple[str, str]]:
+    """Stop fills saved without the quote streaming at the stop (``stopBid``), per owner: the last
+    saved day against the owner's previous saved days. Some owners never hold a quote line when
+    their stop fills (ORB, VWAP), so only a drop counts: on 2026-12-08 IB re-sent the day's stop
+    fills and the recorder overwrote 15 of top trade rate's quotes, unseen for 9 days. ``days``:
+    (day, executions) oldest first, the last one checked."""
+
+    def by_owner(fills):
+        out: dict[str, list[int]] = {}
+        for f in fills:
+            if f.get("secType", "STK") == "STK" and f.get("stopOrderType"):
+                c = out.setdefault(f.get("orderRef") or "?", [0, 0])
+                c[0] += 1
+                c[1] += f.get("stopBid") is None
+        return out
+
+    if not days:
+        return []
+    day, last = days[-1]
+    before: dict[str, list[int]] = {}
+    for _, fills in days[:-1]:
+        for owner, (n, miss) in by_owner(fills).items():
+            b = before.setdefault(owner, [0, 0])
+            b[0] += n
+            b[1] += miss
+    drops = []
+    for owner, (n, miss) in sorted(by_owner(last).items()):
+        bn, bmiss = before.get(owner, (0, 0))
+        if miss >= min_n and bn and miss / n - bmiss / bn >= 0.5:
+            drops.append(f"{owner} {miss} of {n} (before: {bmiss} of {bn})")
+    if drops:
+        return [
+            (
+                WARN,
+                f"stop quotes {day}: stop fills saved without their stop quote: "
+                + "; ".join(drops),
+            )
+        ]
+    return [(OK, f"stop quotes {day}: no owner lost its stop quotes")]
+
+
+def last_saved_days(backend: str, n: int = 6) -> list[tuple[str, list[dict]]]:
+    """The last ``n`` saved days' executions, oldest first."""
+    out = []
+    for path in sorted(
+        glob.glob(os.path.join(backend, "backtest/data/executions/20??-??-??.json"))
+    )[-n:]:
+        with open(path) as fh:
+            data = json.load(fh)
+        out.append((os.path.basename(path)[:-5], data if isinstance(data, list) else []))
+    return out
+
+
 def last_saved_fills(backend: str) -> list[dict]:
     days = sorted(glob.glob(os.path.join(backend, "backtest/data/executions/20??-??-??.json")))
     if not days:
@@ -345,6 +398,7 @@ def main() -> int:
     from app.core import costs
 
     results += check_pricing(last_saved_fills(os.path.join(ROOT, "backend")), costs.PLAN)
+    results += check_stop_quotes(last_saved_days(os.path.join(ROOT, "backend")))
     results += check_last_tickcheck(os.path.join(ROOT, "backend"))
     if not args.skip_aws:
         from backtest import offsite

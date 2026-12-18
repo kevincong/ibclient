@@ -654,3 +654,19 @@ def test_tick_close_converts_finished_data_to_parquet_before_the_upload(tmp_path
         / "ticks_close.txt"
     )
     assert "data --parquet exit 0" in out.read_text()
+
+
+def test_preflight_warns_when_an_owner_loses_its_stop_quotes():
+    """Only a drop against the owner's own past counts: ORB never has a stop quote (no warning),
+    top trade rate always has one, and a day where most of its stop fills lost it warns (12-08)."""
+
+    def stop(owner, quoted):
+        return {"orderRef": owner, "stopOrderType": "STP", "stopBid": 9.9 if quoted else None}
+
+    usual = [stop("algo:ttr", True)] * 5 + [stop("algo:orb", False)] * 2
+    days = [("2026-12-07", usual), ("2026-12-09", usual)]
+    [(level, _)] = preflight.check_stop_quotes([*days, ("2026-12-10", usual)])
+    assert level == preflight.OK
+    bad = [stop("algo:ttr", False)] * 4 + [stop("algo:ttr", True)] + [stop("algo:orb", False)] * 3
+    [(level, text)] = preflight.check_stop_quotes([*days, ("2026-12-10", bad)])
+    assert level == preflight.WARN and "algo:ttr 4 of 5" in text and "orb" not in text
