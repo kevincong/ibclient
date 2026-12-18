@@ -969,10 +969,33 @@ class OptionService:
         async with position_service.close_lock(con_id):
             return await self._close_option(position, price_mode, limit_price)
 
+    @staticmethod
+    def _refuse_under_working_combo(ib, position) -> None:
+        """A 400 while a working combo (BAG) order includes this leg. The exit-side cancel
+        matches orders on the leg's own conId only, so a combo close and a leg close could
+        both fill and over-close the leg into the reverse position; cancelling the combo here
+        would change its other legs too, so that is left to the caller."""
+        con_id = position.contract.conId
+        combos = [
+            t
+            for t in ib.openTrades()
+            if t.contract.secType == "BAG"
+            and any(leg.conId == con_id for leg in (t.contract.comboLegs or []))
+            and (not t.order.account or t.order.account == position.account)
+        ]
+        if combos:
+            ids = ", ".join(str(t.order.orderId) for t in combos)
+            raise BadRequestError(
+                f"{position.contract.localSymbol or con_id}: not closed, working combo order(s) "
+                f"{ids} include this leg; cancel the combo first, or close it as a combo "
+                "(POST /options/order with the reversed legs)"
+            )
+
     async def _close_option(self, position, price_mode: str, limit_price: float | None) -> dict:
         ib = ib_connection.order_ib()
         con_id = position.contract.conId
-        await order_service.refresh_open_orders()
+        await order_service.refresh_open_orders(strict=True)  # as a stock close
+        self._refuse_under_working_combo(ib, position)
         cancelled = await position_service.cancel_resting_exits(position)
         qty = position_service.live_quantity(position)  # as it stands now (see _close)
         if not qty:
