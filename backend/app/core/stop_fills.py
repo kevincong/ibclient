@@ -69,6 +69,11 @@ def record(trade, fill) -> dict | None:
     if getattr(contract, "secType", "STK") != "STK" or not _is_stop(order):
         return None
     e = fill.execution
+    known = lookup(e.execId)
+    if known is not None:
+        # IB re-sends executions it already reported (e.g. answering reqExecutions after a reconnect,
+        # 12-08 20:36): the quote streaming now isn't the one at the stop. The first row stands.
+        return known
     aux, trail_stop = num(order.auxPrice), num(order.trailStopPrice)
     quote = arrivals.quote(contract)
     row = {

@@ -378,7 +378,8 @@ contents (PR #88 wiped the backtest data this way).
   order type TWS reports: it echoes `adjustedOrderType` as the text 'None' on every order)
   `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS` (`app/core/stop_fills.py`:
   the stop level TWS last reported before the fill, a trail's ratcheted `trailStopPrice`, and the
-  bid / ask already streaming then, never requested; kept per execution, appended to
+  bid / ask already streaming then, never requested; kept per execution (its first row: IB re-sends executions
+  it already reported, e.g. after a reconnect, when another quote streams), appended to
   `backtest/data/stopfills/<day>.jsonl` (a recording) and saved with the day's fills like the
   arrivals; slippage = side x (stop - fill))
   (`GET /orders/executions`; backend.log keeps live fills and IB's correction warnings, not ib_async's
