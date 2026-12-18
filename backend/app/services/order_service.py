@@ -6,7 +6,7 @@ from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 from app.core import arrivals, market_calendar, routing, stop_fills
 from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
-from app.core.errors import BadRequestError, NotFoundError
+from app.core.errors import AppError, BadRequestError, NotConnectedError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.ib_numbers import num
 from app.core.order_tags import tagged
@@ -413,13 +413,25 @@ class OrderService:
 
         return await ib_request(ask(), "open orders", OPEN_ORDERS_TIMEOUT)
 
-    async def refresh_open_orders(self):
-        """Sync open orders from TWS (incl. ones placed outside this session);
-        on failure fall back to ib_async's cached view."""
+    async def refresh_open_orders(self, strict: bool = False):
+        """Sync open orders from TWS (incl. ones placed outside this session).
+
+        On failure fall back to ib_async's cached view, or with ``strict`` raise (the same 503 /
+        504, saying nothing was sent). The cache is reliable for our own orders, which IB reports
+        to us as they change, but not for other clients': a TWS or MCP-server stop placed since
+        the last answered read isn't in it. A close decided on it could leave such a stop working
+        against a flat position, and an algo's restart reconcile would read "no stop" and place a
+        second one, so closes and the open-orders list use ``strict``."""
         ib = ib_connection.get_ib()
         try:
             live = await self.all_open_orders()
         except Exception as e:
+            if strict:
+                kind = type(e) if isinstance(e, AppError) else NotConnectedError
+                raise kind(
+                    f"TWS's open-order list couldn't be read ({e}): nothing was cancelled or "
+                    "sent; try again"
+                ) from e
             log.warning("reqAllOpenOrders failed; using cached open orders: %s", e)
         else:
             self._retire_foreign_orders(ib, live)
@@ -459,17 +471,27 @@ class OrderService:
             )
 
     async def get_open_orders(self):
-        """List live (open) orders so external clients can track/cancel them."""
-        ib = await self.refresh_open_orders()
+        """List live (open) orders so external clients can track/cancel them: TWS's list as of
+        now, or a 503 / 504 (never the cache: a reconcile that reads "no stop working" places a
+        second one; ``BackendClient.open_orders`` answers None on the error and asks again)."""
+        ib = await self.refresh_open_orders(strict=True)
         return [trade_info(t) for t in ib.openTrades()]
+
+    @staticmethod
+    def _find_trade(ib, order_id: int):
+        """The trade with this orderId, ours first: ids are per client, so an MCP server's order
+        can carry the same number as one of ours (``cancel_order`` resolves it the same way)."""
+        matches = [t for t in ib.trades() if t.order.orderId == order_id]
+        own = [t for t in matches if not is_foreign(ib, t.order)]
+        return (own or matches or [None])[0]
 
     async def get_order(self, order_id: int):
         """Status of one order placed this session (open or finished)."""
         ib = ib_connection.get_ib()
-        trade = next((t for t in ib.trades() if t.order.orderId == order_id), None)
+        trade = self._find_trade(ib, order_id)
         if trade is None:
             ib = await self.refresh_open_orders()
-            trade = next((t for t in ib.trades() if t.order.orderId == order_id), None)
+            trade = self._find_trade(ib, order_id)
         if trade is None:
             raise NotFoundError(f"Order {order_id} not found")
         return trade_info(trade) | arrivals.fields(trade.order.clientId, trade.order.orderId)
@@ -541,14 +563,41 @@ class OrderService:
 
     # --- quick orders ---
 
-    def _get_position(self, symbol: str):
-        """Current stock position for a symbol (options/futures on the same
+    @staticmethod
+    def _stock_position(symbol: str):
+        """The stock position held in the symbol, or None (options/futures on the same
         underlying are ignored — quick orders trade the stock)."""
         ib = ib_connection.get_ib()
-        for pos in ib.positions():
-            if pos.contract.symbol == symbol and pos.contract.secType == "STK":
-                return int(num(pos.position) or 0)
-        return 0
+        return next(
+            (
+                p
+                for p in ib.positions()
+                if p.contract.symbol == symbol
+                and p.contract.secType == "STK"
+                and int(num(p.position) or 0)
+            ),
+            None,
+        )
+
+    def _get_position(self, symbol: str) -> int:
+        """Current stock position for a symbol, whole shares signed (0 = none)."""
+        position = self._stock_position(symbol)
+        return int(num(position.position) or 0) if position else 0
+
+    @staticmethod
+    def _quick_plan(
+        symbol: str, action: str, held: int, quantity: int, shortable: bool
+    ) -> tuple[int, str]:
+        """Shares to send and what the quick order does against a ``held`` position."""
+        # position sign this order trades against (BUY opposes shorts, SELL longs)
+        opposing = -held if action == "BUY" else held
+        if opposing > 0:
+            if shortable:
+                return opposing + quantity, "reverse"
+            return opposing, "exit_only"
+        if action == "SELL" and held <= 0 and not shortable:
+            raise BadRequestError(f"{symbol} is not shortable and no long position to exit")
+        return quantity, "new_short" if (action == "SELL" and held <= 0) else "new"
 
     async def place_quick_order(self, symbol: str, action: str):
         """
@@ -558,6 +607,13 @@ class OrderService:
         If the order opposes an existing position: reverse it (exit + re-enter
         the other way) when the stock is shortable, otherwise just exit.
         SELL with no position opens a new short (shortable stocks only).
+
+        An order against a position first cancels the working orders a close would
+        (``position_service.cancel_resting_exits``: our exit-side stops and same-side entries,
+        each cancel confirmed; another client's exit-side order refuses it), under the
+        position's close lock, then sizes from the position as it stands: a quick SELL out
+        of a long otherwise left the long's SELL stop working, which later sold again into
+        a short nobody asked for.
         """
         ib = ib_connection.order_ib()
         order_amount = get_quick_order_amount()
@@ -567,24 +623,31 @@ class OrderService:
         # close when no live/delayed quote streams (weekends, overnight).
         price = await market_service.get_contract_price_or_last(contract)
         quantity = max(1, int(order_amount / price))
-
-        current_position = self._get_position(symbol)
         shortable = await market_service.is_shortable(contract)
 
-        # position sign this order trades against (BUY opposes shorts, SELL longs)
-        opposing = -current_position if action == "BUY" else current_position
+        position = self._stock_position(symbol)
+        held = self._get_position(symbol)
+        order_qty, order_kind = self._quick_plan(symbol, action, held, quantity, shortable)
+        report = {"symbol": symbol, "price": price, "shortable": shortable}
+        if position is None or order_kind not in ("reverse", "exit_only"):
+            report |= {"current_position": held, "cancelledOrders": []}
+            return await self._send_quick(ib, contract, action, order_qty, order_kind, report)
 
-        if opposing > 0:
-            if shortable:
-                order_qty, order_kind = opposing + quantity, "reverse"
-            else:
-                order_qty, order_kind = opposing, "exit_only"
-        elif action == "SELL" and current_position <= 0 and not shortable:
-            raise BadRequestError(f"{symbol} is not shortable and no long position to exit")
-        else:
-            order_qty = quantity
-            order_kind = "new_short" if (action == "SELL" and current_position <= 0) else "new"
+        from app.services.position_service import position_service  # it imports this module
 
+        async with position_service.close_lock(position.contract.conId):
+            await self.refresh_open_orders(strict=True)
+            cancelled = await position_service.cancel_resting_exits(position)
+            # The size now: a stop that filled before its cancel landed changed it.
+            held = int(position_service.live_quantity(position))
+            report |= {"current_position": held, "cancelledOrders": cancelled}
+            if order_kind == "exit_only" and (-held if action == "BUY" else held) <= 0:
+                return report | {"status": "AlreadyFlat", "orders": []}
+            order_qty, order_kind = self._quick_plan(symbol, action, held, quantity, shortable)
+            return await self._send_quick(ib, contract, action, order_qty, order_kind, report)
+
+    @staticmethod
+    async def _send_quick(ib, contract, action, order_qty, order_kind, report: dict) -> dict:
         # A market order in RTH; outside it a marketable limit off the touch (routed to
         # the overnight venue at night), as a close is: a market order would rest until
         # the open.
@@ -594,11 +657,7 @@ class OrderService:
             contract, action, order_qty, session
         )
         trade = arrivals.place(ib, contract, tagged(order))
-        return {
-            "symbol": symbol,
-            "price": price,
-            "shortable": shortable,
-            "current_position": current_position,
+        return report | {
             "orders": [
                 {
                     "orderId": trade.order.orderId,

@@ -294,7 +294,10 @@ contents (PR #88 wiped the backtest data this way).
   history/shortable/flow/RVOL/contract info); `order_service` only
   places/tracks orders (TWS's open-order list only through `all_open_orders`, one
   request at a time, each sent fresh: a caller that has just cancelled needs a
-  list newer than its cancel, and ib_async 3 would join it to one in flight); `position_service` closes positions (one close at a time per contract,
+  list newer than its cancel, and ib_async 3 would join it to one in flight; `GET /orders/open` and every
+  close read it fresh and answer 503 / 504 when TWS doesn't, never the cache, which misses other clients'
+  orders placed since the last read; a quick order against a position cancels its resting exits first,
+  as a close does, under the same lock); `position_service` closes positions (one close at a time per contract,
   `close_lock`, so two closes of one position can't both sell it; first cancels this process's
   working orders on the contract: the exit side — e.g. protective stops, an earlier close; one already being
   cancelled is only waited for, IB refuses a second cancel, 10148 — and the same side, e.g. a partly
@@ -519,7 +522,8 @@ contents (PR #88 wiped the backtest data this way).
     regime can't be read is retried at most every 5 min (quotes fall back to
     a 35% IV estimate meanwhile)
   - Positions: `GET /options/positions`; `POST
-    /options/positions/close/{conId}` (cancels resting orders as a stock close does,
+    /options/positions/close/{conId}` (cancels resting orders as a stock close does; a 400 while a
+    working combo order includes the leg, which a leg close would over-close alongside it;
     limit at the touch or mid). `/positions/close-all` still closes stock
     only, and a combo is closed leg by leg here — or in one order by sending
     the reversed legs to `POST /options/order`. Equity options only (no index

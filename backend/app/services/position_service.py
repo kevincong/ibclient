@@ -205,7 +205,9 @@ class PositionService:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
         ib_connection.order_ib()  # offline: fail now, not after a 15 s refresh timeout
         async with self.close_lock(position.contract.conId):
-            await order_service.refresh_open_orders()
+            # TWS's list as of now or no close (``refresh_open_orders``): the cache can miss
+            # another client's stop, which would work on against the flat position.
+            await order_service.refresh_open_orders(strict=True)
             return await self._close(position, _current_session())
 
     async def cancel_resting_exits(self, position) -> list[int]:
@@ -325,7 +327,7 @@ class PositionService:
         positions open. Failures are reported per symbol with status 'Error'."""
         ib_connection.order_ib()
         session = _current_session()
-        await order_service.refresh_open_orders()
+        await order_service.refresh_open_orders(strict=True)  # as close_position
 
         results = []
         for position in self._stock_positions():

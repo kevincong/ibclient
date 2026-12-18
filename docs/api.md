@@ -19,13 +19,13 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/orders/open`, `/orders/executions`, `/orders/{id}` | Working orders, today's fills (with `commission`, `realizedPNL` and `liquidity`: `add` / `remove` / `routed` from IB's `lastLiquidity`, null when IB sent none; `arrivalBid` / `arrivalAsk` / `arrivalAgeS`: the quote streaming when this backend sent the order, stock market / limit orders only, null when unknown; on a stock stop fill `stopOrderType` / `stopPrice` / `stopBid` / `stopAsk` / `stopQuoteAgeS`: the stop's type and level at the fill (a trail's ratcheted `trailStopPrice`) and the quote streaming then, null otherwise), one order (with its arrival quote) |
 | POST | `/orders/cancel/{id}`, `/orders/cancel-all` | Cancel one / kill switch |
 | GET  | `/positions/` | Positions |
-| POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares) |
+| POST | `/positions/close/{symbol}`, `/positions/close-all` | Close (session-aware, whole shares); 503 / 504 when TWS's open-order list can't be read, nothing sent |
 | GET  | `/options/strategies`, `/options/chain/{symbol}` (`?expiry=`), `/options/quotes/{symbol}` | Strategy catalog + playbook, expirations/strikes (one expiration's own with `expiry`), quotes with IV and greeks |
 | GET  | `/options/regime/{symbol}`, `/options/recommend/{symbol}` | Trend/volatility regime and the strategy it calls for (built and priced) |
 | POST | `/options/strategy/preview`, `/options/strategy` | Build (`auto` or a named strategy, optional `max_risk` sizing) / place it as one combo order |
 | POST | `/options/order/preview`, `/options/order` | Price / place explicit legs, incl. closes and rolls (signed limit: + debit, - credit) |
 | GET  | `/options/positions` | Option positions with strike, right, expiry, DTE |
-| POST | `/options/positions/close/{conId}` | Close one option position with a limit order |
+| POST | `/options/positions/close/{conId}` | Close one option position with a limit order (400 while a working combo order includes the leg) |
 | GET  | `/news/providers`, `/news/headlines/{symbol}`, `/news/article/{provider}/{id}` | News |
 | GET  | `/watchlist/`, `/watchlist/{name}`, `/watchlist/most-active`, `/watchlist/top-trade-rate` | Watchlists and scanners |
 | GET  | `/algos/`, `/algos/{key}/log` | Algo status, owned symbols, log tail |
