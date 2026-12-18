@@ -249,3 +249,20 @@ def test_a_stop_quote_execq_rejects_is_not_the_mid_a_stop_paid_against(tmp_path)
     for order in ("o", "st"):
         assert (rows[order]["mid0"], rows[order]["mid0_source"]) == (9.97, "bar_before"), order
     assert round(rows["o"]["paid"], 6) == round((9.97 - 9.95) / 9.97 * 1e4, 6)  # not ~270 bp
+
+
+def test_a_stop_filled_close_is_its_own_group(tmp_path):
+    """An order a stop filled (stopOrderType on a fill) is grouped apart from the same owner's other
+    closes: a stop fires into a move, so pooling it with chosen exits mixes two questions."""
+    write_quotes(
+        tmp_path, "markout_5s", "AAA", [("09:59:55", 9.98, 10.0), ("10:00:05", 10.0, 10.02)]
+    )
+    chosen = fill("c", "SLD", 10.0, "10:00:01", pnl=2.0)
+    stopped = fill("s", "SLD", 9.95, "10:00:02", pnl=-5.0) | {
+        "stopOrderType": "STP",
+        "stopPrice": 9.96,
+    }
+    ex = setup(tmp_path, [chosen, stopped])
+    rows = markout.load([DAY], ex)
+    groups = {r["order"]: markout._group(r) for r in rows}
+    assert groups == {"c": "x close RTH", "s": "x close stop RTH"}
