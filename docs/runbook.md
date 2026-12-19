@@ -108,6 +108,7 @@ after-hours close is flagged and its open lots are dropped from the trips.
 
 ```bash
 curl -s 'localhost:8000/backtests/scorecard?day=2026-11-27' | jq '.data.rows[] | {algo, trades, net, fees, excluded, dropped}'
+cd backend && ../.venv/bin/python -m backtest scorecard --window 10   # every algo over the last 10 saved days
 ```
 
 Step 9 copies everything worth keeping to S3 (skipped until the bucket settings are in `.env`;

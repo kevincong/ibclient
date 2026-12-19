@@ -548,6 +548,15 @@ def cmd_reconcile(args) -> None:
 def cmd_scorecard(args) -> None:
     import httpx
 
+    if args.window:
+        # Saved fills only (no fetch): the last N saved days up to --date, default the latest.
+        upto = args.date or scorecard.today_ny()
+        days, rows = scorecard.window(args.executions_dir, upto, args.window)
+        print(scorecard.format_window(days, rows))
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump({"days": days, "rows": rows}, f, indent=1, default=str)
+        return
     day = args.date or scorecard.today_ny()
     if not args.date or args.date == scorecard.today_ny():
         body = httpx.get(f"{args.backend}/orders/executions", timeout=30).json()
@@ -931,6 +940,12 @@ def main() -> None:
         "scorecard", help="save today's fills; every algo's real trades vs its expectation"
     )
     p.add_argument("--date", help="a saved day, YYYY-MM-DD (default today, fetched from IB)")
+    p.add_argument(
+        "--window",
+        type=int,
+        help="each algo over the last N saved days up to --date (saved fills only, nothing fetched):"
+        " trades, net, fees, net at Tiered, net per trade, positive days, worst day",
+    )
     p.add_argument("--executions-dir", default=scorecard.EXECUTIONS_DIR)
     p.add_argument("--json", help="also write the rows as JSON")
     p.add_argument("--backend", default=os.environ.get("BACKEND_URL", "http://localhost:8000"))

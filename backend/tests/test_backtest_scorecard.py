@@ -311,3 +311,45 @@ def test_an_expectation_since_a_day_judges_only_trades_from_it(tmp_path, monkeyp
     monkeypatch.setitem(reconcile.EXPECTATIONS, "orb", dataclasses.replace(exp, since="2026-12-07"))
     waiting = row(scorecard.build(folder, "2026-12-02"), "orb")["checks"]
     assert waiting[0] == ("WAIT", "real net per trade: no trades since 2026-12-07 yet")
+
+
+def test_window_counts_each_trade_on_the_day_it_closed_and_only_inside_the_window(tmp_path):
+    """--window: per algo over the last N saved days. A lot opened before the window and
+    closed inside it counts (its close day); one closed before the window doesn't; what is
+    still held at the end is reported open."""
+    folder = str(tmp_path)
+    scorecard.save(folder, [
+        fill(1, "orb", "AAPL", "BOT", 10, 100, "2026-11-23T15:00:00+00:00"),
+        fill(2, "orb", "AAPL", "SLD", 10, 101, "2026-11-23T16:00:00+00:00"),  # +8 on 11-23: before the window
+        fill(3, "orb", "MSFT", "BOT", 10, 100, "2026-11-23T17:00:00+00:00"),  # opened before the window
+        fill(4, "orb", "MSFT", "SLD", 10, 97, "2026-11-24T15:00:00+00:00"),   # -32 on 11-24
+        fill(5, "orb", "AAPL", "BOT", 10, 100, "2026-11-25T15:00:00+00:00"),
+        fill(6, "orb", "AAPL", "SLD", 10, 102, "2026-11-25T16:00:00+00:00"),  # +18 on 11-25
+        fill(7, "orb", "NVDA", "BOT", 5, 100, "2026-11-25T17:00:00+00:00"),   # still held
+    ])  # fmt: skip
+    days, rows = scorecard.window(folder, "2026-11-25", 2)
+    assert days == ["2026-11-24", "2026-11-25"]
+    r = row(rows, "orb")
+    assert (r["trades"], r["net"], r["fees"]) == (2, -14.0, 4.0)
+    assert (r["per_trade"], r["active_days"], r["positive_days"]) == (-7.0, 2, 1)
+    assert r["worst_day"] == ("2026-11-24", -32.0)
+    assert [lot["symbol"] for lot in r["open"]] == ["NVDA"]
+    # An idle algo has a row with no trades, and the report totals every row.
+    idle = row(rows, "rsi_pullback")
+    assert (idle["trades"], idle["per_trade"], idle["worst_day"]) == (0, None, None)
+    text = scorecard.format_window(days, rows)
+    assert "2026-11-24..2026-11-25 (2 saved day(s)" in text
+    assert "11-24 -32.00" in text and "total" in text
+    # The whole history when N exceeds it.
+    assert scorecard.window(folder, "2026-11-25", 30)[0] == [
+        "2026-11-23",
+        "2026-11-24",
+        "2026-11-25",
+    ]
+    assert row(scorecard.window(folder, "2026-11-25", 30)[1], "orb")["net"] == -6.0
+
+
+def test_window_with_no_saved_day(tmp_path):
+    days, rows = scorecard.window(str(tmp_path), "2026-11-25", 5)
+    assert days == [] and all(r["trades"] == 0 for r in rows)
+    assert scorecard.format_window([], []) == "paper scorecard window: no saved days"
