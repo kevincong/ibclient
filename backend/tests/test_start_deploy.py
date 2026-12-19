@@ -69,6 +69,25 @@ def test_up_to_date_and_safe_changes(repos):
     assert git(here, "rev-parse", "HEAD") != git(here, "rev-parse", "origin/main")  # check only
 
 
+def test_names_incoming_files_a_frozen_judge_lists(repos):
+    here, other = repos
+    frozen = here / "backend" / "backtest" / "results" / "after_close"
+    frozen.mkdir(parents=True)
+    (frozen / "frozen.md5").write_text(
+        "# repo/start.sh is only named in a comment\n"
+        "0123456789abcdef0123456789abcdef  repo/app.py\n"
+        "0123456789abcdef0123456789abcdef  private/judge.py\n"
+    )
+    (other / "app.py").write_text("x = 2\n")
+    (other / "start.sh").write_text((other / "start.sh").read_text() + "\n# touched\n")
+    git(other, "commit", "-qam", "change a frozen file")
+    git(other, "push", "-q", "origin", "main")
+    code, out = check(here)
+    assert code == 0  # informational: the deploy goes ahead
+    assert "FROZEN: app.py is listed in frozen.md5" in out
+    assert "FROZEN: start.sh" not in out  # a comment line doesn't count
+
+
 def test_refuses_a_symlink_at_an_ignored_local_folder(repos):
     here, other = repos
     os.symlink("/somewhere/else", other / "data")
