@@ -550,8 +550,15 @@ python -m backtest spreads --data backtest/data/ext --same-days  # like for like
 
 prints the recorded and simulated median (p90) spread in bp per window
 (overnight 20-04, pre-market 04-07 and 07-09:30, regular, after hours
-16-20) and their ratio. Only live, two-sided quotes count; a window needs 30
-quotes. IB has no 1-minute bars overnight, so that window has no simulated
+16-20) and their ratio, and the recorded spread while no session trades
+(`closed`: Friday 20:00 to Sunday 20:00, holidays, the evening after an early
+close; by the market calendar, so those quotes stay out of the clock windows,
+and an early close's 13:00-16:00 counts as after hours). IB's 24/7 weekend
+session quotes there from Friday 2026-12-18 20:00, at many times the weekday
+spread (SPY median 13.6 bp, SOXS 135 bp over the closed-market quotes recorded
+to 2026-12-19 13:4x, two thirds of them that weekend's; the rest are holidays and
+Sunday evenings). Only live, two-sided quotes
+count; a window needs 30 quotes. IB has no 1-minute bars overnight, so that window has no simulated
 side (the backtester can't simulate the overnight session). First reading
 (2026-11-23 00:22-03:30, overnight only, against 40 extended-hours days):
 real overnight medians SOXL 5.6, SOXS 11.4, TSLA 9.7, NVDA 6.7, SPY 1.1,

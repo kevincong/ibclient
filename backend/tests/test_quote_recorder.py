@@ -22,6 +22,38 @@ def test_windows_cover_the_clock_and_wrap_midnight():
     assert quotes.window("16:00") == quotes.window("19:59") == "after 16-20"
 
 
+def test_labels_follow_the_market_calendar_not_only_the_clock():
+    def at(y, m, d, hh, mm):
+        return quotes.label_at(datetime(y, m, d, hh, mm, tzinfo=NY).timestamp())
+
+    assert at(2026, 11, 10, 12, 0) == "regular" and at(2026, 11, 10, 21, 0) == "overnight"
+    # IB's 24/7 weekend session: Friday night and Saturday noon trade nowhere else
+    assert at(2026, 12, 18, 21, 0) == at(2026, 12, 19, 12, 0) == "closed"
+    assert at(2026, 12, 20, 19, 59) == "closed" and at(2026, 12, 20, 20, 0) == "overnight"
+    assert at(2026, 11, 26, 12, 0) == "closed"  # Thanksgiving
+    # the day after Thanksgiving closes at 13:00: its afternoon is after hours
+    assert at(2026, 11, 27, 12, 59) == "regular" and at(2026, 11, 27, 14, 0) == "after 16-20"
+
+
+def test_closed_market_quotes_stay_out_of_the_weekday_windows(tmp_path):
+    store = DataStore(str(tmp_path / "data"))
+    fetch.generate(store, ["AAA"], 1, DAY, seed=3, say=lambda _: None)
+    tue = datetime(2026, 11, 10, 12, 0, tzinfo=NY).timestamp()
+    sat = datetime(2026, 12, 19, 12, 0, tzinfo=NY).timestamp()
+    _write(tmp_path / "quotes", DAY, "AAA", [(tue + 5 * i, 50.0, 50.05, True) for i in range(40)])
+    _write(
+        tmp_path / "quotes",
+        date(2026, 12, 19),
+        "AAA",
+        [(sat + 5 * i, 50.0, 50.5, True) for i in range(60)],
+    )
+
+    aaa = quotes.compare(str(tmp_path / "quotes"), store.root, sim_days=[DAY])["rows"][0]
+    regular, closed = aaa["windows"]["regular"], aaa["windows"]["closed"]
+    assert regular["real"]["n"] == 40 and regular["real"]["median"] == pytest.approx(10.0, abs=0.1)
+    assert closed["real"]["n"] == 60 and closed["sim"] is None
+
+
 def _write(root, day, symbol, rows):
     folder = root / str(day)
     folder.mkdir(parents=True, exist_ok=True)
