@@ -451,6 +451,7 @@ compare totals over many days, not trade by trade.
 ```bash
 python -m backtest scorecard                     # after the close; any time is fine
 python -m backtest scorecard --date 2026-11-24   # a saved day again
+python -m backtest scorecard --window 10         # each algo over the last 10 saved days
 ```
 
 Saves today's fills to `backtest/data/executions/<day>.json` (IB forgets them
@@ -463,6 +464,14 @@ they close; days are New York dates. The saved file also feeds `reconcile
 against shares held by hand first, as the ownership ledger has it, and what is
 left closes the algo's lot: those trades count in its totals and checks, and
 are reported as closed by hand. (`reconcile` still lists such a lot as open.)
+
+`--window N` (with `--date`, the last N saved days up to that day) reads the saved
+fills only and puts each algo's trades over those days side by side: trades, net as
+billed, fees, net at Tiered, net per trade, positive days out of the days it closed
+a trade, its worst day and the lots it holds at the end. A trade counts on the day it
+closed, as in the daily report, so a lot opened before the window and closed inside it
+is in; still-open lots' unrealized P&L is not. Stock trades only (option_regime's combos
+are not in the scorecard).
 
 End-to-end tests of an algo's order path on paper trade under that algo's tag.
 List their fills in `backtest/data/executions/excluded.json`

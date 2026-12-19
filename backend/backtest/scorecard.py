@@ -320,11 +320,9 @@ def load_fills(
     return days, fills, left_out
 
 
-def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
-    """Per algo: the day's closed trades, all closed trades so far, what it
-    still holds, and the checks against its expectation. ``live``: today's
-    fills straight from the backend, merged by execId with the saved ones
-    without saving them (the Discord notifier's hourly highlight)."""
+def _trades(folder: str, day: str, live: list[dict] | None = None):
+    """Every saved fill up to ``day`` paired into each algo's round trips:
+    (days, fills, left_out, incomplete days, dropped lots, {algo: (closed, open)})."""
     days, fills, left_out = load_fills(folder, day, live)
     # Hand closes first: they are part of an algo's lot, so a lot closed by
     # hand is not open at a gap.
@@ -336,9 +334,89 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
         dropped += lots
     refs = {e.get("orderRef") or "" for e in fills + left_out}
     algos = sorted({r[len(PREFIX) :] for r in refs if r.startswith(PREFIX)} | set(EXPECTATIONS))
+    trades = {algo: round_trips(fills, PREFIX + algo) for algo in algos}
+    return days, fills, left_out, gaps, dropped, trades
+
+
+def window(folder: str, day: str, n: int) -> tuple[list[str], list[dict]]:
+    """Per algo over the last ``n`` saved days up to ``day``: the closed trades
+    (a trade belongs to the day it closed, as in the daily scorecard), net as
+    billed, fees, net at Tiered and at Fixed, net per trade, the days it
+    closed a trade and how many of them were positive, its worst day, and
+    what it holds at the end."""
+    days = saved_days(folder, day)[-n:]
+    _, _, _, gaps, _, trades = _trades(folder, day)
     out = []
-    for algo in algos:
-        closed, still_open = round_trips(fills, PREFIX + algo)
+    for algo, (closed, still_open) in trades.items():
+        t = [x for x in closed if ny_day(x["exit_time"]) in days]
+        by_day: dict[str, float] = {}
+        for x in t:
+            d = ny_day(x["exit_time"])
+            by_day[d] = by_day.get(d, 0.0) + x["pnl"]
+        net = sum(x["pnl"] for x in t)
+        out.append(
+            {
+                "algo": algo,
+                "trades": len(t),
+                "net": round(net, 2),
+                "fees": round(sum(x["fees"] for x in t), 2),
+                "net_tiered": round(sum(x.get("pnl_tiered", x["pnl"]) for x in t), 2),
+                "net_fixed": round(sum(x.get("pnl_fixed", x["pnl"]) for x in t), 2),
+                "per_trade": round(net / len(t), 2) if t else None,
+                "active_days": len(by_day),
+                "positive_days": sum(1 for v in by_day.values() if v > 0),
+                "worst_day": min(by_day.items(), key=lambda kv: kv[1]) if by_day else None,
+                "by_hand": sum(1 for x in t if x["by_hand"]),
+                "open": still_open,
+                "incomplete_days": [d for d in gaps if d in days],
+            }
+        )
+    out.sort(key=lambda r: r["net"], reverse=True)
+    return days, out
+
+
+def format_window(days: list[str], rows: list[dict]) -> str:
+    if not days:
+        return "paper scorecard window: no saved days"
+    lines = [
+        f"paper scorecard {days[0]}..{days[-1]} ({len(days)} saved day(s); net of commissions, USD;"
+        " a trade counts on the day it closed)",
+        f"  {'algo':<22}{'trades':>7}{'net':>10}{'fees':>9}{'tiered':>10}{'/trade':>8}"
+        f"{'+days':>7}  {'worst day':<18}{'open':>5}",
+    ]
+    for r in rows:
+        worst = f"{r['worst_day'][0][5:]} {r['worst_day'][1]:+.2f}" if r["worst_day"] else "-"
+        per = f"{r['per_trade']:+.2f}" if r["per_trade"] is not None else "-"
+        lines.append(
+            f"  {r['algo']:<22}{r['trades']:>7}{r['net']:>+10.2f}{r['fees']:>9.2f}"
+            f"{r['net_tiered']:>+10.2f}{per:>8}{r['positive_days']:>3}/{r['active_days']:<3}"
+            f"  {worst:<18}{len(r['open']):>5}"
+            + (f"  ({r['by_hand']} closed by hand)" if r["by_hand"] else "")
+        )
+    lines.append(
+        f"  {'total':<22}{sum(r['trades'] for r in rows):>7}{sum(r['net'] for r in rows):>+10.2f}"
+        f"{sum(r['fees'] for r in rows):>9.2f}{sum(r['net_tiered'] for r in rows):>+10.2f}"
+    )
+    lines.append(
+        "  net = as billed (paper bills IBKR Fixed); tiered = the same trades re-priced at Tiered,"
+        " the live plan; +days = positive / days with a closed trade; open = lots held at the end"
+    )
+    gaps = sorted({d for r in rows for d in r["incomplete_days"]})
+    if gaps:
+        lines.append(
+            f"  NOTE    saved before the after-hours close (later fills lost): {', '.join(gaps)}"
+        )
+    return "\n".join(lines)
+
+
+def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
+    """Per algo: the day's closed trades, all closed trades so far, what it
+    still holds, and the checks against its expectation. ``live``: today's
+    fills straight from the backend, merged by execId with the saved ones
+    without saving them (the Discord notifier's hourly highlight)."""
+    days, fills, left_out, gaps, dropped, trades = _trades(folder, day, live)
+    out = []
+    for algo, (closed, still_open) in trades.items():
         today = [t for t in closed if ny_day(t["exit_time"]) == day]
         by_hand = [t for t in closed if t["by_hand"]]
         net = sum(t["pnl"] for t in closed)
