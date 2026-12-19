@@ -711,6 +711,8 @@ software (it sees the touch, then sends a marketable order), so `cut_lag=S` fill
 S seconds after the touching bar (the broker stop still works meanwhile and fills first if reached, or if that bar opens
 through it) and `cut_bp=B` adds B bp of slippage. A cut challenger's judge pre-registers both: on R72's tune days
 11-24..12-16, `cut=0.8` vs X5 was +0.001 R/trade as a resting stop, +0.002 with `cut_lag=5` and -0.003 with `cut_bp=5`.
+The report always labels a cut with both fields (`cut=0.8,cut_lag=0,cut_bp=0`) and warns when the challenger's or
+the baseline's cut is costed as a resting stop (both 0), so an uncosted cut result can't pass for a costed one.
 It prints:
 
 - **baseline**: what the challenger is judged against: by default the pre-ladder exit (break-even at

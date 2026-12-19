@@ -533,19 +533,30 @@ def format_report(days: list[str], ladder: Ladder, res: dict) -> str:
         f"  challenger ({_label(ladder)}) - baseline: {res['diff_mean']:+.3f} R/trade, without the largest "
         f"{res['diff_without_largest']:+.3f}, paired t {res['paired_t']:+.2f}"
     )
+    for name, label in (("challenger", _label(ladder)), ("baseline", res.get("baseline", ""))):
+        if RESTING_CUT in label:
+            lines.append(
+                f"  WARNING: the {name}'s cut fills like a resting stop (cut_lag=0, cut_bp=0); a live cut is "
+                "software: set cut_lag / cut_bp"
+            )
     for d, (c, s) in res["per_day"].items():
         lines.append(f"    {d}: challenger {c:+.3f} vs baseline {s:+.3f}")
     return "\n".join(lines)
 
 
+RESTING_CUT = "cut_lag=0,cut_bp=0"  # in a label: the cut is costed as a resting stop
+
+
 def _label(ladder: Ladder) -> str:
     locks = ",".join(f"lock={a:g}:{b:g}" for a, b in ladder.locks)
     be = f"be={ladder.be_at:g}" if ladder.be_from_cost else f"be_entry={ladder.be_at:g}"
-    cut = f"cut={ladder.cut:g}" if math.isfinite(ladder.cut) else ""
-    if cut and ladder.cut_lag:
-        cut += f",cut_lag={ladder.cut_lag:g}"
-    if cut and ladder.cut_bp:
-        cut += f",cut_bp={ladder.cut_bp:g}"
+    # a cut always shows how it was filled: cut_lag=0,cut_bp=0 = a resting stop's fill, which flatters a
+    # software cut, so an unlabelled result can't pass for a costed one
+    cut = (
+        f"cut={ladder.cut:g},cut_lag={ladder.cut_lag:g},cut_bp={ladder.cut_bp:g}"
+        if math.isfinite(ladder.cut)
+        else ""
+    )
     return ",".join(
         x for x in (be, locks, f"trail={ladder.trail_at:g}", f"w={ladder.first_w:g}", cut) if x
     )

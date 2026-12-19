@@ -285,6 +285,26 @@ def test_a_challenger_is_judged_against_the_baseline_ladder_given(world):
     assert same["diff_mean"] == 0.0 and same["shipped"] == same["challenger"]
     assert same["baseline"] == "be=0.05,lock=0.5:0.25,trail=1.5,w=0.5"
     assert "baseline: be=0.05" in exits.format_report([DAY], x5, same)
+    assert "WARNING" not in exits.format_report([DAY], x5, same)  # no cut, nothing to cost
+
+
+def test_a_cut_costed_as_a_resting_stop_is_flagged_in_the_report(world):
+    """Review 12-19 (#487): a cut judged without cut_lag / cut_bp fills like a resting stop, which
+    flatters a software cut; the report names both fields and warns, for challenger and baseline."""
+    bars5(os.path.join(world["five"], DAY, "AAA"), "10:00:00", [100.0, 99.6, 99.2, 99.0])
+    dirs = {"five_sec_dir": world["five"], "minute_dir": world["minute"]}
+    x5 = exits.Ladder.parse(exits.X5)
+    resting = exits.Ladder.parse(exits.X5 + ",cut=0.7")
+    text = exits.format_report(
+        [DAY], resting, exits.compare([DAY], resting, world["logs"], baseline=x5, **dirs)
+    )
+    assert "cut=0.7,cut_lag=0,cut_bp=0" in text and "WARNING: the challenger's cut" in text
+    costed = exits.Ladder.parse(exits.X5 + ",cut=0.7,cut_lag=5")
+    text = exits.format_report(
+        [DAY], costed, exits.compare([DAY], costed, world["logs"], baseline=resting, **dirs)
+    )
+    assert "cut=0.7,cut_lag=5,cut_bp=0" in text
+    assert "WARNING: the baseline's cut" in text and "WARNING: the challenger's" not in text
 
 
 def test_the_sample_keeps_break_even_stop_exits(world):
@@ -342,7 +362,8 @@ def test_an_early_cut_closes_at_the_touch_only_while_the_stop_is_beyond_it():
     # up 0.6 R arms the break-even stop at the cost line, above the cut: the stop closes it, never the cut
     back = path([100.0, 100.6, 99.2])
     assert exits.replay(trade, cut, back, None)["why"] == "stop"
-    assert exits._label(cut).endswith("cut=0.7")
+    # unlabelled fill fields would hide that this is a resting stop's fill (review 12-19)
+    assert exits._label(cut).endswith("cut=0.7,cut_lag=0,cut_bp=0")
 
 
 def test_a_software_cut_pays_its_detect_and_send_lag_and_slippage():
