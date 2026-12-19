@@ -123,7 +123,7 @@ fastapi dev backend/main.py
 ./start.sh resume          # start the algos the last stop stopped (start / restart / deploy never do; they say so)
 ./start.sh logs            # follow the servers' output (logs/backend.log, logs/frontend.log; previous start in *.prev.log)
 ./start.sh remote          # Claude Code Remote Control session for the phone
-./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files
+./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files; names (FROZEN) incoming files listed in the local results/after_close/frozen.md5
 scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
 

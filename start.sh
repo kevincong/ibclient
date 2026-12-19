@@ -286,8 +286,26 @@ deploy_check() {
             bad=1
         fi
     done <<< "$incoming"
+    frozen_notice "$incoming"
     [ "$bad" -eq 0 ] || return 1
     return 0
+}
+
+frozen_notice() {
+    # A pre-registered judge refuses to run when a file it was frozen with
+    # changed (backend/backtest/results/after_close/frozen.md5, local and
+    # git-ignored: "<md5>  repo/<path>" lines, '#' comments). Name the
+    # incoming files listed there, so the evidence for a refreeze (output
+    # identical before and after) is gathered at the deploy, not hours later
+    # when a readiness check flags it. Informational: never refuses.
+    local list="$PROJECT_DIR/backend/backtest/results/after_close/frozen.md5" path
+    [ -f "$list" ] || return 0
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        if grep -v '^#' "$list" | awk '{print $2}' | grep -qxF -- "repo/$path"; then
+            echo "FROZEN: $path is listed in frozen.md5: a judge reading it refuses until it is refrozen; gather the evidence (output identical before and after) now."
+        fi
+    done <<< "$1"
 }
 
 wait_healthy() {
