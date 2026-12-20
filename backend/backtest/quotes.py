@@ -13,6 +13,12 @@ every bar day in the data folder (or the chosen days), sampled every
 ``SAMPLE_SECONDS`` like the recorder; the recorded side uses live quotes
 only. IB has no 1-minute bars between 20:00 and 04:00, so the overnight
 window has no simulated side: the backtester can't simulate that session.
+
+Windows follow the market calendar, not only the clock (``label_at``): a quote
+taken while no session trades (Friday 20:00 to Sunday 20:00, holidays, the
+evening after an early close) goes to its own ``closed`` window, since IB's
+24/7 weekend session (from Friday 2026-12-18 20:00) quotes at many times the weekday
+spread; and the 13:00-16:00 of an early-close day is after hours, not regular.
 """
 
 import glob
@@ -22,7 +28,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from app.core.market_calendar import NY
+from app.core.market_calendar import NY, session
 
 from . import DATA_DIR, columnar
 from .data import DataStore, ny_date
@@ -55,6 +61,7 @@ WINDOWS = [
     ("regular", "09:30", "16:00"),
     ("after 16-20", "16:00", "20:00"),
 ]
+CLOSED = "closed"  # no session trades: weekends (IB's 24/7 session), holidays
 MIN_QUOTES = 30  # per symbol and window, or the cell is left out
 
 
@@ -76,8 +83,18 @@ def window(hhmm: str) -> str | None:
     return None
 
 
-def _hhmm(ts: float) -> str:
-    return datetime.fromtimestamp(ts, NY).strftime("%H:%M")
+def label_at(ts: float) -> str | None:
+    """The window of a quote taken at ``ts``, by the market calendar: ``closed``
+    when no session trades, after hours for an early close's afternoon, else
+    ``window`` by the clock."""
+    now = datetime.fromtimestamp(ts, NY)
+    state = session(now)
+    if state == "CLOSED":
+        return CLOSED
+    hhmm = now.strftime("%H:%M")
+    if state == "EXT" and window(hhmm) == "regular":
+        return "after 16-20"
+    return window(hhmm)
 
 
 def recorded(root: str = QUOTE_DIR) -> list[tuple[date, str]]:
@@ -124,7 +141,7 @@ def simulated(store: DataStore, symbol: str, days: set[date] | None, params: Sim
         series = DaySeries(symbol, by_day[day], params)
         for i in range(0, series.n, SAMPLE_SECONDS):
             bid, ask = series.bid[i], series.ask[i]
-            label = window(_hhmm(series.t0 + i))
+            label = label_at(series.t0 + i)
             if label and 0 < bid < ask:
                 out[label].append((ask - bid) / ((ask + bid) / 2) * 1e4)
     return out, sorted(by_day)
@@ -163,7 +180,7 @@ def compare(
         if wanted is not None and day not in wanted:
             continue
         for q in read(day, symbol, quote_dir):
-            label = window(_hhmm(q.ts))
+            label = label_at(q.ts)
             if label:
                 real[symbol][label].append(q.spread_bps)
                 real_days[symbol].add(day)
@@ -175,7 +192,7 @@ def compare(
             else ({}, [])
         )
         cells = {}
-        for label, _, _ in WINDOWS:
+        for label in [w[0] for w in WINDOWS] + [CLOSED]:
             r, s = _stats(real[symbol].get(label, [])), _stats(sim.get(label, []))
             if r or s:
                 ratio = r["median"] / s["median"] if r and s and s["median"] > 0 else None
@@ -188,7 +205,7 @@ def compare(
                 "windows": cells,
             }
         )
-    return {"rows": rows, "windows": [w[0] for w in WINDOWS]}
+    return {"rows": rows, "windows": [w[0] for w in WINDOWS] + [CLOSED]}
 
 
 def format_report(result: dict) -> str:

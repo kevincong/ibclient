@@ -764,7 +764,9 @@ time (about a second per trading day). `SimHTTP` replaces
   `backtest/data/quotes/<date>/<SYMBOL>.csv` (`backtest/quotes.py`).
   `python -m backtest spreads` puts the recorded median / p90 spread next to
   the simulator's per window (overnight, pre 04-07, pre 07-09:30, regular,
-  after 16-20; `--same-days` once the recorded days' bars are fetched). The
+  after 16-20, and `closed` = no session trades: weekends (IB's 24/7 session quotes them
+  from Fri 2026-12-18 20:00), holidays, by the market calendar, so they stay out of the clock
+  windows; `--same-days` once the recorded days' bars are fetched). The
   spread model was fitted on RTH books only; IB has no overnight 1-minute
   bars, so the overnight window has a recorded side only. Rows carry the
   touch's sizes (`bid_size` / `ask_size`; a file started without them keeps
