@@ -459,6 +459,33 @@ def _since(exp: Expectation) -> str:
     return f" since {exp.since}" if exp.since else ""
 
 
+def split_gap(real_n: int, real_pnl: float, sim_n: int, sim_pnl: float) -> tuple[float, float]:
+    """The summed sim - real P&L as (trade-count share, per-trade share); the two add up to it.
+
+    A side that trades more loses (or makes) more in total however good the fills are: the count share
+    is the difference in trades at the two sides' average net per trade, the rest is the difference in
+    net per trade over their average number of trades. A side without trades leaves only a count share."""
+    gap = sim_pnl - real_pnl
+    if not real_n or not sim_n:
+        return gap, 0.0
+    count = (sim_n - real_n) * (sim_pnl / sim_n + real_pnl / real_n) / 2
+    return count, gap - count
+
+
+def _gap_reason(real_n: int, real_pnl: float, sim_n: int, sim_pnl: float) -> str:
+    """What to look at when the summed gap leaves its noise, by the larger share."""
+    count, per_trade = split_gap(real_n, real_pnl, sim_n, sim_pnl)
+    look = (
+        "check the fill model"
+        if abs(per_trade) >= abs(count)
+        else "check why the two trade a different number of times, before the fill model"
+    )
+    return (
+        f": {count:+.2f} from the number of trades (real {real_n}, sim {sim_n}), "
+        f"{per_trade:+.2f} from the net per trade: {look}"
+    )
+
+
 def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]:
     """The pre-registered checks of a forward test, as (status, line) with
     status OK, OUTSIDE or WAIT (too few trades or days to judge yet).
@@ -500,13 +527,18 @@ def check(t: dict, today: list[dict], exp: Expectation) -> list[tuple[str, str]]
     if both and t["sim_trades"] is not None:  # None: judged without a simulated side
         # sim - real summed over the days: the difference of two sums of
         # independent trades, so its noise grows with the square root of both.
-        gap = t["sim_pnl"] - t.get("real_pnl_vs_sim", t["real_pnl"])
+        real_pnl = t.get("real_pnl_vs_sim", t["real_pnl"])
+        gap = t["sim_pnl"] - real_pnl
         limit = 2 * exp.sd_per_trade * math.sqrt(both) / math.sqrt(2)
         out.append(
             (
                 "OK" if abs(gap) <= limit else "OUTSIDE",
                 f"P&L sim - real {gap:+.2f} over {both} trades, noise +/-{limit:.2f}"
-                + ("" if abs(gap) <= limit else ": check the fill model"),
+                + (
+                    ""
+                    if abs(gap) <= limit
+                    else _gap_reason(n, real_pnl, t["sim_trades"], t["sim_pnl"])
+                ),
             )
         )
     worst = min(today, key=lambda r: r["pnl"], default=None)

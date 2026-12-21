@@ -121,8 +121,28 @@ def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
     # A simulator far kinder than the real fills is a fill-model question.
     lines = reconcile.check(_totals(20, 40, -80.0, 40, +100.0), [], exp)
     assert lines[2] == ("OUTSIDE", "P&L sim - real +180.00 over 80 trades, "
-                        "noise +/-139.14: check the fill model")  # fmt: skip
+                        "noise +/-139.14: +0.00 from the number of trades (real 40, sim 40), "
+                        "+180.00 from the net per trade: check the fill model")  # fmt: skip
     assert "orb, 20-symbol backtests" in reconcile.format_check("orb", lines)
+
+
+def test_check_says_when_the_gap_is_the_number_of_trades_not_the_fills():
+    """ttr's tally on 2026-12-21: +355 between 534 real and 428 simulated trades that each lost about
+    the same. Still OUTSIDE (the rule is pre-registered), but the fills aren't what to look at first."""
+    exp = reconcile.EXPECTATIONS["top_trade_rate"]
+    lines = reconcile.check(_totals(14, 534, -1255.81, 428, -900.58), [], exp)
+    status, line = lines[2]
+    assert status == "OUTSIDE"
+    assert "+236.16 from the number of trades (real 534, sim 428)" in line
+    assert "+119.07 from the net per trade" in line
+    assert line.endswith(
+        "check why the two trade a different number of times, before the fill model"
+    )
+    # The shares always add up to the gap; a side that never traded leaves only the count.
+    count, per_trade = reconcile.split_gap(534, -1255.81, 428, -900.58)
+    assert count + per_trade == pytest.approx(-900.58 + 1255.81)
+    assert reconcile.split_gap(12, -30.0, 0, 0.0) == (30.0, 0.0)
+    assert reconcile.split_gap(0, 0.0, 12, -30.0) == (-30.0, 0.0)
 
 
 def test_trades_file_keeps_each_side_and_measures_entry_gaps(tmp_path):
