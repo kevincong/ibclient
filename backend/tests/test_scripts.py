@@ -123,6 +123,21 @@ def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
     assert levels(preflight.check_pricing(parts, "fixed")) == ["OK"]
 
 
+def test_preflight_pricing_leaves_out_orders_billed_nothing():
+    # 12-18: 188 fixed orders and two LVHI fills billed $0.00 read as "look tiered"
+    fixed = [
+        {"permId": 1, "shares": 30, "commission": 1.0},
+        {"permId": 2, "shares": 35, "commission": 0.0, "side": "SLD", "price": 41.65},
+        {"permId": 3, "shares": 35, "commission": 0.0, "side": "BOT", "price": 41.65},
+    ]
+    out = preflight.check_pricing(fixed, "fixed")
+    assert levels(out) == ["OK"]
+    assert "1 orders agree (2 order(s) billed $0 left out)" in out[0][1]
+    # a day of nothing but $0 orders has nothing to compare
+    free = preflight.check_pricing(fixed[1:], "tiered")
+    assert levels(free) == ["OK"] and "no saved fills" in free[0][1]
+
+
 def test_preflight_names_why_ib_refused_the_connection():
     h = {
         "mode": "paper_trading",
