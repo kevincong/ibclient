@@ -116,7 +116,8 @@ see [docs/data.md](data.md)), and `scripts/tick_close.sh` converts the closed ti
 Parquet (`backtest data --parquet`, its line `data --parquet exit N`), runs
 tickcheck again on the whole day just closed, after-hours included (`after_close/<day>/tickcheck_full.txt`), and syncs
 once a day after midnight New York time (`ticks_close.txt` also counts the tick files converted). Check `after_close/<day>/s3_sync.txt` and `ticks_close.txt`:
-a `FAILED` line is retried by the next run.
+a `FAILED` line is retried by the next run. Both run the whole sync, so `scripts/preflight.py`'s "S3 sync, newest run"
+line judges the newest of them (an `s3_sync_retry.txt` run by hand included), not the newest `s3_sync.txt`.
 
 End-to-end tests on paper trade under the algo's tag: list their fills'
 `execId`s in `backend/backtest/data/executions/excluded.json`

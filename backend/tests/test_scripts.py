@@ -290,6 +290,25 @@ def test_preflight_last_sync_reads_the_newest_after_close_folder(tmp_path):
     assert preflight.check_last_sync(str(tmp_path / "none"), TODAY)[0][0] == "WARN"
 
 
+def test_preflight_last_sync_takes_the_newest_sync_run_of_either_routine(tmp_path):
+    base = tmp_path / "backtest/results/after_close"
+    (base / "2026-12-18").mkdir(parents=True)
+    (base / "2026-12-18/s3_sync.txt").write_text("ok: a -> b\nFAILED (1): x -> y\n")
+    (base / "2026-12-20").mkdir()  # a weekend: the tick close synced everything, cleanly
+    (base / "2026-12-20/ticks_close.txt").write_text("converted\nunchanged: c\nok: a -> b\n")
+    rows = preflight.check_last_sync(str(tmp_path), date(2026, 12, 20))
+    assert levels(rows) == ["OK", "OK"]
+    assert rows[0][1].startswith("S3 sync, newest run: ticks_close.txt of 2026-12-20")
+    # a retry by hand after the after-close counts too, and a tick close without a sync doesn't
+    (base / "2026-12-20/ticks_close.txt").write_text("converted\n")
+    (base / "2026-12-18/s3_sync_retry.txt").write_text("ok: x -> y\n")
+    rows = preflight.check_last_sync(str(tmp_path), date(2026, 12, 20))
+    assert rows[0] == (
+        "OK",
+        "S3 sync, newest run: s3_sync_retry.txt of 2026-12-18 (2 d ago), no failures",
+    )
+
+
 def test_preflight_reads_the_newest_tickcheck(tmp_path):
     assert preflight.check_last_tickcheck(str(tmp_path)) == []  # no tick day checked yet
     base = tmp_path / "backtest/results/after_close"
