@@ -165,8 +165,11 @@ def check_last_sync(root: str, today: date, max_age_days: int = 3) -> list[tuple
         with open(f) as fh:
             text = fh.read()
         bad = [line for line in text.splitlines() if line.startswith("FAILED")]
-        if text.lstrip().startswith("skipped"):
-            out.append((WARN, f"{name} of {os.path.basename(d)}: skipped ({text.strip()[:60]})"))
+        # "skipped: ... not set (.env)" = the whole sync; the tick close writes it after its own lines.
+        # "skipped (nothing to archive): <set>" is one empty set of a normal run
+        skipped = [line for line in text.splitlines() if line.startswith("skipped:")]
+        if skipped:
+            out.append((WARN, f"{name} of {os.path.basename(d)}: {skipped[0][:90]}"))
         elif bad:
             out.append(
                 (
