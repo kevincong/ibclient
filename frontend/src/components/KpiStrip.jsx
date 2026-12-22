@@ -17,7 +17,7 @@ function Kpi({ label, value, sub, valueClass, subClass, title }) {
  * from the same snapshot.
  */
 export default function KpiStrip({ stats }) {
-  const { base, netLiq, netLiqUsd, pnl, gross, leverage, openRisk, unprotected, buyingPower, cushion, commissions, fills, positions } = stats
+  const { base, netLiq, netLiqUsd, pnl, gross, leverage, openRisk, unprotected, noStop, buyingPower, cushion, commissions, fills, positions } = stats
   // Account-level values are in the account's base currency; position-derived
   // ones (risk to stops, fees) are USD.
   const acct = (v, opts) => money(v, { currency: base, ...opts })
@@ -28,7 +28,7 @@ export default function KpiStrip({ stats }) {
       <Kpi
         label="Net liquidation"
         value={acct(netLiq)}
-        sub={`${base} · ${positions} position${positions === 1 ? '' : 's'}`}
+        sub={`${base} · ${positions ?? '—'} position${positions === 1 ? '' : 's'}`}
         title={netLiqUsd && base !== 'USD' ? `≈ ${money(netLiqUsd)} USD` : undefined}
       />
       <Kpi label="Day P&L" value={acct(pnl.daily, { sign: true })} valueClass={tone(pnl.daily)} sub={of(pnl.daily)} />
@@ -37,7 +37,7 @@ export default function KpiStrip({ stats }) {
         label="Realized today"
         value={acct(pnl.realized, { sign: true })}
         valueClass={tone(pnl.realized)}
-        sub={`${fills} fill${fills === 1 ? '' : 's'} · ${money(Math.abs(commissions || 0))} fees`}
+        sub={fills != null ? `${fills} fill${fills === 1 ? '' : 's'} · ${money(Math.abs(commissions || 0))} fees` : 'fills unknown'}
       />
       <Kpi
         label="Gross exposure"
@@ -50,10 +50,14 @@ export default function KpiStrip({ stats }) {
         label="Open risk to stops"
         value={money(openRisk, { compact: true })}
         sub={
-          unprotected > 0 ? (
+          openRisk == null ? (
+            'stops unknown'
+          ) : unprotected > 0 ? (
             <span className="inline-flex items-center gap-1">
               <ShieldAlert size={12} /> {unprotected} unprotected
             </span>
+          ) : noStop > 0 ? (
+            `${noStop} without a stop by design`
           ) : netLiqUsd && openRisk ? (
             `${pct(openRisk / netLiqUsd)} of net liq`
           ) : (
@@ -61,7 +65,7 @@ export default function KpiStrip({ stats }) {
           )
         }
         subClass={unprotected > 0 ? 'text-loss font-semibold' : undefined}
-        title="Loss if every protective stop fills at its trigger. Unprotected positions have unbounded risk and aren't counted."
+        title="Loss if every protective stop fills at its trigger. Positions without a stop have unbounded risk and aren't counted."
       />
       <Kpi label="Buying power" value={acct(buyingPower, { compact: true })} />
       <Kpi

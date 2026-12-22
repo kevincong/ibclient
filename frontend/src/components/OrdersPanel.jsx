@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { ListOrdered, X } from 'lucide-react'
 import { useTradeAction } from '../lib/hooks'
 import { money, optionLabel, price, qty, tone } from '../lib/format'
-import { Badge, Button, Card, Empty, Segmented, Spinner } from './ui'
+import { Badge, Button, Card, Empty, Segmented, StaleNote, Unread } from './ui'
 import { useToast } from '../lib/toast'
 
 function orderPrice(o) {
@@ -50,7 +50,7 @@ function WorkingOrders({ query }) {
   const toast = useToast()
   const cancel = useTradeAction((id) => ({ path: `/orders/cancel/${id}` }))
   const orders = query.data ?? []
-  if (query.isLoading) return <Spinner label="Loading orders…" />
+  if (!query.data) return <Unread query={query} icon={ListOrdered} what="open orders" />
   if (!orders.length) return <Empty icon={ListOrdered} title="No working orders" />
   return (
     <table className="w-full min-w-[640px] text-sm">
@@ -115,7 +115,7 @@ function WorkingOrders({ query }) {
 
 function Fills({ query }) {
   const fills = [...(query.data ?? [])].sort((a, b) => (b.time ?? '').localeCompare(a.time ?? ''))
-  if (query.isLoading) return <Spinner label="Loading fills…" />
+  if (!query.data) return <Unread query={query} icon={ListOrdered} what="fills" />
   if (!fills.length) return <Empty icon={ListOrdered} title="No fills today" />
   const time = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false }) : '—')
   return (
@@ -172,6 +172,7 @@ export default function OrdersPanel({ openOrders, executions }) {
       }
       bodyClassName="max-h-[420px] overflow-auto"
     >
+      {tab === 'working' ? <StaleNote query={openOrders} what="open orders" /> : <StaleNote query={executions} what="fills" />}
       {tab === 'working' ? <WorkingOrders query={openOrders} /> : <Fills query={executions} />}
     </Card>
   )

@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Bot, Briefcase, ShieldAlert, ShieldCheck, ShieldHalf, X } from 'lucide-react'
 import { useTradeAction } from '../lib/hooks'
 import { money, pct, price, qty, tone } from '../lib/format'
-import { Badge, Button, Card, ConfirmDialog, Empty } from './ui'
+import { Badge, Button, Card, ConfirmDialog, Empty, StaleNote, Unread } from './ui'
 import { useToast } from '../lib/toast'
 
 function Protection({ p }) {
@@ -34,6 +34,12 @@ function Protection({ p }) {
         No stop (by design)
       </Badge>
     )
+  if (p.status === 'unknown')
+    return (
+      <Badge tone="warn" title="The open orders or the algos couldn't be read, so whether a stop covers this isn't known">
+        Unknown
+      </Badge>
+    )
   if (p.status === 'none')
     return (
       <Badge tone="loss" title="No working stop or trailing stop on the exit side">
@@ -52,7 +58,7 @@ function Protection({ p }) {
   )
 }
 
-export default function PositionsTable({ rows, netLiq, attribution, selected, onSelect }) {
+export default function PositionsTable({ query, rows, netLiq, attribution, selected, onSelect }) {
   const toast = useToast()
   const [closing, setClosing] = useState(null)
   const close = useTradeAction((symbol) => ({ path: `/positions/close/${symbol}` }))
@@ -71,6 +77,7 @@ export default function PositionsTable({ rows, netLiq, attribution, selected, on
 
   return (
     <Card title="Positions" icon={Briefcase} actions={rows.length ? <Badge>{rows.length}</Badge> : null} bodyClassName="overflow-x-auto">
+      <StaleNote query={query} what="positions" />
       {unprotected.length > 0 && (
         <div className="flex items-center gap-2 border-b border-loss/30 bg-loss/10 px-4 py-2 text-xs text-loss">
           <ShieldAlert size={14} className="shrink-0" />
@@ -80,7 +87,9 @@ export default function PositionsTable({ rows, netLiq, attribution, selected, on
           </span>
         </div>
       )}
-      {rows.length === 0 ? (
+      {!query.data ? (
+        <Unread query={query} icon={Briefcase} what="positions" />
+      ) : rows.length === 0 ? (
         <Empty icon={Briefcase} title="No open positions">
           Positions opened manually or by the algos show up here with their protective stops.
         </Empty>

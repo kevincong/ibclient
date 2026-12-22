@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import clsx from 'clsx'
 import { Scale } from 'lucide-react'
 import { money, pct, tone } from '../lib/format'
-import { Card, Empty } from './ui'
+import { Card, Empty, Unread } from './ui'
 
 function Legend() {
   return (
@@ -22,7 +22,7 @@ function Legend() {
  * baseline (shorts left, longs right), sized by market value. Direction and
  * the legend both carry long/short, so identity never rests on color alone.
  */
-export default function ExposureChart({ rows, netLiq }) {
+export default function ExposureChart({ query, rows, netLiq }) {
   const ref = useRef(null)
   const [hover, setHover] = useState(null)
   const sorted = [...rows].sort((a, b) => Math.abs(b.marketValue) - Math.abs(a.marketValue))
@@ -38,7 +38,9 @@ export default function ExposureChart({ rows, netLiq }) {
 
   return (
     <Card title="Exposure" icon={Scale} actions={rows.length ? <Legend /> : null}>
-      {rows.length === 0 ? (
+      {!query.data ? (
+        <Unread query={query} icon={Scale} what="positions" />
+      ) : rows.length === 0 ? (
         <Empty icon={Scale} title="Flat">
           No market exposure.
         </Empty>

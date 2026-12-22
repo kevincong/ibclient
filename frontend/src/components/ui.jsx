@@ -119,6 +119,28 @@ export function Spinner({ label }) {
   )
 }
 
+/** Instead of a list whose read has no answer yet: "no positions" would say the account is flat. */
+export function Unread({ query, icon, what }) {
+  const problem = query.error ?? query.failureReason
+  if (!problem) return <Spinner label={`Loading ${what}…`} />
+  return (
+    <Empty icon={icon} title={`Couldn't read the ${what}`}>
+      {problem.message}. This doesn't mean there are none; it keeps trying.
+    </Empty>
+  )
+}
+
+/** Over a list whose reads now fail: it still shows the last good answer. */
+export function StaleNote({ query, what }) {
+  if (!query.data || !query.isError) return null
+  const at = new Date(query.dataUpdatedAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false })
+  return (
+    <p role="status" className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-xs text-warn">
+      The {what} can't be read ({query.error.message}): shown as of {at} ET.
+    </p>
+  )
+}
+
 /** Modal confirmation for anything that sends or cancels orders. */
 export function ConfirmDialog({ open, title, children, confirmLabel = 'Confirm', tone = 'danger', loading, disabled, onConfirm, onClose }) {
   const ref = useRef(null)
