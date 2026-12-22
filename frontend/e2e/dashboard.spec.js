@@ -147,6 +147,11 @@ test('every chart interval loads bars', async ({ page }) => {
 })
 
 test('option strategy preview shows its legs and risk', async ({ page }) => {
+  // Pick a symbol first: until the positions arrive the desk may still move to its opening symbol,
+  // and the options panel drops a preview built for another one.
+  await page.getByRole('textbox', { name: 'Look up symbol' }).fill('SPY')
+  await page.getByRole('textbox', { name: 'Look up symbol' }).press('Enter')
+  await expect(page.getByRole('heading', { name: 'Options · SPY' })).toBeVisible()
   const got = answer(page, /^\/options\/strategy\/preview/)
   await page.getByRole('button', { name: 'Build & price' }).click()
   const res = await got

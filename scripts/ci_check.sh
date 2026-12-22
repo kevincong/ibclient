@@ -3,7 +3,7 @@
 # --frontend its frontend job), in order, stopping at the first that fails.
 #
 #   scripts/ci_check.sh              # ruff check, ruff format --check, mypy, pytest
-#   scripts/ci_check.sh --frontend   # + npm ci, lint, build in frontend/
+#   scripts/ci_check.sh --frontend   # + npm ci, lint, build, e2e:mock in frontend/
 #
 # Each step's output goes to a file; a passing step prints its last line, a failing one its last
 # 30 lines, and the script exits with that step's exit code. Use it instead of chaining the
@@ -63,6 +63,7 @@ if [ $FRONTEND -eq 1 ]; then
     step "npm ci" npm --prefix frontend ci --no-audit --no-fund
     step "frontend lint" npm --prefix frontend run lint
     step "frontend build" npm --prefix frontend run build
+    step "frontend e2e:mock" npm --prefix frontend run e2e:mock
 fi
 echo "all $N passed"
 rm -rf "$OUT"

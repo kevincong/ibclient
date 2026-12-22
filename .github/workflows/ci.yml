@@ -42,6 +42,9 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      # The dashboard's buttons against a simulated backend, in the runner's own Chrome
+      - if: matrix.node == 24
+        run: npm run e2e:mock
 
   docker:
     runs-on: ubuntu-latest

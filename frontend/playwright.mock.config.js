@@ -1,0 +1,32 @@
+// The dashboard's own behaviour against a simulated backend (e2e-mock/backend.js): every button that
+// changes something, what it sends, and what the page shows when that is refused. Runs in CI and at any
+// hour: `npm run e2e:mock`. Nothing here can reach a real backend: the page's /api calls are answered
+// in the browser, and the dev server started below forwards any that slipped through to a closed port.
+import { defineConfig } from '@playwright/test'
+
+const PORT = 5198
+
+export default defineConfig({
+  testDir: './e2e-mock',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: 0,
+  timeout: 30_000,
+  expect: { timeout: 5_000 },
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'e2e-report' }]],
+  outputDir: 'e2e-results',
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    channel: process.env.E2E_BROWSER_CHANNEL ?? 'chrome', // installed on GitHub's runners too
+    headless: !process.env.E2E_HEADED,
+    viewport: { width: 1600, height: 1000 },
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  webServer: {
+    command: `npx vite --port ${PORT} --strictPort`,
+    url: `http://localhost:${PORT}`,
+    reuseExistingServer: false, // never a server someone started against the real backend
+    env: { API_PROXY_TARGET: 'http://127.0.0.1:9', VITE_API_BASE_URL: '' },
+  },
+})

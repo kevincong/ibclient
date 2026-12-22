@@ -96,7 +96,7 @@ backend/
 research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md); judges/multiplicity.py = the t a PASS needs after the variants its dataset has seen (check_registry enforces it); a day span written `[days: SOURCE START..END = N]` is counted from the recordings by check_registry (trading / scans:CODE / dir:NAME)
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md, full-check.md (end-to-end check after big upgrades)
-.github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build, Docker image build, gitleaks (history scan); wiki sync; clock-ahead.yml: weekly (Mon) pytest with the clock 45 days ahead (`TEST_CLOCK_SHIFT_DAYS`, tests/conftest.py), so a dated switch or a year the market calendar doesn't list fails weeks early
+.github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build + e2e:mock, Docker image build, gitleaks (history scan); wiki sync; clock-ahead.yml: weekly (Mon) pytest with the clock 45 days ahead (`TEST_CLOCK_SHIFT_DAYS`, tests/conftest.py), so a dated switch or a year the market calendar doesn't list fails weeks early
 .github/                # issue forms, PR template, dependabot.yml
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
@@ -144,6 +144,7 @@ ruff format backend scripts             # CI checks the format of these (researc
 
 # Frontend
 cd frontend && npm run lint && npm run build
+cd frontend && npm run e2e:mock   # Playwright against a SIMULATED backend (e2e-mock/): every dashboard button's exact request (requests.json, checked against the real routes by tests/test_dashboard_requests.py) and the error cases; sends nothing; in CI (Node 24)
 cd frontend && npm run e2e   # Playwright against the RUNNING dashboard + backend (read-only; E2E_ORDERS=1 adds a paper order); not in CI
 
 # Backtest (from backend/; see backend/backtest/README.md)
