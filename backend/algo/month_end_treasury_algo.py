@@ -60,6 +60,8 @@ MOC_AT = time(15, 45)  # the closing orders go out
 MOC_CUTOFF = time(15, 50)  # none after this (NYSE's cutoff; Nasdaq's is 15:55)
 CLOSE = time(16, 0)
 MOC_SETTLE = timedelta(minutes=2)  # after the close: the auction's fills have been reported
+FLATTEN_TRIES = 6  # a flatten asks this often, FLATTEN_PAUSE s apart, for its orders to be gone
+FLATTEN_PAUSE = 5.0
 ENTRY_GIVE_UP = timedelta(minutes=15)  # after the close: an entry still unfilled is cancelled
 
 QUOTE_BUFFER_PCT = 0.0005  # a sell limit crosses the bid by 0.05%
@@ -153,13 +155,16 @@ class MonthEndTreasuryAlgo:
             # looks at the account after the close.
             log(f"[{SYMBOL}] MOC BUY {shares} not accepted ({status})")
 
-    async def _settle_entry(self, entry_day: date, state: dict, now: datetime) -> None:
+    async def _settle_entry(
+        self, entry_day: date, state: dict, now: datetime, ended: bool = False
+    ) -> None:
         """After the entry's close: book what the auction filled, from the order, or from the
-        account's position when the backend no longer knows the order (it restarted)."""
+        account's position when the backend no longer knows the order (it restarted). ``ended``
+        (a flatten, once no entry order works any more): book it now."""
         close_at = datetime.combine(
             entry_day, close_shifted(CLOSE, _at(entry_day, now)), now.tzinfo
         )
-        if now < close_at + MOC_SETTLE:
+        if now < close_at + MOC_SETTLE and not ended:
             return
         shares, order_id = int(state["shares"]), state.get("order_id")
         order = await self.backend.order(order_id) if order_id else None
@@ -295,18 +300,46 @@ class MonthEndTreasuryAlgo:
             await self._enter(entry_day)
 
     async def flatten_owned(self) -> None:
-        """Sell only this algo's shares; a closing order still working is cancelled first."""
-        for action in ("BUY", "SELL"):
-            for o in await self._own_orders(action) or []:
-                await self.backend.cancel_confirmed(o.get("orderId"))
-        now = now_ny()
-        entry_day, _ = holding_window(now.date())
-        state = self._state.load(entry_day)
-        if state and not state.get("done"):
-            await self._settle_entry(entry_day, state, now)
+        """Sell only this algo's shares, once none of its own orders works any more: a sell beside
+        a closing order that still fills would sell twice, into a short, and an entry left working
+        would buy at the close with nobody watching. Not certain after FLATTEN_TRIES: nothing is
+        sold and the log says so."""
+        for attempt in range(FLATTEN_TRIES):
+            if attempt:
+                await asyncio.sleep(FLATTEN_PAUSE)
+            if problem := await self._cancel_own():
+                continue
+            now = now_ny()
+            entry_day, _ = holding_window(now.date())
+            state = self._state.load(entry_day)
+            if state and not state.get("done"):
+                await self._settle_entry(entry_day, state, now, ended=True)
+                if not (self._state.load(entry_day) or {}).get("done"):
+                    problem = "what the entry order bought is unknown"
+                    continue
+            break
+        else:
+            log(f"[{SYMBOL}] flatten error: {problem}; nothing sold, check the account")
+            return
         held = await self._held()
         if held:
             await self._sell_limit(held, now, "flatten")
+
+    async def _cancel_own(self) -> str | None:
+        """Cancel this algo's working orders; why a sell now could trade beside one, else None."""
+        held = await self._held()
+        for action in ("BUY", "SELL"):
+            orders = await self._own_orders(action)
+            if orders is None or held is None:
+                return "open orders or positions unreadable, an order may still be working"
+            for o in orders:
+                order_id = o.get("orderId")
+                ended = await self.backend.cancel_confirmed(order_id, SYMBOL, held)
+                if ended == "unknown":
+                    return f"the cancel of {action} order {order_id} isn't confirmed"
+                if ended == "filled":  # the positions follow: read everything again
+                    return f"{action} order {order_id} filled while it was being cancelled"
+        return None
 
     async def _reconcile(self) -> None:
         """A restart keeps its own shares (ledger) and the exit MOC it already sent."""

@@ -266,6 +266,81 @@ def test_flatten_cancels_the_closing_order_and_sells_only_its_shares(desk, broke
     assert desk.sells()[0]["quantity"] == moc["quantity"] and broker.positions[SYM]["position"] == 7
 
 
+def _unreadable(desk, times):
+    """The open-orders list fails ``times`` reads, then answers."""
+    real, left = desk.algo.backend.open_orders, [times]
+
+    async def read():
+        if left[0]:
+            left[0] -= 1
+            return None
+        return await real()
+
+    desk.algo.backend.open_orders = read
+
+
+def _cancel_ends(desk, how):
+    async def confirmed(order_id, symbol="", held=0.0):
+        return how
+
+    desk.algo.backend.cancel_confirmed = confirmed
+
+
+@pytest.fixture
+def no_pause(monkeypatch):
+    monkeypatch.setattr(met, "FLATTEN_PAUSE", 0)
+
+
+def test_flatten_never_sells_beside_a_closing_order_it_cant_see(desk, broker, no_pause, capsys):
+    desk.buy()
+    desk.cycle(EXIT, 15, 45)
+    desk.works(desk.mocs("SELL")[0])
+    _unreadable(desk, 99)
+    desk.do(desk.algo.flatten_owned)
+    assert desk.sells() == [] and "flatten error" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("how", ["unknown", "filled"])
+def test_flatten_never_sells_beside_a_closing_order_not_known_gone(desk, broker, no_pause, how):
+    desk.buy()
+    desk.cycle(EXIT, 15, 45)
+    desk.works(desk.mocs("SELL")[0])
+    _cancel_ends(desk, how)
+    desk.do(desk.algo.flatten_owned)
+    assert desk.sells() == []
+
+
+def test_flatten_asks_again_and_then_sells(desk, broker, no_pause):
+    desk.buy()
+    desk.cycle(EXIT, 15, 45)
+    moc = desk.mocs("SELL")[0]
+    desk.works(moc)
+    _unreadable(desk, 2)
+    desk.do(desk.algo.flatten_owned)
+    assert broker.cancelled == [moc["orderId"]] and len(desk.sells()) == 1
+
+
+def test_flatten_cancels_an_entry_it_couldnt_see_at_first(desk, broker, no_pause):
+    """Nothing is held yet, so the flatten counted as finished and the algo exited, with the
+    entry still on its way into the auction."""
+    desk.cycle(ENTRY, 15, 45)
+    entry = desk.mocs("BUY")[0]
+    desk.works(entry)
+    _unreadable(desk, 2)
+    desk.do(desk.algo.flatten_owned)
+    assert broker.cancelled == [entry["orderId"]]
+
+
+def test_flatten_just_after_the_auction_sells_what_it_bought(desk, broker, no_pause):
+    """16:01: filled, not booked yet (that waits until 16:02), so the shares weren't the algo's."""
+    desk.cycle(ENTRY, 15, 45)
+    entry = desk.mocs("BUY")[0]
+    desk.auction(entry)
+    desk.now = at(ENTRY, 16, 1)
+    desk.do(desk.algo.flatten_owned)
+    assert [o["quantity"] for o in desk.sells()] == [entry["quantity"]]
+
+
 def test_the_exit_line_carries_ibs_realized_pnl(desk, broker, capsys):
     """After both commissions, in the words scripts/pnl_check.py sums."""
     desk.buy()
