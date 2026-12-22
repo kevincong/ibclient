@@ -158,7 +158,8 @@ npm run e2e     # Playwright against the running dashboard + backend, in your in
 `npm run e2e:mock` (`e2e-mock/`) needs no backend and sends nothing anywhere: the browser answers the
 page's `/api` calls itself (`backend.js`). `actions.spec.js` clicks every button that changes something
 and compares the request with `requests.json`; `problems.spec.js` covers refused orders, a backend, TWS
-or feed that is down, delayed quotes and input the ticket must refuse. A call the simulated backend
+or feed that is down, delayed quotes and input the ticket must refuse. `reads.spec.js`: a read that
+fails shows as unknown, never as "no positions", "no orders" or "no stop". A call the simulated backend
 doesn't know fails the test. `backend/tests/test_dashboard_requests.py` checks the same `requests.json`
 against the real routes and their models, and fails when a new route that changes something is neither
 there nor named as not on the dashboard. The simulated answers are written by hand: a change in what

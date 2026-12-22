@@ -315,7 +315,7 @@ function LogDrawer({ algo, onClose, onSelectSymbol }) {
 const SESSION_LABEL = {
   RTH: 'Regular hours (9:30–16:00)',
   EXT: 'Pre-market & after-hours (4:00–9:30, 16:00–20:00)',
-  OVERNIGHT: 'Overnight (20:00–4:00, OVERNIGHT venue)',
+  OVERNIGHT: 'Overnight (20:00–4:00)',
 }
 
 function SessionPicker({ algo, value, onChange }) {

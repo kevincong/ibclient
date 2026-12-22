@@ -12,7 +12,7 @@ import {
   useTradeAction,
 } from '../lib/hooks'
 import { daysTo, expiryLabel, money, optionLabel, pct, price, qty, tone } from '../lib/format'
-import { Badge, Button, Card, ConfirmDialog, Empty, Field, Segmented, Spinner, inputClass } from './ui'
+import { Badge, Button, Card, ConfirmDialog, Empty, Field, Segmented, Spinner, inputClass, Unread } from './ui'
 import { useToast } from '../lib/toast'
 import PayoffChart from './PayoffChart'
 
@@ -594,10 +594,11 @@ function Preview({ data, pricedAt, onRefresh, refreshing, live }) {
 
 // --- positions ---
 
-function OptionPositions({ rows, onSelect }) {
+function OptionPositions({ query, rows, onSelect }) {
   const toast = useToast()
   const [closing, setClosing] = useState(null)
   const close = useTradeAction((conId) => ({ path: `/options/positions/close/${conId}` }))
+  if (!query.data) return <Unread query={query} icon={Layers} what="positions" />
   if (!rows.length)
     return (
       <Empty icon={Layers} title="No option positions">
@@ -737,7 +738,7 @@ function Workbench({ symbol, tab, live }) {
   )
 }
 
-export default function OptionsPanel({ symbol, positions, live, onSelectSymbol }) {
+export default function OptionsPanel({ symbol, query, positions, live, onSelectSymbol }) {
   const [tab, setTab] = useState('strategy')
   return (
     <Card
@@ -756,7 +757,7 @@ export default function OptionsPanel({ symbol, positions, live, onSelectSymbol }
       }
     >
       {tab === 'positions' ? (
-        <OptionPositions rows={positions} onSelect={onSelectSymbol} />
+        <OptionPositions query={query} rows={positions} onSelect={onSelectSymbol} />
       ) : (
         // Keyed by symbol and tab: a preview never outlives what it was built for.
         <Workbench key={`${symbol}:${tab}`} symbol={symbol} tab={tab} live={live} />

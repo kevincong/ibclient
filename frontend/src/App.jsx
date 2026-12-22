@@ -124,14 +124,17 @@ export default function App() {
     () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
     [positions.data, openOrders.data],
   )
+  // Until the open orders and the algos have been read, a position's stops and owner aren't known: it is
+  // neither unprotected nor offered a (second) stop.
+  const stopsKnown = !!openOrders.data && !!algos.data
   // Manual positions that neither stops nor options fully cover: priced for
   // the Protect card (and checked for a market hedge in VOO / QQQM).
   const exposed = useMemo(
     () =>
       stockRows.filter(
-        (r) => !attribution[r.symbol] && (r.protection.covered || 0) + optionCover(r, optionRows) < Math.abs(r.position),
+        (r) => stopsKnown && !attribution[r.symbol] && (r.protection.covered || 0) + optionCover(r, optionRows) < Math.abs(r.position),
       ),
-    [stockRows, optionRows, attribution],
+    [stockRows, optionRows, attribution, stopsKnown],
   )
   const hedgeQueries = useHedges(useMemo(() => exposed.map(({ symbol, position }) => ({ symbol, position })), [exposed]))
   const hedgeData = Object.fromEntries(Object.entries(hedgeQueries).map(([s, q]) => [s, q.data]))
@@ -153,9 +156,10 @@ export default function App() {
       // An algo that holds without a broker stop by design (dual momentum,
       // RSI pullback, pairs ...) isn't "unprotected": its exit is its rule.
       const byDesign = p.status === 'none' && attribution[r.symbol]?.stopExpected === false
-      return { ...r, protection: byDesign ? { ...p, status: 'design' } : p }
+      const unknown = !byDesign && (openOrders.data ? !stopsKnown && p.status === 'none' : true)
+      return { ...r, protection: byDesign ? { ...p, status: 'design' } : unknown ? { ...p, status: 'unknown' } : p }
     })
-  }, [stockRows, exposed, optionRows, attribution, hedgeKey])
+  }, [stockRows, exposed, optionRows, attribution, hedgeKey, stopsKnown, openOrders.data])
   // Manual VOO / QQQM shares held: a new hedge must not go the other way (IB nets).
   const hedgeHoldings = Object.fromEntries(
     rows.filter((r) => HEDGE_ETFS.includes(r.symbol) && !attribution[r.symbol]).map((r) => [r.symbol, r.position]),
@@ -183,15 +187,16 @@ export default function App() {
       pnl: pnlTotals(pnl.data),
       gross,
       leverage: netLiq && gross != null ? gross / netLiq : null,
-      openRisk: rows.reduce((a, r) => a + (r.protection.riskToStop || 0), 0),
+      openRisk: positions.data && stopsKnown ? rows.reduce((a, r) => a + (r.protection.riskToStop || 0), 0) : null,
       unprotected: rows.filter((r) => r.protection.status === 'none').length,
+      noStop: rows.filter((r) => r.protection.status === 'design').length,
       buyingPower: acct.BuyingPower ?? null,
       cushion: netLiq && acct.ExcessLiquidity != null ? acct.ExcessLiquidity / netLiq : null,
       commissions: fills.reduce((a, f) => a + (f.commission || 0), 0),
-      fills: fills.length,
-      positions: rows.length,
+      fills: executions.data ? fills.length : null,
+      positions: positions.data ? rows.length : null,
     }
-  }, [account.data, pnl.data, rows, executions.data])
+  }, [account.data, pnl.data, rows, executions.data, positions.data, stopsKnown])
 
   // The desk opens on the first position (else the first scanned name) and stays there until the user
   // picks another: following the list would move the ticket, and its Quick buttons, to another stock
@@ -249,14 +254,14 @@ export default function App() {
 
         <OrderBookCard selected={selected} algos={algos.data} onSelectSymbol={setPicked} />
 
-        <OptionsPanel symbol={selected} positions={optionRows} live={live} onSelectSymbol={setPicked} />
+        <OptionsPanel symbol={selected} query={positions} positions={optionRows} live={live} onSelectSymbol={setPicked} />
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
           <div className="flex min-w-0 flex-col gap-4">
-            <PositionsTable rows={rows} netLiq={stats.netLiqUsd} attribution={attribution} selected={selected} onSelect={setPicked} />
+            <PositionsTable query={positions} rows={rows} netLiq={stats.netLiqUsd} attribution={attribution} selected={selected} onSelect={setPicked} />
             <OrdersPanel openOrders={openOrders} executions={executions} />
           </div>
-          <ExposureChart rows={rows} netLiq={stats.netLiqUsd} />
+          <ExposureChart query={positions} rows={rows} netLiq={stats.netLiqUsd} />
         </div>
 
         <AlgosPanel
