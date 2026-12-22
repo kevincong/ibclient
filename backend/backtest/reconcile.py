@@ -412,8 +412,10 @@ EXPECTATIONS = {
     # day). The shipped config simulated on the recorded screener days 11-24..12-01: 10 / 16 / 22 / 38 / 18;
     # real 19-34 a day 11-16..12-01. The user expects ttr to trade a lot, more if anything: 10-60 still flags
     # a stuck algo (< 10) or a runaway (> 60, about 2x today's busiest day).
+    # run_env 2026-12-22 (this one and gap_continuation): VGIT, month_end_treasury's, joined the excluded
+    # symbols. Both bands still hold: a Treasury ETF was in 7 rows of 19 days of recorded scans.
     "top_trade_rate": Expectation(
-        -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="1b10dad6"
+        -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="424dbb43"
     ),
     "vwap_reversion": Expectation(
         -2.2, 2.0, (0, 6), 10.0, 40, source=ALL_PAPER, run_env="a367f337"
@@ -422,7 +424,7 @@ EXPECTATIONS = {
     # the positions left at 15:45 into the closing auction, +$0.075 a trade in the backtest on the
     # recorded scan days 11-25..12-11 (R46), far inside the $45 sd; entries and stops unchanged.
     "gap_continuation": Expectation(
-        -2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER, run_env="3e018e0e"
+        -2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER, run_env="540449b2"
     ),
     # Re-set 2026-12-04 for SOXX (#140 moved it off XLF 11-26 without a new expectation, so the
     # check pooled both symbols against XLF's one-day sd: -2.57 over 186 trades, OUTSIDE -2.49..-1.91;
@@ -452,6 +454,11 @@ EXPECTATIONS = {
         -1.5, 30.0, (0, 4), 75.0, 10, source=ALL_PAPER, run_env="651663f7"
     ),
     "rsi_pullback": Expectation(0.0, 25.0, (0, 2), 150.0, 10, source=ALL_PAPER, run_env="f2b9880a"),
+    # Set 2026-12-22, before its first trade: VGIT over the month's last 3 sessions, regular-session daily
+    # closes 2019-01..2026-11 (95 months): +14.8 bp over T-bills, sd 45 bp, worst -84; $9,000 at Fixed.
+    "month_end_treasury": Expectation(
+        11.0, 40.0, (0, 1), 150.0, 12, source="VGIT daily closes 2019-2026", run_env="b9df859a"
+    ),
 }
 
 

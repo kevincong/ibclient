@@ -15,6 +15,7 @@ gap_continuation ──────┤     │              │        │      
 news_sentiment ────────┤HTTP │ backend      │  API   └─────────────┘
 etf_dual_momentum ─────┤     │ (1 session)  │
 rsi_pullback ──────────┤     └──────────────┘
+month_end_treasury ────┤
 pairs_stat_arb ────────┤
 order_flow_imbalance ──┤
 option_regime ─────────┘
@@ -66,6 +67,7 @@ python backend/algo/gap_continuation_algo.py
 python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/rsi_pullback_algo.py
+python backend/algo/month_end_treasury_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
@@ -520,6 +522,29 @@ close.
 A rotation sell logs `realized=`: IB's realized P&L of the sell's fills, after both
 commissions (`net`; an `est.` at the fills' average against IB's average cost until IB
 reports it), which `scripts/pnl_check.py` sums against the paper scorecard.
+
+### `month_end_treasury_algo.py` — month-end Treasury drift (3 days a month)
+
+Bond index funds and insurers add duration into the month-end rebalancing, and Treasuries have
+drifted up over the month's last days (Hartley & Schwarz 2019; Etula et al., RFS 2020). With T the
+month's last trading day, the algo buys `METR_NOTIONAL` ($9,000) of `METR_SYMBOL` (VGIT) in the
+closing auction of T-3 (`METR_HOLD_DAYS`) and sells it in the closing auction of T. Both are
+market-on-close orders sent at 15:45 (close-shifted), so there is no spread to pay.
+
+- An entry that is refused, or that the auction doesn't fill, skips the month. One entry a month,
+  saved before it is sent (`logs/month_end_treasury.day.json`), so a restart never buys twice and
+  still books a fill it didn't see.
+- The exit always happens: if the closing order is refused or left unfilled, it sells with
+  marketable limits until flat (outside regular hours only at a tight spread). A position found
+  outside its holding days (the algo was down) is sold in the next regular session.
+- **No stop by design.** Exit lines log `realized=`, IB's P&L after both commissions.
+
+Evidence (regular-session daily closes, 2019-01..2026-11, 95 months, over T-bills): +14.8 bp a month
+gross, sd 45, worst month -84, 7 of 8 years positive; about +$11 a month net on $9,000 at IBKR Fixed.
+The idea's own test, on IEF, missed the significance it asked for, and these VGIT months were seen
+before the algo was written, so only new months count. The simulator's last four months
+(2026-08..2026-11) net -$39 and fill at the official closes.
+VGIT and not IEF, because dual momentum holds IEF and no two paper algos share a symbol.
 
 ### `rsi_pullback_algo.py` — RSI(2) dip buying on index ETFs (multi-day)
 

@@ -20,6 +20,7 @@ TRADED = {
     "soxl_soxs": ("soxl_soxs_momentum_algo", "[m.LONG_SYMBOL, m.SHORT_SYMBOL]"),
     "etf_dual_momentum": ("etf_dual_momentum_algo", "[*m.RISK_SYMBOLS, m.DEFENSIVE_SYMBOL]"),
     "rsi_pullback": ("rsi_pullback_algo", "m.SYMBOLS"),
+    "month_end_treasury": ("month_end_treasury_algo", "[m.SYMBOL]"),
     "pairs_stat_arb": (
         "pairs_stat_arb_algo",
         "[s for p in m.PAIRS for s in p] + sorted({*m.RES_UNIVERSE, *m.RES_UNIVERSE.values()})",

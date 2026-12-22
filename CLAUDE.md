@@ -597,7 +597,7 @@ contents (PR #88 wiped the backtest data this way).
   would over-sell into the other side) / under / none / pending (no stop on a fill
   inside the 60 s fresh-fill window that the account doesn't hold: just opened or just
   closed, not alerted on), and `expected` false
-  for the algos without broker stops by design (`NO_BROKER_STOPS`: dm, rsi,
+  for the algos without broker stops by design (`NO_BROKER_STOPS`: dm, rsi, month-end,
   pairs, news, options); null while IB is disconnected. The card shows a red
   line for over, and for under / none where a stop is expected.
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
@@ -1101,6 +1101,14 @@ stop is live the instant the entry fills; the stop is priced off the limit
   5-day average or after 10 sessions. No stop by design; holds overnight.
   Backtest: positive in both halves of 2025-11..2026-09 but lost the
   Oct-Nov holdout and is flat after drift on unseen symbols: paper only.
+- `month_end_treasury_algo.py` — month-end Treasury drift (Hartley & Schwarz 2019): `METR_NOTIONAL`
+  ($9,000) of `METR_SYMBOL` (VGIT; IEF is dual momentum's) bought in the closing auction of T-3
+  (`METR_HOLD_DAYS`; T = the month's last trading day) and sold in the closing auction of T, MOC orders at
+  15:45 (close-shifted). One entry a month, saved under its entry day in `logs/month_end_treasury.day.json`
+  before it is sent; booked after the close from the order, or from the account's position when the backend
+  no longer knows the order; a refused or unfilled entry skips the month. The exit falls back to marketable
+  limits until flat, and a position outside its holding days is sold in the next regular session. No stop by
+  design. Evidence: +14.8 bp a month gross over T-bills 2019-26 (seen data); its test on IEF was a near miss.
 - `pairs_stat_arb_algo.py` — Gatev/Goetzmann/Rouwenhorst pairs trading with an
   Avellaneda-Lee z-scored hedged spread on cointegrated ETF pairs
   (`PAIR_SYMBOLS`, default XLK:QQQ and EWA:EWC). |z| ≥ 2 opens
@@ -1189,6 +1197,7 @@ python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/rsi_pullback_algo.py
+python backend/algo/month_end_treasury_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
