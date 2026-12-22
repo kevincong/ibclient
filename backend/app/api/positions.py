@@ -3,7 +3,7 @@ from fastapi import APIRouter, Query
 from app.api.responses import ok
 from app.models.common import Symbol
 from app.services.hedge_service import hedge_service
-from app.services.position_service import position_service
+from app.services.position_service import NOT_CLOSED, position_service
 
 router = APIRouter(prefix="/positions", tags=["positions"])
 
@@ -32,7 +32,7 @@ async def close_position(symbol: Symbol):
 @router.post("/close-all")
 async def close_all_positions():
     results = await position_service.close_all_positions()
-    failed = [r["symbol"] for r in results if r.get("status") in ("Error", "Refused")]
+    failed = [f"{r['symbol']} ({r['status']})" for r in results if r.get("status") in NOT_CLOSED]
     if failed:
         # Partial close: report it as a failure but keep the per-symbol
         # results so the caller can see what did close.
