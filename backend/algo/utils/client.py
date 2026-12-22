@@ -5,6 +5,7 @@ Every algo drives the backend over HTTP; none opens its own IBKR connection
 """
 
 import asyncio
+import functools
 import os
 import uuid
 from collections.abc import Callable
@@ -72,6 +73,23 @@ def _is_stock(row: dict) -> bool:
     return row.get("secType", "STK") == "STK"
 
 
+def order_work(fn):
+    """Marks an algo's or the client's method whose steps belong together (send, wait, cancel the
+    rest, record the fill; cancel a stop, place its replacement): ``run_algo`` lets it finish before
+    it stops the algo. A stop in between left a fill in no ledger, or a position without a stop."""
+
+    @functools.wraps(fn)
+    async def whole(self, *args, **kwargs):
+        client = self if isinstance(self, BackendClient) else self.backend
+        client.orders_in_progress += 1
+        try:
+            return await fn(self, *args, **kwargs)
+        finally:
+            client.orders_in_progress -= 1
+
+    return whole
+
+
 class BackendClient:
     """Async HTTP client for the FastAPI backend.
 
@@ -93,6 +111,7 @@ class BackendClient:
         keyed by stock symbol, so an options algo — whose positions share
         their underlying's symbol — tracks its trades itself."""
         self.log = log
+        self.orders_in_progress = 0  # ``order_work`` running now; ``run_algo`` waits for 0
         self._data_live, self._data_checked_at = True, float("-inf")
         self.ledger = OwnershipLedger(owner) if owner and ledger else None
         self._last_positions: dict[str, dict] = {}
@@ -170,6 +189,7 @@ class BackendClient:
                 f"{(clock.monotonic() - state[0]) / 60:.0f} min"
             )
 
+    @order_work
     async def _send_post(self, path: str, payload: dict | None = None) -> httpx.Response:
         """POST once, as far as the backend is concerned: a request that never connected is sent
         again as it was, and one whose answer was lost (timeout, dropped connection) is resent
@@ -446,6 +466,7 @@ class BackendClient:
         resp = await self.post("/orders/on-close", body)
         return resp.get("data") if resp and resp.get("success") else None
 
+    @order_work
     async def fill_limit(
         self, symbol: str, action: str, shares: int, limit_price: float, **flags
     ) -> dict | None:
@@ -548,6 +569,7 @@ class BackendClient:
         """``enter_with_stop`` for a long."""
         return await self.enter_with_stop(symbol, "BUY", shares, limit_price, stop_price, exits)
 
+    @order_work
     async def enter_with_stop(
         self,
         symbol: str,

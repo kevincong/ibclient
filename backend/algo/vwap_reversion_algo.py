@@ -41,6 +41,7 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_work,
     rsi,
     run_algo,
 )
@@ -191,6 +192,7 @@ class VwapReversionAlgo:
 
     # --- entries ---
 
+    @order_work
     async def _try_enter(self, symbol: str) -> None:
         if not await self.backend.market_data_live():
             return  # no new positions on delayed/frozen prices
@@ -252,6 +254,7 @@ class VwapReversionAlgo:
 
     # --- exits / management ---
 
+    @order_work
     async def _release_stop(self, pos: ActivePosition) -> bool:
         """Cancel the protective stop before selling; True once IB confirmed it ended unfilled.
 
@@ -297,6 +300,7 @@ class VwapReversionAlgo:
             log(f"[{pos.symbol}] stop filled before its cancel: exit booked from its fills")
         return False
 
+    @order_work
     async def _sell_position(self, pos: ActivePosition, reason: str) -> bool:
         """Cancel the protective stop (confirmed), then sell at a bid-crossing limit.
         Cancel-then-place — a live SELL stop plus our SELL limit would over-sell."""

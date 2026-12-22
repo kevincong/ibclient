@@ -52,6 +52,7 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_work,
     run_algo,
 )
 from utils.day_state import DayState
@@ -289,6 +290,7 @@ class OpeningRangeBreakoutAlgo:
 
         await self._open_position(symbol, rng, close)
 
+    @order_work
     async def _open_position(self, symbol: str, rng: OpeningRange, ref_price: float) -> None:
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
@@ -369,6 +371,7 @@ class OpeningRangeBreakoutAlgo:
             elif r_multiple >= BREAKEVEN_AT_R and not pos.breakeven_moved:
                 await self._ratchet_to_breakeven(pos, r_multiple)
 
+    @order_work
     async def _ratchet_to_breakeven(self, pos: ActivePosition, r_multiple: float) -> None:
         # Break-even after ALL costs (both commissions, the exit's half-spread,
         # slippage), not the raw entry: a stop there would lose the fees.
@@ -401,6 +404,7 @@ class OpeningRangeBreakoutAlgo:
             log(f"[{pos.symbol}] stop {order_id} cancel {outcome}: not replaced this pass")
         return outcome == "done"
 
+    @order_work
     async def _graduate_to_trailing(self, pos: ActivePosition, r_multiple: float) -> None:
         # Trail width = one R expressed as a percent of price, clamped sane.
         trail_pct = min(
@@ -459,6 +463,7 @@ class OpeningRangeBreakoutAlgo:
         await self.backend.cancel(pos.trailing_id)
         self.active.pop(symbol, None)
 
+    @order_work
     async def _flatten_all(self) -> None:
         if not self.active:
             return
