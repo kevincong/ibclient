@@ -902,6 +902,9 @@ is sized from their own count, so a stop or trail that filled while cancelling n
 sold is the stop / trail order's own fill count (as order flow reads it), never the account's position, which on a
 symbol others also hold would count their shares; the ledger is capped at the rest (`BackendClient.cap_owned`) and the
 rest re-protected; news manages its positions from `owned_positions()`, as VWAP does).
+Backstop for a broker stop that doesn't fire (IB held RUBI's for a share locate, 2026-12-22): top trade rate, ORB, gap
+and VWAP close at once when the price and the live quote are 0.5% past the stop for 20 s (`BackendClient.stop_failed`; order flow and
+SOXL/SOXS have software stops anyway).
 Close-anchored times (flatten, late entry cutoffs) follow the real close via
 `close_shifted`. The RTH entry algos (ORB, VWAP, gap continuation, top trade rate, order flow)
 enter through `BackendClient.enter_with_stop` (`buy_with_stop` for longs): an IB bracket so the protective
