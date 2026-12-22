@@ -363,6 +363,9 @@ def no_fill_wait(monkeypatch):
     from utils import fills
 
     monkeypatch.setattr(fills, "EXIT_FILL_PAUSE", 0.0)  # the reads still happen, without the sleep
+    from app.services import order_verdict
+
+    monkeypatch.setattr(order_verdict, "VERDICT_TIMEOUT", 0.0)  # fake orders stay "Submitted"
 
 
 @pytest.fixture(autouse=True)

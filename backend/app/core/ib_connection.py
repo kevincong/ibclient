@@ -3,9 +3,9 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable
-from datetime import datetime
+from datetime import UTC, datetime
 
-from ib_async import IB
+from ib_async import IB, OrderStatus, TradeLogEntry
 
 from app.core import conn_events
 from app.core.config import get_connection_settings
@@ -468,7 +468,21 @@ class IBConnection:
             except Exception as e:  # never let a hook break error handling
                 log.warning("data-suspect hook failed: %s", e)
 
+    def _keep_rejection(self, req_id, code, text) -> None:
+        """Keep a rejected order's reason in its log, which ``GET /orders/{id}`` and closes report.
+        TWS sends the status Inactive, then ~1 ms later the error with the reason, and ib_async
+        ignores an error on an order already ended (paper 2026-12-22: 201 "Invalid OCA handling
+        method" left ``messages`` empty)."""
+        wrapper = getattr(self.ib, "wrapper", None)
+        trade = getattr(wrapper, "trades", {}).get((getattr(wrapper, "clientId", None), req_id))
+        if trade is None or trade.orderStatus.status != OrderStatus.Inactive:
+            return
+        if not any(e.errorCode for e in trade.log):
+            message = f"Error {code}, reqId {req_id}: {text}"
+            trade.log.append(TradeLogEntry(datetime.now(UTC), OrderStatus.Inactive, message, code))
+
     def _on_error(self, _req_id, errorCode, errorString, contract):
+        self._keep_rejection(_req_id, errorCode, errorString)
         if is_scanner_cancel(errorCode, errorString):
             self.scanner_cancels += 1
             return

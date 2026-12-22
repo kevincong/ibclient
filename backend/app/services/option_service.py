@@ -45,6 +45,7 @@ from app.core.market_data import lines, option_data
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
+from app.services import order_verdict
 from app.services.market_service import DATA_TYPES, market_service, valid_price
 from app.services.order_service import WAIT_FILL_POLL, WAIT_FILL_TIMEOUT, order_service
 from app.services.position_service import position_service
@@ -1034,6 +1035,7 @@ class OptionService:
         order = LimitOrder(action, quantity, price)
         order.account = position.account
         trade = ib.placeOrder(contract, tagged(order))
+        await order_verdict.require_accepted(trade, contract.localSymbol or str(con_id), cancelled)
         return {
             "orderId": trade.order.orderId,
             "conId": con_id,

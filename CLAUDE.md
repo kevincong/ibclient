@@ -311,7 +311,10 @@ contents (PR #88 wiped the backtest data this way).
   refuses the close, 503, since the stop could still fill; then sizes the order from the position as it
   stands now; refused with a 400 while another client's exit-side order works,
   since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
-  routed to `OVERNIGHT` in the overnight session; whole shares only);
+  routed to `OVERNIGHT` in the overnight session; whole shares only; then waits up to 2 s for IB's verdict
+  (`services/order_verdict.py`): an order IB ended without a fill is a 400, not a "sent", so the algo puts its
+  stop back or retries instead of forgetting a position still held; close-all waits once, after its last close;
+  option closes and quick orders against a position do the same);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
   (algo registry, running state, run-log summaries, start/stop, owned
   symbols); `backtest_service` (reads `backtest/results/`, serves the bars
