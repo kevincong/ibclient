@@ -12,7 +12,7 @@ from app.core.ib_numbers import num
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
-from app.services import order_verdict, session_orders
+from app.services import bracket_exits, order_verdict, session_orders
 from app.services.market_service import market_service
 
 log = logging.getLogger(__name__)
@@ -369,6 +369,7 @@ class OrderService:
         legs.append(stop)
         trades = [arrivals.place(ib, contract, tagged(o)) for o in legs]
         parent_trade, stop_trade = trades[0], trades[-1]
+        bracket_exits.watch(parent_trade, trades[1:])
 
         if wait_fill:
             await poll_until(parent_trade.isDone, WAIT_FILL_TIMEOUT, WAIT_FILL_POLL)
