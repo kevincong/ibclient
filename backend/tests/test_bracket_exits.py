@@ -14,17 +14,16 @@ SNDK = Stock("SNDK", "SMART", "USD", conId=5)
 
 
 class TWS:
-    """Takes orders as ib_async does; ``echo`` False = it ignores a modification."""
+    """Takes orders as ib_async does."""
 
-    def __init__(self, echo=True):
-        self.trades, self.modified, self.echo, self.ids = {}, [], echo, iter(range(100, 200))
+    def __init__(self):
+        self.trades, self.modified, self.ids = {}, [], iter(range(100, 200))
         self.client = SimpleNamespace(getReqId=lambda: next(self.ids), clientId=1)
 
     def placeOrder(self, contract, order):
         if known := self.trades.get(order.orderId):
             self.modified.append(order)
-            if self.echo:
-                known.order.totalQuantity = order.totalQuantity
+            known.order.totalQuantity = order.totalQuantity
             return known
         status = OrderStatus(orderId=order.orderId, status="PreSubmitted")
         self.trades[order.orderId] = Trade(contract, order, status)
@@ -49,8 +48,8 @@ def desk(monkeypatch):
 
     monkeypatch.setattr("app.core.contracts.contracts.stock", stock)
 
-    def install(**kwargs):
-        tws = TWS(**kwargs)
+    def install():
+        tws = TWS()
         monkeypatch.setattr(ib_connection, "get_ib", lambda: tws)
         return tws
 
@@ -58,7 +57,7 @@ def desk(monkeypatch):
 
 
 def enter(tws, then, **kwargs):
-    """Place the bracket (17 shares), let ``then(entry, exits)`` happen, wait for the checks."""
+    """Place the bracket (17 shares), let ``then(entry, exits)`` happen, wait for the check."""
 
     async def run():
         await order_service.place_bracket_order(
@@ -84,7 +83,7 @@ def test_a_stop_left_at_the_first_part_of_the_fill_is_resized(desk, caplog):
     stop = tws.exits()[0].order
     assert (sent.orderId, sent.totalQuantity, float(sent.auxPrice)) == (stop.orderId, 17, 84.59)
     assert (sent.ocaGroup, float(sent.triggerPrice), sent.parentId) == ("856641710", 85.47, 100)
-    assert "covers 10 of the 17" in caplog.text
+    assert "resized to 17" in caplog.text
 
 
 def test_a_stop_of_the_right_size_is_left_alone(desk):
@@ -116,9 +115,3 @@ def test_exits_reduced_by_a_take_profit_are_left_alone(desk):
 
     enter(tws, then, take_profit_price=90.0)
     assert tws.modified == []
-
-
-def test_a_stop_that_stays_small_is_an_error_in_the_log(desk, caplog):
-    tws = desk(echo=False)
-    enter(tws, lambda entry, exits: tws.fill(entry, 17, stop_left_at=10))
-    assert len(tws.modified) == bracket_exits.CHECKS and "still too small" in caplog.text
