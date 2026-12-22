@@ -123,6 +123,36 @@ def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
     assert levels(preflight.check_pricing(parts, "fixed")) == ["OK"]
 
 
+def test_preflight_pricing_leaves_out_orders_billed_nothing():
+    # 12-18: 188 fixed orders and two LVHI fills billed $0.00 read as "look tiered"
+    fixed = [
+        {"permId": 1, "shares": 30, "commission": 1.0},
+        {"permId": 2, "shares": 35, "commission": 0.0, "side": "SLD", "price": 41.65},
+        {"permId": 3, "shares": 35, "commission": 0.0, "side": "BOT", "price": 41.65},
+    ]
+    out = preflight.check_pricing(fixed, "fixed")
+    assert levels(out) == ["OK"]
+    assert "1 orders agree (2 order(s) billed $0 left out)" in out[0][1]
+
+
+def test_preflight_pricing_warns_when_many_orders_are_billed_nothing():
+    def day(paid, free):
+        return [
+            {"permId": i, "shares": 30, "commission": 1.0 if i < paid else 0.0}
+            for i in range(paid + free)
+        ]
+
+    assert levels(preflight.check_pricing(day(188, 2), "fixed")) == ["OK"]  # 12-18
+    assert levels(preflight.check_pricing(day(196, 4), "fixed")) == ["OK"]  # 2% of 200
+    for paid, free in ((195, 5), (7, 3)):
+        out = preflight.check_pricing(day(paid, free), "fixed")
+        assert levels(out) == ["OK", "WARN"]  # the rest is still compared
+        assert f"{free} of the last saved day's {paid + free} orders billed $0" in out[1][1]
+    # nothing but $0 orders: never a silent OK, however few
+    assert levels(preflight.check_pricing(day(0, 1), "fixed")) == ["WARN"]
+    assert levels(preflight.check_pricing(day(0, 190), "tiered")) == ["WARN"]
+
+
 def test_preflight_names_why_ib_refused_the_connection():
     h = {
         "mode": "paper_trading",

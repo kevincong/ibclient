@@ -177,10 +177,18 @@ def check_last_tickcheck(root: str) -> list[tuple[str, str]]:
     return [(WARN, f"tickcheck of {day}: {last or 'empty'}, {len(fails)} FAIL line(s){first}")]
 
 
+FREE_ORDERS_MAX = (
+    2  # $0 orders a day may hold unremarked (12-18: 2 of 190, the only ones in 19 days)
+)
+FREE_ORDERS_SHARE = 0.02  # ... or this share of the day's orders, if that is more
+
+
 def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
     """Fixed charges every order max($1, $0.005 a share), to the cent, plus the SEC fee on a sale
     (about 2 cents per $1,000), at most 1% of the order's value; tiered charges many orders under $1. ``fills``: one saved day's
-    executions (stock only are used)."""
+    executions (stock only are used). An order billed $0 fits neither plan (12-18: two ttr LVHI fills): it is left out
+    of the comparison and counted in the line, so one such order can't make a fixed day read as tiered. More than ``FREE_ORDERS_MAX`` / ``FREE_ORDERS_SHARE`` of
+    them, or nothing but them, is a WARN: IB's commission reports themselves are then in doubt."""
     orders: dict = {}
     for f in fills:
         if f.get("secType", "STK") != "STK" or f.get("commission") is None:
@@ -191,8 +199,24 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         o[1] += float(f["commission"])
         o[2] += value if f.get("side") == "SLD" else 0.0
         o[3] += value
+    total = len(orders)
+    free = {k for k, o in orders.items() if o[1] == 0}
+    for k in free:
+        del orders[k]
+    note = f" ({len(free)} order(s) billed $0 left out)" if free else ""
+    many: list[tuple[str, str]] = []
+    if free and (not orders or len(free) > max(FREE_ORDERS_MAX, FREE_ORDERS_SHARE * total)):
+        many = [
+            (
+                WARN,
+                f"commissions: {len(free)} of the last saved day's {total} orders billed $0: check "
+                "them against IB's statement; if they were charged, net P&L is overstated",
+            )
+        ]
     if not orders:
-        return [(OK, f"pricing: IB_PRICING={plan}; no saved fills with commissions to compare")]
+        return many or [
+            (OK, f"pricing: IB_PRICING={plan}; no saved fills with commissions to compare{note}")
+        ]
 
     def fixed(
         sh: float, value: float
@@ -200,7 +224,11 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         fee = max(1.0, 0.005 * sh)
         return min(fee, 0.01 * value) if value else fee
 
-    stock = [f for f in fills if f.get("secType", "STK") == "STK"]
+    stock = [
+        f
+        for f in fills
+        if f.get("secType", "STK") == "STK" and (f.get("permId") or f.get("orderId")) not in free
+    ]
     known = [f["liquidity"] for f in stock if f.get("liquidity")]
     mix = (
         [
@@ -215,6 +243,7 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         else []
     )
 
+    mix = many + mix
     looks_fixed = all(
         -0.011 < c - fixed(sh, value) < 0.011 + 3e-5 * sold
         for sh, c, sold, value in orders.values()
@@ -224,13 +253,16 @@ def check_pricing(fills: list[dict], plan: str) -> list[tuple[str, str]]:
         mix.append(tiered_model_check(stock))
     if seen == plan:
         return [
-            (OK, f"pricing: IB_PRICING={plan}, the last saved day's {len(orders)} orders agree"),
+            (
+                OK,
+                f"pricing: IB_PRICING={plan}, the last saved day's {len(orders)} orders agree{note}",
+            ),
             *mix,
         ]
     return [
         (
             WARN,
-            f"pricing: IB_PRICING={plan} but the last saved day's {len(orders)} orders look {seen}: "
+            f"pricing: IB_PRICING={plan} but the last saved day's {len(orders)} orders look {seen}{note}: "
             "break-even stops and backtests use the wrong fees (a switch takes effect the next day)",
         ),
         *mix,
