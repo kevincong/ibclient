@@ -79,6 +79,7 @@ dashboard card. None has passed the bar for more than paper trading.
 | `soxl_soxs` | Regime switch | Intraday | Every out-of-sample cell lost money |
 | `etf_dual_momentum` | Trend following | Multi-month | +79% vs +186% for holding SPY (2017-26 replay) |
 | `rsi_pullback` | Mean reversion | Multi-day | Failed its holdout |
+| `month_end_treasury` | Calendar | 3 days a month | +0.13% a month after fees on 2019-26 daily closes; its test on a sister ETF narrowly missed significance |
 | `pairs_stat_arb` | Market neutral | Multi-day | Lost on ETF and stock pairs |
 | `option_regime` | Defined-risk options | Multi-week | Untested: the backtester has no option history |
 

@@ -182,7 +182,7 @@ availability and borrow fees, margin, IB rejections, regulatory fees, halts.
 |---|---|---|
 | `top_trade_rate`, `orb`, `vwap_reversion`, `gap_continuation`, `order_flow_imbalance` | one run per day, in parallel | 1-minute RTH bars (`gap_continuation` reads the previous days for its gap and ATR) |
 | `soxl_soxs` | one continuous run | `fetch --ext` (it trades extended hours) and `--hours 04:00-20:00` |
-| `pairs_stat_arb`, `etf_dual_momentum`, `rsi_pullback` | one continuous run | 1-minute bars plus `fetch --daily "2 Y"` for their lookbacks |
+| `pairs_stat_arb`, `etf_dual_momentum`, `rsi_pullback`, `month_end_treasury` | one continuous run | 1-minute bars plus `fetch --daily "2 Y"` for their lookbacks |
 
 Daily bars are IB TRADES bars, which leave dividends out (a T-bill ETF such
 as BIL looks flat, so a "beat T-bills" hurdle becomes "beat 0%"). `fetch

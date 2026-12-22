@@ -83,6 +83,7 @@ PAPER_SYMBOLS = {
     "soxl_soxs": "SOXL,SOXS",  # fixed in the algo
     "etf_dual_momentum": "SCHX,EFA,IEF",  # IEF: its defensive leg
     "rsi_pullback": "VTI,IJR,XLI,VEA,EWJ,EWG",
+    "month_end_treasury": "VGIT",  # not IEF: dual momentum's defensive leg
     # its ETF pairs, then the residual book: 7 sector ETFs and their stocks
     # (pairs_stat_arb_algo.RES_DEFAULT_UNIVERSE, pinned in its run_env)
     "pairs_stat_arb": "XLK,VUG,EWA,EWC,"
@@ -251,6 +252,23 @@ ALGOS = [
         "sessions": ["RTH"],
         "horizon": "Multi-day",
         "run_env": {"RSI_SYMBOLS": PAPER_SYMBOLS["rsi_pullback"]},
+    },
+    {
+        "key": "month_end_treasury",
+        "stage": "paper",
+        "verdict": "+0.13% a month after fees on 2019-26 daily closes (seen data); the idea's own test, "
+        "on IEF, narrowly missed significance. On paper to collect new months.",
+        "title": "Month-End Treasury",
+        "script": "month_end_treasury_algo.py",
+        "style": "Calendar",
+        "summary": "Holds an intermediate Treasury ETF over the last three trading days of each "
+        "month, in and out through the closing auction.",
+        "sessions": ["RTH"],
+        "horizon": "Multi-month",  # one trade a month
+        "run_env": {
+            "METR_SYMBOL": PAPER_SYMBOLS["month_end_treasury"],
+            "METR_NOTIONAL": "9000",
+        },
     },
     {
         "key": "pairs_stat_arb",
@@ -441,6 +459,7 @@ _BY_KEY = {a["key"]: a for a in ALGOS}
 NO_BROKER_STOPS = {
     "etf_dual_momentum",
     "rsi_pullback",
+    "month_end_treasury",
     "pairs_stat_arb",
     "news_sentiment",
     "option_regime",

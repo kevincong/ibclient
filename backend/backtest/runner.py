@@ -53,12 +53,20 @@ ALGOS = {
     "etf_dual_momentum": ("etf_dual_momentum_algo", "EtfDualMomentumAlgo"),
     "pairs_stat_arb": ("pairs_stat_arb_algo", "PairsStatArbAlgo"),
     "rsi_pullback": ("rsi_pullback_algo", "RsiPullbackAlgo"),
+    "month_end_treasury": ("month_end_treasury_algo", "MonthEndTreasuryAlgo"),
     "news_sentiment": ("news_sentiment_algo", "NewsSentimentAlgo"),
 }
 # Algos that hold positions overnight: one continuous run, not a run per day.
 # news_sentiment too: it holds across sessions, and a restart each morning
 # would baseline the night's headlines as already seen.
-MULTI_DAY = {"etf_dual_momentum", "news_sentiment", "pairs_stat_arb", "rsi_pullback", "soxl_soxs"}
+MULTI_DAY = {
+    "etf_dual_momentum",
+    "month_end_treasury",
+    "news_sentiment",
+    "pairs_stat_arb",
+    "rsi_pullback",
+    "soxl_soxs",
+}
 
 
 def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:
