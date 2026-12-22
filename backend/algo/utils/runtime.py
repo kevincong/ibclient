@@ -23,6 +23,8 @@ FLATTEN_SIGNAL = signal.SIGUSR1
 # protective stop back on it (the algo's ``restore_stops``) before the process exits.
 FLATTEN_RETRY_S = 10.0
 FLATTEN_DEADLINE_S = 120.0
+# Above an entry's 20 s wait for its fill plus the cancel of the rest; below restart_algos.py's 30 s.
+ORDER_WORK_WAIT_S = 25.0
 
 
 async def still_held(algo) -> dict[str, float] | None:
@@ -90,6 +92,25 @@ def _shares(held: dict[str, float]) -> str:
     return ", ".join(f"{s} {q:g}" for s, q in sorted(held.items()))
 
 
+async def finish_orders(algo, log: Callable[[str], None]) -> None:
+    """Wait (at most ORDER_WORK_WAIT_S) until the algo's client has no order work in progress
+    (``client.order_work``): cancelled in between, a fill would reach no ledger and a stop being
+    replaced would be gone. Returns with nothing awaited since the last look, so none can start."""
+    backend = getattr(algo, "backend", None)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + ORDER_WORK_WAIT_S
+    said = False
+    while getattr(backend, "orders_in_progress", 0):
+        if loop.time() >= deadline:
+            log(f"stop error: an order is still in progress after {ORDER_WORK_WAIT_S:.0f} s; "
+                "stopping anyway, check the account")  # fmt: skip
+            return
+        if not said:
+            log("stopping once the order in progress is done")
+            said = True
+        await asyncio.sleep(0.02)
+
+
 def run_algo(algo, log: Callable[[str], None]) -> None:
     """Shared ``main()`` for the algos: run ``algo.run()`` until stopped.
 
@@ -97,21 +118,36 @@ def run_algo(algo, log: Callable[[str], None]) -> None:
     closes only the positions this algo holds (never close-all: other algos
     share the account), again while they are still held (``flatten_until_flat``),
     then the process exits. ``algo.close()`` always runs.
+
+    Neither stop cuts an order sequence in half: the loop is cancelled once ``finish_orders``
+    finds none in progress. A second SIGINT / SIGTERM cancels at once.
     """
 
     async def runner() -> None:
         loop = asyncio.get_running_loop()
         flatten = asyncio.Event()
+        stop = asyncio.Event()
         task = asyncio.create_task(algo.run())
+
+        def on_stop() -> None:
+            if stop.is_set():
+                task.cancel()
+            stop.set()
+
         loop.add_signal_handler(FLATTEN_SIGNAL, flatten.set)
-        loop.add_signal_handler(signal.SIGTERM, task.cancel)
+        loop.add_signal_handler(signal.SIGTERM, on_stop)
         # Handled here, not left to Python's KeyboardInterrupt: a process
         # started with SIGINT ignored (`cmd &` from a script) never gets that
         # handler, and the dashboard's Stop would do nothing.
-        loop.add_signal_handler(signal.SIGINT, task.cancel)
+        loop.add_signal_handler(signal.SIGINT, on_stop)
         waiter = asyncio.create_task(flatten.wait())
+        stopper = asyncio.create_task(stop.wait())
         try:
-            done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(
+                {task, waiter, stopper}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if task not in done:
+                await finish_orders(algo, log)
             if waiter in done:
                 log("flatten requested: stopping and closing this algo's positions")
                 task.cancel()
@@ -119,12 +155,16 @@ def run_algo(algo, log: Callable[[str], None]) -> None:
                     await task
                 if await flatten_until_flat(algo, log):
                     log("flatten finished; stopping")
-            elif not task.cancelled():
-                task.result()  # surface a crash
             else:
-                log("stopping (terminated)")
+                if stopper in done:
+                    task.cancel()
+                try:
+                    await task  # surfaces a crash
+                except asyncio.CancelledError:
+                    log("stopping (terminated)")
         finally:
             waiter.cancel()
+            stopper.cancel()
             await algo.close()
 
     try:

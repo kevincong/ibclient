@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 # isort: split
 from app.core.costs import breakeven_stop, commission, half_spread
 from app.core.order_tags import algo_key, algo_ref
-from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient
+from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient, order_work
 from utils.indicators import book_imbalance, ema, rsi
 from utils.ledger import OwnershipLedger
 from utils.market_hours import (
@@ -70,6 +70,7 @@ __all__ = [
     "make_logger",
     "now_ny",
     "order_flags",
+    "order_work",
     "overnight_venue",
     "rsi",
     "run_algo",

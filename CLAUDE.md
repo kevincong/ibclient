@@ -870,7 +870,10 @@ the restart reconciles of ttr / gap / ORB use `open_orders_answered()`, asked ag
 the algo stops with an error rather than guess), `market_data_live()`, and the option calls
 — regime, chain, strategy / legs preview, combo order, option positions —
 which return `(data, error)` so refusals can be reported), `OwnershipLedger`,
-`run_algo` (every algo's `main()`: SIGINT/SIGTERM stop, SIGUSR1 cancels the
+`run_algo` (every algo's `main()`: SIGINT/SIGTERM stop; both, and a flatten, first let order work in progress
+finish, at most 25 s, so a fill is booked and a stop being replaced is placed: decorate a new method that sends,
+waits and records, or cancels a stop before placing / closing, with `utils.order_work`; a second SIGINT / SIGTERM
+stops at once; SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`, again every 10 s while its own positions are still held,
 up to 2 min, then logs `flatten error: still holding ...` if not flat and puts a protective stop back on
 what is still held through the algo's `restore_stops` (ORB, gap, VWAP, top trade rate, order flow, SOXL/SOXS (a GTC

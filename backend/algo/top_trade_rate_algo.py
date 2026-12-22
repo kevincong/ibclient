@@ -98,6 +98,7 @@ from utils import (
     make_logger,
     now_ny,
     order_flags,
+    order_work,
     run_algo,
     run_logger,
     session_end,
@@ -1305,6 +1306,7 @@ class TopTradeRateAlgo:
             )
             await self._close_now(pos, "flip")
 
+    @order_work
     async def _close_now(self, pos: ActivePosition, reason: str) -> None:
         """Close a position at once (caller holds the manage lock): cancel its
         broker exits, then close the symbol; if the close fails, put the
@@ -1518,6 +1520,7 @@ class TopTradeRateAlgo:
             self.cooldowns.get(symbol, now_ny()), now_ny() + timedelta(minutes=minutes)
         )
 
+    @order_work
     async def _open_position(
         self,
         symbol: str,
@@ -1636,6 +1639,7 @@ class TopTradeRateAlgo:
         )
         return True
 
+    @order_work
     async def _open_soft(
         self,
         symbol: str,
@@ -1720,6 +1724,7 @@ class TopTradeRateAlgo:
             )
         return out
 
+    @order_work
     async def _flatten_all(self) -> None:
         """End-of-day liquidation of *this algo's* positions only: cancel our
         protective stops then close each symbol we hold. Never uses close-all,
@@ -1921,6 +1926,7 @@ class TopTradeRateAlgo:
             return round(level, 2)
         return self._protective_stop_price(pos)
 
+    @order_work
     async def _soften(self, pos: ActivePosition, session: str) -> None:
         """RTH -> extended/overnight: broker stops won't work, so cancel every
         broker exit order and protect the position in software at the same
@@ -1931,6 +1937,7 @@ class TopTradeRateAlgo:
         pos.soft, pos.soft_stop = True, level
         log(f"[{pos.symbol}] {session}: broker exits cancelled; software stop @ {level:.2f}")
 
+    @order_work
     async def _harden(self, pos: ActivePosition) -> None:
         """Extended/overnight -> RTH: put a real broker stop back at the
         software level; the software ladder (broker orders) takes over."""
@@ -2313,6 +2320,7 @@ class TopTradeRateAlgo:
         except OSError as e:
             log(f"[{pos.symbol}] journal write failed: {e}")
 
+    @order_work
     async def _bank_mini_profit(self, pos: ActivePosition, pnl_pct: float) -> None:
         """Protect the mini profit: close half at the touch (realized, in the bank)
         and ratchet the remainder's stop to breakeven. From here the trade as a
@@ -2406,6 +2414,7 @@ class TopTradeRateAlgo:
             return
         await self._move_stop(pos, want)
 
+    @order_work
     async def _move_stop(self, pos: ActivePosition, level: float) -> None:
         """Replace the broker stop with one at ``level``: only once IB confirmed the old one
         ended unfilled (two live exit-side stops would over-close; one that filled changed the
@@ -2480,6 +2489,7 @@ class TopTradeRateAlgo:
         trail = mult * stop_pct * 100.0  # percent of price
         return round(min(max(trail, TRAIL_MIN_PCT), TRAIL_MAX_PCT), 2)
 
+    @order_work
     async def _graduate_to_trailing(
         self, pos: ActivePosition, unrealized: float, pnl_pct: float
     ) -> None:
@@ -2508,6 +2518,7 @@ class TopTradeRateAlgo:
         pos.trail_pct = trail
         log(f"[{pos.symbol}] +{unrealized:.2f} ({pnl_pct * 100:.2f}%) -> trailing {trail}% placed")
 
+    @order_work
     async def _maybe_widen_trail(self, pos: ActivePosition, pnl_pct: float) -> None:
         """Widen-only dynamic trail: as the position runs into higher profit tiers,
         replace the trailing stop with a wider one so genuine runners get room.

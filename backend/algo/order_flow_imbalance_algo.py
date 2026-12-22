@@ -46,6 +46,7 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_work,
     run_algo,
 )
 
@@ -242,6 +243,7 @@ class OrderFlowImbalanceAlgo:
             and read.microprice > mid
         )
 
+    @order_work
     async def _try_enter(self, symbol: str, read: BookRead) -> None:
         if not await self.backend.market_data_live():
             return  # no new positions on delayed/frozen prices
@@ -284,6 +286,7 @@ class OrderFlowImbalanceAlgo:
 
     # --- exits ---
 
+    @order_work
     async def _exit(self, scalp: Scalp, bid: float | None, reason: str) -> None:
         """Cancel the disaster stop, then sell what is still held at a
         bid-crossing limit. Cancel-then-place — a live SELL stop plus our SELL

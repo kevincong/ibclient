@@ -262,3 +262,111 @@ def test_the_algos_own_run_opens_its_log_and_marker(real_sink):
     logs = [p for p in real_sink.iterdir() if p.suffix == ".log"]
     assert len(logs) == 1 and logs[0].read_text().strip().endswith("holdings")
     assert (real_sink / "quote_recorder.pid").read_text() == str(os.getpid())
+
+
+class OrderBackend:
+    """The real client over a backend that takes ``wait`` s to answer an entry (its fill wait)."""
+
+    def __init__(self, lines, wait):
+        import httpx
+
+        from utils import BackendClient
+
+        self.sent: list[tuple[str, dict]] = []
+
+        async def handler(request):
+            import json
+
+            body = json.loads(request.content) if request.content else {}
+            self.sent.append((request.url.path, body))
+            data = {"orderId": 7, "status": "Filled", "filled": 0, "avgFillPrice": 10.0}
+            if request.url.path == "/orders/limit":
+                await asyncio.sleep(wait)
+                data |= {"status": "Submitted", "filled": 4}
+            elif request.url.path == "/orders/7":
+                data |= {"status": "Cancelled", "filled": 6}
+            return httpx.Response(200, json={"success": True, "data": data})
+
+        self.client = BackendClient(lines.append, base_url="http://test", owner="stop-test")
+        self.client.http = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://test"
+        )
+
+
+class Entering(FakeAlgo):
+    """Stopped (``sig``, sent ``times`` times) while its entry waits for the fill."""
+
+    def __init__(self, sig, lines, wait=0.3, times=1):
+        super().__init__()
+        self.sig, self.times, self.desk = sig, times, OrderBackend(lines, wait)
+        self.backend = self.desk.client
+
+    async def run(self):
+        loop = asyncio.get_running_loop()
+        for i in range(self.times):
+            loop.call_later(0.05 + 0.05 * i, os.kill, os.getpid(), self.sig)
+        await self.backend.fill_limit("AAPL", "BUY", 10, 10.0)
+        self.events.append("entry booked")
+        await asyncio.sleep(30)
+
+    async def flatten_owned(self):
+        self.events.append(f"flatten {self.backend.ledger.shares('AAPL'):g}")
+
+
+def test_a_stop_during_an_entry_waits_until_its_fill_is_booked(lines):
+    """Cut in the fill wait, the backend still filled 6 shares no ledger held, and the rest of the
+    order kept working: after a restart nobody owned them."""
+    algo = Entering(signal.SIGINT, lines)
+    go(algo, lines)
+    assert algo.backend.ledger.shares("AAPL") == 6
+    assert ("/orders/cancel/7", {}) in algo.desk.sent
+    assert lines == ["stopping once the order in progress is done", "stopping (terminated)"]
+
+
+def test_a_flatten_during_an_entry_closes_what_it_bought(lines, monkeypatch):
+    async def flat(algo):
+        return {}
+
+    monkeypatch.setattr(runtime, "still_held", flat)
+    assert "flatten 6" in go(Entering(runtime.FLATTEN_SIGNAL, lines), lines)
+
+
+def test_a_second_stop_signal_does_not_wait(lines):
+    algo = Entering(signal.SIGINT, lines, wait=5, times=2)
+    go(algo, lines)
+    assert algo.events == ["close"] and algo.backend.ledger.shares("AAPL") == 0
+
+
+def test_a_stop_gives_up_on_an_order_that_never_ends(lines, monkeypatch):
+    monkeypatch.setattr(runtime, "ORDER_WORK_WAIT_S", 0.1)
+    go(Entering(signal.SIGTERM, lines, wait=5), lines)
+    assert any("still in progress" in x and "check the account" in x for x in lines)
+
+
+def test_a_stop_between_two_stops_leaves_the_new_one_working(lines, broker):
+    """ORB's break-even ratchet: the old stop cancelled, the new one not placed yet."""
+    import opening_range_breakout_algo as orb
+
+    algo = orb.OpeningRangeBreakoutAlgo()
+    placed = []
+
+    async def cancelled(order_id, symbol="", held=0.0):
+        os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.sleep(0.05)
+        return "done"
+
+    async def place_stop(symbol, shares, price, *a, **k):
+        placed.append((symbol, shares))
+        return 8
+
+    algo.backend.cancel_confirmed, algo.backend.place_stop = cancelled, place_stop
+    pos = orb.ActivePosition("AAPL", 10, 100.0, 99.0, orb.now_ny(), hard_stop_id=7)
+
+    async def run():
+        algo.backend.http = broker.client()
+        await algo._ratchet_to_breakeven(pos, 1.0)
+        await asyncio.sleep(30)
+
+    algo.run = run
+    run_algo(algo, lines.append)
+    assert placed == [("AAPL", 10)] and pos.hard_stop_id == 8

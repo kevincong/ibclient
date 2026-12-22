@@ -68,6 +68,7 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_work,
     run_algo,
     session,
 )
@@ -366,6 +367,7 @@ class GapContinuationAlgo:
             except Exception as e:
                 log(f"[{cand.symbol}] entry error: {e}")
 
+    @order_work
     async def _open_position(self, cand: GapCandidate) -> bool:
         symbol, side = cand.symbol, cand.side
         if SKIP_SSR_SHORTS and side < 0:
@@ -579,6 +581,7 @@ class GapContinuationAlgo:
                 pos.moc_id = None
             await self._close_after_hours(pos)
 
+    @order_work
     async def _close_after_hours(self, pos: ActivePosition) -> None:
         """One close attempt outside RTH: a marketable limit (the backend's close) that may rest
         unfilled, so the position is booked only by a later read showing it flat. Nothing is sent
@@ -608,6 +611,7 @@ class GapContinuationAlgo:
             pos.moc_id = None
             await self._close(pos, "eod-flatten")
 
+    @order_work
     async def _close(self, pos: ActivePosition, reason: str) -> None:
         symbol = pos.symbol
         # Cancel-then-close: a live stop next to the closing order could

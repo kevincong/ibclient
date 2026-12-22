@@ -63,6 +63,7 @@ from utils import (
     make_logger,
     now_ny,
     order_flags,
+    order_work,
     run_algo,
 )
 from utils import session as market_session
@@ -308,6 +309,7 @@ class SoxlSoxsMomentumAlgo:
                 await asyncio.sleep(0.5)
         return cancelled
 
+    @order_work
     async def _trade(
         self,
         symbol: str,

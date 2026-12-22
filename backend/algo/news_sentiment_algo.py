@@ -48,6 +48,7 @@ from utils import (
     make_logger,
     now_ny,
     order_flags,
+    order_work,
     run_algo,
 )
 from utils import session as market_session
@@ -381,6 +382,7 @@ class NewsSentimentAlgo:
 
     # --- entries ---
 
+    @order_work
     async def _enter(self, symbol: str, session: str, score: int) -> None:
         if not await self.backend.market_data_live():
             return  # no new positions on delayed/frozen prices
@@ -470,6 +472,7 @@ class NewsSentimentAlgo:
                 if price <= pos.entry_price * (1 - STOP_LOSS_PCT):
                     await self._exit(pos, session, "stop-loss")
 
+    @order_work
     async def _manage_trailing(self, pos: ActivePosition, session: str, price: float) -> None:
         floor = pos.floor
         if session == "RTH":
@@ -531,6 +534,7 @@ class NewsSentimentAlgo:
             log(f"[{pos.symbol}] trail filled before its cancel: exit booked from its fills")
         return False
 
+    @order_work
     async def _exit(self, pos: ActivePosition, session: str, reason: str) -> None:
         if pos.broker_trail_id is not None and not await self._release_trail(pos):
             pos.pending_exit = reason
