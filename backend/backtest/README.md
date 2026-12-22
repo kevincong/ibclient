@@ -421,8 +421,10 @@ backtests) also gets the forward test's pre-registered checks under the
 totals, each `OK`, `OUTSIDE` or `WAIT` (too few trades or days to judge):
 the real mean per trade against -2.0 +/- 2 sd / sqrt(N), judged from 40
 trades; real trades per day, judged from 5 days; the summed sim - real P&L
-against its noise, 2 sd x sqrt(sim + real trades) / sqrt(2) (outside it,
-check the fill model); and today's worst real trade against the loss limit
+against its noise, 2 sd x sqrt(sim + real trades) / sqrt(2) (outside it, the
+line splits the gap into what the different number of trades explains and what
+the different net per trade does, and says which to look at first: a side that
+trades more loses more in total however good the fills are); and today's worst real trade against the loss limit
 (outside it, check that trade's stop and size). Write an algo's expectation
 down from its backtests before its paper days are read, not after.
 When an algo's configuration changes (another symbol, a new rule), write a new
