@@ -8,6 +8,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from eventkit import Event
 from ib_async import Option, Stock
 from ib_async.order import OrderStatus
 
@@ -28,6 +29,7 @@ class FakeTrade:
         self.contract = contract
         self.order = order
         self.serverOrder = None  # TWS's copy, once it echoes the order
+        self.filledEvent = Event("filledEvent")
         self.orderStatus = SimpleNamespace(status=status, filled=0, avgFillPrice=0.0)
 
     def isDone(self):
