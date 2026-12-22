@@ -9,15 +9,6 @@ import { useToast } from '../lib/toast'
 // position event by ~0.1 s; at 10 s the backend starts re-requesting the account updates
 const PORTFOLIO_GAP_S = 10
 
-// Flatten-all answers 200 with one row per position: the ones it didn't close (another client's
-// order on it, a failed close, one opened while it ran) must not read as "sent".
-const NOT_CLOSED = new Set(['Refused', 'Error', 'Residual'])
-function flattenSummary(rows) {
-  const left = (Array.isArray(rows) ? rows : []).filter((r) => NOT_CLOSED.has(r.status))
-  if (!left.length) return null
-  return `Flatten-all: ${left.length} not closed: ${left.map((r) => `${r.symbol} (${r.status})`).join(', ')}`
-}
-
 const SESSIONS = {
   RTH: { label: 'Regular hours', tone: 'gain' },
   EXT: { label: 'Extended hours', tone: 'warn' },
@@ -110,12 +101,9 @@ export default function TopBar() {
   const ibRequests = ibRequestsStatus(health?.ib_runtime)
   const linkDown = ['tws', 'ib_server'].some((r) => health?.market_data?.blocked?.includes(r))
 
-  const run = (mutation, okText, problems = () => null) =>
+  const run = (mutation, okText) =>
     mutation.mutate(undefined, {
-      onSuccess: (data) => {
-        const problem = problems(data)
-        toast(problem ? 'error' : 'success', problem ?? okText)
-      },
+      onSuccess: () => toast('success', okText),
       onError: (e) => toast('error', e.message),
       onSettled: () => setConfirm(null),
     })
@@ -237,7 +225,7 @@ export default function TopBar() {
         title="Flatten every position?"
         confirmLabel="Flatten all"
         loading={flattenAll.isPending}
-        onConfirm={() => run(flattenAll, 'Flatten-all sent', flattenSummary)}
+        onConfirm={() => run(flattenAll, 'Flatten-all sent')}
         onClose={() => setConfirm(null)}
       >
         Closes <b>every</b> position in the account, including ones running algos are managing. Each

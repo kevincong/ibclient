@@ -179,6 +179,11 @@ async def settled_portfolio_items() -> list[dict]:
     return portfolio_items()
 
 
+# close-all's row statuses for a position it left open: the close failed, was refused, or the
+# position was opened too late for its last pass. The route answers success false on any of them.
+NOT_CLOSED = frozenset({"Error", "Refused", "Residual"})
+
+
 class PositionService:
     def __init__(self) -> None:
         # One close at a time per contract: two closes of one position (a double click, flatten-all

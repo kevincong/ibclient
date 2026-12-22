@@ -30,19 +30,14 @@ for (const [what, answer, text] of [
 }
 
 test('flatten-all names what it did not close', async ({ page }) => {
-  const b = await openDesk(page, {
-    'POST /positions/close-all': ok([{ symbol: 'AAPL', status: 'Submitted' }, { symbol: 'GME', status: 'Residual' }]),
-  })
-  const flatten = async () => {
-    await page.getByRole('banner').getByRole('button', { name: 'Flatten all' }).first().click()
-    await dialog(page).getByRole('button', { name: 'Flatten all' }).click()
-  }
-  await flatten()
-  await toast(page, 'Flatten-all: 1 not closed: GME (Residual)')
-  // a refused close answers 200 with success false
-  b.on('POST /positions/close-all', { status: 200, body: { success: false, data: [], detail: 'Failed to close: GME' } })
-  await flatten()
-  await toast(page, 'Failed to close: GME')
+  // a partial close answers 200 with success false (backend/tests/test_close_all_route.py)
+  const detail = 'Failed to close: GME (Residual)'
+  const data = [{ symbol: 'AAPL', status: 'Submitted' }, { symbol: 'GME', status: 'Residual' }]
+  await openDesk(page, { 'POST /positions/close-all': { status: 200, body: { success: false, data, detail } } })
+  await page.getByRole('banner').getByRole('button', { name: 'Flatten all' }).first().click()
+  await dialog(page).getByRole('button', { name: 'Flatten all' }).click()
+  await toast(page, detail)
+  await expect(page.locator('[aria-live="polite"]')).not.toContainText('Flatten-all sent')
 })
 
 test('an algo that will not start says why', async ({ page }) => {
