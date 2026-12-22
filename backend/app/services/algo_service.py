@@ -364,7 +364,8 @@ ALGOS = [
         "script": "utils/scan_recorder.py",
         "style": "Research",
         "summary": "Places no orders. On trading days saves IB's gap lists, market-wide "
-        "stocks in play (09:30-11:30), closing imbalances (15:45-16:00) and halts, so "
+        "stocks in play (09:30-11:30), opening (09:00-09:29) and closing (15:45-16:00) "
+        "auction imbalances and halts, so "
         "scanner-picked universes become backtestable (IB keeps no scanner history).",
         "sessions": ["RTH"],
         "horizon": "Data",

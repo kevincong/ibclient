@@ -4,7 +4,7 @@ It places no orders. IB keeps no scanner history, so a universe picked by a
 scanner can only be backtested from recordings: on every trading day this
 snapshots the scans in ``backtest.scans.JOBS`` (top trade rate's list every
 minute, unfiltered as the algo asks it; the day's gap lists,
-market-wide stocks in play through ORB's entry window, closing auction
+market-wide stocks in play through ORB's entry window, opening (09:00-09:29) and closing auction
 imbalances, halts, the day's top losers / gainers into the close, and once a day
 implied-vol-over-historical and hot-by-option-volume), filtered to tradable names (price > $5, average volume
 > 1M, market cap > $1B), into ``backend/backtest/data/scans/<NY date>/<CODE>.csv``
@@ -67,13 +67,13 @@ class ScanRecorder:
     def __init__(self) -> None:
         self.backend = BackendClient(log=log)
         self.dir = RECORD_DIR
-        self.done: dict[tuple[str, str], set[str]] = {}  # (day, code) -> slots
+        self.done: dict[tuple[str, str], set[str]] = {}  # (day, job name) -> slots
         self.snapshots = 0
         self.failed = 0  # requests that failed (each retried while its slot is open)
         self.missed = 0  # slots that closed unrecorded
         self._missed_reported = 0  # self.missed at the last summary
         self._since: datetime | None = None  # the first check: earlier slots aren't counted
-        self._judged: set[tuple[str, str, str]] = set()  # (day, code, slot) counted as missed
+        self._judged: set[tuple[str, str, str]] = set()  # (day, job name, slot) counted as missed
         self._status_at = 0.0
 
     async def close(self) -> None:
@@ -100,7 +100,7 @@ class ScanRecorder:
         scans.append(
             self.dir,
             now.date(),
-            job.code,
+            job.name,
             rows or [{**stamp, "slot": slot, "rank": -1, "symbol": ""}],
         )
         self.snapshots += 1
@@ -112,7 +112,7 @@ class ScanRecorder:
         if self._since is None:
             self._since = now.replace(tzinfo=None)
         for job in scans.JOBS:
-            done = self._done(day, job.code)
+            done = self._done(day, job.name)
             slot = scans.due(job, now, done)
             if slot and await self.record(job, slot):
                 done.add(slot)
@@ -128,14 +128,14 @@ class ScanRecorder:
         for slot in job.slots(now.date()):
             end = slot + timedelta(minutes=job.every)
             label = slot.strftime("%H:%M")
-            key = (day, job.code, label)
+            key = (day, job.name, label)
             if end > clock_now:
                 break
             if since is None or end <= since or label in done or key in self._judged:
                 continue
             self._judged.add(key)
             self.missed += 1
-            log(f"{job.code} {label} not recorded within its slot")
+            log(f"{job.name} {label} not recorded within its slot")
 
     async def run(self) -> None:
         log(f"recording {len(scans.JOBS)} scans on trading days into {self.dir}")
