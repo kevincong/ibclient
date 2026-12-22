@@ -47,6 +47,31 @@ test('while the open orders are unread no position is called unprotected or offe
   await expect(row('GME')).toContainText('None') // read now: it really has none
 })
 
+test('open orders that stop updating no longer vouch for a stop', async ({ page }) => {
+  const b = await openDesk(page, { 'GET /orders/open': ok([AAPL_STOP]), 'GET /algos/': ok([]) })
+  const row = (symbol) => card(page, 'Positions').getByRole('row', { name: new RegExp(`^${symbol}`) })
+  await expect(row('AAPL')).toContainText('Stop 185.00')
+  await expect(card(page, 'Protect')).toContainText('GME')
+  b.on('GET /orders/open', DOWN)
+  for (const symbol of ['AAPL', 'GME']) await expect(row(symbol)).toContainText('Unknown', { timeout: 15_000 })
+  await expect(page.getByRole('heading', { name: 'Protect' })).toHaveCount(0)
+  await expect(page.locator('main')).toContainText('stops unknown')
+  await expect(card(page, 'Orders')).toContainText('AAPL') // the list itself stays, with its age
+  b.on('GET /orders/open', ok([AAPL_STOP]))
+  await expect(row('AAPL')).toContainText('Stop 185.00', { timeout: 10_000 })
+  await expect(card(page, 'Protect')).toContainText('GME')
+})
+
+test('algos that stop updating no longer vouch for who holds a position', async ({ page }) => {
+  const b = await openDesk(page, { 'GET /orders/open': ok([AAPL_STOP]), 'GET /algos/': ok([]) })
+  const row = (symbol) => card(page, 'Positions').getByRole('row', { name: new RegExp(`^${symbol}`) })
+  await expect(card(page, 'Protect')).toContainText('GME')
+  b.on('GET /algos/', DOWN)
+  await expect(row('GME')).toContainText('Unknown', { timeout: 15_000 })
+  await expect(row('AAPL')).toContainText('Stop 185.00') // its stop is read, whoever holds it
+  await expect(page.getByRole('heading', { name: 'Protect' })).toHaveCount(0)
+})
+
 test('while the algos are unread a position without a stop is not taken for a manual one', async ({ page }) => {
   const b = await openDesk(page, { 'GET /algos/': DOWN, 'GET /orders/open': ok([]) })
   await expect(card(page, 'Algos')).toContainText('Algo status unavailable')

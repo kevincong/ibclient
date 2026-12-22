@@ -124,9 +124,11 @@ export default function App() {
     () => holdings(positions.data).map((p) => ({ ...p, protection: protectionFor(p, openOrders.data) })),
     [positions.data, openOrders.data],
   )
-  // Until the open orders and the algos have been read, a position's stops and owner aren't known: it is
-  // neither unprotected nor offered a (second) stop.
-  const stopsKnown = !!openOrders.data && !!algos.data
+  // Until the open orders and the algos have been read, or once their reads fail (the last good answer is
+  // kept: a stop in it may have filled, or a new one be missing), a position's stops and owner aren't
+  // known: it is neither protected, nor unprotected, nor offered a (second) stop.
+  const ordersKnown = !!openOrders.data && !openOrders.isError
+  const stopsKnown = ordersKnown && !!algos.data && !algos.isError
   // Manual positions that neither stops nor options fully cover: priced for
   // the Protect card (and checked for a market hedge in VOO / QQQM).
   const exposed = useMemo(
@@ -156,10 +158,10 @@ export default function App() {
       // An algo that holds without a broker stop by design (dual momentum,
       // RSI pullback, pairs ...) isn't "unprotected": its exit is its rule.
       const byDesign = p.status === 'none' && attribution[r.symbol]?.stopExpected === false
-      const unknown = !byDesign && (openOrders.data ? !stopsKnown && p.status === 'none' : true)
+      const unknown = !byDesign && (ordersKnown ? !stopsKnown && p.status === 'none' : true)
       return { ...r, protection: byDesign ? { ...p, status: 'design' } : unknown ? { ...p, status: 'unknown' } : p }
     })
-  }, [stockRows, exposed, optionRows, attribution, hedgeKey, stopsKnown, openOrders.data])
+  }, [stockRows, exposed, optionRows, attribution, hedgeKey, stopsKnown, ordersKnown])
   // Manual VOO / QQQM shares held: a new hedge must not go the other way (IB nets).
   const hedgeHoldings = Object.fromEntries(
     rows.filter((r) => HEDGE_ETFS.includes(r.symbol) && !attribution[r.symbol]).map((r) => [r.symbol, r.position]),
