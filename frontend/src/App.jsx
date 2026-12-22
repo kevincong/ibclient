@@ -193,7 +193,12 @@ export default function App() {
     }
   }, [account.data, pnl.data, rows, executions.data])
 
-  const selected = picked ?? rows[0]?.symbol ?? scanner.data?.symbols?.[0] ?? 'SPY'
+  // The desk opens on the first position (else the first scanned name) and stays there until the user
+  // picks another: following the list would move the ticket, and its Quick buttons, to another stock
+  // whenever an algo opens or closes a position.
+  const opening = rows[0]?.symbol ?? (positions.isPending || scanner.isPending ? null : (scanner.data?.symbols?.[0] ?? 'SPY'))
+  if (!picked && opening) setPicked(opening)
+  const selected = picked ?? opening ?? 'SPY'
   const selectedPos = rows.find((r) => r.symbol === selected) ?? null
   const live = health.data?.mode === 'live_trading'
 
