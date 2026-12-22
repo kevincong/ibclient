@@ -151,8 +151,18 @@ npm install
 npm run dev     # http://localhost:5173 (backend must be up on :8000)
 npm run lint
 npm run build
+npm run e2e:mock  # Playwright against a simulated backend: every button and error case (as CI)
 npm run e2e     # Playwright against the running dashboard + backend, in your installed Chrome
 ```
+
+`npm run e2e:mock` (`e2e-mock/`) needs no backend and sends nothing anywhere: the browser answers the
+page's `/api` calls itself (`backend.js`). `actions.spec.js` clicks every button that changes something
+and compares the request with `requests.json`; `problems.spec.js` covers refused orders, a backend, TWS
+or feed that is down, delayed quotes and input the ticket must refuse. A call the simulated backend
+doesn't know fails the test. `backend/tests/test_dashboard_requests.py` checks the same `requests.json`
+against the real routes and their models, and fails when a new route that changes something is neither
+there nor named as not on the dashboard. The simulated answers are written by hand: a change in what
+the real API returns shows in `npm run e2e`, not here.
 
 `npm run e2e` (`e2e/dashboard.spec.js`) is read-only: it fails on console errors, failed backend
 calls or any request that changes something, and walks every card (scans, chart intervals, option

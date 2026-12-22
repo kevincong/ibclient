@@ -115,6 +115,9 @@ and risk (or says there are no two-sided quotes); the chain and positions tabs; 
 filters and closes; the scorecard switches days; the backtest form opens and closes without running;
 another backtest run opens. `DASHBOARD_URL` / `BACKEND_URL` point it elsewhere (e.g. :3000 / :8001).
 
+The buttons themselves (what each sends, refusals, dead connections) are covered without orders by
+`npm run e2e:mock`, against a simulated backend; CI runs it.
+
 What it doesn't do, by hand: look at the charts and the payoff diagram; the marketable buy, Protect
 and Close rows below (`smoke.py --orders` covers the same orders through the API); the order book
 card while a book streams; TradingView. Then work down the list. "Look" = read it and compare with

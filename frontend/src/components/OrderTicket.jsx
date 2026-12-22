@@ -17,25 +17,10 @@ const TYPES = [
   { value: 'trail', label: 'Trail' },
 ]
 
-// Time in force follows the market session unless the user picks one.
-// "Overnight" is IBKR's Overnight TIF (TWS / Client Portal): in the API it is
-// TIF DAY routed to the OVERNIGHT venue (20:00-03:50 ET), which accepts DAY
-// only, so it's offered for limit orders during the overnight session.
-// Outside that session a DAY order with outside-RTH works pre/after-hours.
-const tifsFor = (type, session) =>
-  type === 'limit' && session === 'OVERNIGHT'
-    ? [
-        { value: 'OVERNIGHT', label: 'Overnight (now)' },
-        { value: 'DAY', label: 'DAY (from 4:00)' },
-        { value: 'GTC', label: 'GTC (from 4:00)' },
-      ]
-    : [
-        { value: 'DAY', label: 'DAY' },
-        { value: 'GTC', label: 'GTC' },
-      ]
-const autoTif = (type, session) => (type === 'limit' && session === 'OVERNIGHT' ? 'OVERNIGHT' : 'DAY')
-// Pre/after-hours (and overnight, for orders that wait for 4:00) need
-// outside-RTH to work before the open or after the close.
+const TIFS = ['DAY', 'GTC']
+// Pre/after-hours and overnight need outside-RTH. Overnight goes to SMART like the rest: IBKR
+// discontinued its OVERNIGHT venue on 2026-12-06 and rejects orders sent there (backend
+// app/core/routing.py, which also flags the 20:00-21:00 hour on such an order).
 const autoOutsideRth = (session) => session === 'EXT' || session === 'OVERNIGHT'
 
 const num = (v) => {
@@ -102,8 +87,8 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
   const [target, setTarget] = useState('')
   const [trail, setTrail] = useState('1.5')
   const [risk, setRisk] = useState('25')
+  const [tif, setTif] = useState('DAY')
   // null = automatic (follows the session) until the user picks a value.
-  const [tif, setTif] = useState(null)
   const [outsideRth, setOutsideRth] = useState(null)
   const [confirming, setConfirming] = useState(false)
   const [confirmQuick, setConfirmQuick] = useState(null) // 'BUY' | 'SELL' on live
@@ -111,12 +96,8 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
   const place = useTradeAction(({ path, body }) => ({ path, body }))
   const quick = useTradeAction((action) => ({ path: '/orders/quick', body: { symbol, action } }))
 
-  // A TIF the current order type/session doesn't offer falls back to the session default.
   const session = useHealth().data?.session
-  const tifOptions = tifsFor(type, session)
-  const effTif = tif && tifOptions.some((t) => t.value === tif) ? tif : autoTif(type, session)
   const effOutsideRth = outsideRth ?? autoOutsideRth(session)
-  const overnight = type === 'limit' && effTif === 'OVERNIGHT'
 
   const touch = side === 'BUY' ? quote?.ask : quote?.bid
   const entry = type === 'limit' || type === 'bracket' ? num(limit) : touch || quote?.last
@@ -156,15 +137,11 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
 
   const request = () => {
     const base = { symbol, action: side, quantity: q }
-    const ext = { tif: effTif, outside_rth: effOutsideRth }
+    const ext = { tif, outside_rth: effOutsideRth }
     switch (type) {
       case 'market':
         return { path: '/orders/market', body: base }
       case 'limit':
-        if (overnight) {
-          const body = { ...base, tif: 'DAY', exchange: 'OVERNIGHT', limit_price: num(limit) }
-          return { path: '/orders/limit', body }
-        }
         return { path: '/orders/limit', body: { ...base, ...ext, limit_price: num(limit) } }
       case 'stop':
         return { path: '/orders/stop', body: { ...base, ...ext, stop_price: stopN } }
@@ -276,11 +253,11 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
             </Field>
           )}
           {type !== 'market' && (
-            <Field label="Time in force" hint={tif ? null : 'auto'}>
-              <select className={clsx(inputClass, 'font-sans')} value={effTif} onChange={(e) => setTif(e.target.value)}>
-                {tifOptions.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
+            <Field label="Time in force">
+              <select className={clsx(inputClass, 'font-sans')} value={tif} onChange={(e) => setTif(e.target.value)}>
+                {TIFS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
                   </option>
                 ))}
               </select>
@@ -315,10 +292,10 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
           </div>
         )}
 
-        {overnight && (
-          <p className="text-[11px] text-ink-3">Routes to IBKR's OVERNIGHT venue (needs overnight trading permission). Works 20:00–3:50 ET only.</p>
+        {type === 'limit' && session === 'OVERNIGHT' && effOutsideRth && (
+          <p className="text-[11px] text-ink-3">Trades in the overnight session (needs IBKR's overnight trading permission).</p>
         )}
-        {type !== 'market' && !overnight && (
+        {type !== 'market' && (
           <label className="flex items-center gap-2 text-xs text-ink-2">
             <input type="checkbox" checked={effOutsideRth} onChange={(e) => setOutsideRth(e.target.checked)} className="accent-[var(--accent)]" />
             Allow outside regular hours

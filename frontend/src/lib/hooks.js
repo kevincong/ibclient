@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 
@@ -102,10 +102,30 @@ export const useOptionQuotes = (symbol, expiry, enabled = true) =>
 /** Price a strategy or explicit legs without placing anything. */
 export const useOptionPreview = () => useMutation({ mutationFn: ({ path, body }) => api(path, { method: 'POST', body }) })
 
+/** A mutation that ignores a repeat of a request still under way. A button's `loading` comes a render
+ * after the click, so a double click could send an order twice. Other requests still go at once. */
+function useOnceMutation({ onSettled, ...options }) {
+  const underWay = useRef(new Set())
+  const id = (arg) => JSON.stringify(arg ?? null)
+  const mutation = useMutation({
+    ...options,
+    onSettled: (data, error, arg) => {
+      underWay.current.delete(id(arg))
+      onSettled?.()
+    },
+  })
+  const mutate = (arg, callbacks) => {
+    if (underWay.current.has(id(arg))) return
+    underWay.current.add(id(arg))
+    mutation.mutate(arg, callbacks)
+  }
+  return { ...mutation, mutate }
+}
+
 /** Start / stop / stop-and-flatten an algo process. */
 export function useAlgoAction() {
   const qc = useQueryClient()
-  return useMutation({
+  return useOnceMutation({
     mutationFn: ({ key, action, sessions }) =>
       api(action === 'start' ? `/algos/${key}/start` : `/algos/${key}/stop${action === 'flatten' ? '?flatten=true' : ''}`, {
         method: 'POST',
@@ -120,7 +140,7 @@ export function useAlgoAction() {
 /** POST mutation that refreshes trading state (positions/orders/P&L) afterwards. */
 export function useTradeAction(pathFn) {
   const qc = useQueryClient()
-  return useMutation({
+  return useOnceMutation({
     mutationFn: (arg) => {
       const { path, body } = pathFn(arg)
       return api(path, { method: 'POST', body })
@@ -163,7 +183,7 @@ export const useBacktestBars = (symbol, startMs, endMs) =>
 /** Start (`body`), stop or delete (`id`) a backtest. */
 export function useBacktestAction() {
   const qc = useQueryClient()
-  return useMutation({
+  return useOnceMutation({
     mutationFn: ({ action, id, body }) =>
       action === 'start'
         ? api('/backtests/run', { method: 'POST', body })
