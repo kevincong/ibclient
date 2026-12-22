@@ -3,7 +3,7 @@ import logging
 import math
 from collections import defaultdict
 
-from ib_async import OrderStatus
+from ib_async import OrderStatus, Trade
 
 from app.core import arrivals, clock, market_calendar
 from app.core.errors import (
@@ -17,7 +17,7 @@ from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
-from app.services import session_orders
+from app.services import order_verdict, session_orders
 from app.services.order_service import foreign_order_text, is_foreign, order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
@@ -215,7 +215,11 @@ class PositionService:
             # TWS's list as of now or no close (``refresh_open_orders``): the cache can miss
             # another client's stop, which would work on against the flat position.
             await order_service.refresh_open_orders(strict=True)
-            return await self._close(position, _current_session())
+            row, trade = await self._close(position, _current_session())
+            if trade is not None:
+                await order_verdict.require_accepted(trade, symbol, row["cancelledOrders"])
+                row["status"] = trade.orderStatus.status
+            return row
 
     @staticmethod
     def _foreign_orders_on(position) -> list[int]:
@@ -290,9 +294,10 @@ class PositionService:
             0.0,
         )
 
-    async def _close(self, position, session: str) -> dict:
-        """Flatten one position using its own contract (exact conId) in the
-        account that holds it. Expects open orders to be freshly synced (close-all after a failed
+    async def _close(self, position, session: str) -> tuple[dict, Trade | None]:
+        """Send the order that flattens one position, using its own contract (exact conId) in the
+        account that holds it: (its row, the trade, None if already flat). IB may still refuse
+        the order: the caller waits for the verdict (``order_verdict``). Expects open orders to be freshly synced (close-all after a failed
         read: the cache, showing no other client's order on the contract)."""
         ib = ib_connection.order_ib()  # before any exit is cancelled
         symbol = position.contract.symbol
@@ -316,7 +321,7 @@ class PositionService:
                 "quantity": 0,
                 "status": "AlreadyFlat",
                 "cancelledOrders": cancelled,
-            }
+            }, None
         quantity = math.floor(abs(signed_qty) + 1e-9)
         remainder = round(abs(signed_qty) - quantity, 6) or None
         action = "SELL" if signed_qty > 0 else "BUY"
@@ -340,7 +345,7 @@ class PositionService:
             "cancelledOrders": cancelled,
             # Shares left open because IB won't take fractional API orders.
             "fractionalRemainder": remainder,
-        }
+        }, trade
 
     async def close_all_positions(self):
         """Close every stock position. Each symbol is attempted independently:
@@ -359,11 +364,15 @@ class PositionService:
         The positions are read again after each pass: one opened meanwhile (an algo's entry) gets
         the next pass, up to ``CLOSE_ALL_PASSES``; one a pass already handled is not closed again
         (its close may still be filling). What is still unhandled after the last pass is reported
-        with status 'Residual'."""
+        with status 'Residual'.
+
+        IB's verdict on the closes is awaited once, after the last is sent, so no position waits
+        for another's: one IB refused is an 'Error' row."""
         ib_connection.order_ib()
         session = _current_session()
         state: dict = {"unread": None}
         results: list[dict] = []
+        sent: list[tuple[dict, Trade]] = []
         handled: set[tuple[str, int]] = set()
 
         def todo():
@@ -374,11 +383,14 @@ class PositionService:
         for _ in range(CLOSE_ALL_PASSES):
             positions = todo()
             if not positions:
-                return results
+                break
             for position in positions:
                 handled.add((position.account, position.contract.conId))
-                results.append(await self._close_one(position, session, state))
-        results += [
+                row, trade = await self._close_one(position, session, state)
+                results.append(row)
+                if trade is not None:
+                    sent.append((row, trade))
+        residual = [
             {
                 "symbol": p.contract.symbol,
                 "status": "Residual",
@@ -389,9 +401,15 @@ class PositionService:
             }
             for p in todo()
         ]
-        return results
+        await order_verdict.settle([trade for _, trade in sent])
+        for row, trade in sent:
+            row["status"] = trade.orderStatus.status
+            if reason := order_verdict.refusal(trade):
+                row["status"] = "Error"
+                row["error"] = order_verdict.not_closed_text(reason, row["cancelledOrders"])
+        return results + residual
 
-    async def _close_one(self, position, session: str, state: dict) -> dict:
+    async def _close_one(self, position, session: str, state: dict) -> tuple[dict, Trade | None]:
         """One close of close-all, on TWS's open-order list read now, or once a read has failed
         (``state['unread']``) on the cached list, refused if that shows another client's order."""
         symbol = position.contract.symbol
@@ -414,8 +432,8 @@ class PositionService:
                                 f"client's order(s) {foreign} work on it; nothing was cancelled or "
                                 "sent, close it again once TWS answers"
                             ),
-                        }
-                row = await self._close(position, session)
+                        }, None
+                row, trade = await self._close(position, session)
             if state["unread"] is not None:
                 row = row | {
                     "warning": (
@@ -423,9 +441,9 @@ class PositionService:
                         "read, which showed no other client's order on it"
                     )
                 }
-            return row
+            return row, trade
         except Exception as e:
-            return {"symbol": symbol, "status": "Error", "error": str(e)}
+            return {"symbol": symbol, "status": "Error", "error": str(e)}, None
 
 
 position_service = PositionService()

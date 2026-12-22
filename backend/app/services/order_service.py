@@ -12,7 +12,7 @@ from app.core.ib_numbers import num
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
-from app.services import session_orders
+from app.services import order_verdict, session_orders
 from app.services.market_service import market_service
 
 log = logging.getLogger(__name__)
@@ -631,7 +631,8 @@ class OrderService:
         report = {"symbol": symbol, "price": price, "shortable": shortable}
         if position is None or order_kind not in ("reverse", "exit_only"):
             report |= {"current_position": held, "cancelledOrders": []}
-            return await self._send_quick(ib, contract, action, order_qty, order_kind, report)
+            sent, _ = await self._send_quick(ib, contract, action, order_qty, order_kind, report)
+            return sent
 
         from app.services.position_service import position_service  # it imports this module
 
@@ -644,10 +645,14 @@ class OrderService:
             if order_kind == "exit_only" and (-held if action == "BUY" else held) <= 0:
                 return report | {"status": "AlreadyFlat", "orders": []}
             order_qty, order_kind = self._quick_plan(symbol, action, held, quantity, shortable)
-            return await self._send_quick(ib, contract, action, order_qty, order_kind, report)
+            sent, trade = await self._send_quick(
+                ib, contract, action, order_qty, order_kind, report
+            )
+            await order_verdict.require_accepted(trade, symbol, cancelled)
+            return sent
 
     @staticmethod
-    async def _send_quick(ib, contract, action, order_qty, order_kind, report: dict) -> dict:
+    async def _send_quick(ib, contract, action, order_qty, order_kind, report: dict):
         # A market order in RTH; outside it a marketable limit off the touch (routed to
         # the overnight venue at night), as a close is: a market order would rest until
         # the open.
@@ -669,7 +674,7 @@ class OrderService:
                     "exchange": contract.exchange,
                 }
             ],
-        }
+        }, trade
 
 
 order_service = OrderService()
