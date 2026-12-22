@@ -788,7 +788,8 @@ time (about a second per trading day). `SimHTTP` replaces
   `/watchlist/scan` (price > $5, avg volume > 1M, market cap > $1B):
   HIGH/LOW_OPEN_GAP 09:31-10:31 every 15 min, SCAN_stVolumeVsAvg5min_DESC
   (common stock only) and HOT_BY_VOLUME 09:30-11:30 every 5 min, buy/sell
-  closing imbalance 15:45-16:00 every minute (moves with an early close),
+  closing imbalance 15:45-16:00 every minute (moves with an early close), the same two scans 09:00-09:29 every
+  minute for the opening auction (common stock only, saved as `<CODE>_OPEN`),
   HALTED every 5 min, TOP_PERC_LOSE / TOP_PERC_GAIN at 15:45 / 15:50 / 15:55 and HIGH_OPT_IMP_VOLAT_OVER_HIST /
   HOT_BY_OPT_VOLUME once at 15:30 (both close-shifted, from 2026-12-14), TOP_TRADE_RATE every
   minute (as the algo asks it, no filters, but 50 rows: the algo reads the top 20, and IB's

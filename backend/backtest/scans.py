@@ -35,7 +35,8 @@ CORE = {"price_above": "5", "avg_volume_above": "1000000", "market_cap_above_m":
 @dataclass(frozen=True)
 class Job:
     """Snapshot ``code`` every ``every`` minutes from ``start`` while < ``end``
-    (New York time). ``close_anchored`` windows move with an early close."""
+    (New York time). ``close_anchored`` windows move with an early close. ``save_as``: the
+    recording's own name when a code is recorded twice for different uses (default the code)."""
 
     code: str
     start: str
@@ -44,6 +45,12 @@ class Job:
     params: dict = field(default_factory=dict)
     close_anchored: bool = False
     limit: int = 50
+    save_as: str = ""
+
+    @property
+    def name(self) -> str:
+        """The file the snapshots go to (``<name>.csv``)."""
+        return self.save_as or self.code
 
     def slots(self, day: date) -> list[datetime]:
         def at(hhmm: str) -> datetime:
@@ -60,15 +67,34 @@ class Job:
         return out
 
 
+CORP = {**CORE, "filter": "stkTypes=inc:CORP"}  # common stock only: no ETFs
+
 JOBS = [
+    # Opening auction imbalance, every minute of the half hour before the open (IB's lists are full
+    # then and gone minutes after it: probed 2026-12-22). In files of their own, so what reads the
+    # closing lists below, by code, never meets a morning one.
+    Job(
+        "TOP_STOCK_BUY_IMBALANCE_ADV_RATIO",
+        "09:00",
+        "09:30",
+        1,
+        CORP,
+        save_as="TOP_STOCK_BUY_IMBALANCE_ADV_RATIO_OPEN",
+    ),
+    Job(
+        "TOP_STOCK_SELL_IMBALANCE_ADV_RATIO",
+        "09:00",
+        "09:30",
+        1,
+        CORP,
+        save_as="TOP_STOCK_SELL_IMBALANCE_ADV_RATIO_OPEN",
+    ),
     # The day's gap lists, while gap continuation picks its names (10:00).
     Job("HIGH_OPEN_GAP", "09:31", "10:31", 15, CORE),
     Job("LOW_OPEN_GAP", "09:31", "10:31", 15, CORE),
     # Stocks in play: short-term volume against the name's own average, and
     # IB's "hot by volume", through ORB's opening range and entry window.
-    Job(
-        "SCAN_stVolumeVsAvg5min_DESC", "09:30", "11:30", 5, {**CORE, "filter": "stkTypes=inc:CORP"}
-    ),
+    Job("SCAN_stVolumeVsAvg5min_DESC", "09:30", "11:30", 5, CORP),
     Job("HOT_BY_VOLUME", "09:30", "11:30", 5, CORE),
     # Closing auction imbalance, the last 15 minutes before the close.
     Job("TOP_STOCK_BUY_IMBALANCE_ADV_RATIO", "15:45", "16:00", 1, CORE, close_anchored=True),

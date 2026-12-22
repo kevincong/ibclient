@@ -18,7 +18,7 @@ def at(hhmm: str, day: date = DAY) -> datetime:
 
 
 def job(code: str) -> scans.Job:
-    return next(j for j in scans.JOBS if j.code == code)
+    return next(j for j in scans.JOBS if j.name == code)
 
 
 def test_slots_and_what_is_due():
@@ -41,6 +41,41 @@ def test_closing_imbalance_window_follows_an_early_close():
     friday = date(2026, 11, 27)  # 13:00 close
     assert [s.strftime("%H:%M") for s in imb.slots(friday)][:2] == ["12:45", "12:46"]
     assert scans.due(imb, at("15:50", friday), set()) is None
+
+
+def test_opening_imbalances_have_their_own_files(tmp_path, monkeypatch):
+    """The same two scan codes run before the open and before the close: a morning list in the
+    closing file would be read as a closing one (``read``, the simulator, by code)."""
+    names = [j.name for j in scans.JOBS]
+    assert len(names) == len(set(names))
+    folder, buy, sell = (
+        str(tmp_path),
+        "TOP_STOCK_BUY_IMBALANCE_ADV_RATIO",
+        "TOP_STOCK_SELL_IMBALANCE_ADV_RATIO",
+    )
+    labels = [s.strftime("%H:%M") for s in job(f"{buy}_OPEN").slots(DAY)]
+    assert (labels[0], labels[-1], len(labels)) == ("09:00", "09:29", 30)
+    assert job(f"{buy}_OPEN").slots(date(2026, 11, 27))[0].hour == 9  # an early close moves nothing
+
+    morning = _recorder(tmp_path, monkeypatch, at("09:29"))
+    asyncio.run(morning.check())
+    assert [p for p, _ in morning.backend.calls] == [
+        f"/watchlist/scan/{buy}",
+        f"/watchlist/scan/{sell}",
+    ]
+    assert all(q["filter"] == "stkTypes=inc:CORP" for _, q in morning.backend.calls)
+    assert scans.read(folder, DAY, f"{buy}_OPEN") == {"09:29": ["DELL", "SNDK"]}
+    assert scans.read(folder, DAY, buy) == {}
+    with pytest.raises(scans.ScanNotRecorded):  # at noon: no closing list yet, never the morning's
+        scans.SimScans(folder).scan(buy, at("12:00").timestamp())
+
+    evening = _recorder(tmp_path, monkeypatch, at("15:45"))
+    asyncio.run(evening.check())
+    assert list(scans.read(folder, DAY, buy)) == ["15:45"]
+    assert list(scans.read(folder, DAY, f"{buy}_OPEN")) == ["09:29"]
+    again = _recorder(tmp_path, monkeypatch, at("09:29"))  # a restart repeats no slot
+    asyncio.run(again.check())
+    assert again.backend.calls == []
 
 
 def test_movers_into_the_close_and_the_once_a_day_option_scans():
