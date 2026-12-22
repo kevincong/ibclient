@@ -122,23 +122,54 @@ def check_disk(free_gb: float, min_free: float) -> list[tuple[str, str]]:
     return [(level, f"{free_gb:.1f} GB free on the repo disk (warn below {min_free:g})")]
 
 
+# Files holding a `data --sync` run, in the order they run within a day folder: the tick close at
+# 00:41 (scripts/tick_close.sh), the after-close (after_close.sh step 9), a retry by hand after it.
+SYNC_RUNS = ("ticks_close.txt", "s3_sync.txt", "s3_sync_retry.txt")
+SYNC_LINE = ("ok:", "unchanged:", "FAILED", "skipped")
+
+
+def _newest_sync(days: list[str]) -> tuple[str, str] | None:
+    """The newest (day, file) whose text holds a sync run: both routines sync everything, so a
+    clean tick close supersedes the failures of an earlier after-close sync (12-18's failed
+    uploads, retried clean, warned until the next weekday's after-close)."""
+    for d in reversed(days):
+        for name in reversed(SYNC_RUNS):
+            f = os.path.join(d, name)
+            if not os.path.exists(f):
+                continue
+            with open(f) as fh:
+                if any(line.startswith(SYNC_LINE) for line in fh.read().splitlines()):
+                    return d, f
+    return None
+
+
 def check_last_sync(root: str, today: date, max_age_days: int = 3) -> list[tuple[str, str]]:
     out = []
     days = sorted(glob.glob(os.path.join(root, "backtest", "results", "after_close", "20*-*-*")))
     for name in ("s3_sync.txt", "ticks_close.txt"):
-        files = [(d, os.path.join(d, name)) for d in days if os.path.exists(os.path.join(d, name))]
+        if name == "s3_sync.txt":
+            newest = _newest_sync(days)
+            files = [newest] if newest else []
+        else:
+            files = [
+                (d, os.path.join(d, name)) for d in days if os.path.exists(os.path.join(d, name))
+            ]
         if not files:
             out.append(
                 (WARN, f"no {name} yet (the S3 sync has not run, or the settings are not in .env)")
             )
             continue
         d, f = files[-1]
+        name = ("S3 sync, newest run: " if name == "s3_sync.txt" else "") + os.path.basename(f)
         age = (today - date.fromisoformat(os.path.basename(d))).days
         with open(f) as fh:
             text = fh.read()
         bad = [line for line in text.splitlines() if line.startswith("FAILED")]
-        if text.lstrip().startswith("skipped"):
-            out.append((WARN, f"{name} of {os.path.basename(d)}: skipped ({text.strip()[:60]})"))
+        # "skipped: ... not set (.env)" = the whole sync; the tick close writes it after its own lines.
+        # "skipped (nothing to archive): <set>" is one empty set of a normal run
+        skipped = [line for line in text.splitlines() if line.startswith("skipped:")]
+        if skipped:
+            out.append((WARN, f"{name} of {os.path.basename(d)}: {skipped[0][:90]}"))
         elif bad:
             out.append(
                 (
