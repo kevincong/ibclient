@@ -501,6 +501,11 @@ class GapContinuationAlgo:
             market_price = float(port.get("marketPrice") or 0.0)
             if market_price > 0:
                 pos.last_market_price = market_price
+            # With its market-on-close order sent, the auction takes it out.
+            if not pos.moc_id and await self.backend.stop_failed(
+                symbol, pos.side, pos.stop_price, market_price
+            ):
+                await self._close(pos, "stop-failed")
 
     async def _handle_exit(self, pos: ActivePosition, reason: str) -> None:
         # The closing fills when they are there (a SLD closes a long, a BOT a short); else an

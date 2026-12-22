@@ -1815,6 +1815,11 @@ class TopTradeRateAlgo:
             if pos.soft:
                 await self._harden(pos)
 
+            level = self._protective_stop_price(pos)
+            if await self.backend.stop_failed(symbol, pos.side, level, market_price):
+                await self._close_now(pos, "stop-failed")
+                continue
+
             if self._short_time_up(pos):
                 held = (now_ny() - pos.entry_time).total_seconds() / 60
                 log(

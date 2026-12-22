@@ -364,6 +364,9 @@ class VwapReversionAlgo:
             if market_price > 0:
                 pos.last_market_price = market_price
 
+            if await self.backend.stop_failed(symbol, 1, pos.stop_price, market_price):
+                await self._sell_position(pos, "stop-failed")
+                continue
             if market_price >= pos.target_price > 0:
                 await self._sell_position(pos, "target")
                 continue

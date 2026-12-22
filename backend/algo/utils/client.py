@@ -52,6 +52,10 @@ POST_RESEND_PAUSE = 1.0
 # cancel_confirmed: how long a cancel is waited for, polled this often (the backend answers a
 # cancel as soon as it is sent, before IB confirms it)
 CANCEL_CONFIRM_SECONDS = 3.0
+STOP_FAIL_PCT = 0.005  # this far past the stop ...
+STOP_FAIL_SECONDS = (
+    20.0  # ... for this long: a working stop has filled long before (``stop_failed``)
+)
 CANCEL_POLL_SECONDS = 0.25
 ORDER_DONE_STATES = {"Cancelled", "ApiCancelled", "Inactive", "Filled"}
 # open_orders_answered: asks this many times, this many seconds apart (~1 min)
@@ -111,6 +115,7 @@ class BackendClient:
         keyed by stock symbol, so an options algo — whose positions share
         their underlying's symbol — tracks its trades itself."""
         self.log = log
+        self._past_stop: dict[str, float] = {}  # symbol -> since when the price is past its stop
         self.orders_in_progress = 0  # ``order_work`` running now; ``run_algo`` waits for 0
         self._data_live, self._data_checked_at = True, float("-inf")
         self.ledger = OwnershipLedger(owner) if owner and ledger else None
@@ -727,6 +732,32 @@ class BackendClient:
         if order_id is None:
             return
         await self.post(f"/orders/cancel/{order_id}")
+
+    async def stop_failed(self, symbol: str, side: int, level: float, price: float) -> bool:
+        """True once ``price`` (the last seen) and the live quote have been STOP_FAIL_PCT past the stop
+        at ``level`` for STOP_FAIL_SECONDS with the position still held: the broker's stop isn't
+        going to fire, so the caller closes. IB held RUBI's for a share locate on 2026-12-22 and
+        it never triggered, 2.89 -> 1.25. ``side`` +1 long, -1 short. No request while the price
+        is on the right side of the stop."""
+
+        def past(p: float | None) -> bool:
+            return bool(p and level > 0 and side * (p - level) < -STOP_FAIL_PCT * level)
+
+        if not past(price):
+            self._past_stop.pop(symbol, None)
+            return False
+        since = self._past_stop.setdefault(symbol, clock.monotonic())
+        if clock.monotonic() - since < STOP_FAIL_SECONDS or not await self.market_data_live():
+            return False
+        quote = await self.quote(symbol) or {}
+        if not past(quote.get("bid" if side > 0 else "ask")):
+            return False
+        self._past_stop.pop(symbol, None)
+        self.log(
+            f"[{symbol}] stop error: price {price:.2f} is past the stop @ {level:.2f} and it hasn't "
+            "fired; closing the position"
+        )
+        return True
 
     async def cancel_confirmed(
         self, order_id: int | None, symbol: str = "", held: float = 0.0

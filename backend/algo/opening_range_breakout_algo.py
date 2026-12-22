@@ -364,6 +364,10 @@ class OpeningRangeBreakoutAlgo:
             pos.last_market_price = market_price
             r_multiple = (market_price - pos.entry_price) / pos.r_per_share
 
+            level = pos.breakeven_price if pos.breakeven_moved else pos.stop_price
+            if await self.backend.stop_failed(symbol, 1, level, market_price):
+                await self._flatten(symbol, pos)
+                continue
             if pos.trailing_placed:
                 continue
             if r_multiple >= TRAIL_AT_R:
@@ -469,17 +473,21 @@ class OpeningRangeBreakoutAlgo:
             return
         log(f"end-of-day flatten: closing {len(self.active)} position(s)")
         for symbol, pos in list(self.active.items()):
-            await self.backend.cancel(pos.hard_stop_id)
-            await self.backend.cancel(pos.trailing_id)
-            pos.hard_stop_id = None
-            pos.trailing_id = None
-            # Read the quote first: the backend stamps an order's arrival quote only from a
-            # line already streaming (app/core/arrivals.py), and at 15:55 most of these names
-            # have none, so 4 of the 5 end-of-day closes of 11-30..12-04 went out unmeasured by
-            # `execq` (the fifth, NVDA, is one the Quote Recorder streams). The read only measures: the close goes out whatever it returns.
-            await self.backend.quote(symbol)
-            if await self._close(symbol, pos):
-                await self._handle_exit(symbol, pos)
+            await self._flatten(symbol, pos)
+
+    @order_work
+    async def _flatten(self, symbol: str, pos: ActivePosition) -> None:
+        await self.backend.cancel(pos.hard_stop_id)
+        await self.backend.cancel(pos.trailing_id)
+        pos.hard_stop_id = None
+        pos.trailing_id = None
+        # Read the quote first: the backend stamps an order's arrival quote only from a
+        # line already streaming (app/core/arrivals.py), and at 15:55 most of these names
+        # have none, so 4 of the 5 end-of-day closes of 11-30..12-04 went out unmeasured by
+        # `execq` (the fifth, NVDA, is one the Quote Recorder streams). The read only measures: the close goes out whatever it returns.
+        await self.backend.quote(symbol)
+        if await self._close(symbol, pos):
+            await self._handle_exit(symbol, pos)
 
     async def _close(self, symbol: str, pos: ActivePosition) -> bool:
         """Close ``symbol`` (its stop and trail already cancelled). A close that fails puts a stop
