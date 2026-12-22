@@ -7,7 +7,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/health` | Connection, mode, client id, session, `market_data` (live / blocked), `ib_runtime` (ib_async's counts since the connect: requests by outcome, throttling, streams held, IB error codes) |
 | GET  | `/account/profile`, `/account/portfolio`, `/account/pnl` | Account summary, portfolio, daily/unrealized/realized P&L |
 | GET  | `/market/price/{symbol}`, `/market/quote/{symbol}` | Price; bid/ask/last/spread with `data_type` and `live`, and the touch's sizes `bid_size` / `ask_size` (shares) |
-| GET  | `/market/history/{symbol}` | Historical bars |
+| GET  | `/market/history/{symbol}` | Historical bars; without `use_rth`, intraday bars include extended hours and daily or longer bars are the regular session's (`close` = the 16:00 close) |
 | GET  | `/market/depth/{symbol}` | Level 2 book (needs a depth subscription), with `age_s` = seconds since IB last changed one of its rows (a frozen feed keeps old rows); `peek=true`: only a book already streaming, never takes a line (404 otherwise), with exchange per level, spread, imbalance, microprice |
 | GET  | `/market/depth/active` | the books streaming now (IBKR allows 3), who reads each, and `changed_s` (seconds since the book last changed) |
 | GET  | `/market/ticks/{symbol}?since=` | Tick-by-tick quotes and trades after sequence `since`; the first call starts the stream (2 symbols at most, 60 s linger) |

@@ -426,7 +426,8 @@ contents (PR #88 wiped the backtest data this way).
   (`GET /market/history/{symbol}`; IB not answering within 30 s is a 504, and while TWS has lost IB's servers bars, ticks, RVOL and flow are a 503 at once (`ib_connection.history_ib`), not an empty
   list, which means IB has no bars; so is a contract lookup not yet cached (`server_ib`: a quote / price / order of a new
   symbol, an option or index lookup), which IB's servers answer; optional `end` = ISO date / datetime, New
-  York time, to page back; `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted
+  York time, to page back; without `use_rth` intraday bars include extended hours, daily and longer ones
+  are the regular session's (`close` = 16:00, not the last after-hours trade); `adjusted=true` = IB `ADJUSTED_LAST` bars, back-adjusted
   for dividends and splits so close-to-close is total return — TRADES bars leave
   dividends out, e.g. BIL looks flat — ending now, so not with `end`; `index=CBOE`
   = the symbol is an index such as VIX / VIX3M / VIX9D / SPX: TRADES bars, no
