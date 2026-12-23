@@ -11,8 +11,11 @@ from contextvars import ContextVar
 
 ORDER_REF: ContextVar[str | None] = ContextVar("order_ref", default=None)
 ALGO_PREFIX = "algo:"
-# The key of an algo whose trades a language model decides starts with this: paper accounts only.
+# The key of an algo whose trades a language model decides starts with this.
 AGENT_PREFIX = "agent_"
+# Agents cleared to trade a live account, by key. Every other agent trades paper accounts only.
+# Clearing one is a reviewed change of this line, for that agent alone; no setting does it.
+LIVE_AGENTS: frozenset[str] = frozenset()
 _SAFE = re.compile(r"[^A-Za-z0-9:._-]")
 
 
@@ -28,9 +31,10 @@ def algo_key(ref: str | None) -> str | None:
 
 
 def paper_only(ref: str | None) -> bool:
-    """True for the tag of an agent (an algo key starting ``agent_``): the backend places its orders
-    on a paper account only (``ib_connection.order_ib``). No setting lifts that, only a code change."""
-    return (algo_key(ref) or ref or "").startswith(AGENT_PREFIX)
+    """True for the tag of an agent (an algo key starting ``agent_``) not cleared for live: the
+    backend places its orders on a paper account only (``ib_connection.order_ib``)."""
+    key = algo_key(ref) or ref or ""
+    return key.startswith(AGENT_PREFIX) and key not in LIVE_AGENTS
 
 
 def clean(ref: str | None) -> str | None:

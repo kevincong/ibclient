@@ -339,7 +339,8 @@ contents (PR #88 wiped the backtest data this way).
   tools set `manual:mcp`). Open orders and executions return `orderRef`
 - Agents are paper only: an algo whose trades a language model decides has a key starting `agent_`, and
   `order_ib()`, which every new order passes, answers its orders with a 403 unless every account TWS is
-  logged in to is a paper one (`order_tags.paper_only`); Start refuses it the same way. No setting lifts it.
+  logged in to is a paper one (`order_tags.paper_only`); Start refuses it the same way. No setting lifts it:
+  an agent goes live by being added to `order_tags.LIVE_AGENTS` (empty) in a reviewed change, one by one.
   `tests/test_paper_only.py` fails on a function that sends an order without `order_ib()`
 
 ## Core Features

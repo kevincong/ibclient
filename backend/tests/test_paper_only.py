@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core import order_tags
 from app.core.contracts import contracts
 from app.core.errors import PaperOnlyError
 from app.core.ib_connection import ib_connection
@@ -103,6 +104,20 @@ def test_other_orders_are_not_affected_on_a_live_account(account, path, owner):
     assert ib.placed
 
 
+def test_no_agent_is_cleared_for_live():
+    """Letting an agent trade real money is a decision of its own: change this test with it."""
+    assert frozenset() == order_tags.LIVE_AGENTS
+
+
+@pytest.mark.parametrize("path", STOCK_ROUTES)
+def test_clearing_one_agent_for_live_clears_no_other(account, monkeypatch, path):
+    """How an agent goes live one day, alone or beside its paper twin (another key)."""
+    monkeypatch.setattr(order_tags, "LIVE_AGENTS", frozenset({"agent_desk_live"}))
+    ib = account(["U1234567"])
+    assert send(path, AGENT).status_code == 403 and ib.placed == []
+    assert send(path, "algo:agent_desk_live").status_code == 200 and ib.placed
+
+
 @pytest.mark.parametrize("accounts", NOT_PAPER.values(), ids=NOT_PAPER)
 def test_an_agents_option_orders_are_refused_off_paper(opt_ib, accounts):  # noqa: F811
     opt_ib.managedAccounts = lambda: accounts
@@ -186,6 +201,14 @@ def test_start_refuses_an_agent_off_paper(agent_algo, monkeypatch, mode):
     r = api_request("POST", "/algos/agent_test/start")
     assert r.status_code == 403 and "paper account only" in r.json()["detail"]
     assert service._procs == {} and marks() == []
+
+
+def test_start_runs_an_agent_cleared_for_live_on_a_live_account(agent_algo, monkeypatch):
+    _, marks = agent_algo
+    monkeypatch.setattr(ib_connection, "mode", "live_trading")
+    monkeypatch.setattr(order_tags, "LIVE_AGENTS", frozenset({"agent_test"}))
+    assert api_request("POST", "/algos/agent_test/start").status_code == 200
+    assert _wait_for(lambda: marks().count("running") == 1)
 
 
 def test_start_runs_an_agent_on_paper_and_other_algos_anywhere(agent_algo, monkeypatch):
