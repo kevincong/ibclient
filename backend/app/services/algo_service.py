@@ -27,11 +27,11 @@ from collections import deque
 from datetime import datetime, timedelta
 
 from app.core import code_age
-from app.core.errors import BadRequestError, NotFoundError
+from app.core.errors import BadRequestError, NotFoundError, PaperOnlyError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
-from app.core.order_tags import algo_ref
+from app.core.order_tags import algo_ref, paper_only
 
 logger = logging.getLogger(__name__)
 
@@ -757,8 +757,11 @@ class AlgoService:
         running. ``sessions`` (algos with configurable sessions only) picks
         the sessions it trades, passed via its session env variable. The
         algo's ``run_env`` (its pinned configuration) is set on top of the
-        backend's environment."""
+        backend's environment. An agent (``order_tags.paper_only``) starts on a
+        connected paper account only."""
         algo = self._algo(key)
+        if paper_only(algo_ref(key)) and ib_connection.mode != "paper_trading":
+            raise PaperOnlyError(f"{algo['title']} starts on a paper account only")
         if (pid := self._running_pid(key)) is not None:
             raise BadRequestError(f"{algo['title']} is already running (pid {pid})")
         env = {**os.environ, **algo.get("run_env", {})}

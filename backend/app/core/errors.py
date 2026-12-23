@@ -10,6 +10,12 @@ class BadRequestError(AppError):
     status_code = 400
 
 
+class PaperOnlyError(AppError):
+    """An agent (``order_tags.paper_only``) asked to trade an account that isn't a paper one."""
+
+    status_code = 403
+
+
 class NotFoundError(AppError):
     status_code = 404
 
