@@ -824,7 +824,8 @@ time (about a second per trading day). `SimHTTP` replaces
   `vix_term` and `vol_managed`.
   `--universe` (`backtest/universe.py`) gives it point-in-time index
   membership (the S&P 500 history CSV, see the README): `ctx.members` and
-  the `ew:members` baseline. Delisted members have no IB bars, so it prints
+  the `ew:members` baseline. It warns of members whose bars are another company's (a reused ticker: under
+  $3M a day while in the index; `--drop-suspect` leaves them out). Delisted members have no IB bars, so it prints
   the share of the index it could price. `--factors` regresses each strategy's daily excess
   return on the Fama-French 5 factors + momentum (`backtest/factors.py`, `backtest/data/ff_factors`):
   alpha / year with a Newey-West t, betas, R^2, over the days the factor file covers (it ends a few
