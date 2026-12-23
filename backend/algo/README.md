@@ -697,8 +697,10 @@ each position once a day. Code keeps the limits ($100 risk and $2,000 a position
 a day), the stops (GTC, at the broker) and the last day, closed at 15:50. **Paper accounts only**: the
 backend refuses its orders on a live one.
 
-**In development.** Nothing feeds it news yet, so it would only wait. It has no backtest and no evidence of
-an edge. How it works, its limits, its cost and how to test it: [agents/README.md](../agents/README.md).
+The news is 8-K filings, collected from the SEC every minute (`SEC_USER_AGENT`).
+
+**In development.** It has no backtest and no evidence of an edge. How it works, its limits, its cost and
+how to test it: [agents/README.md](../agents/README.md).
 
 - Its positions and their reasons are in `logs/agent_desk.book.json`, written before each order goes out,
   so a restart finds them again.
@@ -844,6 +846,7 @@ If you start/stop them manually:
 | `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
 | `AGENT_EXCLUDE`       | empty (never trade these)   | agent desk    |
 | `AGENT_DAILY_USD`     | `15` ($ of Claude calls a day, all agents) | agent desk |
+| `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |

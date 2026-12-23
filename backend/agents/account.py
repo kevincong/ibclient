@@ -36,6 +36,10 @@ KEEP_EVENTS = 500
 SETTLE = timedelta(seconds=60)  # a fresh fill may not show in the positions yet
 
 
+class NotNow(Refused):
+    """No, but maybe later today."""
+
+
 class WrongAccount(RuntimeError):
     """The backend is logged in to another kind of account than this one was set up for."""
 
@@ -168,13 +172,13 @@ class Account:
     # --- what the model is shown ---
 
     async def facts(self, symbol: str) -> Facts | None:
-        """None without a two-sided quote or 15 daily bars."""
+        """None without a current two-sided quote or 15 daily bars."""
         quote = await self.backend.quote(symbol) or {}
         bars = await self.backend.history(symbol, "1 day", "2 M", use_rth=True)
         today = now_ny().date().isoformat()
         past = [b for b in bars if _iso(b["date"]) < today]
         day_range = atr(past)
-        if not quote.get("bid") or not quote.get("ask") or not day_range:
+        if not quote.get("bid") or not quote.get("ask") or not quote.get("live") or not day_range:
             return None
         price = (quote["bid"] + quote["ask"]) / 2
         closes = [float(b["close"]) for b in past]
@@ -456,10 +460,9 @@ class Account:
 
     # --- checks ---
 
-    async def _checked(self, idea: Idea) -> tuple[float, int, float]:
-        """(limit price, shares, stop) of the order, or a refusal. Every limit is checked here."""
-        symbol, side, facts, limits = idea.symbol, idea.side, idea.facts, self.limits
-        now = now_ny()
+    async def room(self) -> None:
+        """``Refused`` while no new position may be opened here, whatever the stock."""
+        limits, now = self.limits, now_ny()
         if not is_rth(now) or not FIRST_ENTRY <= now.time() < close_shifted(LAST_ENTRY, now):
             last = close_shifted(LAST_ENTRY, now)
             raise Refused(
@@ -468,14 +471,8 @@ class Account:
         health = await self._connected()
         if not (health.get("market_data") or {}).get("live"):
             raise Refused("Prices are delayed right now.")
-        if symbol in self.excluded:
-            raise Refused(f"{symbol} is traded by another strategy.")
-        if idea.event in self.book.events:
-            raise Refused("There was an order for this news already.")
         if self.book.entries(now.date()) >= limits.entries_per_day:
             raise Refused(f"Today's {limits.entries_per_day} new positions are used up.")
-        await self._free(symbol)
-        await self._sync()
         if len(self.book.positions) >= limits.positions:
             raise Refused(f"{limits.positions} positions are open, the most allowed.")
         fills = await self.backend.executions()
@@ -483,23 +480,44 @@ class Account:
             raise Refused("Today's trades can't be read right now.")
         if realized_today(fills, self.ref, now) <= -limits.day_loss_usd:
             raise Refused("Today's loss limit is reached.")
+
+    async def screen(self, symbol: str) -> Facts:
+        """The numbers of a stock that may be traded here. Asked before the model is, since a study
+        costs money, and again before the order."""
+        limits = self.limits
+        if symbol in self.excluded:
+            raise Refused(f"{symbol} is traded by another strategy.")
         info = await self.backend.contract_info(symbol) or {}
         if info.get("stockType") not in STOCK_TYPES or info.get("primaryExchange") not in EXCHANGES:
             raise Refused(f"{symbol} isn't a listed company stock.")
-        quote = await self.backend.quote(symbol) or {}
-        bid, ask = quote.get("bid"), quote.get("ask")
-        if not bid or not ask or not quote.get("live"):
-            raise Refused(f"There is no current price for {symbol}.")
-        price = (bid + ask) / 2
-        if price < limits.min_price:
-            raise Refused(f"{symbol} costs {price:.2f}, under the {limits.min_price:g} minimum.")
-        if (ask - bid) / price > limits.max_spread:
-            raise Refused(f"The spread is {(ask - bid) / price:.2%} of the price, too wide.")
-        if abs(price - facts.price) > limits.max_drift * facts.day_range:
-            raise Refused(f"The price went from {facts.price:.2f} to {price:.2f} meanwhile.")
+        facts = await self.facts(symbol)
+        if facts is None:
+            raise NotNow(f"There is no current price for {symbol}.")
+        if facts.price < limits.min_price:
+            raise Refused(
+                f"{symbol} costs {facts.price:.2f}, under the {limits.min_price:g} minimum."
+            )
+        if facts.day_range < limits.min_range * facts.price:
+            raise Refused(f"{symbol} moves only {facts.day_range / facts.price:.1%} a day.")
+        if facts.spread > limits.max_spread:
+            raise NotNow(f"The spread is {facts.spread:.2%} of the price, too wide.")
+        await self._free(symbol)
+        return facts
+
+    async def _checked(self, idea: Idea) -> tuple[float, int, float]:
+        """(limit price, shares, stop) of the order, or a refusal. Every limit is checked here."""
+        symbol, side, limits = idea.symbol, idea.side, self.limits
+        await self._sync()
+        await self.room()
+        if idea.event in self.book.events:
+            raise Refused("There was an order for this news already.")
+        facts, shown = await self.screen(symbol), idea.facts.price
+        if abs(facts.price - shown) > limits.max_drift * facts.day_range:
+            raise Refused(f"The price went from {shown:.2f} to {facts.price:.2f} meanwhile.")
         if side < 0 and await self.backend.ssr(symbol) is not False:
             raise Refused(f"{symbol} can't be sold short today.")
-        limit = round((ask if side > 0 else bid) * (1 + side * CROSS), 2)
+        touch = facts.price * (1 + side * facts.spread / 2)
+        limit = round(touch * (1 + side * CROSS), 2)
         distance = idea.stop_ranges * facts.day_range
         risk = limits.risk_usd * idea.conviction
         shares = int(min(risk / distance, limits.position_usd / limit))
@@ -532,11 +550,11 @@ class Account:
         strategies in one stock would trade each other's position."""
         held, orders = await self.backend.positions_or_none(), await self.backend.open_orders()
         if held is None or orders is None:
-            raise Refused("The account can't be read right now.")
+            raise NotNow("The account can't be read right now.")
         if (held.get(symbol) or {}).get("position"):
-            raise Refused(f"{symbol} is held already.")
+            raise NotNow(f"{symbol} is held already.")
         if any(o.get("symbol") == symbol for o in orders):
-            raise Refused(f"There is an order for {symbol} already.")
+            raise NotNow(f"There is an order for {symbol} already.")
 
     async def _current(self, symbol: str) -> Holding:
         """The position as it stands now, ready to be changed."""

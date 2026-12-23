@@ -96,8 +96,8 @@ them: see [Private algos](backend/algo/README.md#private-algos).
 ## Trading agents
 
 **In development: no agent runs yet, and there is no evidence that one makes money.** An agent is an
-algo whose decisions Claude makes. It reads a piece of news about a stock, decides whether to trade it,
-and looks after the position for up to ten trading days.
+algo whose decisions Claude makes. It reads the filings companies send to the SEC, decides whether to trade
+one, and looks after the position for up to ten trading days.
 
 - **It places its own orders, on paper accounts only.** The backend refuses an agent's order on a live
   account. No setting lifts that.

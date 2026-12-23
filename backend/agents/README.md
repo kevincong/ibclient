@@ -5,8 +5,8 @@ decides whether to trade it, and looks after the position. It places its own ord
 account only**, through limits that code checks.
 
 > [!NOTE]
-> In development: the workflow below works and is tested, but nothing feeds it news yet, so no agent
-> runs. There is no evidence that it makes money.
+> In development: the workflow below works and is tested, but no agent has traded yet. There is no
+> evidence that it makes money.
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,7 @@ flowchart LR
 | File | What it does |
 |---|---|
 | [`algo/agent_desk_algo.py`](../algo/agent_desk_algo.py) | the process: when to think, and the stops and last days in between |
+| `sec.py` | the news: 8-K filings from the SEC, as text |
 | `inbox.py` | the news still to be looked at, a file each |
 | `desk.py` | the two jobs, `study` and `review`: what the model is shown, and its tools |
 | `account.py` | one brokerage account: every limit, the orders, the stops, the agent's own records |
@@ -46,7 +47,7 @@ this, only be told no and why:
 | Size | $2,000 per position, 5 positions, 3 new ones a day |
 | Bad day | no new position after losing $200 |
 | When | 9:35 to 15:45 New York time, with current prices |
-| What | listed company stocks from $5, spread up to 0.25%; nothing another algo or a manual order holds |
+| What | listed company stocks from $5 that move at least 1% a day, spread up to 0.25%; nothing another algo or a manual order holds |
 | Price | no more than half a daily range from what the model was shown |
 | Shorts | not under the short sale rule, nor when that is unknown |
 
@@ -55,18 +56,37 @@ tells it to do.
 
 ## The process
 
-`agent_desk` on the dashboard, started and stopped like any algo. Two loops run side by side, so a model
-that thinks for a minute never holds up a stop:
+`agent_desk` on the dashboard, started and stopped like any algo. Three loops run side by side, so a
+model that thinks for a minute never holds up a stop:
 
+- **Collect**, every minute from 6:00 to 22:00: new filings of listed companies go to the inbox.
 - **Watch**, every 15 s: notices a stop that filled, keeps one stop on each position, closes a position
   whose stop should have fired and didn't, and closes each position at 15:50 on its last day.
-- **Think**, one thing at a time from 9:35 to 15:45: the next piece of news, else a review of each
-  position once a day from 10:00. News about a stock it holds becomes a review of that position.
+- **Think**, one thing at a time from 9:35 to 15:45: news about a position (a review of it), else news
+  about another stock, else a review of each position once a day from 10:00.
 
-News waits in `backtest/data/agent_desk/inbox/`, one JSON file each (`id`, `symbol`, `time`, `source`,
-`title`, `text`), and moves to `done/` once it is dealt with. It waits there while the API is down or the
-sign-in has ended, while prices are delayed and once the day's money is spent; news older than four days
-is put aside.
+## The news
+
+A US company files an 8-K with the SEC within four business days of an important event: results, a deal, a
+new CEO. Most file their press release with it. On an ordinary day about 150 come from listed companies,
+most of them in the hour after the close, so most news is studied the next morning.
+
+Code sorts it before a study costs money:
+
+1. Filings about votes, bylaws, new debt or exhibits alone are left out, and so are corrections.
+2. At 9:35 each stock is checked against the limits above. One that can't be traded is put aside. A spread
+   that is too wide just after the open is looked at again a quarter of an hour later.
+3. The stock that moved most since the last close is studied first, measured in its daily ranges. Big
+   moves on news have tended to go on (Chan 2003, Savor 2012), and only a few positions fit in a day.
+4. Once no position can be opened any more, nothing is studied.
+
+News counts for one trading day: what came out since 15:45 of the day before. It waits in
+`backtest/data/agent_inbox/`, a JSON file each (`id`, `symbol`, `time`, `source`, `title`, `text`), also
+while the API is down, the sign-in has ended, prices are delayed or the day's money is spent. Then it
+moves to a folder that says what became of it. You can add a file by hand.
+
+The SEC asks automated programs for a name and an address: set `SEC_USER_AGENT` in `.env`. It is sent to
+www.sec.gov only. Without it no news is collected.
 
 Without access to Claude it doesn't start, unless it holds positions: those it still watches. While it is
 stopped its positions keep their stops, but nobody closes them on their last day.
@@ -121,15 +141,16 @@ call per running agent over it. A call cut off by the time limit may be billed w
 ## Records
 
 `backtest/data/agent_desk/<day>/`: `runs.jsonl` (each run with its whole conversation), `calls.jsonl`
-(each paid call), `orders.jsonl` (each order asked for, per account, and what became of it). They stay
-on this machine and in your own backup.
+(each paid call), `orders.jsonl` (each order asked for, per account, and what became of it),
+`events.jsonl` (each piece of news with its stock's numbers, or why it wasn't traded). They stay on this
+machine and in your own backup.
 
 ## Testing it
 
 ```bash
 pip install -r requirements-agents.txt          # the Anthropic SDK; the backend doesn't need it
 cd backend
-pytest tests/test_agents_core.py tests/test_agents_workflow.py tests/test_agent_desk_algo.py
+pytest tests/test_agent*.py
 ```
 
 They take seconds, with no network and no cost: scripted answers stand in for Claude's.
@@ -140,7 +161,7 @@ and days pass, and through the real backend with a fake IB, down to the orders I
 Against the real things, from the repo root:
 
 ```bash
-python scripts/agent_smoke.py               # free: SDK, Claude access, today's cost, the account
+python scripts/agent_smoke.py               # free: SDK, Claude access, cost, account, SEC
 python scripts/agent_smoke.py --claude      # one real run with the small model, under a cent
 python scripts/agent_smoke.py --orders T    # PAPER, regular hours: the whole workflow with real orders
 ```

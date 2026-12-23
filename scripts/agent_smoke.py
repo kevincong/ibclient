@@ -5,7 +5,8 @@ the running backend, and on request the Claude API and paper TWS.
 Usage: scripts/agent_smoke.py [--backend URL] [--claude] [--orders SYMBOL]
 
 Always, free and read-only: the SDK, Claude access (asks the API for the two models, no tokens), what
-was spent today against the cap, and whether the backend is on an account agents have limits for.
+was spent today against the cap, whether the backend is on an account agents have limits for, and
+whether filings can be read from the SEC (a handful of requests with ``SEC_USER_AGENT``).
 
 ``--claude``: one real run of the loop with the small model: read a number with a tool, answer with
 another. Costs well under a cent, counts toward the daily cap and is journaled.
@@ -35,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "algo"), str(ROOT / "scripts")]
 
 import anthropic  # noqa: E402
+import httpx  # noqa: E402
 from backtest.redact import mask  # noqa: E402
 from fee_probe import EXCLUDED, add_exclusions, algo_symbols, check_health  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
@@ -43,9 +45,11 @@ from agents import config  # noqa: E402
 from agents.account import Account, Book  # noqa: E402
 from agents.desk import Desk  # noqa: E402
 from agents.events import Event  # noqa: E402
+from agents.inbox import fresh_since  # noqa: E402
 from agents.journal import Journal  # noqa: E402
 from agents.llm import Claude  # noqa: E402
 from agents.loop import Tool, run_agent  # noqa: E402
+from agents.sec import Edgar  # noqa: E402
 from app.core.market_calendar import now_ny  # noqa: E402
 from utils import BackendClient, OwnershipLedger  # noqa: E402
 
@@ -90,7 +94,26 @@ async def setup(report: Report, client: BackendClient, journal: Journal) -> bool
         f"agents have limits for this account ({health.get('mode')})",
         limits or "none",
     )
+    await news(report)
     return access
+
+
+async def news(report: Report) -> None:
+    if not (contact := os.environ.get("SEC_USER_AGENT")):
+        report(None, "news from the SEC", "SEC_USER_AGENT isn't set")
+        return
+    edgar, since = Edgar(contact), fresh_since(now_ny())
+    try:
+        filings = await edgar.filings(since)
+        last = await edgar.read(filings[-1]) if filings else None
+    except httpx.HTTPError as e:
+        report(False, "news from the SEC", f"{type(e).__name__}: {e}")
+    else:
+        text = f", the last {last.symbol} with {len(last.text):,} characters" if last else ""
+        ok = last is None or len(last.text) > 100
+        report(ok, "news from the SEC", f"{len(filings)} filings since {since:%a %H:%M}{text}")
+    finally:
+        await edgar.aclose()
 
 
 # --- --claude ---

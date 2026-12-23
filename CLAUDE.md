@@ -92,7 +92,7 @@ backend/
   │                    #   desk.py (study news / review a position: prompts + tools), account.py (one account: every
   │                    #   limit, orders, stops, `guard()`, the agent's book), loop.py (one run: tools until a decision),
   │                    #   llm.py (every Claude call: price, daily cap `AGENT_DAILY_USD`, saved replies, simulated time),
-  │                    #   journal.py, inbox.py (news still to be looked at), config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
+  │                    #   journal.py, sec.py (8-K filings as text; `SEC_USER_AGENT`, sent to www.sec.gov only), inbox.py (news still to be looked at), config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
   │                    #   the model is never told which kind of account it trades (a test reads all it is shown). Needs
   │                    #   requirements-agents.txt; the backend never imports it (the Docker image lacks the SDK)
   ├── backtest/        # Backtester: runs the algos on a simulated backend (README.md)
@@ -1206,8 +1206,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   `logs/option_regime_journal.csv`. Tested end to end against the real app
   over a fake IB (`tests/test_option_regime.py`).
 
-- `agent_desk_algo.py` — the agents' process (`backend/agents`, its README): Claude studies a piece of news from
-  the inbox (`backtest/data/agent_desk/inbox/`, a JSON file each; nothing fills it yet), opens a position for 1 to 10
+- `agent_desk_algo.py` — the agents' process (`backend/agents`, its README): a collect loop puts new 8-K filings of
+  listed companies into the inbox (`backtest/data/agent_inbox/`, a JSON file each; news counts for one trading day,
+  `fresh_since`; never from the simulator). Claude studies them one at a time, the stock that moved most first
+  (`Account.screen` and `room` refuse before a study costs money), opens a position for 1 to 10
   trading days or passes, and reviews each position once a day from 10:00. A watch loop beside it, never held up by a
   model that thinks: `Account.sync` every 15 s, `guard()` every minute (one GTC stop for exactly the shares held), the
   `stop_failed` backstop, and the close at 15:50 (close-shifted) of the last day. `logs/agent_desk.book.json` holds the

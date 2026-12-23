@@ -3,6 +3,8 @@
 import os
 from dataclasses import dataclass
 
+import app.core.config  # noqa: F401  reads .env, also when an agent is started by hand
+
 TRADER = "claude-opus-5-6"
 TRIAGE = "claude-haiku-5-5"
 
@@ -55,6 +57,7 @@ class TradeLimits:
     day_loss_usd: float  # no new position once today's realized loss reaches it
     min_price: float = 5.0
     max_spread: float = 0.0025  # as a share of the price
+    min_range: float = 0.01  # average daily range as a share of the price: a stock being taken over
     max_drift: float = 0.5  # the price since the model was shown it, in average daily ranges
 
 

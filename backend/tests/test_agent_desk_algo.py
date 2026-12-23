@@ -5,6 +5,7 @@ order, and stopping when it should."""
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import replace
@@ -12,13 +13,15 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import agent_desk_algo as module
+import httpx
 import pytest
 from backtest import vclock
 
 from agents import config
-from agents.inbox import Inbox
+from agents.inbox import Inbox, fresh_since
 from agents.journal import Journal
 from agents.llm import Claude
+from agents.sec import Filing
 from app.core.market_calendar import NY, now_ny
 from tests.test_agents_core import Api, reply
 from tests.test_agents_workflow import FRIDAY, MONDAY, NEWS, day, market, opens, passes, until
@@ -32,8 +35,9 @@ EARLY = replace(NEWS, time=FRIDAY - timedelta(minutes=30))
 class Run:
     """``Run(...).until(when)``: the process from Friday 9:30 on; ``meanwhile`` runs beside it."""
 
-    def __init__(self, tmp_path, sessions, *script, news=(EARLY,), cap=5.0):
+    def __init__(self, tmp_path, sessions, *script, news=(EARLY,), cap=5.0, source=None):
         self.path, self.backend, self.cap = tmp_path, market(tmp_path, sessions), cap
+        self.source = source
         self.api, self.logs = Api(*script, simulated=True), []
         self.inbox = Inbox(tmp_path / "inbox")
         for event in news:
@@ -41,7 +45,7 @@ class Run:
 
     def algo(self):
         claude = Claude(Journal(self.path / "journal"), cap_usd=self.cap, client=self.api.client)
-        algo = module.AgentDeskAlgo(claude, self.inbox)
+        algo = module.AgentDeskAlgo(claude, self.inbox, self.source)
         algo.backend.http = self.backend.client()
         return algo
 
@@ -69,16 +73,23 @@ class Run:
     def stops(self):
         return [(o.quantity, o.stop) for o in self.backend.broker.live.values()]
 
+    @property
+    def waiting(self):
+        return [event.id for event in self.inbox.waiting(FRIDAY)]
+
     def asked(self):
         j = Journal(self.path / "journal")
         return [(r["kind"], r["event"], r["reason"]) for r in j.read("runs.jsonl", j._today())]
 
-    def said(self, text):
-        return [line for line in self.logs if text in line]
+    def looks(self):
+        j = Journal(self.path / "journal")
+        rows = j.read("events.jsonl", j._today())
+        return [(r["symbol"], r.get("not_traded") or r.get("not_now") or r["moved"]) for r in rows]
 
 
 @pytest.fixture(autouse=True)
 def log(monkeypatch):
+    monkeypatch.delenv("SEC_USER_AGENT", raising=False)
     lines = []
     monkeypatch.setattr(module, "log", lambda line: lines.append(f"{now_ny():%a %H:%M:%S} {line}"))
     return lines
@@ -109,7 +120,7 @@ def test_a_trade_from_the_news_to_its_last_day(tmp_path, log):
     assert [x[:9] for x in log if " review: " in x] == ["Mon 10:00", "Tue 10:00"]
 
 
-def test_news_waits_for_the_market_and_is_taken_in_order(tmp_path):
+def test_news_waits_for_the_market_and_is_studied_once(tmp_path):
     late = replace(EARLY, id="n2", time=EARLY.time + timedelta(minutes=5))
     r = Run(tmp_path, [day(100)], passes(), passes(), news=(late, EARLY))
     seen = []
@@ -120,7 +131,7 @@ def test_news_waits_for_the_market_and_is_taken_in_order(tmp_path):
 
     r.until(FRIDAY + timedelta(minutes=10), meanwhile=before_the_open)
     assert seen == [0] and [a[1] for a in r.asked()] == ["n1", "n2"]
-    assert r.inbox.next(FRIDAY) is None
+    assert r.waiting == []
     assert not r.inbox.put(EARLY)  # dealt with: the same news isn't studied again
 
 
@@ -252,11 +263,11 @@ def test_an_api_that_is_down_for_an_hour_loses_no_news(tmp_path, log):
     """Calls that never got through cost nothing, so they don't count."""
     r = Run(tmp_path, [day(100)], *[529] * 60)
     r.until(FRIDAY + timedelta(minutes=50))
-    assert {a[2][:16] for a in r.asked()} == {"Claude API error"} and r.inbox.next(FRIDAY)
+    assert {a[2][:16] for a in r.asked()} == {"Claude API error"} and r.waiting == ["n1"]
     assert len(r.asked()) == 6  # from 9:35 on, after 1, 2, 4, 8 and 15 minutes: not every minute
     r.api.script = [passes()]
     r.until(FRIDAY + timedelta(hours=2), start=FRIDAY + timedelta(minutes=50))
-    assert r.asked()[-1][2] == "pass_event" and r.inbox.next(FRIDAY) is None
+    assert r.asked()[-1][2] == "pass_event" and r.waiting == []
 
 
 def test_a_sign_in_that_ends_keeps_the_news_until_the_next_one(tmp_path):
@@ -269,7 +280,7 @@ def test_a_question_that_fails_after_a_paid_answer_is_not_asked_for_ever(tmp_pat
     half = [reply("Hm."), 529]  # an answer without a decision, then nothing
     r = Run(tmp_path, [day(100)], *half * 9)
     r.until(FRIDAY + timedelta(hours=2))
-    assert len(r.asked()) == module.TRIES and r.inbox.next(FRIDAY) is None
+    assert len(r.asked()) == module.TRIES and r.waiting == []
 
 
 def test_a_bug_while_studying_does_not_repeat_for_ever(tmp_path, log, monkeypatch):
@@ -286,17 +297,17 @@ def test_a_bug_while_studying_does_not_repeat_for_ever(tmp_path, log, monkeypatc
 def test_news_that_cannot_be_filed_away_is_not_studied_for_ever(tmp_path, monkeypatch):
     """A full disk, say: every study costs money."""
     r = Run(tmp_path, [day(100)], *[passes()] * 9)
-    monkeypatch.setattr(r.inbox, "done", lambda event: None)
+    monkeypatch.setattr(r.inbox, "aside", lambda *args: None)
     r.until(FRIDAY + timedelta(hours=2))
     assert len(r.api.requests) == module.TRIES
 
 
 def test_the_other_algos_stocks_are_left_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "EXCLUDE", frozenset({"XYZ"}))
-    r = Run(tmp_path, [day(100)], opens(), passes())
+    r = Run(tmp_path, [day(100)])
     r.until(FRIDAY + timedelta(minutes=10))
-    answer = r.api.requests[1]["messages"][-1]["content"][0]["content"]
-    assert answer == "XYZ is traded by another strategy." and r.held == {}
+    assert r.api.requests == [] and r.waiting == []
+    assert r.looks() == [("XYZ", "XYZ is traded by another strategy.")]
 
 
 def test_a_lasting_error_is_logged_once(tmp_path, log):
@@ -317,7 +328,7 @@ def test_a_lasting_error_is_logged_once(tmp_path, log):
 def test_news_waits_when_the_day_s_money_is_spent(tmp_path, log):
     r = Run(tmp_path, [day(100)], cap=0.0)
     r.until(FRIDAY + timedelta(hours=1))
-    assert r.api.requests == [] and r.inbox.next(FRIDAY).id == "n1"
+    assert r.api.requests == [] and r.waiting == ["n1"]
     assert len([x for x in log if "paused: $0 spent" in x]) == 1
 
 
@@ -331,7 +342,7 @@ def test_news_waits_while_prices_are_delayed(tmp_path):
         algo.backend.market_data_live = no
 
     r.until(FRIDAY + timedelta(hours=1), meanwhile=delayed)
-    assert r.api.requests == [] and r.inbox.next(FRIDAY).id == "n1"
+    assert r.api.requests == [] and r.waiting == ["n1"]
 
 
 def test_a_restart_goes_on_where_it_was(tmp_path, log):
@@ -416,7 +427,202 @@ def test_no_access_is_told_from_a_bug(tmp_path, monkeypatch):
     assert problem == "no Claude API access: sign in or set ANTHROPIC_API_KEY"
 
 
+# --- which news it studies ---
+
+
+def piece(symbol, id_=None, minutes=-30):
+    out = FRIDAY + timedelta(minutes=minutes)
+    return replace(NEWS, id=id_ or symbol, symbol=symbol, time=out)
+
+
+def town(tmp_path, **prices):
+    """Several stocks that closed at 100 yesterday, each with its price today."""
+    for symbol, price in prices.items():
+        market(tmp_path, [day(price)], symbol)
+    return tuple(piece(symbol) for symbol in prices)
+
+
+def test_the_stock_that_moved_most_is_studied_first(tmp_path):
+    news = town(tmp_path, CALM=100.5, JUMP=109, FALL=93)
+    r = Run(tmp_path, [day(100)], *[passes()] * 3, news=news)
+    r.until(FRIDAY + timedelta(minutes=20))
+    symbols = re.findall(r"News about (\w+)", json.dumps(r.api.requests))
+    assert symbols == ["JUMP", "FALL", "CALM"]
+    moved = dict(r.looks())
+    assert moved == pytest.approx({"JUMP": 4.5, "FALL": 3.5, "CALM": 0.25}, abs=0.1)
+
+
+def test_once_no_position_can_be_opened_nothing_is_studied(tmp_path, log, monkeypatch):
+    limits = replace(config.TRADE_LIMITS["paper_trading"], entries_per_day=1)
+    monkeypatch.setitem(config.TRADE_LIMITS, "paper_trading", limits)
+    news = town(tmp_path, JUMP=109, FALL=93)
+    r = Run(tmp_path, [day(100)], opens(), news=news)
+    r.until(FRIDAY + timedelta(hours=2))
+    assert list(r.held) == ["JUMP"] and len(r.api.requests) == 1 and r.waiting == ["FALL"]
+    said = [x for x in log if "news waits (1): Today's 1 new positions are used up." in x]
+    assert len(said) == 1
+
+
+def test_a_stock_that_cannot_be_traded_costs_nothing(tmp_path, monkeypatch):
+    """Under $5, and one that hardly moves any more because it is being bought."""
+    news = town(tmp_path, PENNY=3, STILL=100)
+    still = {"open": 100, "high": 100.2, "low": 99.9, "close": 100}
+    r = Run(tmp_path, [day(100)], news=news)
+    real = module.BackendClient.history
+
+    async def history(self, symbol, *args, **kwargs):
+        bars = await real(self, symbol, *args, **kwargs)
+        return [b | still for b in bars] if symbol == "STILL" else bars
+
+    monkeypatch.setattr(module.BackendClient, "history", history)
+    r.until(FRIDAY + timedelta(minutes=30))
+    assert r.api.requests == [] and r.waiting == []
+    looks = dict(r.looks())
+    assert "under the 5 minimum" in looks["PENNY"] and "moves only 0.3% a day" in looks["STILL"]
+
+
+def test_a_spread_too_wide_at_the_open_is_looked_at_again(tmp_path):
+    r = Run(tmp_path, [day(100)], passes())
+
+    async def wide(algo):
+        real = algo.backend.quote
+
+        async def quote(symbol):
+            got = await real(symbol)
+            return (
+                got | {"bid": 99.0, "ask": 101.0}
+                if now_ny() < FRIDAY + timedelta(minutes=30)
+                else got
+            )
+
+        algo.backend.quote = quote
+
+    r.until(FRIDAY + timedelta(minutes=45), meanwhile=wide)
+    looks = r.looks()
+    assert ["too wide" in str(why) for _, why in looks] == [True, True, False]  # 9:35, 9:50, 10:05
+    assert [a[2] for a in r.asked()] == ["pass_event"]
+
+
+def test_one_odd_stock_does_not_hold_up_the_others(tmp_path, log, monkeypatch):
+    news = town(tmp_path, ODD=100, JUMP=109)
+    r = Run(tmp_path, [day(100)], passes(), news=news)
+    real = module.Account.screen
+
+    async def screen(self, symbol):
+        if symbol == "ODD":
+            raise ZeroDivisionError("no volume")
+        return await real(self, symbol)
+
+    monkeypatch.setattr(module.Account, "screen", screen)
+    r.until(FRIDAY + timedelta(minutes=30))
+    assert len(r.api.requests) == 1 and r.waiting == ["ODD"]
+    assert len([x for x in log if "[ODD] look error: ZeroDivisionError" in x]) == 1
+
+
+# --- collecting news ---
+
+
+class Source:
+    """The SEC: ``filings`` appear at their time; a read of one named in ``broken`` fails."""
+
+    def __init__(self, *events, broken=()):
+        self.events, self.broken = events, broken
+        self.polls, self.read_ids = [], []
+
+    async def filings(self, since):
+        self.polls.append((now_ny(), since))
+        listed = [e for e in self.events if since < e.time <= now_ny()]
+        return [Filing(replace(e, text=""), f"/{e.id}") for e in listed]
+
+    async def read(self, filing):
+        self.read_ids.append(filing.event.id)
+        if filing.event.id in self.broken:
+            raise httpx.ConnectError("no route")
+        return next(e for e in self.events if e.id == filing.event.id)
+
+    async def aclose(self):
+        pass
+
+
+def test_filings_are_collected_from_six_and_studied_after_the_open(tmp_path):
+    source = Source(piece("XYZ", "early", -180), piece("XYZ", "late", 60))
+    r = Run(tmp_path, [day(100)], passes(), passes(), news=(), source=source)
+    r.until(FRIDAY + timedelta(hours=2), start=FRIDAY.replace(hour=5))
+    assert [a[1] for a in r.asked()] == ["early", "late"]
+    assert source.read_ids == ["early", "late"]  # each read once
+    first, since = source.polls[0]
+    assert f"{first:%H:%M}" == "06:00" and f"{since:%a %H:%M}" == "Thu 15:45"
+    assert source.polls[-1][1] > FRIDAY + timedelta(hours=1)  # not the whole day again
+
+
+def test_filings_on_the_other_algos_stocks_are_not_even_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "EXCLUDE", frozenset({"XYZ"}))
+    source = Source(piece("XYZ"))
+    r = Run(tmp_path, [day(100)], news=(), source=source)
+    r.until(FRIDAY + timedelta(minutes=10))
+    assert source.polls and source.read_ids == [] and r.waiting == []
+
+
+def test_nothing_is_collected_at_night_or_on_a_weekend(tmp_path):
+    source = Source()
+    r = Run(tmp_path, [day(100)], news=(), source=source)
+    r.until(MONDAY.replace(hour=5), start=FRIDAY.replace(hour=21))
+    assert {f"{at:%a %H}" for at, _ in source.polls} == {"Fri 21", "Fri 22"}
+
+
+def test_a_filing_that_cannot_be_read_does_not_hold_up_the_others(tmp_path):
+    source = Source(piece("XYZ", "bad"), piece("XYZ", "good"), broken=("bad",))
+    r = Run(tmp_path, [day(100)], passes(), news=(), source=source)
+    r.until(FRIDAY + timedelta(hours=2))
+    assert [a[1] for a in r.asked()] == ["good"] and source.read_ids.count("bad") == module.TRIES
+
+
+def test_when_nothing_can_be_read_it_waits_a_quarter_of_an_hour(tmp_path, log):
+    ids = ("a", "b", "c", "d")
+    source = Source(*(piece("XYZ", i) for i in ids), broken=ids)
+    r = Run(tmp_path, [day(100)], news=(), source=source)
+    r.until(FRIDAY + timedelta(minutes=20))
+    assert [f"{at:%H:%M}" for at, _ in source.polls][:2] == ["09:30", "09:45"]
+    assert source.read_ids[:3] == ["a", "b", "c"]
+    assert len([x for x in log if "collect error: ConnectError" in x]) == 1
+
+
+def test_without_a_contact_line_no_news_is_collected(tmp_path, log):
+    r = Run(tmp_path, [day(100)], news=())
+    r.until(FRIDAY + timedelta(minutes=1))
+    assert any("no news is collected: SEC_USER_AGENT isn't set" in x for x in log)
+
+
+def test_the_simulator_never_asks_the_real_sec(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEC_USER_AGENT", "somebody")
+    r = Run(tmp_path, [day(100)], news=())
+    seen = []
+
+    async def look(algo):
+        seen.append(algo.news)
+
+    r.until(FRIDAY + timedelta(minutes=1), meanwhile=look)
+    assert seen == [None]
+
+
 # --- the inbox ---
+
+
+@pytest.mark.parametrize(
+    "now, since",
+    [
+        ("2026-12-22 09:00", "2026-12-21 15:45"),
+        ("2026-12-22 15:44", "2026-12-21 15:45"),
+        ("2026-12-22 15:45", "2026-12-22 15:45"),
+        ("2026-12-21 10:00", "2026-12-18 15:45"),  # Monday: since Friday
+        ("2026-12-19 12:00", "2026-12-18 15:45"),
+        ("2026-12-24 12:44", "2026-12-23 15:45"),
+        ("2026-12-28 09:35", "2026-12-24 12:45"),  # after the half day before Christmas
+    ],
+)
+def test_news_counts_for_one_trading_day(now, since):
+    when = datetime.strptime(now, "%Y-%m-%d %H:%M").replace(tzinfo=NY)
+    assert f"{fresh_since(when):%Y-%m-%d %H:%M}" == since
 
 
 def test_the_inbox_puts_old_and_unreadable_news_aside(tmp_path):
@@ -425,7 +631,7 @@ def test_the_inbox_puts_old_and_unreadable_news_aside(tmp_path):
     assert inbox.put(old) and inbox.put(NEWS) and not inbox.put(NEWS)
     (tmp_path / "0-broken.json").write_text('{"id": "x"')
     (tmp_path / "1-naive.json").write_text(json.dumps({"id": "y", "time": "2026-11-13T09:00:00"}))
-    assert inbox.next(FRIDAY) == NEWS
+    assert inbox.waiting(FRIDAY) == [NEWS]
     aside = {p.parent.name: p.name for p in tmp_path.rglob("*.json") if p.parent != tmp_path}
     assert set(aside) == {"too_old", "unreadable"} and len(list(tmp_path.glob("*.json"))) == 1
 
@@ -436,7 +642,8 @@ def test_the_inbox_puts_old_and_unreadable_news_aside(tmp_path):
 def test_it_can_be_started_as_a_program(tmp_path):
     """Start runs the script: only its own folder is on the path then, not backend/ as in the tests."""
     env = {**os.environ, "PYTHONPATH": str(Path(module.__file__).parent)}
-    done = subprocess.run([sys.executable, "-c", "import agent_desk_algo"], cwd=tmp_path, env=env)
+    code = "import agent_desk_algo, sys; assert 'app.core.config' in sys.modules"  # .env is read
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env)
     assert done.returncode == 0
 
 

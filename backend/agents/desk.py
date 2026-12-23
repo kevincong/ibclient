@@ -64,9 +64,10 @@ class Desk:
 
     async def study(self, event: Event) -> Run:
         """Ask about one piece of news. An order goes out inside the run, if one does."""
-        facts = await self.accounts[0].facts(event.symbol)
-        if facts is None:
-            return self._unasked(event.symbol)
+        try:
+            facts = await self.accounts[0].screen(event.symbol)
+        except Refused as e:
+            return self._unasked(event.symbol, str(e))
 
         async def open_position(a: OpenPosition) -> Any:
             idea = Idea(
@@ -110,7 +111,7 @@ class Desk:
         await lead.sync()
         holding, facts = lead.book.positions.get(symbol), await lead.facts(symbol)
         if holding is None or not holding.entry or facts is None:
-            return self._unasked(symbol)
+            return self._unasked(symbol, "no position or no prices")
 
         async def keep_position(a: Reason) -> str:
             return "Noted."
@@ -184,9 +185,9 @@ class Desk:
         finally:
             self.claude.journal.order(row)
 
-    def _unasked(self, symbol: str) -> Run:
+    def _unasked(self, symbol: str, why: str) -> Run:
         run = Run("")
-        run.end("no decision", f"no position or no prices for {symbol}: the model wasn't asked")
+        run.end("no decision", f"the model wasn't asked: {why}")
         self.log(f"[{symbol}] {run.reason}")
         return run
 

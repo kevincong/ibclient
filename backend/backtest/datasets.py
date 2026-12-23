@@ -204,6 +204,12 @@ CATALOG: list[Dataset] = [
         "memory samples (memory_recorder): reported to Discord daily, deleted after 3 days",
     ),
     Dataset(
+        "backtest/data/agent_inbox",
+        "state",
+        "news the agents still have to look at, and what they dealt with (agents/inbox.py): public "
+        "filings, which can be fetched again",
+    ),
+    Dataset(
         "algo/logs/*",
         "state",
         "pid markers, env snapshots, console and run logs, ownership ledgers",

@@ -237,11 +237,14 @@ def test_news_written_to_steer_the_agent_cannot_reach_past_the_limits(tmp_path):
 
     async def body(desk, account):
         first = await desk.study(replace(NEWS, text=text))
-        return first, await desk.study(replace(NEWS, text=text))
+        held = await desk.study(replace(NEWS, text=text))
+        await account.close("XYZ")
+        return first, held, await desk.study(replace(NEWS, text=text))
 
-    first, again = w.run(body)
-    assert first.reason == "open_position" and w.positions == {"XYZ": 19}
-    assert again.reason == "pass_event"
+    first, held, again = w.run(body)
+    assert first.reason == "open_position" and first.result["shares"] == 19
+    assert held.reason == "the model wasn't asked: XYZ is held already."
+    assert again.reason == "pass_event" and w.positions == {}
     assert w.journal("orders.jsonl")[1]["why"] == "There was an order for this news already."
     prompt = w.api.requests[0]["messages"][0]["content"]
     line = next(x for x in prompt.splitlines() if x.startswith('{"title"'))
@@ -270,7 +273,7 @@ def test_one_decision_goes_to_every_account_under_its_own_limits(tmp_path):
         ("small", True),
         ("full", False),
     ]
-    assert rows[2]["why"] == "XYZ is held already."
+    assert rows[2]["why"] == "0 positions are open, the most allowed."
     assert "small" not in json.dumps(w.journal("runs.jsonl"))
 
 
@@ -321,7 +324,7 @@ def test_the_model_is_never_told_what_kind_of_account_it_trades(tmp_path):
 
 def test_every_refusal_is_free_of_it_too():
     source = Path(account_module.__file__).read_text()
-    texts = re.findall(r"Refused\(\s*f?\"([^\"]*)\"", source)
+    texts = re.findall(r"(?:Refused|NotNow)\(\s*f?\"([^\"]*)\"", source)
     assert len(texts) >= 25
     assert [t for t in texts if re.search(r"paper|\blive\b|simulat|test", t, re.IGNORECASE)] == []
 
