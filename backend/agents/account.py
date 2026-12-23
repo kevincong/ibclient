@@ -291,8 +291,6 @@ class Account:
             self.log(f"[{symbol}] cancelling stop {order_id}: no position")
             await self.backend.cancel(order_id)
         for symbol, holding in list(self.book.positions.items()):
-            if not holding.entry:
-                continue  # not known to be held yet
             mine = [o for o in stops if o["symbol"] == symbol]
             left = [int(o["quantity"] - float(o.get("filled") or 0)) for o in mine]
             if left == [holding.shares]:

@@ -1000,6 +1000,18 @@ def test_the_guard_puts_no_stop_on_shares_its_stop_just_sold(tmp_path, beside):
     assert left == {} and w.working == [] and w.positions == ({"XYZ": beside} if beside else {})
 
 
+def test_the_guard_puts_no_stop_on_shares_the_account_does_not_show(tmp_path):
+    """Sold by hand in the first minute, stop and all."""
+
+    async def body(account, broker):
+        await account.backend.cancel(account.book.positions["XYZ"].stop_id)
+        await by_hand(account, "SELL", 19, 99.0)
+        await account.guard()
+
+    _, w = holding(tmp_path, body)
+    assert w.positions == {} and w.working == []
+
+
 def test_the_guard_does_not_cancel_the_stop_of_shares_only_the_ledger_knows(tmp_path):
     """The book file was deleted."""
 
