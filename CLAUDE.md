@@ -369,7 +369,9 @@ contents (PR #88 wiped the backtest data this way).
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. 1 s after the entry fills, an exit TWS left smaller
-    than the fill (a fill in parts: SNDK 12-22, stop 10 of 17) is resized (`services/bracket_exits.py`). Optional broker-side
+    than the fill (a fill in parts: SNDK 12-22, stop 10 of 17) is resized (`services/bracket_exits.py`). The exits end with
+    the day like the entry unless `exit_tif` is `GTC` (`enter_with_stop(..., overnight=True)`): needed for a position held
+    overnight, and then to be cancelled by whoever ends it. Optional broker-side
     exit management: `oca_type` (explicit OCA type for the exit legs, e.g. 2 =
     reduce the others on fill) and `stop_adjust_trigger_price` /
     `stop_adjust_stop_price` / `stop_adjust_trailing_amount` (IB adjustable

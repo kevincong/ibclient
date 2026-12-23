@@ -414,6 +414,22 @@ def test_bracket_entry_stop_and_take_profit_reduce_each_other(tmp_path):
     assert all(e["orderRef"] == "algo:test" for e in execs)
 
 
+def test_only_an_overnight_entry_s_stop_works_the_next_day(tmp_path):
+    """100 on Friday, 90 from Monday's open: a stop at 95 protects only if it is still there."""
+    weekend = 3 * 86400
+
+    async def body(client, broker):
+        kept = await client.enter_with_stop("XYZ", "BUY", 100, 100.5, 95.0, overnight=True)
+        ended = await client.enter_with_stop("XYZ", "BUY", 100, 100.5, 95.0)
+        await asyncio.sleep(weekend)
+        stops = [await client.order(e["stopOrderId"]) for e in (kept, ended)]
+        return [s["status"] for s in stops], (await client.positions())["XYZ"]["position"]
+
+    bars = flat(5, 100.0) + flat(5, 90.0, start=weekend // 60)
+    (statuses, held), _ = simulate(tmp_path, bars, body, OPEN + 5)
+    assert statuses == ["Filled", "Cancelled"] and held == 100
+
+
 def test_unfilled_entry_is_cancelled_with_its_stop(tmp_path):
     async def body(client, broker):
         result = await client.enter_with_stop("XYZ", "BUY", 100, 95.0, 94.0)  # far below the ask

@@ -354,6 +354,7 @@ class SimBackend:
         # algos join more exits to the group under TWS's name).
         group = f"TWS{parent.id}" if req.oca_type else f"bracket-{parent.id}"
         exit_base = base | {"action": "SELL" if req.action == "BUY" else "BUY"}
+        exit_legs = legs | {"tif": req.exit_tif or req.tif}
         child = {
             "parent_id": parent.id,
             "oca_group": group,
@@ -367,7 +368,7 @@ class SimBackend:
                 now,
                 type="LMT",
                 limit=round_to_tick(req.take_profit_price),
-                **legs,
+                **exit_legs,
                 **child,
                 **exit_base,
             )
@@ -382,7 +383,7 @@ class SimBackend:
             }
         stop_price = round_to_tick(req.stop_loss_price)
         stop = self.broker.place(
-            now, type="STP", stop=stop_price, adjust=adjust, **legs, **child, **exit_base
+            now, type="STP", stop=stop_price, adjust=adjust, **exit_legs, **child, **exit_base
         )
         if req.wait_fill:
             await self._wait(parent)
