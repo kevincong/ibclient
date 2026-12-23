@@ -162,6 +162,31 @@ def test_hourly_highlight_reports_pnl_positions_and_stops(dn, broker):
         and "SCHX +72 (etf_dual_momentum) · no stop by design" in text
     )
     assert "restart to apply settings: top_trade_rate" in text and "DU123" not in text
+    assert "TWS shows" not in text  # IB gave no figures
+
+
+def test_the_highlight_ties_its_total_to_what_tws_shows(dn, monkeypatch):
+    _, n = dn
+    answers = {
+        "/account/pnl": [{"dailyPnL": -140.0, "realizedPnL": -70.0}],
+        "/account/profile": [
+            {"tag": "NetLiquidation", "value": 1.0, "currency": "CAD"},
+            {"tag": "ExchangeRate", "value": 1.4, "currency": "USD"},
+        ],
+    }
+    ask = n.backend.get
+
+    async def get(path, **kwargs):
+        return (
+            {"success": True, "data": answers[path]}
+            if path in answers
+            else await ask(path, **kwargs)
+        )
+
+    monkeypatch.setattr(n.backend, "get", get)
+    text = "\n".join(run(n.highlight(None, [])))
+    assert "TWS shows -140.00 CAD = -100.00 USD: closed trades -50.00" in text
+    assert "mostly open positions, -50.00" in text
 
 
 def test_chunks_stay_under_discords_limit():

@@ -649,7 +649,8 @@ contents (PR #88 wiped the backtest data this way).
   re-priced at IBKR Fixed (`pnl_fixed`: the expectations were written under Fixed; the paper
   account still bills Fixed, every saved day 11-24..12-02, so the two agree), the line also shows what IB charged
   and the net at Tiered (`all_net_tiered`, each order re-priced from its fills' liquidity: what the
-  trades net on the live account's Tiered plan, whatever paper bills)
+  trades net on the live account's Tiered plan, whatever paper bills); `account` = the day as TWS shows it (base
+  currency, every trade and the open positions' move) and its parts in USD, as of the first save after the close
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
@@ -706,8 +707,8 @@ contents (PR #88 wiped the backtest data this way).
 - Paper scorecard card (`ScorecardCard.jsx`, below the algo cards): every
   algo's real paper trades after commissions per saved day and so far, net
   per trade vs its expectation and the check badges (and per algo the e2e
-  test fills left out and lots dropped after an early save); a day picker; today
-  appears once `python -m backtest scorecard` saved it after the close
+  test fills left out and lots dropped after an early save); a day picker; how TWS's figure for
+  the day fits the total; today appears once `python -m backtest scorecard` saved it after the close
 - Backtests panel (`BacktestPanel.jsx`, charts in `BacktestCharts.jsx`): run
   list, New backtest / sweep form, and per run the headline stats, equity
   curve by trade, daily P&L bars, P&L by symbol / exit type / side, the

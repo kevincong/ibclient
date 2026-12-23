@@ -475,6 +475,21 @@ against shares held by hand first, as the ownership ledger has it, and what is
 left closes the algo's lot: those trades count in its totals and checks, and
 are reported as closed by hand. (`reconcile` still lists such a lot as open.)
 
+TWS shows another figure for the day, and a line under the total says how the two fit
+together:
+
+```
+  total                      73  -406.16  146.53
+  TWS at 17:07: -729.09 CAD = -507.45 USD: closed trades -415.95 (test and manual ones too), the rest, mostly open positions, -91.49
+```
+
+TWS's is in the account's currency and has every trade and the move of the open
+positions since the last close. The total above it is in USD and has the algos' closed
+trades only. "The rest" is mostly the open positions; a position closed today that was
+opened earlier counts there too, since the closed trades have its whole result and TWS's
+day only today's part. The figures of the first save after the close are kept
+(`executions/account.json`).
+
 `--window N` (with `--date`, the last N saved days up to that day) reads the saved
 fills only and puts each algo's trades over those days side by side: trades, net as
 billed, fees, net at Tiered, net per trade, positive days out of the days it closed

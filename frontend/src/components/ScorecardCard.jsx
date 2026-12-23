@@ -53,6 +53,20 @@ function Checks({ checks }) {
   )
 }
 
+/** TWS shows another figure for the day: in the account's currency, with every trade and the open
+ * positions' move. This says how the two fit together (backtest/scorecard.account_today). */
+function TwsFigure({ account: a }) {
+  const usd = (v) => money(v, { sign: true })
+  return (
+    <p className="border-t border-line px-3 py-2 text-[13px] text-ink-2">
+      TWS showed <span className={clsx('num', tone(a.daily))}>{money(a.daily, { sign: true, currency: a.base })}</span> for the day at{' '}
+      {a.at.slice(11, 16)}
+      {a.base !== 'USD' && `, ${usd(a.daily_usd)} in USD`}: closed trades {usd(a.closed_usd)} (test and manual ones too), the rest,
+      mostly open positions, {usd(a.rest_usd)}.
+    </p>
+  )
+}
+
 /**
  * Every algo's real paper results after commissions, from the fills
  * `python -m backtest scorecard` saved after each close (IB keeps only today's),
@@ -64,7 +78,7 @@ export default function ScorecardCard({ titles = {} }) {
   const data = query.data
   const rows = (data?.rows ?? []).filter((r) => r.all_trades || r.trades || r.open.length)
   const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0)
-  const outside = rows.flatMap((r) => r.checks.filter((c) => c.status === 'OUTSIDE').map((c) => [r.algo, c.text]))
+  const outside = rows.filter((r) => r.checks.some((c) => c.status === 'OUTSIDE')).map((r) => titles[r.algo] ?? r.algo)
 
   return (
     <Card
@@ -172,10 +186,11 @@ export default function ScorecardCard({ titles = {} }) {
               </tr>
             </tbody>
           </table>
+          {data.account && <TwsFigure account={data.account} />}
           <p className="border-t border-line px-3 py-2 text-[11px] text-ink-3">
             USD after commissions, {data.upto.length} saved day(s) to {data.day}. Saved after each close by{' '}
             <code>python -m backtest scorecard</code> (IB keeps only today's fills), so today appears after that runs.
-            {outside.length > 0 && <span className="ml-1 text-loss">Outside its expectation: {outside.map(([a]) => titles[a] ?? a).join(', ')}.</span>}
+            {outside.length > 0 && <span className="ml-1 text-loss">Outside its expectation: {outside.join(', ')}.</span>}
           </p>
         </>
       )}

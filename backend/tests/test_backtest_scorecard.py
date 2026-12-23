@@ -1,9 +1,14 @@
 """The daily paper scorecard (backtest/scorecard.py)."""
 
 import dataclasses
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
+from backtest import __main__ as cli
 from backtest import reconcile, scorecard
+
+from app.core.market_calendar import NY
 
 
 def fill(n, algo, symbol, side, shares, price, time, fee: float | None = 1.0, order=None):
@@ -353,3 +358,98 @@ def test_window_with_no_saved_day(tmp_path):
     days, rows = scorecard.window(str(tmp_path), "2026-11-25", 5)
     assert days == [] and all(r["trades"] == 0 for r in rows)
     assert scorecard.format_window([], []) == "paper scorecard window: no saved days"
+
+
+# --- the day as TWS shows it ---
+
+PNL = [{"account": "DU1", "dailyPnL": -729.085, "unrealizedPnL": -529.83, "realizedPnL": -597.632}]
+CAD = [
+    {"tag": "NetLiquidation", "value": 242355.67, "currency": "CAD", "account": "DU1"},
+    {"tag": "ExchangeRate", "value": 1.0, "currency": "CAD", "account": "DU1"},
+    {"tag": "ExchangeRate", "value": 1.436774, "currency": "USD", "account": "DU1"},
+]
+
+
+def test_tws_shows_the_day_in_the_accounts_currency_with_the_open_positions():
+    """2026-12-23: the scorecard said -406.16 (USD, closed trades), TWS -729 (CAD, all of it)."""
+    a = scorecard.account_today(PNL, CAD)
+    assert a == {
+        "base": "CAD", "daily": -729.09, "daily_usd": -507.45, "closed_usd": -415.95, "rest_usd": -91.49,
+    }  # fmt: skip
+    assert scorecard.account_line(a) == (
+        "-729.09 CAD = -507.45 USD: closed trades -415.95 (test and manual ones too), the rest, "
+        "mostly open positions, -91.49"
+    )
+
+
+def test_a_usd_account_needs_no_rate_and_a_day_without_a_closed_trade_is_zero():
+    usd = [{"tag": "NetLiquidation", "value": 1.0, "currency": "USD", "account": "DU1"}]
+    a = scorecard.account_today([{"dailyPnL": 12.5, "realizedPnL": None}], usd)
+    assert (a["daily"], a["closed_usd"], a["rest_usd"]) == (12.5, 0.0, 12.5)
+    assert scorecard.account_line(a).startswith("+12.50 USD: closed trades +0.00")
+
+
+@pytest.mark.parametrize(
+    ("pnl", "summary"),
+    [
+        ([], CAD),  # not connected
+        ([{"dailyPnL": None, "realizedPnL": None}], CAD),  # IB hasn't sent it yet
+        (PNL, []),
+        (PNL, CAD[:2]),  # no rate for the dollar
+        (PNL, [*CAD, CAD[0] | {"currency": "EUR"}]),  # two accounts in two currencies
+    ],
+)
+def test_no_figure_rather_than_a_wrong_one(pnl, summary):
+    assert scorecard.account_today(pnl, summary) is None
+
+
+def test_the_first_figures_after_the_close_stay(tmp_path):
+    folder, a = str(tmp_path), scorecard.account_today(PNL, CAD)
+
+    def save(at, daily):
+        scorecard.save_account(folder, a | {"daily": daily}, datetime.fromisoformat(at))
+
+    def saved(day):
+        return (scorecard.load_account(folder, day) or {}).get("daily")
+
+    save("2026-12-23T11:00:00-05:00", 1.0)
+    save("2026-12-23T17:07:00-05:00", 2.0)  # the noon ones were not the day's result yet
+    save("2026-12-23T19:30:00-05:00", 3.0)
+    assert saved("2026-12-23") == 2.0
+    save("2026-12-24T13:05:00-05:00", 4.0)  # a half day closes at 13:00
+    save("2026-12-24T17:07:00-05:00", 5.0)
+    assert (saved("2026-12-23"), saved("2026-12-24")) == (2.0, 4.0)
+    save("2026-12-28T21:43:00-05:00", 6.0)  # after the last session: maybe the next day's
+    save("2026-12-25T12:00:00-05:00", 7.0)  # no trading day
+    assert (saved("2026-12-28"), saved("2026-12-25")) == (None, None)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_command_saves_and_prints_it_and_does_without(tmp_path, monkeypatch, capsys, fails):
+    import httpx
+
+    now = datetime(2026, 12, 23, 17, 7, tzinfo=NY)
+    monkeypatch.setattr(scorecard, "today_ny", lambda: "2026-12-23")
+    monkeypatch.setattr(cli, "datetime", SimpleNamespace(now=lambda tz: now))
+    fills = [
+        fill(1, "orb", "AAPL", "BOT", 3, 350, "2026-12-23T15:00:00+00:00"),
+        fill(2, "orb", "AAPL", "SLD", 3, 351, "2026-12-23T16:00:00+00:00"),
+    ]
+    data = {"/orders/executions": fills, "/account/pnl": PNL, "/account/profile": CAD}
+
+    def get(url, timeout):
+        path = url.removeprefix("http://b")
+        if fails and path == "/account/pnl":
+            raise httpx.ReadTimeout("slow")
+        return httpx.Response(200, json={"success": True, "data": data[path]})
+
+    monkeypatch.setattr(httpx, "get", get)
+    args = SimpleNamespace(window=None, date=None, backend="http://b", json=None)
+    args.executions_dir = str(tmp_path)
+    cli.cmd_scorecard(args)
+    out = capsys.readouterr().out
+    assert "orb" in out and "+1.00" in out
+    assert ("  TWS at 17:07: -729.09 CAD = -507.45 USD: closed" in out) is not fails
+    args.date = "2026-12-22"  # another saved day shows its own figure, never today's
+    cli.cmd_scorecard(args)
+    assert "TWS at" not in capsys.readouterr().out

@@ -99,3 +99,17 @@ test('the risk to stops says how many positions have none by design', async ({ p
   await expect(page.locator('main')).toContainText('1 without a stop by design')
   await expect(page.locator('main')).not.toContainText('all positions stopped')
 })
+
+test("the scorecard says how TWS's figure fits its total", async ({ page }) => {
+  const row = { algo: 'top_trade_rate', trades: 2, net: -7, fees: 2, all_trades: 2, all_net: -7, all_fees: 2, by_hand: 0, excluded: 0, dropped: [], open: [], expectation: null, checks: [{ status: 'OUTSIDE', text: 'real net per trade' }, { status: 'OUTSIDE', text: 'worst real trade' }] }
+  const day = { day: '2026-12-21', days: ['2026-12-18', '2026-12-21'], upto: ['2026-12-18', '2026-12-21'], rows: [row] }
+  const account = { at: '2026-12-21T17:07:00-05:00', base: 'CAD', daily: -14, daily_usd: -10, closed_usd: -8, rest_usd: -2 }
+  const b = await openDesk(page, { 'GET /backtests/scorecard': ok({ ...day, account }) })
+  const scorecard = card(page, 'Paper scorecard')
+  await expect(scorecard).toContainText(/TWS showed .CA\$14\.00 for the day at 17:07, .\$10\.00 in USD: closed trades .\$8\.00 \(test and manual ones too\), the rest, mostly open positions, .\$2\.00\./)
+  await expect(scorecard).toContainText(/Outside its expectation: [^,]+\.$/) // named once, though two of its checks are outside
+  b.on('GET /backtests/scorecard', ok({ ...day, day: '2026-12-18', account: null })) // saved before it was kept
+  await scorecard.getByRole('combobox').selectOption('2026-12-18')
+  await expect(scorecard).toContainText('2 saved day(s) to 2026-12-18')
+  await expect(scorecard).not.toContainText('TWS showed')
+})
