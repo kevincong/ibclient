@@ -137,8 +137,15 @@ class BackendClient:
 
     # --- raw verbs ---
 
-    async def get(self, path: str, params: dict | None = None, quiet: bool = False) -> dict | None:
-        """``quiet``: the caller polls fast and reports failures itself.
+    async def get(
+        self,
+        path: str,
+        params: dict | None = None,
+        quiet: bool = False,
+        unknown: dict | None = None,
+    ) -> dict | None:
+        """``quiet``: the caller polls fast and reports failures itself. ``unknown``: what a 404 returns,
+        which is an answer then (there is no such stock), not a failure.
 
         A GET that loses its connection before any answer (``httpx.ReadError``
         and friends) is sent once more at once. The usual cause is a race,
@@ -159,6 +166,10 @@ class BackendClient:
             except (httpx.ReadError, httpx.RemoteProtocolError) as e:
                 if attempt == 1:
                     continue
+                error = e
+            except httpx.HTTPStatusError as e:
+                if unknown is not None and e.response.status_code == 404:
+                    return unknown
                 error = e
             except Exception as e:
                 error = e
@@ -261,9 +272,11 @@ class BackendClient:
             return data.get("data")
         return None
 
-    async def contract_info(self, symbol: str) -> dict | None:
-        """Static contract facts (stockType, industry, category); None on failure."""
-        data = await self.get(f"/market/contract/{symbol}")
+    async def contract_info(self, symbol: str, unknown: dict | None = None) -> dict | None:
+        """Static contract facts (stockType, industry, category); None on failure. ``unknown``: the
+        answer when IB knows no such stock, for a caller to whom that is no failure."""
+        none = None if unknown is None else {"success": True, "data": unknown}
+        data = await self.get(f"/market/contract/{symbol}", unknown=none)
         return data.get("data") if data and data.get("success") else None
 
     async def market_data_live(self) -> bool:

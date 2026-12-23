@@ -18,9 +18,11 @@ import pytest
 from backtest import vclock
 
 from agents import config
+from agents.account import Book, NotNow
 from agents.inbox import Inbox, fresh_since
 from agents.journal import Journal
 from agents.llm import Claude
+from agents.loop import Refused
 from agents.sec import Filing
 from app.core.market_calendar import NY, now_ny
 from tests.test_agents_core import Api, reply
@@ -251,6 +253,134 @@ def test_a_stop_lost_on_the_way_is_back_at_the_next_look(tmp_path):
 
     r.until(FRIDAY + timedelta(hours=1, minutes=3), meanwhile=loses)
     assert 1 <= sum(bare) <= 15 and r.held == {"XYZ": 19} and len(r.stops) == 1
+
+
+def unanswered(client, method, symbol="XYZ", tries=()):
+    """That client method knows nothing about ``symbol`` until the returned function is called.
+    ``tries``: a list that gets the time of each call about it."""
+    real = getattr(client, method)
+
+    async def nothing(asked, *args, **kwargs):
+        if asked != symbol:
+            return await real(asked, *args, **kwargs)
+        if isinstance(tries, list):
+            tries.append(now_ny())
+        return None
+
+    setattr(client, method, nothing)
+    return lambda: setattr(client, method, real)
+
+
+def test_a_stock_that_could_not_be_looked_up_is_looked_at_again(tmp_path):
+    """The backend restarts halfway through the morning's filings: the rest of them isn't lost."""
+    r = Run(tmp_path, [day(100)], passes())
+
+    async def restarts(algo):
+        answers = unanswered(algo.backend, "contract_info")
+        await until(FRIDAY + timedelta(minutes=6))
+        assert r.looks() == [("XYZ", "XYZ can't be looked up right now.")] and r.waiting == ["n1"]
+        answers()
+
+    r.until(FRIDAY + timedelta(minutes=21), meanwhile=restarts)
+    assert [a[2] for a in r.asked()] == ["pass_event"] and r.waiting == []
+
+
+@pytest.mark.parametrize(
+    "why, asked, says",
+    [
+        (NotNow("The spread is too wide."), ["pass_event"], "waits: The spread is too wide."),
+        (Refused("XYZ costs 4.99."), [], "the model wasn't asked: XYZ costs 4.99."),
+    ],
+)
+def test_a_study_that_could_not_start_is_made_up_for_if_it_may_later(
+    tmp_path, log, why, asked, says
+):
+    """The stock is fine at the look and isn't a moment later, when the model would be asked."""
+    r = Run(tmp_path, [day(100)], passes())
+
+    async def widens(algo):
+        await until(FRIDAY + timedelta(minutes=1))
+        real, calls = algo.account.screen, []
+
+        async def screen(symbol):
+            calls.append(symbol)
+            if len(calls) == 2:
+                raise why
+            return await real(symbol)
+
+        algo.account.screen = screen
+
+    r.until(FRIDAY + timedelta(minutes=21), meanwhile=widens)
+    assert [a[2] for a in r.asked()] == asked and len(r.looks()) == 1 + len(asked)
+    assert f"Fri 09:35:00 [XYZ] {says}" in log and r.waiting == []
+    assert [x[:9] for x in log if " study: " in x] == ["Fri 09:50"] * len(asked)
+
+
+def test_news_on_a_halted_stock_it_holds_is_reviewed_when_trading_resumes(tmp_path, log):
+    """Bad news often comes out while the stock is halted. The other news isn't held up by it."""
+    close = reply(("close_position", {"reason": "The outlook was cut."}))
+    r = Run(tmp_path, [day(100)], opens(), close)
+    bad = replace(NEWS, id="n2", time=FRIDAY + timedelta(hours=1), title="XYZ cuts its outlook")
+    seen = []
+
+    async def halt(algo):
+        await until(bad.time)
+        resumes = unanswered(algo.backend, "quote")
+        r.inbox.put(bad)
+        await until(bad.time + timedelta(minutes=5))
+        r.inbox.put(replace(bad, id="n3", symbol="ABC"))
+        await until(bad.time + timedelta(minutes=20))
+        seen.append(("n2" in r.waiting, r.looks()[-1][0], r.held))
+        resumes()
+
+    r.until(bad.time + timedelta(minutes=22), meanwhile=halt)
+    assert seen == [(True, "ABC", {"XYZ": 19})]
+    assert [a[::2] for a in r.asked()] == [("study", "open_position"), ("review", "close_position")]
+    assert r.held == {} and r.stops == []
+    assert len([x for x in log if "waits" in x]) == 1  # not a line a minute
+
+
+def test_a_daily_review_without_a_price_is_made_up_for(tmp_path):
+    r, tries = Run(tmp_path, [day(100), day(101, MONDAY)], opens(), KEEP), []
+
+    async def halt(algo):
+        await until(MONDAY)
+        resumes = unanswered(algo.backend, "quote", tries=tries)
+        await until(MONDAY + timedelta(hours=2))
+        assert len(r.api.requests) == 1
+        resumes()
+
+    r.until(MONDAY + timedelta(hours=2, minutes=2), meanwhile=halt)
+    assert [a[0] for a in r.asked()] == ["study", "review"]
+    assert 80 <= len(tries) <= 90  # once a minute from 10:00 on
+
+
+def test_a_decision_to_close_is_carried_out_the_same_day(tmp_path, log):
+    """Nothing trades just then. The model settles for keeping it, but it wanted out."""
+    close = reply(("close_position", {"reason": "The outlook was cut."}))
+    r = Run(tmp_path, [day(100)], opens(hold_days=5), close, KEEP)
+    bad = replace(NEWS, id="n2", time=FRIDAY + timedelta(hours=1), title="XYZ cuts its outlook")
+    seen = []
+
+    async def halt(algo):
+        await until(bad.time)
+        real = algo.backend.fill_limit
+
+        async def no_fill(*args, **kwargs):
+            return {"filled": 0, "orderId": 99}
+
+        algo.backend.fill_limit = no_fill
+        r.inbox.put(bad)
+        await until(bad.time + timedelta(minutes=5))
+        algo.backend.fill_limit = real
+        seen.append((r.held, len(r.stops), Book(algo.account.book.path).positions["XYZ"].close_by))
+        await until(FRIDAY.replace(hour=15, minute=49))
+        seen.append(r.held)
+
+    r.until(FRIDAY.replace(hour=15, minute=51), meanwhile=halt)
+    assert seen == [({"XYZ": 19}, 1, "2026-11-13"), {"XYZ": 19}]
+    assert r.asked()[-1][::2] == ("review", "keep_position")
+    assert r.held == {} and r.stops == [] and any("(last day)" in x for x in log)
 
 
 def test_a_model_that_thinks_does_not_hold_up_a_stop(tmp_path, log, monkeypatch):
@@ -715,6 +845,7 @@ def test_the_card_starts_it_with_the_other_algos_stocks_excluded():
     assert f"up to ${most} a day for Claude" in entry["costs"]
     assert f"# AGENT_DAILY_USD={most}\n" in (root / ".env.example").read_text()
     assert f"`AGENT_DAILY_USD` (default {most})" in (root / "backend/agents/README.md").read_text()
+    assert f"`AGENT_DAILY_USD`     | `{most}` ($" in (root / "backend/algo/README.md").read_text()
 
 
 def test_the_morning_check_does_not_expect_an_idea_to_run():

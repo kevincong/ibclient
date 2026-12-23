@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from agents import config
-from agents.account import Account, Facts, Holding, Idea
+from agents.account import Account, Facts, Holding, Idea, NotNow
 from agents.events import Event
 from agents.llm import Claude
 from agents.loop import Refused, Run, Tool, run_agent
@@ -64,9 +64,12 @@ class Desk:
     log: Callable[[str], None] = print
 
     async def study(self, event: Event) -> Run:
-        """Ask about one piece of news. An order goes out inside the run, if one does."""
+        """Ask about one piece of news. An order goes out inside the run, if one does. ``NotNow``: the
+        model wasn't asked, try again later."""
         try:
             facts = await self.accounts[0].screen(event.symbol)
+        except NotNow:
+            raise
         except Refused as e:
             return self._unasked(event.symbol, str(e))
 
@@ -107,12 +110,13 @@ class Desk:
         return await self._ask("study", event.symbol, prompt, tools, {"event": event.id})
 
     async def review(self, symbol: str, news: Event | None = None) -> Run:
-        """Ask what to do with a position, on its own or because of news about it."""
+        """Ask what to do with a position, on its own or because of news about it. ``NotNow``: as in
+        ``study``. A stock is often halted while news about it comes out, and has no price."""
         lead = self.accounts[0]
         await lead.sync()
         holding, facts = lead.book.positions.get(symbol), await lead.facts(symbol)
         if holding is None or not holding.entry or facts is None:
-            return self._unasked(symbol, "no position or no prices")
+            raise NotNow(f"There is no position in {symbol} or no current price.")
 
         async def keep_position(a: Reason) -> str:
             return "Noted."

@@ -87,7 +87,7 @@ class AgentDeskAlgo:
         self._tries: dict[str, int] = {}
         self._unanswered = 0  # calls in a row that never got through
         self._moved: dict[str, float] = {}  # by event: how far its stock moved, in daily ranges
-        self._later: dict[str, datetime] = {}  # by event: when to look at its stock again
+        self._later: dict[str, datetime] = {}  # when to try again, by event or by stock to review
 
     async def close(self) -> None:
         await self.backend.aclose()
@@ -220,7 +220,7 @@ class AgentDeskAlgo:
         if not await self.backend.market_data_live() or self._capped():
             return THINK_S
         event = await self._pick(now)
-        due = [] if event or now.time() < REVIEW_AT else self._unreviewed(now.date())
+        due = [] if event or now.time() < REVIEW_AT else self._unreviewed(now)
         if not event and not due:
             return THINK_S
 
@@ -231,8 +231,16 @@ class AgentDeskAlgo:
                 return self.desk.review(event.symbol, event)
             return self.desk.study(event)
 
-        if not await self._answered(event.id if event else f"review {due[0]} {now:%m-%d}", ask):
-            return min(RETRY_S * 2 ** max(self._unanswered - 1, 0), RETRY_MAX_S)
+        try:
+            if not await self._answered(event.id if event else f"review {due[0]} {now:%m-%d}", ask):
+                return min(RETRY_S * 2 ** max(self._unanswered - 1, 0), RETRY_MAX_S)
+        except NotNow as e:  # soon for a stock it holds; the others go on meanwhile
+            symbol, what = (event.symbol, event.id) if event else (due[0], due[0])
+            held = symbol in self.account.book.positions
+            self._later[what] = now + (timedelta(seconds=RETRY_S) if held else LOOK_AGAIN)
+            self._moved.pop(what, None)
+            self._once(what, f"[{symbol}] waits: {e}")
+            return 1
         if event:
             self.inbox.aside(event)
         else:
@@ -249,6 +257,9 @@ class AgentDeskAlgo:
         last = self._tries[question] >= TRIES
         try:
             run = await ask()
+        except NotNow:  # nothing was paid for
+            self._tries[question] -= 1
+            raise
         except Exception as e:
             log(f"think error: {type(e).__name__}: {e} ({question}{', given up' if last else ''})")
             return last
@@ -262,7 +273,7 @@ class AgentDeskAlgo:
     async def _pick(self, now: datetime) -> Event | None:
         """The next piece of news to study: about a position, else about the stock that moved most since
         the last close, in daily ranges: only the first few studies of a day can lead to a position."""
-        waiting = self.inbox.waiting(now)
+        waiting = [e for e in self.inbox.waiting(now) if self._later.get(e.id, now) <= now]
         for event in waiting:
             if event.symbol in self.account.book.positions:
                 return event
@@ -273,11 +284,7 @@ class AgentDeskAlgo:
         except Refused as e:  # no position can be opened, so nothing is worth a study
             self._once("room", f"news waits ({len(waiting)}): {e}")
             return None
-        new = [
-            event
-            for event in waiting
-            if event.id not in self._moved and self._later.get(event.id, now) <= now
-        ]
+        new = [event for event in waiting if event.id not in self._moved]
         for event in new:
             await self._look(event, now)
         ready = [event for event in waiting if event.id in self._moved]
@@ -311,13 +318,16 @@ class AgentDeskAlgo:
             self._once("cap", f"paused: ${self.claude.cap_usd:g} spent on models today")
         return self.claude.capped
 
-    def _unreviewed(self, today) -> list[str]:
+    def _unreviewed(self, now: datetime) -> list[str]:
         """Positions not looked at today. One opened today was."""
+        today = now.date()
         seen = self.day.load(today).get("reviewed", [])
         return [
             symbol
             for symbol, h in self.account.book.positions.items()
-            if symbol not in seen and h.opened[:10] < today.isoformat()
+            if symbol not in seen
+            and h.opened[:10] < today.isoformat()
+            and self._later.get(symbol, now) <= now
         ]
 
     def _reviewed(self, symbol: str, today) -> None:

@@ -107,8 +107,9 @@ Another source only has to put its news into the inbox (`inbox.py`), as `sec.py`
 Code sorts the news before a study costs money:
 
 1. 8-Ks about votes, bylaws, new debt or exhibits alone are left out, and so are all corrections.
-2. At 9:35 each stock is checked against the limits above. One that can't be traded is put aside. A spread
-   that is too wide just after the open is looked at again a quarter of an hour later.
+2. At 9:35 each stock is checked against the limits above. One that can't be traded is put aside. One that
+   only can't be traded right now (a wide spread after the open, no price, no answer from the backend) is
+   looked at again a quarter of an hour later.
 3. The stock that moved most since the last close is studied first, measured in its daily ranges: only
    a few positions fit in a day, and a stock that hardly moved rarely pays for a study. Whether big moves
    go on is untested.
@@ -144,6 +145,10 @@ A stop doesn't protect against a jump overnight: a position can lose more than t
 No decision means no trade. A run ends without one on a refusal or incomplete reply, an API failure, a
 limit (10 model calls, 300 s) or the daily cap. An unexpected error inside an order ends the run: the
 model isn't told to try again, and there is one order per piece of news.
+
+Trading in a stock is often halted while news about it comes out. News about a position then waits until
+the stock has a price again, which is checked every minute. If the model decides to close and nothing can
+be sold just then, the position is closed at 15:50 that day. Its stop stays until then.
 
 A position is noted down before its order goes out. If the answer gets lost, or the process dies in
 between, the account shows a minute later what became of it, and the agent looks after it from there.

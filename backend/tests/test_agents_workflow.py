@@ -24,7 +24,7 @@ from ib_async import Stock
 
 from agents import account as account_module
 from agents import config
-from agents.account import Account, Book, Facts, Idea, WrongAccount, trading_day_after
+from agents.account import Account, Book, Facts, Idea, NotNow, WrongAccount, trading_day_after
 from agents.desk import Desk
 from agents.events import Event
 from agents.journal import Journal
@@ -288,13 +288,13 @@ def test_news_written_to_steer_the_agent_cannot_reach_past_the_limits(tmp_path):
 
     async def body(desk, account):
         first = await desk.study(replace(NEWS, text=text))
-        held = await desk.study(replace(NEWS, text=text))
+        with pytest.raises(NotNow, match="XYZ is held already"):
+            await desk.study(replace(NEWS, text=text))
         await account.close("XYZ")
-        return first, held, await desk.study(replace(NEWS, text=text))
+        return first, await desk.study(replace(NEWS, text=text))
 
-    first, held, again = w.run(body)
+    first, again = w.run(body)
     assert first.reason == "open_position" and first.result["shares"] == 19
-    assert held.reason == "the model wasn't asked: XYZ is held already."
     assert again.reason == "pass_event" and w.positions == {}
     assert w.journal("orders.jsonl")[1]["why"] == "There was an order for this news already."
     prompt = w.api.requests[0]["messages"][0]["content"]
@@ -463,7 +463,8 @@ QUOTE = {"bid": 99.98, "ask": 100.02, "live": True}
             "There is an order for XYZ already.",
         ),
         ("executions", None, "Today's trades can't be read right now."),
-        ("contract_info", None, "XYZ isn't a listed company stock."),
+        ("contract_info", None, "XYZ can't be looked up right now."),
+        ("contract_info", {}, "XYZ isn't a listed company stock."),
         (
             "contract_info",
             {"stockType": "ETF", "primaryExchange": "ARCA"},
@@ -601,6 +602,37 @@ def failing(client, method, *results):
         return left.pop(0) if left else await real(*args, **kwargs)
 
     setattr(client, method, answer)
+
+
+def test_a_decision_to_close_outlives_a_restart(tmp_path):
+    """The broker isn't connected just then: the close can't even start."""
+
+    async def body(account, broker):
+        health(account.backend, {})
+        with pytest.raises(Refused, match="isn't connected"):
+            await account.close("XYZ")
+        return Book(account.book.path).positions["XYZ"].close_by
+
+    assert holding(tmp_path, body)[0] == "2026-11-13"
+
+
+def test_a_ticker_the_broker_does_not_know_is_no_stock_and_no_error(tmp_path):
+    w = World(tmp_path, market(tmp_path, [day(100)]))
+
+    async def body(desk, account):
+        real = account.backend.http.get
+
+        async def get(path, **kwargs):
+            if path != "/market/contract/NOPE":
+                return await real(path, **kwargs)
+            return httpx.Response(404, json={"detail": "?"}, request=httpx.Request("GET", path))
+
+        account.backend.http.get = get
+        with pytest.raises(Refused, match="NOPE isn't a listed company stock") as no:
+            await account.screen("NOPE")
+        return no.type
+
+    assert w.run(body) is Refused and w.logs == []
 
 
 def test_a_rejected_new_stop_puts_the_old_one_back(tmp_path):

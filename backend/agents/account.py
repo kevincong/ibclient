@@ -278,6 +278,11 @@ class Account:
     @_one_at_a_time
     @order_work
     async def close(self, symbol: str, why: str = "agent") -> dict:
+        """What can't be closed right now (the stock is halted, say) is closed later today: this is its
+        last day."""
+        if holding := self.book.positions.get(symbol):
+            holding.close_by = min(holding.close_by, now_ny().date().isoformat())
+            self.book.save()
         return await self._close(await self._current(symbol), why)
 
     @_one_at_a_time
@@ -503,7 +508,9 @@ class Account:
         limits = self.limits
         if symbol in self.excluded:
             raise Refused(f"{symbol} is traded by another strategy.")
-        info = await self.backend.contract_info(symbol) or {}
+        info = await self.backend.contract_info(symbol, unknown={})
+        if info is None:
+            raise NotNow(f"{symbol} can't be looked up right now.")
         if info.get("stockType") not in STOCK_TYPES or info.get("primaryExchange") not in EXCHANGES:
             raise Refused(f"{symbol} isn't a listed company stock.")
         facts = await self.facts(symbol)
