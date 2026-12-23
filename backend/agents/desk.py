@@ -1,4 +1,6 @@
-"""The agent's work: study a piece of news and maybe trade it, look after a position.
+"""The agent's work: study a piece of news and maybe trade it, look after a position. A small model reads
+each piece of news first: most of it is routine, and reading it costs a fortieth of what the model that
+decides costs.
 
 It decides once, looking at the first account. Any other account gets the same decision, under its own
 limits, so running on paper and live side by side costs no extra model calls and differs only in how
@@ -24,7 +26,10 @@ from app.core.market_calendar import now_ny
 
 MARKET = "SPY"
 PROMPTS = Path(__file__).parent / "prompts"
-MAX_NEWS = 60_000  # characters; what is cut off is said
+# Characters of a text the model gets; a cut is said. What matters comes first: in the 36 filings worth reading
+# of 2026-12-23, some over 500,000 long, every figure that made them so stood in the first 6,300.
+MAX_NEWS = 12_000
+MAX_SORT = 20_000  # the first look costs a thirtieth of a study, so it may see more
 CONVICTION = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}
 
 
@@ -73,6 +78,10 @@ class Desk:
         except Refused as e:
             return self._unasked(event.symbol, str(e))
 
+        first = await self._sort(event, facts)
+        if first.transient or first.reason == "routine":
+            return first
+
         async def open_position(a: OpenPosition) -> Any:
             idea = Idea(
                 symbol=event.symbol,  # never the model's choice: the news can't redirect the order
@@ -92,8 +101,10 @@ class Desk:
         tools = [
             Tool(
                 "open_position",
-                f"Open a position in {event.symbol}: up buys it, down sells it short. There is one "
-                "order per piece of news.",
+                # Never the symbol: tools and system prompt are cached, and shared only while they are
+                # the same to the letter.
+                "Open a position in the stock the news is about: up buys it, down sells it short. There "
+                "is one order per piece of news.",
                 OpenPosition,
                 open_position,
                 ends=True,
@@ -108,6 +119,25 @@ class Desk:
         ]
         prompt = f"{_news(event)}\n\n{await self._numbers(event.symbol, facts)}"
         return await self._ask("study", event.symbol, prompt, tools, {"event": event.id})
+
+    async def _sort(self, event: Event, f: Facts) -> Run:
+        """The small model's look: "routine" ends it here. Where it can't say, the other one decides, so
+        no news is lost by it."""
+
+        async def noted(a: Reason) -> str:
+            return "Noted."
+
+        tools = [
+            Tool("worth_reading", "Pass it on.", Reason, noted, ends=True),
+            Tool("routine", "Nothing in it that could move the stock.", Reason, noted, ends=True),
+        ]
+        way = "up" if f.today >= 0 else "down"
+        prompt = (
+            f"{_news(event, MAX_SORT)}\n\nSince the last close {event.symbol} went {way} by {f.moved:.1f} "
+            "times its average daily range."
+        )
+        tags = {"event": event.id}
+        return await self._ask("sort", event.symbol, prompt, tools, tags, config.TRIAGE, "low")
 
     async def review(self, symbol: str, news: Event | None = None) -> Run:
         """Ask what to do with a position, on its own or because of news about it. ``NotNow``: as in
@@ -160,12 +190,22 @@ class Desk:
             )
         return "\n".join(lines)
 
-    async def _ask(self, kind: str, symbol: str, prompt: str, tools: list[Tool], tags: dict) -> Run:
+    async def _ask(
+        self,
+        kind: str,
+        symbol: str,
+        prompt: str,
+        tools: list[Tool],
+        tags: dict,
+        model: str = config.TRADER,
+        effort: str = "medium",
+    ) -> Run:
         system = (PROMPTS / f"{kind}.md").read_text()
         version = hashlib.sha256(system.encode()).hexdigest()[:12]
         run = await run_agent(
             self.claude,
-            model=config.TRADER,
+            model=model,
+            effort=effort,
             system=system,
             prompt=prompt,
             tools=tools,
@@ -214,6 +254,8 @@ class Desk:
 
 
 DONE = {
+    "worth_reading": "worth reading",
+    "routine": "routine",
     "open_position": "opened",
     "pass_event": "passed",
     "keep_position": "kept as it is",
@@ -223,8 +265,9 @@ DONE = {
 
 
 def _told(kind: str, symbol: str, run: Run) -> str:
-    """A run as one line of the log. A decision starts with "[SYM] study: " or "[SYM] review: ": the
-    dashboard and the alerts then take it for information, whatever words the model's reason holds."""
+    """A run as one line of the log. A decision starts with "[SYM] sort: ", "[SYM] study: " or "[SYM]
+    review: ": the dashboard and the alerts then take it for information, whatever words the model's
+    reason holds."""
     if run.outcome != "decided":
         return f"[{symbol}] {kind} {run.outcome}: {run.reason}"
     said = run.tool_calls[-1]["input"]
@@ -236,12 +279,12 @@ def _told(kind: str, symbol: str, run: Run) -> str:
 # --- what the model reads ---
 
 
-def _news(event: Event) -> str:
+def _news(event: Event, most: int = MAX_NEWS) -> str:
     """The news as one JSON value: whatever its text contains, it can't end early and go on as ours."""
     text, note = event.text, ""
-    if len(text) > MAX_NEWS:
-        note = f" (the first {MAX_NEWS} of its {len(text)} characters)"
-        text = text[:MAX_NEWS]
+    if len(text) > most:
+        note = f" (the first {most} of its {len(text)} characters)"
+        text = text[:most]
     content = json.dumps({"title": event.title, "text": text}, ensure_ascii=False)
     when = f"{event.time:%A %Y-%m-%d %H:%M}"
     return f"News about {event.symbol} from {event.source}, out since {when} New York time{note}:\n{content}"

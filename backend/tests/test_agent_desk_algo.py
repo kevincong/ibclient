@@ -25,7 +25,7 @@ from agents.llm import Claude
 from agents.loop import Refused
 from agents.sec import Filing
 from app.core.market_calendar import NY, now_ny
-from tests.test_agents_core import Api, reply
+from tests.test_agents_core import Api, reply, routine
 from tests.test_agents_workflow import FRIDAY, MONDAY, NEWS, day, market, opens, passes, until
 from utils.runtime import flatten_until_flat
 
@@ -37,10 +37,10 @@ EARLY = replace(NEWS, time=FRIDAY - timedelta(minutes=30))
 class Run:
     """``Run(...).until(when)``: the process from Friday 9:30 on; ``meanwhile`` runs beside it."""
 
-    def __init__(self, tmp_path, sessions, *script, news=(EARLY,), cap=5.0, source=None):
+    def __init__(self, tmp_path, sessions, *script, news=(EARLY,), cap=5.0, source=None, sorts=()):
         self.path, self.backend, self.cap = tmp_path, market(tmp_path, sessions), cap
         self.source = source
-        self.api, self.logs = Api(*script, simulated=True), []
+        self.api, self.logs = Api(*script, simulated=True, sorts=list(sorts)), []
         self.inbox = Inbox(tmp_path / "inbox")
         for event in news:
             assert self.inbox.put(event)
@@ -81,7 +81,8 @@ class Run:
 
     def asked(self):
         j = Journal(self.path / "journal")
-        return [(r["kind"], r["event"], r["reason"]) for r in j.read("runs.jsonl", j._today())]
+        rows = [r for r in j.read("runs.jsonl", j._today()) if r["kind"] != "sort"]
+        return [(r["kind"], r["event"], r["reason"]) for r in rows]
 
     def looks(self):
         j = Journal(self.path / "journal")
@@ -139,6 +140,22 @@ def test_a_half_day_ends_three_hours_earlier(tmp_path, log):
     r.until(monday + timedelta(minutes=10), start=before, meanwhile=late)
     assert [x[:9] for x in log if "exited" in x] == ["Thu 12:50"] and r.held == {}
     assert [x[:9] for x in log if " study: " in x] == ["Wed 09:35", "Mon 09:35"]
+
+
+def test_routine_news_is_done_after_the_first_reader(tmp_path, log):
+    more = replace(EARLY, id="n2", time=EARLY.time + timedelta(minutes=1))
+    r = Run(tmp_path, [day(100)], passes(), news=(EARLY, more), sorts=[routine()])
+    r.until(FRIDAY + timedelta(minutes=10))
+    assert len(r.api.sorted) == 2 and len(r.asked()) == 1 and r.waiting == []
+    assert "Fri 09:35:00 [XYZ] sort: routine. A buyback that is already running." in log
+
+
+def test_news_waits_while_the_first_reader_is_down(tmp_path):
+    r = Run(tmp_path, [day(100)], passes(), sorts=[529, 529])
+    r.until(FRIDAY + timedelta(minutes=6))
+    assert r.asked() == [] and r.waiting == ["n1"]
+    r.until(FRIDAY + timedelta(minutes=12), start=FRIDAY + timedelta(minutes=6))
+    assert [a[2] for a in r.asked()] == ["pass_event"] and r.waiting == []
 
 
 def test_news_waits_for_the_market_and_is_studied_once(tmp_path):
@@ -567,6 +584,17 @@ def no_access(monkeypatch):
     monkeypatch.setattr(Claude, "problem", problem)
 
 
+def test_it_asks_for_both_models_before_it_starts(tmp_path, monkeypatch):
+    asked = []
+
+    async def problem(self, models):
+        asked.extend(models)
+
+    monkeypatch.setattr(Claude, "problem", problem)
+    Run(tmp_path, [day(100)], news=()).until(FRIDAY + timedelta(minutes=1))
+    assert set(asked) == {config.TRIAGE, config.TRADER}
+
+
 def test_without_access_to_claude_it_does_not_start(tmp_path, log, monkeypatch):
     no_access(monkeypatch)
     r = Run(tmp_path, [day(100)])
@@ -841,6 +869,7 @@ def test_the_log_says_what_it_decided_and_why(tmp_path, log):
     )
     assert told[2].startswith("[XYZ] study failed: Claude API error")
     assert [classify(x) for x in told] == ["info", "info", "error"]
+    assert classify("[XYZ] sort: routine. A failed vote; the stop is closed, an error.") == "info"
 
 
 def test_it_can_be_started_as_a_program(tmp_path):

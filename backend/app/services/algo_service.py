@@ -298,7 +298,7 @@ ALGOS = [
         "summary": "Claude studies news about a stock, decides whether to trade it for 1 to 10 trading "
         "days, and looks after the position.",
         # Shown before a start: no other algo costs money to run.
-        "costs": "up to $3 a day for Claude (AGENT_DAILY_USD in .env)",
+        "costs": "up to $1 a day for Claude (AGENT_DAILY_USD in .env)",
         "sessions": ["RTH"],
         "horizon": "Multi-day",
         "run_env": {"AGENT_EXCLUDE": PAPER_EXCLUDE},
@@ -634,7 +634,7 @@ _KINDS = [
 # "[SYM] study: ..." = what the trading agent decided and why, in the model's words (agents/desk.py).
 _LIFECYCLE = re.compile(
     r"^(algo running via|flatten requested|flatten finished|stopping \(|posted to [a-z]+: "
-    r"|\[[A-Z0-9 ./]+\] (?:study|review): )"
+    r"|\[[A-Z0-9 ./]+\] (?:sort|study|review): )"
 )
 _LINE = re.compile(r"^\[(?P<time>[\d\-: ]+)\]\s*(?P<text>.*)$")
 _SYMBOL = re.compile(r"^\[(?P<sym>[A-Z0-9./]+)\]")

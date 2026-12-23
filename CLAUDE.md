@@ -1208,7 +1208,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
 
 - `agent_desk_algo.py` — the agents' process (`backend/agents`, its README): a collect loop puts new filings about
   listed companies (8-K, 6-K, Schedule 13D) into the inbox (`backtest/data/agent_inbox/`, a JSON file each; news counts for one trading day,
-  `fresh_since`; never from the simulator). Claude studies them one at a time, the stock that moved most first
+  `fresh_since`; never from the simulator). Claude studies them one at a time, the stock that moved most first, after a small model
+  (`config.TRIAGE`) sorted out the routine ones
   (`Account.screen` and `room` refuse before a study costs money; `Account.background` adds the volume,
   trend, implied volatility and short-sale state the backend measures anyway), opens a position for 1 to 10
   trading days or passes, and reviews each position once a day from 10:00. A watch loop beside it, never held up by a

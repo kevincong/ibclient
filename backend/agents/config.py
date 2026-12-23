@@ -30,7 +30,7 @@ PRICES = {
 
 # $ of model calls per New York day, all agents together, whatever account each trades. No new call
 # starts once it is reached.
-DEFAULT_DAILY_USD = 3
+DEFAULT_DAILY_USD = 1
 DAILY_CAP_USD = float(os.environ.get("AGENT_DAILY_USD") or DEFAULT_DAILY_USD)
 
 

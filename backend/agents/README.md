@@ -5,12 +5,13 @@ decides whether to trade it, and looks after the position. It places its own ord
 account only**, through limits that code checks.
 
 > [!NOTE]
-> In development: the workflow below works and is tested, but no agent has traded yet. There is no
-> evidence that it makes money.
+> In development: the workflow below works, and has been tried on a paper account. There is no evidence
+> that it makes money.
 
 ```mermaid
 flowchart LR
-    NEWS["A piece of news"] --> STUDY["Study<br/>Claude: trade it or pass"]
+    NEWS["A piece of news"] --> SORT["First look<br/>a small model: routine?"]
+    SORT -- "worth reading" --> STUDY["Study<br/>Claude: trade it or pass"]
     STUDY -- "open_position" --> ACC["Account (code)<br/>limits, size, stop"]
     ACC -. "refused, and why" .-> STUDY
     ACC --> API["Backend<br/>paper-only lock"] --> TWS["TWS"]
@@ -32,6 +33,8 @@ Then press **Start** on the dashboard's Agent Desk card. The log on the card say
 
 ```
 looked at the stocks of 48 filings: 31 to study
+[MICC] sort: routine. Shares given to employees under an existing plan ...
+[KBH] sort: worth reading. Orders fell 24% ...
 [KBH] study: passed, down 56% over 3 days. Net orders fell 24%, but it has been public for hours ...
 ```
 
@@ -45,7 +48,7 @@ instead of the sign-in.
 | [`algo/agent_desk_algo.py`](../algo/agent_desk_algo.py) | the process: when to think, and the stops and last days in between |
 | `sec.py` | the news: filings from the SEC, as text |
 | `inbox.py` | the news still to be looked at, a file each |
-| `desk.py` | the two jobs, `study` and `review`: what the model is shown, and its tools |
+| `desk.py` | the jobs, `study` (with the first look) and `review`: what the model is shown, and its tools |
 | `account.py` | one brokerage account: every limit, the orders, the stops, the agent's own records |
 | `loop.py` | one run: the model thinks and calls tools until a tool ends the run |
 | `llm.py` | every call to Claude: price, daily cap, saved replies, simulated time |
@@ -57,7 +60,8 @@ instead of the sign-in.
 
 **The model** decides whether to trade, up or down, how strongly it believes it, how wide the stop is
 (1.5 to 3 average daily ranges) and for how long (1 to 10 trading days). Later it may tighten the stop
-or close. It gives a forecast for every piece of news, also when it passes, so all of them can be scored.
+or close. It gives a forecast for every piece of news it studies, also when it passes, so all of them can
+be scored.
 
 **Code** decides whether the order goes out and for how many shares. The model can't change any of
 this, only be told no and why:
@@ -114,6 +118,10 @@ Code sorts the news before a study costs money:
    a few positions fit in a day, and a stock that hardly moved rarely pays for a study. Whether big moves
    go on is untested.
 4. Once no position can be opened any more, nothing is studied.
+
+What is left goes to a small model first, with the text and how far the stock moved. It sorts out what is
+routine: a buyback that goes on, shares for employees, a meeting. In doubt it passes the news on, and what
+it can't answer goes on too.
 
 News counts for one trading day: what came out since 15:45 of the day before. It waits in
 `backtest/data/agent_inbox/`, a JSON file each (`id`, `symbol`, `time`, `source`, `title`, `text`), also
@@ -173,9 +181,30 @@ Running both needs a second backend, since one backend is logged in to one TWS, 
 
 ## Cost
 
+Measured on 2026-12-23, a quiet day, with its real filings. 71 were left after the free checks:
+
+| | |
+|---|---|
+| First look (`claude-haiku-5-5`) | 0.05 cents a filing. It passed on 36 of the 71 and called 35 routine; none of those was real news |
+| Study (`claude-opus-5-6`) | 1.7 cents a filing on average, 3.3 at most |
+| A whole day like that | about 70 cents |
+
+When companies report their results there is more to read, and the cap ends the day earlier. The stocks that
+moved most are studied first.
+
 Every reply's token counts are priced (`config.PRICES`) and added to the day's total, which survives a
-restart. At `AGENT_DAILY_USD` (default 3) no new call starts in any agent, so a day ends at most one
+restart. At `AGENT_DAILY_USD` (default 1) no new call starts in any agent, so a day ends at most one
 call per running agent over it. A call cut off by the time limit may be billed without being counted.
+
+Three things keep it low, and are easy to undo by accident:
+
+- The instructions and tools are the same to the letter for every stock, so they are paid for once and
+  then read from the cache for a twentieth of the price. A stock's name in a tool's description ends that.
+- The conversation is only cached from the second call on. Almost every run is over after one, and
+  caching costs a quarter more.
+- The study gets the first 12,000 characters of a text (`desk.MAX_NEWS`), the first look 20,000
+  (`desk.MAX_SORT`), and a cut is said. What matters comes first in a filing. Pages of numbers take twice as
+  many tokens as prose.
 
 ## Records
 

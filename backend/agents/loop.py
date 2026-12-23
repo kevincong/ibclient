@@ -81,9 +81,8 @@ async def run_agent(
     request = {
         "model": model,
         "max_tokens": limits.output_tokens,
-        # Two cache points: tools + system, shared by all runs, and the conversation so far.
+        # Tools and system prompt are cached: all runs of a kind share them.
         "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        "cache_control": {"type": "ephemeral"},
         "output_config": {"effort": effort},
         "tools": [t.spec() for t in tools],
     }
@@ -115,7 +114,11 @@ async def _converse(
         run.turns += 1
         try:  # only the model is timed out: a tool may be halfway through an order
             async with asyncio.timeout(left):
-                reply = await claude.create(run.id, **request, messages=list(run.messages))
+                # The conversation is cached from the second call on: keeping it costs a quarter more,
+                # and almost every run is over after one call.
+                said = list(run.messages)
+                cached = {"cache_control": {"type": "ephemeral"}} if len(said) > 1 else {}
+                reply = await claude.create(run.id, **request, **cached, messages=said)
         except TimeoutError:
             return run.end("no decision", f"{limits.seconds:g} s used")
         stop, content = reply["stop_reason"], reply["content"]

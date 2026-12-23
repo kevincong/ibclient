@@ -46,12 +46,23 @@ def reply(*content, stop=None, usage=USAGE):
     }
 
 
+def worth(reason="It raises its outlook."):
+    return reply(("worth_reading", {"reason": reason}))
+
+
+def routine(reason="A buyback that is already running."):
+    return reply(("routine", {"reason": reason}))
+
+
 class Api:
     """The API behind the real SDK client: answers from ``script`` in order, keeps the requests. An
-    int in the script is an HTTP error, a number of seconds after ``"wait"`` a slow answer."""
+    int in the script is an HTTP error, a number of seconds after ``"wait"`` a slow answer. With
+    ``sorts`` the small model answers by itself, from that list and then "worth reading"; what it was
+    asked is in ``sorted``."""
 
-    def __init__(self, *script, simulated=False):
+    def __init__(self, *script, simulated=False, sorts=None):
         self.script, self.requests, self.headers = list(script), [], []
+        self.sorts, self.sorted = sorts, []
         if simulated:
             transport = httpx2.MockTransport(self.answer)
             http = anthropic.DefaultHttpxClient(transport=transport)
@@ -64,10 +75,15 @@ class Api:
             )
 
     def answer(self, request):
-        self.requests.append(json.loads(request.content))
-        self.headers.append(request.headers)
-        assert self.script, "more model calls than the script has answers for"
-        item = self.script.pop(0)
+        body = json.loads(request.content)
+        if self.sorts is not None and body["model"] == config.TRIAGE:
+            self.sorted.append(body)
+            item = self.sorts.pop(0) if self.sorts else worth()
+        else:
+            self.requests.append(body)
+            self.headers.append(request.headers)
+            assert self.script, "more model calls than the script has answers for"
+            item = self.script.pop(0)
         if isinstance(item, int):
             body = {"type": "error", "error": {"type": "api_error", "message": "because"}}
             return httpx2.Response(item, json=body)
@@ -168,8 +184,10 @@ def test_the_conversation_only_grows(tmp_path):
     for before, after in zip(api.requests, api.requests[1:], strict=False):
         n = len(before["messages"])
         assert after["messages"][:n] == before["messages"] and len(after["messages"]) > n
-        fixed = ("model", "system", "tools", "max_tokens", "output_config", "cache_control")
+        fixed = ("model", "system", "tools", "max_tokens", "output_config")
         assert all(after[k] == before[k] for k in fixed)
+    # Keeping the conversation for a next call costs a quarter more, and most runs have no next call.
+    assert ["cache_control" in r for r in api.requests] == [False, True, True, True]
     echoed = api.requests[1]["messages"][1]
     assert echoed["content"][0] == {"type": "thinking", "thinking": "", "signature": "sig"}
 
@@ -179,7 +197,8 @@ def test_what_a_request_carries(tmp_path):
     run(api, tmp_path, limits=Limits(output_tokens=999))
     r = api.requests[0]
     assert r["model"] == "claude-opus-5-6" and r["max_tokens"] == 999
-    assert r["output_config"] == {"effort": "medium"} and r["cache_control"]["type"] == "ephemeral"
+    assert r["output_config"] == {"effort": "medium"}
+    assert r["system"][0]["cache_control"] == {"type": "ephemeral"}  # shared with the next run
     # A 400 on this model: sampling settings, forced tool use, thinking switched off.
     assert not {"temperature", "top_p", "top_k", "tool_choice", "thinking"} & set(r)
     assert [t["name"] for t in r["tools"]] == ["look", "decide"]  # what the caller passed, no more
