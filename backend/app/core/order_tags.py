@@ -11,6 +11,8 @@ from contextvars import ContextVar
 
 ORDER_REF: ContextVar[str | None] = ContextVar("order_ref", default=None)
 ALGO_PREFIX = "algo:"
+# The key of an algo whose trades a language model decides starts with this: paper accounts only.
+AGENT_PREFIX = "agent_"
 _SAFE = re.compile(r"[^A-Za-z0-9:._-]")
 
 
@@ -23,6 +25,12 @@ def algo_key(ref: str | None) -> str | None:
     """The algo key of an ``algo:<key>`` tag; None for anything else (a
     manual tag, an untagged TWS order)."""
     return ref[len(ALGO_PREFIX) :] if ref and ref.startswith(ALGO_PREFIX) else None
+
+
+def paper_only(ref: str | None) -> bool:
+    """True for the tag of an agent (an algo key starting ``agent_``): the backend places its orders
+    on a paper account only (``ib_connection.order_ib``). No setting lifts that, only a code change."""
+    return (algo_key(ref) or ref or "").startswith(AGENT_PREFIX)
 
 
 def clean(ref: str | None) -> str | None:

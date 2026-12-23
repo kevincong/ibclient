@@ -9,8 +9,9 @@ from ib_async import IB, OrderStatus, TradeLogEntry
 
 from app.core import conn_events
 from app.core.config import get_connection_settings
-from app.core.errors import NotConnectedError, UpstreamTimeoutError
+from app.core.errors import NotConnectedError, PaperOnlyError, UpstreamTimeoutError
 from app.core.market_calendar import NY
+from app.core.order_tags import ORDER_REF, paper_only
 
 log = logging.getLogger(__name__)
 
@@ -568,8 +569,16 @@ class IBConnection:
         it would queue copies in TWS that may all go out when the link returns
         (2026-11-24: 15 identical exits in 16 minutes). Cancels use ``get_ib``:
         an order already sent must stay cancellable. Closes call this before
-        cancelling the stops they replace."""
+        cancelling the stops they replace.
+
+        Every new order passes here, so this is also where an agent's (``order_tags.paper_only``)
+        is refused unless every account TWS is logged in to is a paper one."""
         ib = self.get_ib()
+        ref = ORDER_REF.get()
+        if paper_only(ref) and account_mode(ib.managedAccounts()) != "paper_trading":
+            raise PaperOnlyError(
+                f"{ref} trades paper accounts only, and TWS isn't on one: not sent"
+            )
         if not self.server_connected:
             raise NotConnectedError(
                 "TWS has no connection to IBKR's servers: new orders are refused until it is back"
