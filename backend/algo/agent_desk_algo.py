@@ -168,7 +168,11 @@ class AgentDeskAlgo:
             if self._tries.get(event.id, 0) >= TRIES:
                 continue
             try:
-                self.inbox.put(await self.news.read(filing))
+                event = await self.news.read(filing)
+                if event.text:
+                    self.inbox.put(event)
+                else:  # only pictures or a PDF: nothing to read
+                    self._tries[event.id] = TRIES
                 in_a_row = 0
             except httpx.HTTPError:
                 self._tries[event.id] = self._tries.get(event.id, 0) + 1

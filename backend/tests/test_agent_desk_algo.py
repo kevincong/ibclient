@@ -550,7 +550,7 @@ class Source:
     async def filings(self, since):
         self.polls.append((now_ny(), since))
         listed = [e for e in self.events if since < e.time <= now_ny()]
-        return [Filing(replace(e, text=""), f"/{e.id}") for e in listed]
+        return [Filing(replace(e, text=""), f"/{e.id}", "8-K") for e in listed]
 
     async def read(self, filing):
         self.read_ids.append(filing.event.id)
@@ -593,6 +593,14 @@ def test_a_filing_that_cannot_be_read_does_not_hold_up_the_others(tmp_path):
     r = Run(tmp_path, [day(100)], passes(), news=(), source=source)
     r.until(FRIDAY + timedelta(hours=2))
     assert [a[1] for a in r.asked()] == ["good"] and source.read_ids.count("bad") == module.TRIES
+
+
+def test_a_filing_without_text_is_left_alone(tmp_path):
+    """Only a PDF or pictures: nothing to study, and no reason to ask for it again every minute."""
+    source = Source(replace(piece("XYZ", "pdf", minutes=-5), text=""), piece("XYZ", "good"))
+    r = Run(tmp_path, [day(100)], passes(), news=(), source=source)
+    r.until(FRIDAY + timedelta(hours=1))
+    assert [a[1] for a in r.asked()] == ["good"] and source.read_ids.count("pdf") == 1
 
 
 def test_when_nothing_can_be_read_it_waits_a_quarter_of_an_hour(tmp_path, log):

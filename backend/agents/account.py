@@ -190,6 +190,22 @@ class Account:
             week=closes[-1] / closes[-6] - 1,
         )
 
+    async def background(self, symbol: str) -> list[str]:
+        """What the platform measures about any stock, in words. What isn't known is left out."""
+        said = []
+        volume = await self.backend.rvol(symbol)
+        if volume is not None:
+            said.append(f"volume so far {volume:.1f} times what is normal by this time of day")
+        regime, _ = await self.backend.option_regime(symbol)
+        if regime:
+            said.append(f"trend of the last months: {regime['trend'].replace('_', ' ')}")
+            rank = regime["indicators"].get("iv_percentile")
+            if rank is not None:
+                said.append(f"implied volatility higher than on {rank:.0f}% of last year's days")
+        if await self.backend.ssr(symbol) is not False:  # as the order's own check
+            said.append("it can't be sold short today")
+        return said
+
     # --- orders ---
 
     @_one_at_a_time

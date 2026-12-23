@@ -697,7 +697,8 @@ each position once a day. Code keeps the limits ($100 risk and $2,000 a position
 a day), the stops (GTC, at the broker) and the last day, closed at 15:50. **Paper accounts only**: the
 backend refuses its orders on a live one.
 
-The news is 8-K filings, collected from the SEC every minute (`SEC_USER_AGENT`).
+The news is filings with the SEC, collected every minute (`SEC_USER_AGENT`): 8-Ks of US companies, 6-Ks of
+foreign ones, and stakes over 5%.
 
 **In development.** It has no backtest and no evidence of an edge. How it works, its limits, its cost and
 how to test it: [agents/README.md](../agents/README.md).

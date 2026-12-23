@@ -147,6 +147,7 @@ class Desk:
             f"- price {f.price:.2f}, spread {f.spread:.2%} of it",
             f"- today {f.today:+.1%}, the five sessions before {f.week:+.1%}",
             f"- average daily range {f.day_range:.2f}, {f.day_range / f.price:.1%} of the price",
+            *(f"- {line}" for line in await self.accounts[0].background(symbol)),
         ]
         if market := await self.accounts[0].facts(MARKET):
             lines.append(

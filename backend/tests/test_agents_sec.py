@@ -46,10 +46,11 @@ def feed(*entries):
 
 
 class Sec:
-    """``pages`` of the feed and ``files`` by path; keeps every request."""
+    """``pages`` of the 8-K feed, ``others`` = pages of the other feeds by form, and ``files`` by path;
+    keeps every request."""
 
-    def __init__(self, *pages, files=None):
-        self.pages, self.files = pages, files or {}
+    def __init__(self, *pages, files=None, others=None):
+        self.pages, self.files = {"8-K": pages, **(others or {})}, files or {}
         self.requests, self.times = [], []
 
     def __call__(self, request):
@@ -57,8 +58,11 @@ class Sec:
         self.times.append(clock.monotonic())
         path = request.url.path
         if path == "/cgi-bin/browse-edgar":
-            page = int(request.url.params["start"]) // 100
-            body = self.pages[page] if page < len(self.pages) else feed()
+            pages, page = (
+                self.pages.get(request.url.params["type"], ()),
+                int(request.url.params["start"]) // 100,
+            )
+            body = pages[page] if page < len(pages) else feed()
             return httpx.Response(200, content=body.encode("latin-1"))
         if path == sec.SYMBOLS:
             return httpx.Response(200, json=SYMBOLS)
@@ -111,7 +115,8 @@ def test_it_reads_as_many_pages_as_it_needs():
     )
     server = Sec(late, earlier, feed(entry(1, 0, "2026-12-22T14:00:00-05:00", "2.02")))
     assert len(server.run(lambda e: e.filings(SINCE))) == 2
-    assert [r.url.params.get("start") for r in server.requests] == [None, "0", "100"]
+    asked = [(r.url.params["type"], r.url.params["start"]) for r in server.requests[1:]]
+    assert asked == [("8-K", "0"), ("8-K", "100"), ("6-K", "0"), ("SCHEDULE 13D", "0")]
 
 
 COVER = """<p>UNITED STATES SECURITIES AND EXCHANGE COMMISSION</p><p>FORM 8-K</p>
@@ -197,6 +202,90 @@ def test_pdf_copies_are_left_out():
     pdf = "<DOCUMENT>\n<TYPE>{}\n<TEXT>\n<PDF>\nbegin 644 copy.pdf\nM)5!$1BTQ\n</PDF>\n</TEXT>\n</DOCUMENT>"
     both = FILING + pdf.format("8-K") + pdf.format("EX-99.1")
     assert read(both.encode())[0].text == read(FILING.encode())[0].text
+
+
+def read_one(form, content, **listed):
+    page = feed(entry(2, 1, "2026-12-22T17:00:00-05:00", form=form, name="Beta Corp", **listed))
+    path = "/Archives/edgar/data/2/000000000126000001/0000000001-26-000001.txt"
+    server = Sec(files={path: content.encode()}, others={form: [page]})
+
+    async def body(edgar):
+        (filing,) = await edgar.filings(SINCE)
+        return await edgar.read(filing)
+
+    return server.run(body)
+
+
+def test_news_of_a_foreign_company():
+    """A 6-K has no numbered items; its cover page ends with boxes to tick."""
+    report = """<DOCUMENT>
+<TYPE>6-K
+<TEXT><p>FORM 6-K</p><p>REPORT OF FOREIGN PRIVATE ISSUER</p><p>(Address of principal executive office)</p>
+<p>Indicate by check mark whether the registrant files annual reports under cover of Form 20-F or 40-F.</p>
+<p>Form 20-F &#9746; Form 40-F &#9744;</p><p>Beta signed a contract for 40 ships.</p>
+<p>SIGNATURES</p><p>Pursuant to the Act, the registrant has duly caused this report to be signed.</p></TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>EX-99.1
+<TEXT><p>Beta wins its largest order</p></TEXT>
+</DOCUMENT>"""
+    event = read_one("6-K", report)
+    assert event.text == "Beta signed a contract for 40 ships.\n\nBeta wins its largest order"
+    assert (event.symbol, event.source) == ("BET B", "SEC 6-K")
+
+
+STAKE = """<DOCUMENT>
+<TYPE>SCHEDULE 13D
+<TEXT>
+<XML>
+<reportingPersonInfo><reportingPersonName>Engine &amp; Co</reportingPersonName>
+<percentOfClass>6.2</percentOfClass></reportingPersonInfo>
+<reportingPersonInfo><reportingPersonName>A. Partner</reportingPersonName>
+<percentOfClass>7.3</percentOfClass></reportingPersonInfo>
+<fundsSource>Working capital.</fundsSource>
+<transactionPurpose>They want two seats
+on the board.</transactionPurpose>
+<citizenship>Delaware</citizenship>
+</XML>
+</TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>EX-99.1
+<TEXT><p>JOINT FILING AGREEMENT</p><p>The undersigned agree.</p></TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>EX-99.2
+<TEXT><p>Dear members of the board,</p><p>sell the company.</p></TEXT>
+</DOCUMENT>"""
+
+
+def test_a_stake_tells_who_how_much_and_why():
+    event = read_one("SCHEDULE 13D", STAKE, role="Subject")
+    assert event.text.split("\n\n") == [
+        "Engine & Co and 1 more hold 7.3% of the shares.",
+        "Why: They want two seats on the board.",
+        "Paid with: Working capital.",
+        "Dear members of the board,\nsell the company.",
+    ]
+    assert (event.symbol, event.source) == ("BET B", "SEC Schedule 13D")
+    assert event.title == "Beta Corp: somebody holds more than 5%"
+
+
+def test_a_stake_is_about_the_company_not_about_who_holds_it():
+    """The feed lists it under both, and corrections of older ones too."""
+    when = "2026-12-22T17:00:00-05:00"
+    page = feed(
+        entry(1, 1, when, form="SCHEDULE 13D", role="Filed by"),
+        entry(2, 1, when, form="SCHEDULE 13D", role="Subject", name="Beta Corp"),
+        entry(2, 2, when, form="SCHEDULE 13D/A", role="Subject", name="Beta Corp"),
+        entry(2, 3, when, form="SCHEDULE 13D", role="Subject", name="Beta Corp"),
+        entry(1, 3, when, form="SCHEDULE 13D", role="Filed by"),
+    )
+    got = Sec(others={"SCHEDULE 13D": [page]}).run(lambda e: e.filings(SINCE))
+    assert {(f.event.symbol, f.event.id[-6:]) for f in got} == {
+        ("BET B", "000001"),
+        ("BET B", "000003"),
+    }
 
 
 def test_a_filing_in_plain_text_keeps_its_lines():

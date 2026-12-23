@@ -43,7 +43,7 @@ instead of the sign-in.
 | File | What it does |
 |---|---|
 | [`algo/agent_desk_algo.py`](../algo/agent_desk_algo.py) | the process: when to think, and the stops and last days in between |
-| `sec.py` | the news: 8-K filings from the SEC, as text |
+| `sec.py` | the news: filings from the SEC, as text |
 | `inbox.py` | the news still to be looked at, a file each |
 | `desk.py` | the two jobs, `study` and `review`: what the model is shown, and its tools |
 | `account.py` | one brokerage account: every limit, the orders, the stops, the agent's own records |
@@ -88,13 +88,25 @@ model that thinks for a minute never holds up a stop:
 
 ## The news
 
-A US company files an 8-K with the SEC within four business days of an important event: results, a deal, a
-new CEO. Most file their press release with it. On an ordinary day about 150 come from listed companies,
-most of them in the hour after the close, so most news is studied the next morning.
+Three kinds of filings from the SEC, asked for every minute:
 
-Code sorts it before a study costs money:
+| | From whom | A quiet day |
+|---|---|---|
+| **8-K** | a US company, within four business days of an important event: results, a deal, a new CEO; most with their press release | about 150 |
+| **6-K** | the same from foreign companies whose shares trade here | about 90 |
+| **Schedule 13D** | somebody who holds more than 5% of a company, often to have a say in it: who, how much and why | about 5 |
 
-1. Filings about votes, bylaws, new debt or exhibits alone are left out, and so are corrections.
+Most come in the hour after the close, so most news is studied the next morning.
+
+Next to the text the model sees what the platform measures anyway: the price, its moves and daily range,
+the volume compared with normal, the trend, how high the implied volatility is, whether the stock can be sold
+short today, and the market's move.
+
+Another source only has to put its news into the inbox (`inbox.py`), as `sec.py` does.
+
+Code sorts the news before a study costs money:
+
+1. 8-Ks about votes, bylaws, new debt or exhibits alone are left out, and so are all corrections.
 2. At 9:35 each stock is checked against the limits above. One that can't be traded is put aside. A spread
    that is too wide just after the open is looked at again a quarter of an hour later.
 3. The stock that moved most since the last close is studied first, measured in its daily ranges: only

@@ -141,7 +141,7 @@ def test_the_news_check(monkeypatch, capsys, contact, text, says):
         async def filings(self, since):
             if text is None:
                 raise httpx.ConnectError("no route")
-            return [Filing(replace(NEWS, text=""), "/x")]
+            return [Filing(replace(NEWS, text=""), "/x", "8-K")]
 
         async def read(self, filing):
             return replace(NEWS, text=text)

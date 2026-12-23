@@ -225,6 +225,40 @@ def test_the_model_sees_the_market_beside_the_stock(tmp_path):
         assert "XYZ now (Friday 2026-11-13 09:40 New York time):" in shown
 
 
+REGIME = {"trend": "strong_downtrend", "indicators": {"iv_percentile": 81.6}}
+
+
+@pytest.mark.parametrize(
+    "rvol, regime, restricted, says",
+    [
+        (
+            3.21, REGIME, True,
+            ["volume so far 3.2 times what is normal by this time of day",
+             "trend of the last months: strong downtrend",
+             "implied volatility higher than on 82% of last year's days",
+             "it can't be sold short today"],
+        ),
+        (None, None, False, []),
+        (None, None, None, ["it can't be sold short today"]),  # unknown counts as restricted
+        (None, {"trend": "range", "indicators": {"iv_percentile": None}}, False,
+         ["trend of the last months: range"]),
+    ],
+)  # fmt: skip
+def test_the_model_sees_what_the_platform_measures(tmp_path, rvol, regime, restricted, says):
+    w = World(tmp_path, market(tmp_path, [day(100)]), passes())
+
+    async def body(desk, account):
+        await answers("rvol", rvol)(account)
+        await answers("option_regime", (regime, None if regime else "no options"))(account)
+        await answers("ssr", restricted)(account)
+        await desk.study(NEWS)
+
+    w.run(body)
+    shown = w.api.requests[0]["messages"][0]["content"].split("\n")
+    start = next(i for i, x in enumerate(shown) if x.startswith("- average daily range"))
+    assert shown[start + 1 :] == [f"- {line}" for line in says]
+
+
 def test_most_news_is_passed(tmp_path):
     w = World(tmp_path, market(tmp_path, [day(100)]), passes())
     run = w.run(lambda desk, account: desk.study(NEWS))
