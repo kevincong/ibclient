@@ -38,6 +38,19 @@ def test_git_would_commit_no_symlinks():
     shutil.which("git") is None or not os.path.exists(os.path.join(ROOT, ".git")),
     reason="not a git checkout",
 )
+def test_shell_scripts_can_be_run():
+    """They are documented as ./start.sh and scripts/x.sh. PR #517's edit of start.sh dropped its
+    executable bit, and nothing noticed: the tests run it through bash."""
+    rows = _git("ls-files", "-z", "--stage", "*.sh")  # "<mode> <hash> <stage>\t<path>"
+    modes = {row.split("\t")[1]: row.split()[0] for row in rows}
+    assert "start.sh" in modes
+    assert [path for path, mode in modes.items() if mode != "100755"] == []
+
+
+@pytest.mark.skipif(
+    shutil.which("git") is None or not os.path.exists(os.path.join(ROOT, ".git")),
+    reason="not a git checkout",
+)
 def test_local_state_folders_are_ignored_even_as_links():
     """The rules must match these paths as files or links, not only as
     directories: a trailing slash (``data/``) lets a symlink through."""
