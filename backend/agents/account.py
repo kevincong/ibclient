@@ -4,7 +4,7 @@ Whatever differs between accounts is in here: the backend (one backend is logged
 order tag, the limits, the positions. A second account is a second ``Account``, nothing more.
 
 The model chooses what to trade and why. This file decides whether an order goes out and how many
-shares it is for, and never leaves a position without a stop. The model reads its refusals, so they
+shares it is for, and closes a position it can get no stop for. The model reads its refusals, so they
 say in plain words what is wrong, and never which kind of account this is.
 """
 

@@ -51,12 +51,14 @@ this, only be told no and why:
 The stock is always the one the news is about. The model has no way to name another, whatever a text
 tells it to do.
 
-## Never without a stop
+## Keeping a stop in place
 
 - The stop goes in with the entry and stays until cancelled, overnight too. It only moves closer.
 - A stop is moved only once the old one is confirmed gone. If the new one is rejected, the old one comes
-  back. If neither can be placed, the position is closed.
-- `Account.guard()` puts back a stop that went missing and cancels one whose position is gone.
+  back. If neither can be placed, the position is closed. If that fails too, the log says so and the next
+  `guard()` tries again.
+- `Account.guard()` puts back a stop that went missing and cancels one whose position is gone. The
+  agent's process, once there is one, has to call it at the start and every few minutes.
 
 A stop doesn't protect against a jump overnight: a position can lose more than the risk above.
 
