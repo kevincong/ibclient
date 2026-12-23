@@ -92,7 +92,7 @@ backend/
   │                    #   desk.py (study news / review a position: prompts + tools), account.py (one account: every
   │                    #   limit, orders, stops, `guard()`, the agent's book), loop.py (one run: tools until a decision),
   │                    #   llm.py (every Claude call: price, daily cap `AGENT_DAILY_USD`, saved replies, simulated time),
-  │                    #   journal.py, config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
+  │                    #   journal.py, inbox.py (news still to be looked at), config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
   │                    #   the model is never told which kind of account it trades (a test reads all it is shown). Needs
   │                    #   requirements-agents.txt; the backend never imports it (the Docker image lacks the SDK)
   ├── backtest/        # Backtester: runs the algos on a simulated backend (README.md)
@@ -1206,6 +1206,16 @@ stop is live the instant the entry fills; the stop is priced off the limit
   `logs/option_regime_journal.csv`. Tested end to end against the real app
   over a fake IB (`tests/test_option_regime.py`).
 
+- `agent_desk_algo.py` — the agents' process (`backend/agents`, its README): Claude studies a piece of news from
+  the inbox (`backtest/data/agent_desk/inbox/`, a JSON file each; nothing fills it yet), opens a position for 1 to 10
+  trading days or passes, and reviews each position once a day from 10:00. A watch loop beside it, never held up by a
+  model that thinks: `Account.sync` every 15 s, `guard()` every minute (one GTC stop for exactly the shares held), the
+  `stop_failed` backstop, and the close at 15:50 (close-shifted) of the last day. `logs/agent_desk.book.json` holds the
+  positions with their reasons, written before each order goes out: a lost answer or a crash is settled from the account
+  a minute later. Closes sell its own shares only (`fill_limit`). Without access to Claude it only watches what it holds
+  (nothing held: it doesn't start). Stage `idea`: `preflight.py` doesn't expect it to run. Paper only
+  (`order_tags.paper_only`); tests over whole simulated days in `tests/test_agent_desk_algo.py`.
+
 All algos can run at once on the one paper account: `algo_service.PAPER_SYMBOLS`
 gives each a set of stocks no other trades (IB nets an account's shares by
 symbol), pinned through each entry's `run_env`, and the scanner-driven ones
@@ -1229,6 +1239,7 @@ python backend/algo/rsi_pullback_algo.py
 python backend/algo/month_end_treasury_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
+python backend/algo/agent_desk_algo.py          # Claude decides; paper only, needs requirements-agents.txt
 python backend/algo/utils/book_recorder.py      # no trading: records Level 2 books (see Backtesting)
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session, and 1-s quotes of what ttr holds (see Backtesting)
 python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight); after midnight posts the day's summary to Discord (#alerts if memory got tight, else one #highlights line), keeps 3 days (MEMREC_KEEP_DAYS)

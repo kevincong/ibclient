@@ -5,7 +5,7 @@ decides whether to trade it, and looks after the position. It places its own ord
 account only**, through limits that code checks.
 
 > [!NOTE]
-> In development: the workflow below works and is tested, but nothing feeds it news yet and no agent
+> In development: the workflow below works and is tested, but nothing feeds it news yet, so no agent
 > runs. There is no evidence that it makes money.
 
 ```mermaid
@@ -21,6 +21,8 @@ flowchart LR
 
 | File | What it does |
 |---|---|
+| [`algo/agent_desk_algo.py`](../algo/agent_desk_algo.py) | the process: when to think, and the stops and last days in between |
+| `inbox.py` | the news still to be looked at, a file each |
 | `desk.py` | the two jobs, `study` and `review`: what the model is shown, and its tools |
 | `account.py` | one brokerage account: every limit, the orders, the stops, the agent's own records |
 | `loop.py` | one run: the model thinks and calls tools until a tool ends the run |
@@ -51,6 +53,24 @@ this, only be told no and why:
 The stock is always the one the news is about. The model has no way to name another, whatever a text
 tells it to do.
 
+## The process
+
+`agent_desk` on the dashboard, started and stopped like any algo. Two loops run side by side, so a model
+that thinks for a minute never holds up a stop:
+
+- **Watch**, every 15 s: notices a stop that filled, keeps one stop on each position, closes a position
+  whose stop should have fired and didn't, and closes each position at 15:50 on its last day.
+- **Think**, one thing at a time from 9:35 to 15:45: the next piece of news, else a review of each
+  position once a day from 10:00. News about a stock it holds becomes a review of that position.
+
+News waits in `backtest/data/agent_desk/inbox/`, one JSON file each (`id`, `symbol`, `time`, `source`,
+`title`, `text`), and moves to `done/` once it is dealt with. It waits there while the API is down or the
+sign-in has ended, while prices are delayed and once the day's money is spent; news older than four days
+is put aside.
+
+Without access to Claude it doesn't start, unless it holds positions: those it still watches. While it is
+stopped its positions keep their stops, but nobody closes them on their last day.
+
 ## Keeping a stop in place
 
 - The stop goes in with the entry and stays until cancelled, overnight too. It only moves closer.
@@ -60,8 +80,7 @@ tells it to do.
 - Changes to one account wait for each other, so two pieces of news can't buy a stock twice and a stop
   can't be moved while its position closes.
 - `Account.guard()` makes sure that each position has one stop, for exactly its shares, and cancels a
-  stop whose position is gone. The agent's process, once there is one, has to call it at the start and
-  every minute.
+  stop whose position is gone. The process calls it at the start and every minute.
 - It closes only the shares it bought. If you buy the same stock by hand, yours stay.
 
 A stop doesn't protect against a jump overnight: a position can lose more than the risk above.
@@ -110,12 +129,13 @@ on this machine and in your own backup.
 ```bash
 pip install -r requirements-agents.txt          # the Anthropic SDK; the backend doesn't need it
 cd backend
-pytest tests/test_agents_core.py tests/test_agents_workflow.py    # seconds, no network, no cost
+pytest tests/test_agents_core.py tests/test_agents_workflow.py tests/test_agent_desk_algo.py
 ```
 
-`test_agents_workflow.py` runs the whole workflow with scripted answers in place of Claude's: on the
-simulated market, where prices move, stops fill and days pass, and through the real backend with a fake
-IB, down to the orders IB would get.
+They take seconds, with no network and no cost: scripted answers stand in for Claude's.
+`test_agents_workflow.py` runs the whole workflow on the simulated market, where prices move, stops fill
+and days pass, and through the real backend with a fake IB, down to the orders IB would get.
+`test_agent_desk_algo.py` runs the process over several such days.
 
 Against the real things, from the repo root:
 

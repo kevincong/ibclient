@@ -289,6 +289,19 @@ ALGOS = [
         },
     },
     {
+        "key": "agent_desk",
+        "stage": "idea",
+        "verdict": "Not tested yet. Claude makes the decisions; code keeps the limits. Paper accounts only.",
+        "title": "Agent Desk",
+        "script": "agent_desk_algo.py",
+        "style": "Agent",
+        "summary": "Claude studies news about a stock, decides whether to trade it for 1 to 10 trading "
+        "days, and looks after the position.",
+        "sessions": ["RTH"],
+        "horizon": "Multi-day",
+        "run_env": {"AGENT_EXCLUDE": PAPER_EXCLUDE},
+    },
+    {
         "key": "option_regime",
         "stage": "paper",
         "verdict": "Untested: the backtester has no option history.",
