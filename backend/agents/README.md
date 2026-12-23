@@ -59,8 +59,10 @@ tells it to do.
   `guard()` tries again.
 - Changes to one account wait for each other, so two pieces of news can't buy a stock twice and a stop
   can't be moved while its position closes.
-- `Account.guard()` puts back a stop that went missing and cancels one whose position is gone. The
-  agent's process, once there is one, has to call it at the start and every few minutes.
+- `Account.guard()` makes sure that each position has one stop, for exactly its shares, and cancels a
+  stop whose position is gone. The agent's process, once there is one, has to call it at the start and
+  every minute.
+- It closes only the shares it bought. If you buy the same stock by hand, yours stay.
 
 A stop doesn't protect against a jump overnight: a position can lose more than the risk above.
 
@@ -68,8 +70,11 @@ A stop doesn't protect against a jump overnight: a position can lose more than t
 
 No decision means no trade. A run ends without one on a refusal or incomplete reply, an API failure, a
 limit (10 model calls, 300 s) or the daily cap. An unexpected error inside an order ends the run: the
-model isn't told to try again, and there is one order per piece of news. If the outcome of an entry is
-unknown, the log says so and the account needs a look.
+model isn't told to try again, and there is one order per piece of news.
+
+A position is noted down before its order goes out. If the answer gets lost, or the process dies in
+between, the account shows a minute later what became of it, and the agent looks after it from there.
+While TWS is logged in to another account, the agent reads nothing from it and sends nothing.
 
 ## Paper and live
 

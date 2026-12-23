@@ -480,6 +480,20 @@ def test_trading_days_skip_weekends_and_holidays():
     assert trading_day_after(date(2026, 12, 23), 2) == date(2026, 12, 28)  # Christmas is a Friday
 
 
+def health(client, answer):
+    """From now on /health says ``answer``; everything else works."""
+    real = client.get
+
+    async def get(path, *args, **kwargs):
+        return answer if path == "/health" else await real(path, *args, **kwargs)
+
+    client.get = get
+
+
+def delayed(client):
+    health(client, HEALTHY | {"market_data": {"live": False}})
+
+
 # --- never without a stop ---
 
 
@@ -511,6 +525,18 @@ def test_a_stop_only_moves_closer(tmp_path, level, says):
 
     _, w = holding(tmp_path, body)
     assert len(w.working) == 1 and w.working[0][3] == pytest.approx(96.1, abs=0.1)
+
+
+def test_a_stop_is_not_moved_on_a_delayed_quote(tmp_path):
+    """The price may have passed the new level already."""
+
+    async def body(account, broker):
+        failing(account.backend, "quote", QUOTE | {"live": False})
+        with pytest.raises(Refused, match="There is no current price for XYZ"):
+            await account.tighten("XYZ", 98.0)
+
+    _, w = holding(tmp_path, body)
+    assert [o[3] for o in w.working] == [pytest.approx(96.1, abs=0.1)]
 
 
 def failing(client, method, *results):
@@ -556,8 +582,7 @@ def test_an_entry_without_a_stop_is_closed_even_if_prices_are_delayed(tmp_path):
         async def no_stop(*args, **kwargs):
             got = await real(*args, **kwargs)
             await account.backend.cancel(got["stopOrderId"])
-            answers_get = answers("get", HEALTHY | {"market_data": {"live": False}})
-            await answers_get(account)
+            delayed(account.backend)
             return got | {"stopOrderId": None}
 
         account.backend.enter_with_stop = no_stop
@@ -568,40 +593,221 @@ def test_an_entry_without_a_stop_is_closed_even_if_prices_are_delayed(tmp_path):
     assert w.run(body) == {} and w.positions == {}
 
 
-@pytest.mark.parametrize("stop_cancelled", [True, False])
-def test_a_close_that_fails_leaves_one_stop_in_place(tmp_path, stop_cancelled):
-    """The backend cancels the stop before it closes: when the close then fails, it has to come back."""
+@pytest.mark.parametrize("sold", [None, 0, 5])
+def test_whatever_a_close_leaves_gets_its_stop_back(tmp_path, sold):
+    """The request fails, nothing fills, a part fills."""
 
     async def body(account, broker):
-        async def fails(symbol):
-            if stop_cancelled:
-                await account.backend.cancel(account.book.positions["XYZ"].stop_id)
-            return False
+        client = account.backend
 
-        account.backend.close_symbol = fails
-        with pytest.raises(Refused, match="couldn't be closed right now"):
+        async def fills(symbol, action, shares, limit, **flags):
+            if sold is None:
+                return None
+            got = await client.place_limit(symbol, action, sold, limit) if sold else {}
+            client.ledger.add(symbol, -sold)
+            return got | {"filled": sold, "orderId": got.get("orderId", 99)}
+
+        client.fill_limit = fills
+        with pytest.raises(Refused, match=f"Only {sold or 0} of the 19 shares could be closed"):
             await account.close("XYZ")
-        return account.book.positions["XYZ"]
+        return account.book.positions["XYZ"], client.ledger.shares("XYZ")
 
-    kept, w = holding(tmp_path, body)
-    assert kept.shares == 19 and w.positions == {"XYZ": 19}
-    assert w.working == [("STP", "SELL", 19, kept.stop, "GTC")]
+    (kept, owned), w = holding(tmp_path, body)
+    left = 19 - (sold or 0)
+    assert w.positions == {"XYZ": left} and kept.shares == owned == left
+    assert w.working == [("STP", "SELL", left, kept.stop, "GTC")]
+    assert any(
+        line.startswith(f"[XYZ] close error: {left} not closed; stop: 96") for line in w.logs
+    )
+
+
+def test_an_agent_sells_its_own_shares_only(tmp_path):
+    """Somebody bought 100 more by hand."""
+
+    async def body(account, broker):
+        await by_hand(account, "BUY", 100, 101.0)
+        return await account.close("XYZ")
+
+    closed, w = holding(tmp_path, body)
+    assert closed["closed_shares"] == 19 and w.positions == {"XYZ": 100} and w.working == []
+
+
+async def by_hand(account, action, shares, limit):
+    """A trade in the same account that isn't the agent's."""
+    client = BackendClient(print, owner="manual")
+    client.http, client.headers = account.backend.http, {"X-Order-Ref": "manual"}
+    await client.place_limit("XYZ", action, shares, limit)
+
+
+FALLS = [day(100, count=30), day(95, FRIDAY + timedelta(minutes=30), 60)]  # through the stop
+
+
+def test_a_stop_that_filled_beside_shares_bought_by_hand_is_noticed(tmp_path):
+    """The account still holds enough: only the stop itself can tell. Unnoticed, the agent would put
+    a new stop on shares that aren't its own."""
+
+    async def body(account, broker):
+        await by_hand(account, "BUY", 100, 101.0)
+        await until(FRIDAY + timedelta(minutes=45))
+        gone = await account.sync()
+        await account.guard()
+        return gone, account.ledger.shares("XYZ")
+
+    got, w = holding(tmp_path, body, sessions=FALLS)
+    assert got == (["XYZ"], 0) and w.positions == {"XYZ": 100} and w.working == []
+
+
+def test_a_close_works_while_prices_are_delayed(tmp_path):
+    async def body(account, broker):
+        delayed(account.backend)
+        return await account.close("XYZ")
+
+    closed, w = holding(tmp_path, body)
+    assert closed["closed_shares"] == 19 and w.positions == {} and w.working == []
+
+
+def test_an_exit_is_logged_with_what_it_made(tmp_path):
+    """scripts/pnl_check.py compares these lines with IB's figures."""
+
+    async def closed(account, broker):
+        await account.close("XYZ", "last day")
+
+    async def stopped(account, broker):
+        await until(FRIDAY + timedelta(minutes=45))
+        await account.sync()
+
+    for folder, body, sessions, why in (
+        ("a", closed, None, "last day"),
+        ("b", stopped, FALLS, "stop filled or closed by hand"),
+    ):
+        _, w = holding(tmp_path / folder, body, sessions=sessions)
+        (trip,) = w.backend.broker.trips
+        (line,) = [x for x in w.logs if "exited" in x]
+        assert (
+            line == f"[XYZ] exited 19 @ {trip.proceeds / 19:.2f} realized={trip.pnl:+.2f} ({why})"
+        )
 
 
 @pytest.mark.parametrize(
-    "ended, says",
-    [("unknown", "couldn't be moved right now"), ("filled", "The stop filled just now")],
+    "act", [lambda a: a.tighten("XYZ", 98.0), lambda a: a.close("XYZ")], ids=["tighten", "close"]
 )
-def test_no_new_stop_while_the_old_one_may_still_work(tmp_path, ended, says):
-    """Two stops on one position would sell it twice."""
+def test_nothing_is_sent_while_the_old_stop_may_still_work(tmp_path, act):
+    """The two would sell the position twice."""
 
     async def body(account, broker):
-        failing(account.backend, "cancel_confirmed", ended)
-        with pytest.raises(Refused, match=says):
-            await account.tighten("XYZ", 98.0)
+        for ended in ("unknown", "filled"):  # "filled", but by nothing the backend can show
+            failing(account.backend, "cancel_confirmed", ended)
+            with pytest.raises(Refused, match="can't be changed right now"):
+                await act(account)
 
     _, w = holding(tmp_path, body)
-    assert [o[3] for o in w.working] == [pytest.approx(96.1, abs=0.1)]
+    assert w.positions == {"XYZ": 19} and [o[3] for o in w.working] == [
+        pytest.approx(96.1, abs=0.1)
+    ]
+
+
+def test_a_stop_that_fills_before_its_cancel_lands_closes_the_position(tmp_path):
+    async def body(account, broker):
+        await until(FRIDAY + timedelta(minutes=45))
+        failing(account.backend, "positions_or_none", {"XYZ": {"position": 19}})  # not shown yet
+        with pytest.raises(Refused, match="The stop filled just now: XYZ is closed"):
+            await account.close("XYZ")
+        return account.book.positions, account.ledger.shares("XYZ")
+
+    got, w = holding(tmp_path, body, sessions=FALLS)
+    assert got == ({}, 0) and w.positions == {} and w.working == []
+
+
+def test_a_stop_that_sold_a_part_before_its_cancel_is_replaced_for_the_rest(tmp_path):
+    async def body(account, broker):
+        client, stop_id = account.backend, account.book.positions["XYZ"].stop_id
+
+        async def part(order_id, *args):
+            await client.cancel(order_id)
+            await client.place_limit("XYZ", "SELL", 5, 99.0)
+            failing(client, "order", {"status": "Cancelled", "filled": 5.0, "avgFillPrice": 99.9})
+            return "filled"
+
+        client.cancel_confirmed = part
+        await account.tighten("XYZ", 98.0)
+        return account.book.positions["XYZ"].shares, account.ledger.shares("XYZ"), stop_id
+
+    (shares, owned, _), w = holding(tmp_path, body)
+    assert shares == owned == 14 and w.positions == {"XYZ": 14}
+    assert w.working == [("STP", "SELL", 14, 98.0, "GTC")]
+    assert any("exited 5 @ 99.90" in line and "(stop), 14 left" in line for line in w.logs)
+
+
+# --- what the account says, and when to believe it ---
+
+
+def lose_the_answer(client, how):
+    """The entry goes out (or doesn't) and nobody hears what became of it: the backend restarted, or
+    the agent's process died."""
+    real = client.enter_with_stop
+
+    async def lost(*args, **kwargs):
+        if how != "not sent":
+            await real(*args, **kwargs)
+            client.ledger.cap("XYZ", 0)
+        if how == "died":
+            raise asyncio.CancelledError
+        return None
+
+    client.enter_with_stop = lost
+
+
+@pytest.mark.parametrize("how", ["sent", "died", "not sent"])
+def test_an_entry_whose_answer_is_lost_is_found_out_from_the_account(tmp_path, how):
+    """Taken for nothing, it would be held for ever, and its stop cancelled as one left behind."""
+    w = World(tmp_path, market(tmp_path, [day(100)]))
+
+    async def body(desk, before):
+        lose_the_answer(before.backend, how)
+        with pytest.raises((RuntimeError, asyncio.CancelledError)):
+            await before.enter(IDEA)
+        after = w.account()  # a restart reads the same book
+        await after.guard()
+        await after.flatten()  # sells nothing: whether it holds any isn't known yet
+        early = dict(w.positions), list(w.working)
+        await asyncio.sleep(61)
+        await after.guard()
+        now = now_ny().date()
+        return early, after.book.positions, after.ledger.shares("XYZ"), after.book.entries(now)
+
+    (held, working), book, owned, entries = w.run(body)
+    if how == "not sent":
+        assert (held, working, book, owned, entries) == ({}, [], {}, 0, 0) and w.working == []
+        assert "[XYZ] the entry didn't fill" in w.logs
+        return
+    assert held == w.positions == {"XYZ": 19} and working == w.working and len(working) == 1
+    kept = book["XYZ"]
+    assert (kept.shares, owned, entries, kept.close_by) == (19, 19, 1, "2026-11-20")
+    assert kept.entry == pytest.approx(100, abs=0.1) and kept.stop_id == 2
+
+
+def test_another_account_s_positions_are_not_taken_for_ours(tmp_path):
+    """TWS logged in to another account for a while: ours seem gone. Forgotten, they would lose their
+    stops as soon as it is back."""
+
+    async def body(account, broker):
+        await asyncio.sleep(120)
+        client = account.backend
+        real_get, real_positions = client.get, client.positions_or_none
+        health(client, HEALTHY | {"mode": "live_trading"})
+        await answers("positions_or_none", {})(account)
+        for act in (account.sync, account.guard, account.flatten, lambda: account.close("XYZ")):
+            with pytest.raises(WrongAccount):
+                await act()
+        client.get = real_get
+        health(client, HEALTHY | {"mode": None})  # logging in again
+        assert await account.sync() == [] and list(account.book.positions) == ["XYZ"]
+        client.get, client.positions_or_none = real_get, real_positions
+        await account.guard()
+        return list(account.book.positions)
+
+    left, w = holding(tmp_path, body)
+    assert left == ["XYZ"] and w.positions == {"XYZ": 19} and len(w.working) == 1
 
 
 def test_a_fill_the_account_does_not_show_yet_is_not_forgotten(tmp_path):
@@ -672,31 +878,86 @@ def test_two_pieces_of_news_at_once_do_not_buy_a_stock_twice(tmp_path):
     assert w.positions == {"XYZ": 19} and len(w.working) == 1
 
 
-def test_a_stop_moved_while_the_position_closes_is_not_left_behind(tmp_path):
+@pytest.mark.parametrize("close", [lambda a: a.close("XYZ"), lambda a: a.flatten()])
+def test_a_stop_moved_while_the_position_closes_is_not_left_behind(tmp_path, close):
     async def body(account, broker):
         slow(account.backend, "quote")
-        both = account.tighten("XYZ", 98.0), account.close("XYZ")
+        both = account.tighten("XYZ", 98.0), close(account)
         return await asyncio.gather(*both, return_exceptions=True)
 
-    (moved, closed), w = holding(tmp_path, body)
-    assert moved == {"stop": 98.0} and closed["closed_shares"] == 19
-    assert w.positions == {} and w.working == []
+    (moved, _), w = holding(tmp_path, body)
+    assert moved == {"stop": 98.0} and w.positions == {} and w.working == []
 
 
-def test_the_guard_waits_for_an_entry_in_progress(tmp_path):
-    """Its stop is at the broker before the position is in the book: taken for one left behind, it
-    would be cancelled."""
-    w = World(tmp_path, market(tmp_path, [day(100)]))
+def test_the_guard_waits_while_a_stop_is_moved(tmp_path):
+    """In between there is none: it would add one of its own."""
 
-    async def body(desk, account):
-        slow(account.backend, "enter_with_stop", 20)
-        entry = asyncio.create_task(account.enter(IDEA))
-        await asyncio.sleep(10)  # filled, its stop working, not yet in the book
-        assert w.working and not account.book.positions
+    async def body(account, broker):
+        slow(account.backend, "cancel_confirmed", 5)
+        moving = asyncio.create_task(account.tighten("XYZ", 98.0))
+        await asyncio.sleep(2)
+        assert not broker.live
         await account.guard()
-        return await entry
+        return await moving
 
-    assert w.run(body)["shares"] == 19 and len(w.working) == 1
+    moved, w = holding(tmp_path, body)
+    assert moved == {"stop": 98.0} and w.working == [("STP", "SELL", 19, 98.0, "GTC")]
+
+
+def test_a_look_at_the_account_waits_for_a_close(tmp_path):
+    """It would find the position gone and log a second exit."""
+
+    async def body(account, broker):
+        await asyncio.sleep(61)
+        slow(account.backend, "fill_limit", 5)
+        closing = asyncio.create_task(account.close("XYZ"))
+        await asyncio.sleep(3)
+        assert "XYZ" not in broker.positions
+        return await account.sync(), await closing
+
+    (gone, closed), w = holding(tmp_path, body)
+    assert gone == [] and closed["closed_shares"] == 19
+    assert len([line for line in w.logs if "exited" in line]) == 1
+
+
+def test_the_guard_leaves_one_stop_for_exactly_the_shares_held(tmp_path):
+    """Too many shares under a stop would open the reverse position when it fires."""
+
+    async def body(account, broker):
+        await by_hand(account, "SELL", 5, 99.0)
+        await account.backend.place_stop("XYZ", 19, 95.0, "SELL", "GTC")  # and a second one
+        await asyncio.sleep(61)
+        await account.guard()
+        return account.book.positions["XYZ"].stop
+
+    stop, w = holding(tmp_path, body)
+    assert w.positions == {"XYZ": 14} and w.working == [("STP", "SELL", 14, stop, "GTC")]
+
+
+def test_the_guard_adds_no_stop_beside_one_that_may_still_work(tmp_path):
+    async def body(account, broker):
+        await by_hand(account, "SELL", 5, 99.0)
+        await asyncio.sleep(61)
+        failing(account.backend, "cancel_confirmed", "unknown")
+        await account.guard()
+        first = [o.quantity for o in broker.live.values()]
+        await account.guard()
+        return first
+
+    first, w = holding(tmp_path, body)
+    assert first == [19] and [o[2] for o in w.working] == [14]  # one at a time, right the next time
+
+
+def test_the_guard_does_not_cancel_the_stop_of_shares_only_the_ledger_knows(tmp_path):
+    """The book file was deleted."""
+
+    async def body(account, broker):
+        account.book.positions.clear()
+        await account.guard()
+
+    _, w = holding(tmp_path, body)
+    assert w.positions == {"XYZ": 19} and len(w.working) == 1
+    assert any("error: held, but not in the book" in line for line in w.logs)
 
 
 def test_an_unreadable_account_forgets_nothing(tmp_path):

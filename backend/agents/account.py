@@ -9,6 +9,7 @@ say in plain words what is wrong, and never which kind of account this is.
 """
 
 import asyncio
+import contextlib
 import functools
 import json
 from collections.abc import Callable
@@ -21,8 +22,8 @@ from agents.config import TradeLimits
 from agents.loop import Refused
 from app.core.hedge_math import atr
 from app.core.market_calendar import close_shifted, is_rth, is_trading_day, now_ny
-from utils import BackendClient, order_work
-from utils.fills import read_exit_fill, realized_today
+from utils import BackendClient, order_flags, order_work, session
+from utils.fills import exit_realized, read_exit_fill, read_order_realized, realized_today
 from utils.run_logger import write_atomic
 
 FIRST_ENTRY, LAST_ENTRY = time(9, 35), time(15, 45)  # New York; the last moves with an early close
@@ -30,6 +31,7 @@ STOCK_TYPES = {"COMMON", "ADR", "REIT"}  # news is about companies: no funds
 STOPS = {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"}
 EXCHANGES = {"NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"}  # listed, not OTC
 CROSS = 0.001  # an entry's limit is this far past the quote, so that it fills
+CROSS_OUT = 0.005  # a close's: getting out matters more than the last cents
 KEEP_EVENTS = 500
 SETTLE = timedelta(seconds=60)  # a fresh fill may not show in the positions yet
 
@@ -68,13 +70,17 @@ class Holding:
     symbol: str
     side: int
     shares: int
-    entry: float
+    entry: float  # 0 until the fill is known
     stop: float
     stop_id: int | None
-    opened: str  # ISO time, New York
+    opened: str  # when the order went out: ISO time, New York
     close_by: str  # ISO date
     event: str
     wrong_if: str
+
+    @property
+    def exit(self) -> str:
+        return "SELL" if self.side > 0 else "BUY"
 
 
 class Book:
@@ -92,14 +98,19 @@ class Book:
     def entries(self, day: date) -> int:
         return self._entries if self._day == day.isoformat() else 0
 
-    def tried(self, event: str) -> None:
-        self.events = [*self.events, event][-KEEP_EVENTS:]
-        self.save()
-
-    def opened(self, holding: Holding, day: date) -> None:
+    def sent(self, holding: Holding, day: date) -> None:
+        """An entry is about to go out. The position counts from here on: should the answer get lost
+        or this process die, its shares are still known."""
         self._day, self._entries = day.isoformat(), self.entries(day) + 1
+        self.events = [*self.events, holding.event][-KEEP_EVENTS:]
         self.positions[holding.symbol] = holding
         self.save()
+
+    def unfilled(self, holding: Holding) -> None:
+        """Nothing was bought: it isn't one of the day's entries."""
+        if holding.opened[:10] == self._day:
+            self._entries -= 1
+        self.closed(holding.symbol)
 
     def closed(self, symbol: str) -> None:
         self.positions.pop(symbol, None)
@@ -182,30 +193,32 @@ class Account:
     async def enter(self, idea: Idea) -> dict:
         """Open a position with its stop attached. One order per event, whatever becomes of it."""
         limit, shares, stop = await self._checked(idea)
-        symbol, side = idea.symbol, idea.side
-        self.book.tried(idea.event)
-        action = "BUY" if side > 0 else "SELL"
-        got = await self.backend.enter_with_stop(
-            symbol, action, shares, limit, stop, overnight=True
-        )
-        if got is None:
-            raise RuntimeError(f"[{symbol}] the entry failed or its outcome is unknown")
-        if not got["filled"]:
-            raise Refused(f"The order didn't fill at {limit:.2f}: the price moved away. Pass.")
-        now = now_ny()
+        symbol, side, now = idea.symbol, idea.side, now_ny()
         holding = Holding(
             symbol=symbol,
             side=side,
-            shares=got["filled"],
-            entry=got["avgFillPrice"] or limit,
+            shares=shares,
+            entry=0.0,
             stop=stop,
-            stop_id=got["stopOrderId"],
+            stop_id=None,
             opened=now.isoformat(timespec="seconds"),
             close_by=trading_day_after(now.date(), idea.hold_days).isoformat(),
             event=idea.event,
             wrong_if=idea.wrong_if,
         )
-        self.book.opened(holding, now.date())
+        self.book.sent(holding, now.date())
+        action = "BUY" if side > 0 else "SELL"
+        got = await self.backend.enter_with_stop(
+            symbol, action, shares, limit, stop, overnight=True
+        )
+        if got is None:  # ``_sync`` finds out from the account
+            raise RuntimeError(f"[{symbol}] the entry failed or its outcome is unknown")
+        if not got["filled"]:
+            self.book.unfilled(holding)
+            raise Refused(f"The order didn't fill at {limit:.2f}: the price moved away. Pass.")
+        holding.shares, holding.stop_id = got["filled"], got["stopOrderId"]
+        holding.entry = got["avgFillPrice"] or limit
+        self.book.save()
         self.log(
             f"[{symbol}] entered {'LONG' if side > 0 else 'SHORT'} {holding.shares} @ "
             f"{holding.entry:.2f} (stop {stop:.2f}, until {holding.close_by})"
@@ -224,120 +237,211 @@ class Account:
     async def tighten(self, symbol: str, level: float) -> dict:
         """Move the stop closer to the price, never away from it."""
         holding = await self._current(symbol)
-        side, level = holding.side, round(level, 2)
-        if side * (level - holding.stop) <= 0:
-            raise Refused(
-                f"The stop is at {holding.stop:.2f} and can only move closer to the price."
-            )
+        side, old, level = holding.side, holding.stop, round(level, 2)
+        if side * (level - old) <= 0:
+            raise Refused(f"The stop is at {old:.2f} and can only move closer to the price.")
         quote = await self.backend.quote(symbol) or {}
         touch = quote.get("bid" if side > 0 else "ask")
-        if not touch or side * (touch - level) <= 0:
-            raise Refused(
-                f"The price is {touch or 'unknown'}: a stop at {level:.2f} would sell at once."
-            )
-        # Never two stops on one position: the old one has to be gone before the new one goes out.
-        ended = await self.backend.cancel_confirmed(
-            holding.stop_id, symbol, float(side * holding.shares)
-        )
-        if ended == "filled":
-            raise Refused(f"The stop filled just now: {symbol} is closed.")
-        if ended != "done":
-            raise Refused("The stop couldn't be moved right now. It stays where it is.")
-        action = "SELL" if side > 0 else "BUY"
-        for stop in (level, holding.stop):
-            stop_id = await self.backend.place_stop(symbol, holding.shares, stop, action, "GTC")
-            if stop_id is not None:
-                holding.stop, holding.stop_id = stop, stop_id
-                self.book.save()
+        if not touch or not quote.get("live"):
+            raise Refused(f"There is no current price for {symbol}.")
+        if side * (touch - level) <= 0:
+            raise Refused(f"The price is {touch:.2f}: a stop at {level:.2f} would sell at once.")
+        await self._unstop(holding)
+        for stop in (level, old):
+            if await self._restop(holding, stop):
                 self.log(f"[{symbol}] stop at {stop:.2f}")
                 if stop != level:
                     raise Refused(f"The new stop was rejected. It is back at {stop:.2f}.")
                 return {"stop": stop}
-        holding.stop_id = None
         return await self._bare(holding)
 
     @_one_at_a_time
     @order_work
-    async def close(self, symbol: str) -> dict:
-        return await self._close(await self._current(symbol))
+    async def close(self, symbol: str, why: str = "agent") -> dict:
+        return await self._close(await self._current(symbol), why)
 
     @_one_at_a_time
+    @order_work
+    async def flatten(self) -> None:
+        """Close everything the agent holds, whatever the hour (Stop & flatten)."""
+        await self._sync()
+        for holding in list(self.book.positions.values()):
+            with contextlib.suppress(Refused):  # logged, and its stop is back
+                await self._close(holding, "flatten")
+
+    @_one_at_a_time
+    @order_work
     async def guard(self) -> None:
-        """Every position has its stop working, or gets it back; a stop whose position is gone is
-        cancelled (it stays until cancelled, and would open the reverse position). Call it at the start
-        and every few minutes: a cancel IB never confirmed would otherwise go unnoticed."""
-        await self.sync()
+        """Every position has one stop, for exactly its shares. A stop whose position is gone is
+        cancelled: it stays until cancelled, and would open the reverse position. Call it at the start
+        and every minute: a cancel IB never confirmed would otherwise go unnoticed."""
+        await self._sync()
         orders = await self.backend.open_orders()
         if orders is None:
             return
-        mine = [o for o in orders if o.get("orderRef") == self.ref and o["orderType"] in STOPS]
-        for order in mine:
-            if order["symbol"] not in self.book.positions:
-                self.log(f"[{order['symbol']}] cancelling stop {order['orderId']}: no position")
-                await self.backend.cancel(order["orderId"])
-        for symbol, holding in list(self.book.positions.items()):
-            stops = [o for o in mine if o["symbol"] == symbol]
-            if stops:  # one still being cancelled counts: looked at again next time
-                holding.stop_id = stops[0]["orderId"]
+        stops = [o for o in orders if o.get("orderRef") == self.ref and o["orderType"] in STOPS]
+        for order in stops:
+            symbol, order_id = order["symbol"], order["orderId"]
+            if symbol in self.book.positions:
                 continue
-            action = "SELL" if holding.side > 0 else "BUY"
-            holding.stop_id = await self.backend.place_stop(
-                symbol, holding.shares, holding.stop, action, "GTC"
+            if self.ledger.shares(symbol):
+                self.log(f"[{symbol}] error: held, but not in the book. Its stop {order_id} stays")
+                continue
+            self.log(f"[{symbol}] cancelling stop {order_id}: no position")
+            await self.backend.cancel(order_id)
+        for symbol, holding in list(self.book.positions.items()):
+            if not holding.entry:
+                continue  # not known to be held yet
+            mine = [o for o in stops if o["symbol"] == symbol]
+            left = [int(o["quantity"] - float(o.get("filled") or 0)) for o in mine]
+            if left == [holding.shares]:
+                holding.stop_id = mine[0]["orderId"]
+                continue
+            held = float(holding.side * holding.shares)
+            ended = [await self.backend.cancel_confirmed(o["orderId"], symbol, held) for o in mine]
+            if any(e != "done" for e in ended):
+                continue  # one that filled shows in the account, one that may still work is asked again
+            placed = await self._restop(holding, holding.stop)
+            self.log(
+                f"[{symbol}] stops working for {left or 'no'} shares, {holding.shares} held: "
+                + (f"now one at {holding.stop:.2f}" if placed else "error: none could be placed")
             )
-            placed = f"put back at {holding.stop:.2f}" if holding.stop_id else "error: none placed"
-            self.log(f"[{symbol}] no stop was working: {placed}")
         self.book.save()
+
+    async def _close(self, holding: Holding, why: str) -> dict:
+        """Sell the agent's own shares (buy a short back) and only those: the account can hold more of
+        the stock, bought by hand. The stop goes first, so that the two can't both sell; whatever is
+        left gets it back."""
+        symbol, side = holding.symbol, holding.side
+        if not holding.entry:
+            raise Refused(f"The entry in {symbol} isn't confirmed yet.")
+        quote = await self.backend.quote(symbol) or {}
+        price = quote.get("bid" if side > 0 else "ask") or await self.backend.price(symbol)
+        if not price:
+            raise Refused(f"There is no price for {symbol} right now.")
+        await self._unstop(holding)
+        shares, limit = holding.shares, round(price * (1 - side * CROSS_OUT), 2)
+        flags = order_flags(session(now_ny()))
+        got = await self.backend.fill_limit(symbol, holding.exit, shares, limit, **flags) or {}
+        average = None
+        if sold := int(got.get("filled") or 0):
+            average = await self._sold(holding, sold, why, got["orderId"], got.get("avgFillPrice"))
+        if sold < shares:
+            back = await self._restop(holding, holding.stop)
+            stop = f"{holding.stop:.2f}" if back else "NONE, check the account"
+            self.log(f"[{symbol}] close error: {holding.shares} not closed; stop: {stop}")
+            raise Refused(f"Only {sold} of the {shares} shares could be closed right now.")
+        return {"closed_shares": sold, "average_price": average}
+
+    async def _unstop(self, holding: Holding) -> None:
+        """Cancel the stop and wait until it can't trade any more: beside it, whatever comes next
+        could sell the shares twice."""
+        if holding.stop_id is None:
+            return
+        symbol, stop_id = holding.symbol, holding.stop_id
+        held = float(holding.side * holding.shares)
+        ended = await self.backend.cancel_confirmed(stop_id, symbol, held)
+        order = await self.backend.order(stop_id) if ended == "filled" else None
+        sold = min(int(float((order or {}).get("filled") or 0)), holding.shares)
+        if ended != "done" and not sold:
+            raise Refused("The stop can't be changed right now. It stays where it is.")
+        holding.stop_id = None
+        self.book.save()
+        if order and sold:
+            await self._sold(holding, sold, "stop", stop_id, order.get("avgFillPrice"))
+        if holding.shares < 1:
+            raise Refused(f"The stop filled just now: {symbol} is closed.")
+
+    async def _restop(self, holding: Holding, level: float) -> bool:
+        """A stop for the shares held, once the old one is gone."""
+        holding.stop_id = await self.backend.place_stop(
+            holding.symbol, holding.shares, level, holding.exit, "GTC"
+        )
+        if holding.stop_id is not None:
+            holding.stop = level
+        self.book.save()
+        return holding.stop_id is not None
 
     async def _bare(self, holding: Holding) -> NoReturn:
         """No stop could be placed: a position isn't held without one."""
-        self.log(f"[{holding.symbol}] stop error: none could be placed; closing the position")
-        await self._close(holding)
-        raise RuntimeError(f"[{holding.symbol}] no stop could be placed: the position was closed")
+        symbol = holding.symbol
+        self.log(f"[{symbol}] stop error: none could be placed; closing the position")
+        try:
+            await self._close(holding, "no stop")
+        except Refused as e:
+            raise RuntimeError(f"[{symbol}] held without a stop: {e}") from e
+        raise RuntimeError(f"[{symbol}] no stop could be placed: the position was closed")
 
-    async def _close(self, holding: Holding) -> dict:
-        symbol, side = holding.symbol, "SLD" if holding.side > 0 else "BOT"
-        if not await self.backend.close_symbol(symbol):
-            if self.backend.close_found_flat(symbol):
-                self.book.closed(symbol)
-                raise Refused(f"{symbol} was closed already: its stop filled.")
-            # The close cancels the stop first: put back what is missing of it.
-            action = "SELL" if holding.side > 0 else "BUY"
-            covered = await self.backend.protect(
-                symbol, holding.shares, holding.stop, action, tif="GTC"
-            )
-            self.log(
-                f"[{symbol}] close error: not closed; stop: {covered or 'NONE, check the account'}"
-            )
-            raise Refused(f"{symbol} couldn't be closed right now.")
-        opened = datetime.fromisoformat(holding.opened)
-        price = await read_exit_fill(
-            self.backend.executions, symbol, self.ref, side, holding.shares, opened
+    async def _sold(
+        self, holding: Holding, shares: int, why: str, order_id: int | None, price: float | None
+    ) -> float | None:
+        """``shares`` of a position are closed, by ``order_id`` or by hand. Returns their price."""
+        symbol, side = holding.symbol, holding.side
+        holding.shares -= shares
+        if holding.shares > 0:
+            self.book.save()
+        else:
+            self.book.closed(symbol)
+        self.ledger.cap(symbol, holding.shares)
+        fills, since = self.backend.executions, datetime.fromisoformat(holding.opened)
+        of = (symbol, self.ref, "SLD" if side > 0 else "BOT", shares, since)
+        price = price or await read_exit_fill(fills, *of)
+        realized, how = await read_order_realized(fills, order_id, shares), ""
+        if realized is None:
+            realized = exit_realized(await fills() or [], *of)
+        if realized is None and price:
+            realized, how = side * (price - holding.entry) * shares, " est."
+        self.log(
+            f"[{symbol}] exited {shares} @ {f'{price:.2f}' if price else '?'}"
+            + (f" realized={realized:+.2f}{how}" if realized is not None else "")
+            + f" ({why})"
+            + (f", {holding.shares} left" if holding.shares > 0 else "")
         )
-        self.ledger.cap(symbol, 0)
-        self.book.closed(symbol)
-        self.log(f"[{symbol}] exited {holding.shares} @ {f'{price:.2f}' if price else 'unknown'}")
-        return {"closed_shares": holding.shares, "average_price": price}
+        return price
 
+    @_one_at_a_time
     async def sync(self) -> list[str]:
-        """Bring the book in line with the account: a stop that filled, a position closed by hand.
-        Returns the symbols that are gone. An unreadable account changes nothing. Nobody else trades
-        these stocks (``_free``), so what the account holds of them is the agent's."""
-        positions = await self.backend.positions_or_none()
-        if positions is None:
+        """Bring the book in line with the account. Returns the symbols that are gone."""
+        return await self._sync()
+
+    async def _sync(self) -> list[str]:
+        """A stop that filled, a position closed by hand, an entry whose answer was lost. An
+        unreadable account changes nothing."""
+        if (
+            await self._health() is None
+            or (positions := await self.backend.positions_or_none()) is None
+        ):
             return []
         gone = []
         for symbol, holding in list(self.book.positions.items()):
-            held = int(holding.side * float((positions.get(symbol) or {}).get("position") or 0))
-            age = now_ny() - datetime.fromisoformat(holding.opened)
-            if held >= holding.shares or age < SETTLE:
+            if now_ny() - datetime.fromisoformat(holding.opened) < SETTLE:
                 continue
-            if held < 1:
-                self.book.closed(symbol)
-                gone.append(symbol)
-            else:
-                holding.shares = held
-                self.book.save()
+            row = positions.get(symbol) or {}
+            held = max(int(holding.side * float(row.get("position") or 0)), 0)
+            if not holding.entry:
+                self._found_out(holding, held, float(row.get("avgCost") or holding.stop))
+                continue
+            if held > holding.shares:  # somebody holds more of it: only the stop can tell
+                order = await self.backend.order(holding.stop_id) if holding.stop_id else None
+                held = 0 if (order or {}).get("status") == "Filled" else held
+            if held < holding.shares:
+                why = "stop filled or closed by hand"
+                await self._sold(holding, holding.shares - held, why, holding.stop_id, None)
+                if not held:
+                    gone.append(symbol)
         return gone
+
+    def _found_out(self, holding: Holding, held: int, cost: float) -> None:
+        """What became of an entry whose answer was lost."""
+        symbol = holding.symbol
+        if not held:
+            self.book.unfilled(holding)
+            self.log(f"[{symbol}] the entry didn't fill")
+            return
+        holding.shares, holding.entry = min(held, holding.shares), cost
+        self.book.save()
+        self.ledger.add(symbol, holding.side * holding.shares - self.ledger.shares(symbol))
+        self.log(f"[{symbol}] entered after all: {holding.shares} @ {cost:.2f}")
 
     # --- checks ---
 
@@ -350,7 +454,9 @@ class Account:
             raise Refused(
                 f"New positions are opened from {FIRST_ENTRY:%H:%M} to {last:%H:%M} only."
             )
-        await self._connected()
+        health = await self._connected()
+        if not (health.get("market_data") or {}).get("live"):
+            raise Refused("Prices are delayed right now.")
         if symbol in self.excluded:
             raise Refused(f"{symbol} is traded by another strategy.")
         if idea.event in self.book.events:
@@ -358,7 +464,7 @@ class Account:
         if self.book.entries(now.date()) >= limits.entries_per_day:
             raise Refused(f"Today's {limits.entries_per_day} new positions are used up.")
         await self._free(symbol)
-        await self.sync()
+        await self._sync()
         if len(self.book.positions) >= limits.positions:
             raise Refused(f"{limits.positions} positions are open, the most allowed.")
         fills = await self.backend.executions()
@@ -393,16 +499,22 @@ class Account:
             raise Refused(f"One share risks {distance:.2f}, more than the {risk:.0f} allowed.")
         return limit, shares, stop
 
-    async def _connected(self) -> None:
+    async def _health(self) -> dict | None:
+        """None while the broker isn't connected. TWS can be logged in to another account than at the
+        start: what that one holds says nothing about this one, and no order may go there."""
         health = await self.backend.get("/health") or {}
         if not health.get("mode"):
-            raise Refused("The broker isn't connected right now.")
+            return None
         if health["mode"] != self.mode:
             raise WrongAccount(
                 f"{self.name}: set up for {self.mode}, logged in to {health['mode']}"
             )
-        if not (health.get("market_data") or {}).get("live"):
-            raise Refused("Prices are delayed right now.")
+        return health
+
+    async def _connected(self) -> dict:
+        if (health := await self._health()) is None:
+            raise Refused("The broker isn't connected right now.")
+        return health
 
     async def _free(self, symbol: str) -> None:
         """Nobody else may hold the stock or be about to: IB nets an account's shares, so two
@@ -418,7 +530,7 @@ class Account:
     async def _current(self, symbol: str) -> Holding:
         """The position as it stands now, ready to be changed."""
         await self._connected()
-        await self.sync()
+        await self._sync()
         if symbol not in self.book.positions:
             raise Refused(f"There is no position in {symbol} any more.")
         if not is_rth(now_ny()):

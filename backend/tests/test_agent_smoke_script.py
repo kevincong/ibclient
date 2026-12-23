@@ -77,7 +77,7 @@ def test_the_order_phase_goes_through_and_ends_flat(smoke):
     assert trip.ref == "algo:agent_smoke" and trip.shares * 99 <= 500
 
 
-@pytest.mark.parametrize("breaks", ["cancel_confirmed", "place_stop", "close_symbol"])
+@pytest.mark.parametrize("breaks", ["cancel_confirmed", "place_stop", "fill_limit"])
 def test_it_ends_flat_whatever_fails(smoke, breaks):
     def prepare(client):
         failing(client, breaks, "unknown" if breaks == "cancel_confirmed" else None)

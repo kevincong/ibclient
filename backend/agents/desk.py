@@ -109,7 +109,7 @@ class Desk:
         lead = self.accounts[0]
         await lead.sync()
         holding, facts = lead.book.positions.get(symbol), await lead.facts(symbol)
-        if holding is None or facts is None:
+        if holding is None or not holding.entry or facts is None:
             return self._unasked(symbol)
 
         async def keep_position(a: Reason) -> str:
