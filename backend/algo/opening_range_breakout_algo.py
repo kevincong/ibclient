@@ -478,6 +478,9 @@ class OpeningRangeBreakoutAlgo:
 
     @order_work
     async def _flatten(self, symbol: str, pos: ActivePosition) -> None:
+        if await self.backend.exited(symbol, pos.shares, pos.hard_stop_id, pos.trailing_id):
+            await self._handle_exit(symbol, pos)
+            return
         await self.backend.cancel(pos.hard_stop_id)
         await self.backend.cancel(pos.trailing_id)
         pos.hard_stop_id = None
@@ -494,7 +497,7 @@ class OpeningRangeBreakoutAlgo:
         """Close ``symbol`` (its stop and trail already cancelled). A close that fails puts a stop
         back at once: the cycle stops running at 16:00, so a 15:55 close that kept failing used to
         leave the position overnight with no stop. The next attempt cancels it again."""
-        if await self.backend.close_symbol(symbol):
+        if await self.backend.close_symbol(symbol, pos.shares):
             return True
         if self.backend.close_found_flat(symbol):
             log(f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick")

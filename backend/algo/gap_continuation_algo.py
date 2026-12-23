@@ -171,6 +171,7 @@ class ActivePosition:
     stop_id: int | None = None
     oca_group: str | None = None  # the stop's OCA group as TWS named it (GAP_EXIT_MOC)
     moc_id: int | None = None  # the accepted market-on-close order
+    close_id: int | None = None  # the last after-hours close sent
 
     @property
     def risk(self) -> float:
@@ -575,7 +576,13 @@ class GapContinuationAlgo:
             return
         for symbol, pos in list(self.active.items()):
             port = positions.get(symbol)
-            if port is None or (port.get("position") or 0) == 0:
+            if (
+                port is None
+                or (port.get("position") or 0) == 0
+                or await self.backend.exited(
+                    symbol, pos.shares, pos.stop_id, pos.moc_id, pos.close_id
+                )
+            ):
                 await self._handle_exit(pos, "moc" if pos.moc_id is not None else "close")
                 continue
             if pos.moc_id is not None:
@@ -596,7 +603,8 @@ class GapContinuationAlgo:
         await self.backend.cancel(pos.stop_id)
         pos.stop_id = None
         await self.backend.quote(pos.symbol)
-        sent = await self.backend.close_symbol(pos.symbol)
+        sent = await self.backend.close_symbol(pos.symbol, pos.side * pos.shares)
+        pos.close_id = self.backend.close_order.get(pos.symbol)
         log(
             f"[{pos.symbol}] after-hours close "
             + ("sent; booked once flat" if sent else self.backend.close_outcome(pos.symbol))
@@ -619,6 +627,9 @@ class GapContinuationAlgo:
     @order_work
     async def _close(self, pos: ActivePosition, reason: str) -> None:
         symbol = pos.symbol
+        if await self.backend.exited(symbol, pos.shares, pos.stop_id):
+            await self._handle_exit(pos, "stop")
+            return
         # Cancel-then-close: a live stop next to the closing order could
         # trade twice and flip the position.
         await self.backend.cancel(pos.stop_id)
@@ -628,7 +639,7 @@ class GapContinuationAlgo:
         # is, so 16 of the 17 closes of 11-30..12-03 went out unmeasured by `execq`. The
         # read only measures: the close goes out whatever it returns.
         await self.backend.quote(symbol)
-        if await self.backend.close_symbol(symbol):
+        if await self.backend.close_symbol(symbol, pos.side * pos.shares):
             await self._handle_exit(pos, reason)
         else:
             log(f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick")

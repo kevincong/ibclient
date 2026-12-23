@@ -15,7 +15,7 @@ from app.core.errors import (
 )
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num, qty
-from app.core.order_tags import tagged
+from app.core.order_tags import ORDER_REF, tagged
 from app.core.polling import poll_until
 from app.services import order_verdict, session_orders
 from app.services.order_service import foreign_order_text, is_foreign, order_service
@@ -206,16 +206,22 @@ class PositionService:
         ib = ib_connection.get_ib()
         return [p for p in ib.positions() if p.contract.secType == "STK" and qty(p.position)]
 
-    async def close_position(self, symbol: str):
+    async def close_position(self, symbol: str, shares: int | None = None):
+        """Close the stock position in ``symbol``: all of it, or with ``shares`` (signed: + long,
+        - short) at most those, what an algo holds of a position others share (IB nets an account's
+        shares by symbol). A position on the other side isn't the caller's: NotFoundError."""
         position = next((p for p in self._stock_positions() if p.contract.symbol == symbol), None)
         if not position:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
+        if shares is not None and (shares > 0) != (qty(position.position) > 0):
+            side = "long" if shares > 0 else "short"
+            raise NotFoundError(f"No {side} stock position found for symbol: {symbol}")
         ib_connection.order_ib()  # offline: fail now, not after a 15 s refresh timeout
         async with self.close_lock(position.contract.conId):
             # TWS's list as of now or no close (``refresh_open_orders``): the cache can miss
             # another client's stop, which would work on against the flat position.
             await order_service.refresh_open_orders(strict=True)
-            row, trade = await self._close(position, _current_session())
+            row, trade = await self._close(position, _current_session(), shares)
             if trade is not None:
                 await order_verdict.require_accepted(trade, symbol, row["cancelledOrders"])
                 row["status"] = trade.orderStatus.status
@@ -234,7 +240,7 @@ class PositionService:
             and is_foreign(ib, t.order)
         ]
 
-    async def cancel_resting_exits(self, position) -> list[int]:
+    async def cancel_resting_exits(self, position, only_ref: str | None = None) -> list[int]:
         """Cancel this process's open orders on the position's contract before it is closed.
 
         Exit side (a protective SELL stop on a long, an earlier close still working): once the
@@ -244,6 +250,8 @@ class PositionService:
         order refuses the close (our cancel can't remove it); another client's same-side order is
         left alone. Every cancel must be confirmed: a close sent while a stop may still fill can
         oversell into the reverse position, so an unconfirmed cancel refuses the close (503).
+
+        ``only_ref``: just the orders with this tag. The others protect shares that stay.
         """
         ib = ib_connection.get_ib()
         exit_action = "SELL" if qty(position.position) > 0 else "BUY"
@@ -256,6 +264,8 @@ class PositionService:
         resting = [
             t for t in on_contract if t.order.action == exit_action or not is_foreign(ib, t.order)
         ]
+        if only_ref is not None:
+            resting = [t for t in resting if t.order.orderRef == only_ref]
         foreign = [t for t in resting if is_foreign(ib, t.order)]
         if foreign:
             # IB won't take our cancel for another client's order (error
@@ -294,11 +304,16 @@ class PositionService:
             0.0,
         )
 
-    async def _close(self, position, session: str) -> tuple[dict, Trade | None]:
+    async def _close(
+        self, position, session: str, shares: int | None = None
+    ) -> tuple[dict, Trade | None]:
         """Send the order that flattens one position, using its own contract (exact conId) in the
         account that holds it: (its row, the trade, None if already flat). IB may still refuse
         the order: the caller waits for the verdict (``order_verdict``). Expects open orders to be freshly synced (close-all after a failed
-        read: the cache, showing no other client's order on the contract)."""
+        read: the cache, showing no other client's order on the contract).
+
+        ``shares``: at most these. When the account holds more, only the caller's own orders (its
+        tag) are cancelled, and what they sold until their cancel counts as closed."""
         ib = ib_connection.order_ib()  # before any exit is cancelled
         symbol = position.contract.symbol
         # IB rejects fractional-share orders placed through the API (error
@@ -310,11 +325,26 @@ class PositionService:
                 f"{symbol}: {abs(held):g}-share position is fractional; IB "
                 "doesn't accept fractional orders via the API. Close it in TWS."
             )
-        cancelled = await self.cancel_resting_exits(position)
+        part = shares is not None and abs(shares) < abs(self.live_quantity(position))
+        ref = (ORDER_REF.get() or "") if part else None
+        exits = [
+            t
+            for t in ib.openTrades()
+            if part
+            and t.contract.conId == position.contract.conId
+            and t.order.orderRef == ref
+            and t.order.action == ("SELL" if held > 0 else "BUY")
+        ]
+        before = sum(qty(t.orderStatus.filled) for t in exits)
+        cancelled = await self.cancel_resting_exits(position, ref)
         # Always the size as it stands now, not as read before the open-orders refresh (up to
         # 15 s) and the cancels: a fill meanwhile (another client's close, a stop) changed it.
         signed_qty = self.live_quantity(position)
-        if not signed_qty or (signed_qty > 0) != (held > 0):
+        quantity = math.floor(abs(signed_qty) + 1e-9)
+        if shares is not None:
+            sold = sum(qty(t.orderStatus.filled) for t in exits) - before  # while cancelling
+            quantity = min(quantity, int(abs(shares) - sold))
+        if not signed_qty or (signed_qty > 0) != (held > 0) or quantity < 1:
             return {
                 "orderId": None,
                 "symbol": symbol,
@@ -322,8 +352,7 @@ class PositionService:
                 "status": "AlreadyFlat",
                 "cancelledOrders": cancelled,
             }, None
-        quantity = math.floor(abs(signed_qty) + 1e-9)
-        remainder = round(abs(signed_qty) - quantity, 6) or None
+        remainder = None if part else round(abs(signed_qty) - quantity, 6) or None
         action = "SELL" if signed_qty > 0 else "BUY"
 
         contract = session_orders.routed(position.contract, session)

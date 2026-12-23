@@ -1314,9 +1314,15 @@ class TopTradeRateAlgo:
         broker exits, then close the symbol; if the close fails, put the
         protective stop back for the shares still held."""
         symbol = pos.symbol
+        if await self.backend.exited(
+            symbol, pos.shares, pos.tp_id, pos.hard_stop_id, pos.trailing_id
+        ):
+            self.guarding.pop(symbol, None)
+            await self._handle_exit(symbol, pos, self._stop_reason(pos))
+            return
         await self._cancel_exits(pos)
         pos.native = False  # broker exits are gone; software manages what's left
-        if not await self.backend.close_symbol(symbol):
+        if not await self.backend.close_symbol(symbol, pos.side * pos.shares):
             shares = pos.shares
             if self.backend.close_found_flat(symbol):
                 # The account held none: a broker exit filled a moment earlier (ABNB 11-27,
@@ -1739,7 +1745,9 @@ class TopTradeRateAlgo:
         if positions is None:
             return  # unknown isn't flat: try again next tick
         for symbol, pos in list(self.active_positions.items()):
-            if (positions.get(symbol, {}).get("position") or 0) == 0:
+            if (positions.get(symbol, {}).get("position") or 0) == 0 or await self.backend.exited(
+                symbol, pos.shares, pos.tp_id, pos.hard_stop_id, pos.trailing_id
+            ):
                 # Already flat (stop fired / closed elsewhere); reconcile.
                 await self._handle_exit(symbol, pos, self._stop_reason(pos))
                 continue
@@ -1763,7 +1771,7 @@ class TopTradeRateAlgo:
                         symbol, pos, reason or "session-end", wait_for_fills=True
                     )
                 continue
-            if not await self.backend.close_symbol(symbol):
+            if not await self.backend.close_symbol(symbol, pos.side * pos.shares):
                 log(
                     f"[{symbol}] end-of-day close {self.backend.close_outcome(symbol)}; "
                     "will retry next tick"

@@ -128,7 +128,8 @@ def test_a_service_error_keeps_its_status_and_reason(
 def test_close_position_upper_cases_the_symbol(stub):
     calls = stub(position_service, "close_position")
     assert api_request("POST", "/positions/close/aapl").status_code == 200
-    assert calls == [(("AAPL",), {})]
+    assert api_request("POST", "/positions/close/aapl", json={"shares": -5}).status_code == 200
+    assert calls == [(("AAPL", None), {}), (("AAPL", -5), {})]
 
 
 def test_news_routes(stub):

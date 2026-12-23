@@ -21,6 +21,14 @@ class OrderRequest(BaseModel):
     action: Action = Field(..., description="BUY or SELL")
 
 
+class ClosePositionRequest(BaseModel):
+    shares: int | None = Field(
+        None,
+        description="Close at most these, signed (+ long, - short): the caller's part of a position "
+        "others share. Default: the whole position",
+    )
+
+
 class SizedOrderRequest(OrderRequest):
     quantity: int = Field(..., gt=0, description="Number of shares")
 
