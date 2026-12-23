@@ -88,6 +88,10 @@ backend/
   │   │                   #   top_trade_rate.open.json (open trades, for the journal),
   │   │                   #   option_regime.trades.json (the options algo's trade book)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
+  ├── agents/          # Trading agents: algos whose decisions Claude makes (README.md). The core so far:
+  │                    #   loop.py (one run: tools until a decision), llm.py (every Claude call: price, daily
+  │                    #   cap `AGENT_DAILY_USD`, saved replies, simulated time), journal.py, config.py. Needs
+  │                    #   requirements-agents.txt; the backend never imports it (the Docker image lacks the SDK)
   ├── backtest/        # Backtester: runs the algos on a simulated backend (README.md)
   ├── tests/           # pytest suite (no IBKR needed)
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
@@ -709,7 +713,8 @@ time (about a second per trading day). `SimHTTP` replaces
   ledger's settle window, cooldown / cache timers). `backtest/vclock.py` is an
   asyncio loop whose clock jumps to the next timer and points `clock` at it.
   New algo code must use `now_ny()` / `clock.monotonic()` / `asyncio.sleep`,
-  never `time.time()`, `time.monotonic()` or `datetime.now()`.
+  never `time.time()`, `time.monotonic()` or `datetime.now()`. Nothing may await real I/O there (time would
+  run away): `clock.simulated()` tells, and `agents/llm.py` then makes its model call block instead.
 - Data: real 1-minute bars in `backtest/data/` (`fetch` pages back through
   `GET /market/history?end=`; `fetch --scanner` also saves the day's scanner
   list, which becomes that day's universe). Data files are Parquet (`backtest/columnar.py`, docs/data.md):
