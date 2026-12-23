@@ -73,6 +73,8 @@ class Api:
             return httpx2.Response(item, json=body)
         if isinstance(item, Exception):
             raise item
+        if isinstance(item, httpx2.Response):
+            return item
         return httpx2.Response(200, json=item)
 
     async def answer_async(self, request):
@@ -305,6 +307,11 @@ def test_a_cancelled_run_is_journaled(tmp_path):
 
 # --- API failures ---
 
+NO_CREDITS = {
+    "type": "error",
+    "error": {"type": "invalid_request_error", "message": "Your credit balance is too low."},
+}
+
 
 @pytest.mark.parametrize(
     "failure, says, transient",
@@ -313,7 +320,9 @@ def test_a_cancelled_run_is_journaled(tmp_path):
         (500, "500", True),
         (529, "529", True),
         (400, "400", False),
-        (401, "401", False),
+        (401, "401", True),  # signed out: the same question works after signing in again
+        (httpx2.Response(400, json=NO_CREDITS), "credit balance is too low", True),
+        (anthropic.CredentialsError("invalid_grant"), "invalid_grant", True),
         (httpx2.ConnectError("no route"), "unreachable: APIConnectionError", True),
         (httpx2.ReadTimeout("slow"), "unreachable: APITimeoutError", True),
     ],
@@ -335,7 +344,7 @@ def test_no_sign_in_is_said_plainly(tmp_path, monkeypatch):
         client = None
 
     r = run(NoClient, tmp_path)
-    assert r.reason == "no Claude API access: sign in or set ANTHROPIC_API_KEY" and not r.transient
+    assert r.reason == "no Claude API access: sign in or set ANTHROPIC_API_KEY" and r.transient
 
 
 # --- money ---

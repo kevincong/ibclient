@@ -44,6 +44,24 @@ def test_get_gives_up_after_the_second_drop_and_names_the_error():
     ]
 
 
+def test_a_stock_that_does_not_exist_is_an_answer_to_a_caller_who_says_so():
+    """The agents ask about every company that files something: one unknown ticker is no failure (an
+    error line, and an alert in Discord, every day), while a backend that can't answer is one."""
+
+    def handler(request):
+        unknown = request.url.path.endswith("/NOPE")
+        return httpx.Response(404 if unknown else 503, json={"success": False, "detail": "x"})
+
+    client, logged = _client(handler)
+    assert asyncio.run(client.contract_info("NOPE", unknown={})) == {} and logged == []
+    assert asyncio.run(client.contract_info("AAA", unknown={})) is None
+    assert asyncio.run(client.contract_info("NOPE")) is None  # the other algos: as before
+    assert [line[:34] for line in logged] == [
+        "GET /market/contract/AAA failed: H",
+        "GET /market/contract/NOPE failed: ",
+    ]
+
+
 def test_http_errors_are_not_retried_and_a_lost_post_is_resent_only_as_the_same_request(
     monkeypatch,
 ):

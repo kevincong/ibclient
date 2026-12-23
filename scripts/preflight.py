@@ -94,8 +94,8 @@ def check_health(h: dict) -> list[tuple[str, str]]:
 def check_algos(rows: list[dict]) -> list[tuple[str, str]]:
     out, down, stale_env, stale_rec = [], [], [], []
     for a in rows:
-        if a.get("stage") == "retired":
-            continue
+        if a.get("stage") == "retired" or (a.get("stage") == "idea" and not a.get("running")):
+            continue  # an idea isn't expected to run yet
         if not a.get("running"):
             down.append(a["key"])
             continue

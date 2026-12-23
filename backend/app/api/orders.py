@@ -93,6 +93,7 @@ async def place_bracket_order(req: BracketOrderRequest):
             req.stop_loss_price,
             take_profit_price=req.take_profit_price,
             tif=req.tif,
+            exit_tif=req.exit_tif,
             outside_rth=req.outside_rth,
             wait_fill=req.wait_fill,
             oca_type=req.oca_type,

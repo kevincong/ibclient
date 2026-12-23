@@ -3,6 +3,8 @@
 import os
 from dataclasses import dataclass
 
+import app.core.config  # noqa: F401  reads .env, also when an agent is started by hand
+
 TRADER = "claude-opus-5-6"
 TRIAGE = "claude-haiku-5-5"
 
@@ -28,7 +30,8 @@ PRICES = {
 
 # $ of model calls per New York day, all agents together, whatever account each trades. No new call
 # starts once it is reached.
-DAILY_CAP_USD = float(os.environ.get("AGENT_DAILY_USD") or 15)
+DEFAULT_DAILY_USD = 3
+DAILY_CAP_USD = float(os.environ.get("AGENT_DAILY_USD") or DEFAULT_DAILY_USD)
 
 
 @dataclass(frozen=True)
@@ -41,3 +44,28 @@ class Limits:
 
 
 DEFAULT_LIMITS = Limits()
+
+
+@dataclass(frozen=True)
+class TradeLimits:
+    """What an agent may do in one account. Code checks each of them before every order: the model
+    can't change them, only be refused."""
+
+    risk_usd: float  # lost if the stop fills at its level, at high conviction
+    position_usd: float
+    positions: int  # open at once
+    entries_per_day: int
+    day_loss_usd: float  # no new position once today's realized loss reaches it
+    min_price: float = 5.0
+    max_spread: float = 0.0025  # as a share of the price
+    min_range: float = 0.01  # average daily range as a share of the price: a stock being taken over
+    max_drift: float = 0.5  # the price since the model was shown it, in average daily ranges
+
+
+# By the kind of account (/health ``mode``). There are none for "live_trading" on purpose: an agent
+# can't trade a live account until somebody has decided them.
+TRADE_LIMITS = {
+    "paper_trading": TradeLimits(
+        risk_usd=100, position_usd=2000, positions=5, entries_per_day=3, day_loss_usd=200
+    ),
+}

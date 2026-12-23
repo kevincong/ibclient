@@ -418,7 +418,16 @@ const CONFIRM = {
         Launches <code className="num">{a.script}</code> as a background process on this machine. It trades the{' '}
         <b className={live ? 'text-loss' : undefined}>{live ? 'LIVE' : 'paper'}</b> account
         {a.configurable_sessions ? ' in the sessions picked below' : ` during ${a.sessions.join(' / ')}`} and keeps running until you
-        stop it, even if the backend restarts. Positions are flattened before it would be outside its sessions.
+        stop it, even if the backend restarts.{' '}
+        {a.horizon?.startsWith('Multi')
+          ? 'It holds positions for days, overnight too.'
+          : 'Positions are flattened before it would be outside its sessions.'}
+        {a.costs && (
+          <>
+            {' '}
+            It costs money to run: <b>{a.costs}</b>.
+          </>
+        )}
       </>
     ),
   }),

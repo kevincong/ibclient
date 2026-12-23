@@ -3,7 +3,9 @@
 - ``calls.jsonl``: a line per paid model call, written at once, so the day's spending survives a
   restart and a crash loop can't outspend the daily cap;
 - ``runs.jsonl``: a line per run with its whole conversation, tool calls included, so any decision
-  can be read back.
+  can be read back;
+- ``orders.jsonl``: a line per order a decision led to, in each account, with what became of it;
+- ``events.jsonl``: a line per piece of news and look at its stock: the numbers, or why it isn't traded.
 
 The folder is the real day, also when the clock is simulated: that is the day the money is spent.
 """
@@ -50,6 +52,12 @@ class Journal:
 
     def run(self, row: dict) -> None:
         self._append("runs.jsonl", row)
+
+    def order(self, row: dict) -> None:
+        self._append("orders.jsonl", row)
+
+    def event(self, row: dict) -> None:
+        self._append("events.jsonl", row)
 
     def read(self, name: str, day: str) -> list[dict]:
         """A day's rows."""

@@ -461,6 +461,28 @@ def test_bracket_places_parent_and_children(bracket_ib):
     assert body["data"]["stopLoss"]["orderId"] == stop.orderId
 
 
+@pytest.mark.parametrize("asked, exits", [("gtc", "GTC"), ("DAY", "DAY"), (None, "DAY")])
+def test_the_exits_of_a_bracket_can_outlive_the_day(bracket_ib, asked, exits):
+    """A DAY stop ends at the close and leaves a position held overnight without one. The entry
+    stays a DAY order: unfilled, it must not wait for tomorrow."""
+    order = {"symbol": "AAPL", "action": "BUY", "quantity": 10, "limit_price": 100}
+    order |= {"take_profit_price": 104, "stop_loss_price": 98}
+    r = api_request("POST", "/orders/bracket", json=order | ({"exit_tif": asked} if asked else {}))
+    assert r.status_code == 200, r.text
+    assert [(o.orderType, o.action, o.tif) for o in bracket_ib.placed] == [
+        ("LMT", "BUY", "DAY"),
+        ("LMT", "SELL", exits),
+        ("STP", "SELL", exits),
+    ]
+
+
+def test_an_exit_cannot_be_immediate_or_cancel(bracket_ib):
+    order = {"symbol": "AAPL", "action": "BUY", "quantity": 1, "limit_price": 100}
+    order |= {"stop_loss_price": 98, "exit_tif": "IOC"}
+    assert api_request("POST", "/orders/bracket", json=order).status_code == 422
+    assert bracket_ib.placed == []
+
+
 def test_entry_with_attached_stop_only(bracket_ib):
     response = api_request(
         "POST",

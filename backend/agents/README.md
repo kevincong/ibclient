@@ -1,70 +1,209 @@
-# Agents
+# Trading agents
 
-Trading agents: algos whose decisions a language model (Claude) makes. This folder is the part that
-thinks. An agent's process, its card on the dashboard and its orders are an ordinary algo in
-`backend/algo/` built on the shared `BackendClient`.
+Algos whose decisions a language model (Claude) makes: it reads a piece of news about a stock,
+decides whether to trade it, and looks after the position. It places its own orders, on a **paper
+account only**, through limits that code checks.
 
-So far this is the core only: no agent runs yet.
+> [!NOTE]
+> In development: the workflow below works and is tested, but no agent has traded yet. There is no
+> evidence that it makes money.
+
+```mermaid
+flowchart LR
+    NEWS["A piece of news"] --> STUDY["Study<br/>Claude: trade it or pass"]
+    STUDY -- "open_position" --> ACC["Account (code)<br/>limits, size, stop"]
+    ACC -. "refused, and why" .-> STUDY
+    ACC --> API["Backend<br/>paper-only lock"] --> TWS["TWS"]
+    TWS --> POS["Position<br/>with its stop"]
+    POS --> REVIEW["Review<br/>Claude: keep, tighten or close"]
+    REVIEW -- "tighten_stop, close_position" --> ACC
+```
+
+## Getting it running
 
 ```bash
-pip install -r requirements-agents.txt   # the Anthropic SDK; the backend itself doesn't need it
+pip install -r requirements-agents.txt     # the Anthropic SDK; the backend itself doesn't need it
+ant auth login                             # Claude access: Anthropic's CLI, brew install anthropics/tap/ant
+echo 'SEC_USER_AGENT=Your Name you@example.com' >> .env     # the SEC wants to know who asks
+python scripts/agent_smoke.py              # free: checks all of this
 ```
+
+Then press **Start** on the dashboard's Agent Desk card. The log on the card says what it decided and why:
+
+```
+looked at the stocks of 48 filings: 31 to study
+[KBH] study: passed, down 56% over 3 days. Net orders fell 24%, but it has been public for hours ...
+```
+
+Claude calls are billed to a Claude Console account, apart from any Claude plan. `ANTHROPIC_API_KEY` works
+instead of the sign-in.
+
+## The files
 
 | File | What it does |
 |---|---|
-| `config.py` | models, prices, limits of a run, the daily cost cap |
+| [`algo/agent_desk_algo.py`](../algo/agent_desk_algo.py) | the process: when to think, and the stops and last days in between |
+| `sec.py` | the news: filings from the SEC, as text |
+| `inbox.py` | the news still to be looked at, a file each |
+| `desk.py` | the two jobs, `study` and `review`: what the model is shown, and its tools |
+| `account.py` | one brokerage account: every limit, the orders, the stops, the agent's own records |
 | `loop.py` | one run: the model thinks and calls tools until a tool ends the run |
-| `llm.py` | every call to Claude: price, cap, saved replies, simulated time |
-| `journal.py` | what each run did and cost |
+| `llm.py` | every call to Claude: price, daily cap, saved replies, simulated time |
+| `config.py` | models, prices, limits |
+| `journal.py` | what each run did, what it cost, what became of each order |
+| `prompts/` | the instructions; each run records which version it had |
 
-## A run
+## Who decides what
 
-```python
-async def decide(args: Decision) -> dict: ...
+**The model** decides whether to trade, up or down, how strongly it believes it, how wide the stop is
+(1.5 to 3 average daily ranges) and for how long (1 to 10 trading days). Later it may tighten the stop
+or close. It gives a forecast for every piece of news, also when it passes, so all of them can be scored.
 
+**Code** decides whether the order goes out and for how many shares. The model can't change any of
+this, only be told no and why:
 
-run = await run_agent(
-    Claude(Journal()),
-    model=config.TRADER,
-    system="...",
-    prompt="...",
-    tools=[Tool("decide", "Record the decision.", Decision, decide, ends=True)],
-)
-```
+| Limit (paper) | |
+|---|---|
+| Risk per position | $100 at high conviction, a third or two thirds of it below that |
+| Size | $2,000 per position, 5 positions, 3 new ones a day |
+| Bad day | no new position after losing $200 |
+| When | 9:35 to 15:45 New York time, with current prices |
+| What | listed company stocks from $5 that move at least 1% a day, spread up to 0.25%; nothing another algo or a manual order holds |
+| Price | no more than half a daily range from what the model was shown |
+| Shorts | not under the short sale rule, nor when that is unknown |
 
-- The model can do only what its tools do. There is no web, shell or file access here.
-- A tool's input is checked against its pydantic model before the tool runs. A tool says no by raising
-  `Refused`: the model reads why and may try something else.
-- **No decision means no trade.** A run ends without one on a refusal or an incomplete reply, an API
-  failure, a limit (10 model calls, 300 s) or the daily cap. Calls in an incomplete reply never run.
-- An unexpected error inside a tool ends the run: an order may be half done, so the model isn't told
-  to try again. The time limit cuts off the model, never a tool.
-- The conversation only grows. The API refuses a request whose earlier part was edited.
+The stock is always the one the news is about. The model has no way to name another, whatever a text
+tells it to do.
+
+## The process
+
+`agent_desk` on the dashboard, started and stopped like any algo. Three loops run side by side, so a
+model that thinks for a minute never holds up a stop:
+
+- **Collect**, every minute from 6:00 to 22:00: new filings of listed companies go to the inbox.
+- **Watch**, every 15 s: notices a stop that filled, keeps one stop on each position, closes a position
+  whose stop should have fired and didn't, and closes each position at 15:50 on its last day.
+- **Think**, one thing at a time from 9:35 to 15:45: news about a position (a review of it), else news
+  about another stock, else a review of each position once a day from 10:00.
+
+## The news
+
+Three kinds of filings from the SEC, asked for every minute:
+
+| | From whom | A quiet day |
+|---|---|---|
+| **8-K** | a US company, within four business days of an important event: results, a deal, a new CEO; most with their press release | about 150 |
+| **6-K** | the same from foreign companies whose shares trade here | about 90 |
+| **Schedule 13D** | somebody who holds more than 5% of a company, often to have a say in it: who, how much and why | about 5 |
+
+Most come in the hour after the close, so most news is studied the next morning.
+
+Next to the text the model sees what the platform measures anyway: the price, its moves and daily range,
+the volume compared with normal, the trend, how high the implied volatility is, whether the stock can be sold
+short today, and the market's move.
+
+Another source only has to put its news into the inbox (`inbox.py`), as `sec.py` does.
+
+Code sorts the news before a study costs money:
+
+1. 8-Ks about votes, bylaws, new debt or exhibits alone are left out, and so are all corrections.
+2. At 9:35 each stock is checked against the limits above. One that can't be traded is put aside. One that
+   only can't be traded right now (a wide spread after the open, no price, no answer from the backend) is
+   looked at again a quarter of an hour later.
+3. The stock that moved most since the last close is studied first, measured in its daily ranges: only
+   a few positions fit in a day, and a stock that hardly moved rarely pays for a study. Whether big moves
+   go on is untested.
+4. Once no position can be opened any more, nothing is studied.
+
+News counts for one trading day: what came out since 15:45 of the day before. It waits in
+`backtest/data/agent_inbox/`, a JSON file each (`id`, `symbol`, `time`, `source`, `title`, `text`), also
+while the API is down, the sign-in has ended, prices are delayed or the day's money is spent. Then it
+moves to a folder that says what became of it. You can add a file by hand.
+
+The SEC asks automated programs for a name and an address: set `SEC_USER_AGENT` in `.env`. It is sent to
+www.sec.gov only. Without it no news is collected.
+
+Without access to Claude it doesn't start, unless it holds positions: those it still watches. While it is
+stopped its positions keep their stops, but nobody closes them on their last day.
+
+## Keeping a stop in place
+
+- The stop goes in with the entry and stays until cancelled, overnight too. It only moves closer.
+- A stop is moved only once the old one is confirmed gone. If the new one is rejected, the old one comes
+  back. If neither can be placed, the position is closed. If that fails too, the log says so and the next
+  `guard()` tries again.
+- Changes to one account wait for each other, so two pieces of news can't buy a stock twice and a stop
+  can't be moved while its position closes.
+- `Account.guard()` makes sure that each position has one stop, for exactly its shares, and cancels a
+  stop whose position is gone. The process calls it at the start and every minute.
+- It closes only the shares it bought. If you buy the same stock by hand, yours stay.
+
+A stop doesn't protect against a jump overnight: a position can lose more than the risk above.
+
+## When something goes wrong
+
+No decision means no trade. A run ends without one on a refusal or incomplete reply, an API failure, a
+limit (10 model calls, 300 s) or the daily cap. An unexpected error inside an order ends the run: the
+model isn't told to try again, and there is one order per piece of news.
+
+Trading in a stock is often halted while news about it comes out. News about a position then waits until
+the stock has a price again, which is checked every minute. If the model decides to close and nothing can
+be sold just then, the position is closed at 15:50 that day. Its stop stays until then.
+
+A position is noted down before its order goes out. If the answer gets lost, or the process dies in
+between, the account shows a minute later what became of it, and the agent looks after it from there.
+While TWS is logged in to another account, the agent reads nothing from it and sends nothing.
 
 ## Paper and live
 
-Agents trade paper accounts today. So that one can go live later, or run on both, nothing in this
-folder depends on the account:
+An agent can't trade a live account today, for three independent reasons: the backend refuses its orders
+there (`order_tags.LIVE_AGENTS` is empty), the account checks before each order that TWS is still logged
+in to the kind it was set up for, and there are no live limits in `config.TRADE_LIMITS`.
 
-- **The model isn't told which kind of account it trades.** Prompts, tools and answers read the same.
-  Otherwise its results on paper would say little about live.
-- What differs per account (the backend it talks to, its order tag, its limits) belongs to the agent's
-  algo and reaches a run only through the tools it passes.
-- The cost cap counts every process that writes to the journal: the dollars are real either way.
+It is built so that this can change, for one agent or for both kinds side by side:
+
+- Whatever differs between accounts is in `Account`: backend, order tag, limits, positions.
+- `Desk` takes several accounts. It decides once, looking at the first. The others get the same decision
+  under their own limits, at no extra model cost. Where the first refuses, the others get nothing.
+- The model isn't told which kind of account it trades, nor about the others. Otherwise its results on
+  paper would say little about live.
+- The cost cap counts all agents together.
+
+Running both needs a second backend, since one backend is logged in to one TWS, with its own data folder.
 
 ## Cost
 
 Every reply's token counts are priced (`config.PRICES`) and added to the day's total, which survives a
-restart. At `AGENT_DAILY_USD` (default 15) no new call starts in any agent, so a day ends at most one
+restart. At `AGENT_DAILY_USD` (default 3) no new call starts in any agent, so a day ends at most one
 call per running agent over it. A call cut off by the time limit may be billed without being counted.
 
-## Journal
+## Records
 
-`backtest/data/agent_desk/<day>/runs.jsonl` holds each run with its whole conversation, `calls.jsonl`
-each paid call. Both stay on this machine and in your own backup.
+`backtest/data/agent_desk/<day>/`: `runs.jsonl` (each run with its whole conversation), `calls.jsonl`
+(each paid call), `orders.jsonl` (each order asked for, per account, and what became of it),
+`events.jsonl` (each piece of news with its stock's numbers, or why it wasn't traded). They stay on this
+machine and in your own backup.
 
-## In a backtest
+## Testing it
 
-Simulated time jumps ahead whenever the program waits, so a model call blocks instead: the clock stands
-still, then moves on by the seconds the reply took. `Claude(replies=folder)` keeps every reply and
-answers the same request from it again for free; `offline=True` never calls the API.
+```bash
+cd backend
+pytest tests/test_agent*.py
+```
+
+They take seconds, with no network and no cost: scripted answers stand in for Claude's.
+`test_agents_workflow.py` runs the whole workflow on the simulated market, where prices move, stops fill
+and days pass, and through the real backend with a fake IB, down to the orders IB would get.
+`test_agent_desk_algo.py` runs the process over several such days.
+
+Against the real things, from the repo root:
+
+```bash
+python scripts/agent_smoke.py               # free: SDK, Claude access, cost, account, SEC
+python scripts/agent_smoke.py --claude      # one real run with the small model, under a cent
+python scripts/agent_smoke.py --orders T    # PAPER, regular hours: the whole workflow with real orders
+```
+
+**In a backtest** simulated time jumps ahead whenever the program waits, so a model call blocks instead:
+the clock stands still, then moves on by the seconds the reply took. `Claude(replies=folder)` keeps every
+reply and answers the same request from it again for free; `offline=True` never calls the API.

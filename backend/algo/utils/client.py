@@ -137,8 +137,15 @@ class BackendClient:
 
     # --- raw verbs ---
 
-    async def get(self, path: str, params: dict | None = None, quiet: bool = False) -> dict | None:
-        """``quiet``: the caller polls fast and reports failures itself.
+    async def get(
+        self,
+        path: str,
+        params: dict | None = None,
+        quiet: bool = False,
+        unknown: dict | None = None,
+    ) -> dict | None:
+        """``quiet``: the caller polls fast and reports failures itself. ``unknown``: what a 404 returns,
+        which is an answer then (there is no such stock), not a failure.
 
         A GET that loses its connection before any answer (``httpx.ReadError``
         and friends) is sent once more at once. The usual cause is a race,
@@ -159,6 +166,10 @@ class BackendClient:
             except (httpx.ReadError, httpx.RemoteProtocolError) as e:
                 if attempt == 1:
                     continue
+                error = e
+            except httpx.HTTPStatusError as e:
+                if unknown is not None and e.response.status_code == 404:
+                    return unknown
                 error = e
             except Exception as e:
                 error = e
@@ -261,9 +272,11 @@ class BackendClient:
             return data.get("data")
         return None
 
-    async def contract_info(self, symbol: str) -> dict | None:
-        """Static contract facts (stockType, industry, category); None on failure."""
-        data = await self.get(f"/market/contract/{symbol}")
+    async def contract_info(self, symbol: str, unknown: dict | None = None) -> dict | None:
+        """Static contract facts (stockType, industry, category); None on failure. ``unknown``: the
+        answer when IB knows no such stock, for a caller to whom that is no failure."""
+        none = None if unknown is None else {"success": True, "data": unknown}
+        data = await self.get(f"/market/contract/{symbol}", unknown=none)
         return data.get("data") if data and data.get("success") else None
 
     async def market_data_live(self) -> bool:
@@ -583,6 +596,7 @@ class BackendClient:
         limit_price: float,
         stop_price: float,
         exits: dict | None = None,
+        overnight: bool = False,
     ) -> dict | None:
         """Marketable limit (BUY to go long, SELL to go short) with an attached
         protective stop on the other side (one IB bracket), so the stop is live
@@ -598,6 +612,10 @@ class BackendClient:
         OCA group as TWS named it (it renames bracket groups), for joining
         more exit orders to it; None if TWS hasn't reported one.
 
+        ``overnight``: the stop is GTC, for a position held past today (a DAY stop
+        ends with the day). It then outlives the position too, unless whoever
+        ends the position cancels it, as ``close_symbol`` does.
+
         Returns ``{"orderId", "filled", "avgFillPrice", "status",
         "stopOrderId", "takeProfitOrderId", "native", "stopOcaGroup"}``
         (``filled == 0`` means no position and nothing left working), or None
@@ -606,6 +624,7 @@ class BackendClient:
         live stop on a position.
         """
         exit_action = "SELL" if action == "BUY" else "BUY"
+        tif = "GTC" if overnight else None
         resp = await self.post(
             "/orders/bracket",
             {
@@ -615,6 +634,7 @@ class BackendClient:
                 "limit_price": limit_price,
                 "stop_loss_price": stop_price,
                 "wait_fill": True,
+                **({"exit_tif": tif} if tif else {}),
                 **(exits or {}),
             },
         )
@@ -640,7 +660,9 @@ class BackendClient:
             # for exactly the filled shares (or drop it when nothing filled).
             await self.cancel(stop_id)
             stop_id = (
-                await self.place_stop(symbol, filled, stop_price, exit_action) if filled else None
+                await self.place_stop(symbol, filled, stop_price, exit_action, tif)
+                if filled
+                else None
             )
         else:
             status = (await self.order(stop_id) or {}).get("status") if stop_id else None
@@ -654,7 +676,7 @@ class BackendClient:
                 # next to a full-size standalone stop could over-sell.
                 await self.cancel(tp_id)
                 tp_id, native = None, False
-                stop_id = await self.place_stop(symbol, filled, stop_price, exit_action)
+                stop_id = await self.place_stop(symbol, filled, stop_price, exit_action, tif)
 
         native = native and filled > 0
         self._record_fill(symbol, action, filled)

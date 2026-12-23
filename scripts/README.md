@@ -1,7 +1,7 @@
 # scripts/
 
 Operating tools that live outside `backend/` (a `.py` file under `backend/` reloads the live
-backend, so research and operations scripts stay here). Only `fee_probe.py` and `smoke.py --orders` / `--session-orders` place (paper) orders. Run them
+backend, so research and operations scripts stay here). Only `fee_probe.py`, `smoke.py --orders` / `--session-orders` and `agent_smoke.py --orders` place (paper) orders. Run them
 from the repo root; the Python ones use the project venv (`.venv/bin/python scripts/<name>.py`).
 
 | Script | What it does | When | Changes anything? |
@@ -18,6 +18,7 @@ from the repo root; the Python ones use the project venv (`.venv/bin/python scri
 | [`fee_probe.py`](fee_probe.py) | **Places paper orders.** Tagged `probe:tiered` round trips: a resting BUY at the bid (`--maker`, $20-100; adds liquidity) and a marketable round trip (`--taker`, under $2.50); refuses unless paper + DU, RTH, live data and the symbols are nobody else's; ends flat; prints charged vs `costs.order_cost` (Tiered / Fixed) and adds the execIds to `excluded.json`; `--dry-run` checks the guards only | after a pricing or trading-hours change (first 2026-11-30; again after 12-06) | paper orders, `excluded.json` |
 | [`restart_algos.py`](restart_algos.py) | Restarts running algos so they load the code / `run_env` on disk (`--stale`: only those `/algos/` reports stale; `--only`, `--first`), one at a time through the backend's stop / start, each checked: running current code, same owned symbols, broker stops `ok` again; stops at the first failure. Plan only without `--yes`; paper (DU) + connected only; not in RTH without `--during-rth` | after a deploy; before a routing change | stops / starts algos (never orders) |
 | [`smoke.py`](smoke.py) | Every API route against the live backend: status, envelope, non-empty data, broken numbers (NaN, `Decimal(`); fails on a route it neither calls nor lists with a reason; a GET passing on retry is FLAKY; `--log` groups the backend log's warnings / errors; **`--orders SYM` places paper orders**: limit / stop-limit placed and cancelled, a 1-share buy, stop, close; refuses unless paper + DU, RTH and a symbol nobody trades; ends flat; fills to `excluded.json`; **`--session-orders SYM`** (extended hours / overnight): a far limit through the session's venue (as the algos route it) accepted, then cancelled, never filled. Part of [docs/full-check.md](../docs/full-check.md) | after a dependency or TWS upgrade; any time | read-only without `--orders` |
+| [`agent_smoke.py`](agent_smoke.py) | The trading agents against the real things: the SDK, Claude access (free), today's model cost against the cap, limits for this account; `--claude` makes one real run with the small model (under a cent); **`--orders SYM` places paper orders**: the whole workflow with scripted answers (entry with its stop, stop moved, lost stop put back, close); refuses unless paper + DU, RTH, live data and a symbol nobody else trades; ends flat; its fills are left out of the scorecard | after a change to `backend/agents` or the order path; `--orders` also after a TWS upgrade | only with `--orders` (paper) |
 | [`pnl_check.py`](pnl_check.py) | Scorecard vs each algo's own logged exit P&L (step 7 of `after_close.sh`) | by `after_close.sh` | no |
 | [`algo_activity.py`](algo_activity.py) | Each trading algo's day from its run logs: orders, fills, skips and errors with their most frequent reasons; IDLE = no fill in 3 / 10 / 20 / 65 trading days by horizon (intraday / multi-day / multi-week / multi-month), with what it waited for; a day without a fill also lists its top skips (step 7a of `after_close.sh`, `activity.txt`) | by `after_close.sh` | no |
 | [`ci_check.sh`](ci_check.sh) | CI's gates locally, in CI's order: `ruff check`, `ruff format --check`, `mypy`, `pytest` (`--frontend`: + `npm ci`, lint, build); stops at the first failing step with its output and exit code; a test keeps its commands equal to `ci.yml`'s backend job. Uses the checkout's `.venv`, in a worktree the main checkout's | before every commit / PR | no |
@@ -25,7 +26,7 @@ from the repo root; the Python ones use the project venv (`.venv/bin/python scri
 
 ## Safe by design
 
-- **Read-only on the account.** Apart from `fee_probe.py` and `smoke.py --orders` / `--session-orders` (paper only), none of them talks to the order endpoints (`restart_algos.py` stops and starts algos, paper only, and places no order); `preflight.py` only
+- **Read-only on the account.** Apart from `fee_probe.py`, `smoke.py --orders` / `--session-orders` and `agent_smoke.py --orders` (paper only), none of them talks to the order endpoints (`restart_algos.py` stops and starts algos, paper only, and places no order); `preflight.py` only
   reads `/health` and `/algos/`. `after_close.sh` and `tick_close.sh` read fills and bars.
 - **Nothing sensitive in the output.** `preflight.py`, `verify_backup.py` and the sync report pass
   through `backend/backtest/redact.py`: IBKR and AWS account numbers, access key ids, e-mail

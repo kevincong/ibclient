@@ -18,7 +18,8 @@ rsi_pullback ──────────┤     └────────�
 month_end_treasury ────┤
 pairs_stat_arb ────────┤
 order_flow_imbalance ──┤
-option_regime ─────────┘
+option_regime ─────────┤
+agent_desk ────────────┘
 ```
 
 Backend positions (`GET /positions/`) are every algo's source of truth for
@@ -71,6 +72,7 @@ python backend/algo/month_end_treasury_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
+python backend/algo/agent_desk_algo.py          # paper only; needs requirements-agents.txt and access to Claude
 python backend/algo/utils/book_recorder.py      # records Level 2 books; never trades
 python backend/algo/utils/quote_recorder.py     # records bid/ask in every session; never trades
 python backend/algo/utils/memory_recorder.py    # records which processes hold the machine's memory; never trades, no IB
@@ -688,6 +690,23 @@ volatility rank picks whether to sell premium or buy it.
   long options only need level 1) and an options market-data subscription
   (OPRA) — without live option quotes every entry is skipped.
 
+### `agent_desk_algo.py` — Claude reads the news (RTH, held 1 to 10 days)
+
+A language model decides here: it reads a piece of news about a stock, trades it or passes, and reviews
+each position once a day. Code keeps the limits ($100 risk and $2,000 a position, 5 positions, 3 new ones
+a day), the stops (GTC, at the broker) and the last day, closed at 15:50. **Paper accounts only**: the
+backend refuses its orders on a live one.
+
+The news is filings with the SEC, collected every minute (`SEC_USER_AGENT`): 8-Ks of US companies, 6-Ks of
+foreign ones, and stakes over 5%.
+
+**In development.** It has no backtest and no evidence of an edge. How it works, its limits, its cost and
+how to test it: [agents/README.md](../agents/README.md).
+
+- Its positions and their reasons are in `logs/agent_desk.book.json`, written before each order goes out,
+  so a restart finds them again.
+- Exit lines log `realized=`, IB's P&L after both commissions.
+
 ### `utils/book_recorder.py` — Level 2 recorder (RTH, no trading)
 
 Not a strategy: it places no orders and owns nothing. It saves the live book
@@ -826,6 +845,9 @@ If you start/stop them manually:
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `GAP_BE_ATR` | `0` (off; `a`: stop to all-cost break-even at +a ATR) | gap continuation |
 | `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
+| `AGENT_EXCLUDE`       | empty (never trade these)   | agent desk    |
+| `AGENT_DAILY_USD`     | `3` ($ of Claude calls a day, all agents) | agent desk |
+| `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |

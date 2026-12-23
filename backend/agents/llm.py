@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,13 @@ def cost_usd(model: str, usage: dict) -> float:
     return dollars * (price.long_factor if long else 1.0) / 1e6
 
 
+def _no_access(e: TypeError) -> Exception:
+    """The SDK reports that nobody is signed in as a TypeError; any other one is a bug."""
+    if "authentication" not in str(e):
+        return e
+    return ModelFailed("no Claude API access: sign in or set ANTHROPIC_API_KEY", transient=True)
+
+
 class Claude:
     """``replies``: a folder of saved replies. A request seen before is answered from it, free and the
     same each time, so a replay can be run again. ``offline``: never call the API, so a backtest that
@@ -70,6 +78,24 @@ class Claude:
     ) -> None:
         self.journal, self.cap_usd, self.replies, self.offline = journal, cap_usd, replies, offline
         self._client = client
+
+    @property
+    def capped(self) -> bool:
+        return self.journal.spent_today() >= self.cap_usd
+
+    async def problem(self, models: Sequence[str]) -> str | None:
+        """Why these models can't be used; None when they can. Free: it only asks the API about them."""
+        if self.offline or clock.simulated():
+            return None
+        client = self._client or anthropic.AsyncAnthropic(timeout=30, max_retries=1)
+        for model in models:
+            try:
+                await client.models.retrieve(model)
+            except TypeError as e:
+                return str(_no_access(e))
+            except anthropic.AnthropicError as e:
+                return f"{model} can't be used: {type(e).__name__}: {e}"
+        return None
 
     async def create(self, run_id: str, **request: Any) -> dict:
         """One Messages API reply, or ``ModelFailed``."""
@@ -121,14 +147,15 @@ class Claude:
         except anthropic.APIConnectionError as e:  # a timeout too
             raise ModelFailed(f"Claude API unreachable: {type(e).__name__}", transient=True) from e
         except anthropic.APIStatusError as e:
-            transient = e.status_code in (408, 409, 429) or e.status_code >= 500
+            # Busy, down, signed out, out of credits: works again once that is over.
+            transient = e.status_code in (401, 403, 408, 409, 429) or e.status_code >= 500
+            transient = transient or "credit balance" in str(e)
             raise ModelFailed(f"Claude API error {e}", transient=transient) from e
         except anthropic.AnthropicError as e:
-            raise ModelFailed(f"Claude API: {type(e).__name__}: {e}") from e
-        except TypeError as e:  # how the SDK reports that nobody is signed in
-            if "authentication" not in str(e):
-                raise
-            raise ModelFailed("no Claude API access: sign in or set ANTHROPIC_API_KEY") from e
+            ended = isinstance(e, anthropic.CredentialsError)  # the sign-in
+            raise ModelFailed(f"Claude API: {type(e).__name__}: {e}", transient=ended) from e
+        except TypeError as e:
+            raise _no_access(e) from e
 
     def _path(self, request: dict) -> Path:
         assert self.replies is not None

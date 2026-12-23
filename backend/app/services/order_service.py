@@ -300,6 +300,7 @@ class OrderService:
         stop_loss_price: float,
         take_profit_price: float | None = None,
         tif: str = "DAY",
+        exit_tif: str | None = None,
         outside_rth: bool = False,
         wait_fill: bool = False,
         oca_type: int | None = None,
@@ -312,6 +313,10 @@ class OrderService:
         with the last leg, so the stop is live at IB the moment the entry
         fills; IB OCA-links the children so one exit cancels the other.
         Without a take-profit this is an "entry with attached stop".
+
+        ``exit_tif`` "GTC" keeps the exits working on later days while the entry
+        stays ``tif``: a DAY stop ends with the day and leaves a position held
+        overnight unprotected from then on.
 
         ``oca_type`` puts the exit legs in an explicit OCA group of that type
         (2 = "reduce the others by the filled amount"), so further exit
@@ -331,7 +336,7 @@ class OrderService:
         parent = LimitOrder(
             action, quantity, limit_price, orderId=ib.client.getReqId(), transmit=False, **common
         )
-        exits_common = dict(common)
+        exits_common = {**common, "tif": exit_tif or tif}
         if oca_type:
             exits_common |= {"ocaGroup": f"bracket-{parent.orderId}", "ocaType": oca_type}
         legs = [parent]
