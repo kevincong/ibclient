@@ -593,32 +593,57 @@ def test_an_entry_without_a_stop_is_closed_even_if_prices_are_delayed(tmp_path):
     assert w.run(body) == {} and w.positions == {}
 
 
-@pytest.mark.parametrize("sold", [None, 0, 5])
+@pytest.mark.parametrize("sold", [0, 5])
 def test_whatever_a_close_leaves_gets_its_stop_back(tmp_path, sold):
-    """The request fails, nothing fills, a part fills."""
 
     async def body(account, broker):
         client = account.backend
 
         async def fills(symbol, action, shares, limit, **flags):
-            if sold is None:
-                return None
             got = await client.place_limit(symbol, action, sold, limit) if sold else {}
             client.ledger.add(symbol, -sold)
             return got | {"filled": sold, "orderId": got.get("orderId", 99)}
 
         client.fill_limit = fills
-        with pytest.raises(Refused, match=f"Only {sold or 0} of the 19 shares could be closed"):
+        with pytest.raises(Refused, match=f"Only {sold} of the 19 shares could be closed"):
             await account.close("XYZ")
         return account.book.positions["XYZ"], client.ledger.shares("XYZ")
 
     (kept, owned), w = holding(tmp_path, body)
-    left = 19 - (sold or 0)
+    left = 19 - sold
     assert w.positions == {"XYZ": left} and kept.shares == owned == left
     assert w.working == [("STP", "SELL", left, kept.stop, "GTC")]
     assert any(
         line.startswith(f"[XYZ] close error: {left} not closed; stop: 96") for line in w.logs
     )
+
+
+@pytest.mark.parametrize("sold", [True, False])
+def test_a_close_whose_answer_is_lost_is_found_out_from_the_account(tmp_path, sold):
+    """No stop on shares that may be gone: past its level it would fire at once and open a short."""
+
+    async def body(account, broker):
+        await asyncio.sleep(61)
+        client, real = account.backend, account.backend.fill_limit
+
+        async def lost(*args, **kwargs):
+            if sold:
+                await real(*args, **kwargs)
+            return None
+
+        client.fill_limit = lost
+        with pytest.raises(Refused, match="isn't known yet whether XYZ was closed"):
+            await account.close("XYZ")
+        early = list(broker.live)
+        await account.guard()
+        return early, list(account.book.positions)
+
+    (early, left), w = holding(tmp_path, body)
+    assert early == []
+    if sold:
+        assert left == [] and w.positions == {} and w.working == []
+    else:
+        assert left == ["XYZ"] and [o[:3] for o in w.working] == [("STP", "SELL", 19)]
 
 
 def test_an_agent_sells_its_own_shares_only(tmp_path):
@@ -946,6 +971,33 @@ def test_the_guard_adds_no_stop_beside_one_that_may_still_work(tmp_path):
 
     first, w = holding(tmp_path, body)
     assert first == [19] and [o[2] for o in w.working] == [14]  # one at a time, right the next time
+
+
+@pytest.mark.parametrize("beside", [0, 100])
+def test_the_guard_puts_no_stop_on_shares_its_stop_just_sold(tmp_path, beside):
+    """In the first minute the book still has them. A new stop, right at that price, would fire at once
+    and open a short. ``beside``: shares somebody bought by hand."""
+    falls = [day(100, count=11), day(95, FRIDAY + timedelta(minutes=11), 60)]
+    w = World(tmp_path, market(tmp_path, falls))
+
+    async def body(desk, account):
+        await account.enter(IDEA)
+        if beside:
+            await by_hand(account, "BUY", beside, 101.0)
+        for _ in range(60):
+            if not await account.backend.open_orders():
+                break
+            await asyncio.sleep(1)
+        age = now_ny() - datetime.fromisoformat(account.book.positions["XYZ"].opened)
+        await account.guard()
+        early = age.total_seconds(), len(w.backend.broker.orders), w.working
+        await asyncio.sleep(90)
+        await account.guard()
+        return early, account.book.positions
+
+    early, left = w.run(body, FRIDAY + timedelta(minutes=10, seconds=50))
+    assert early[0] < 60 and early[1:] == (2 + bool(beside), [])
+    assert left == {} and w.working == [] and w.positions == ({"XYZ": beside} if beside else {})
 
 
 def test_the_guard_does_not_cancel_the_stop_of_shares_only_the_ledger_knows(tmp_path):

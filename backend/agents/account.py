@@ -277,7 +277,8 @@ class Account:
         and every minute: a cancel IB never confirmed would otherwise go unnoticed."""
         await self._sync()
         orders = await self.backend.open_orders()
-        if orders is None:
+        positions = await self.backend.positions_or_none()
+        if orders is None or positions is None:
             return
         stops = [o for o in orders if o.get("orderRef") == self.ref and o["orderType"] in STOPS]
         for order in stops:
@@ -301,6 +302,11 @@ class Account:
             ended = [await self.backend.cancel_confirmed(o["orderId"], symbol, held) for o in mine]
             if any(e != "done" for e in ended):
                 continue  # one that filled shows in the account, one that may still work is asked again
+            row = positions.get(symbol) or {}
+            if holding.side * float(row.get("position") or 0) < holding.shares:
+                continue  # just sold, or not shown yet: a stop on them could open the reverse position
+            if await self._stop_filled(holding):
+                continue
             placed = await self._restop(holding, holding.stop)
             self.log(
                 f"[{symbol}] stops working for {left or 'no'} shares, {holding.shares} held: "
@@ -322,7 +328,10 @@ class Account:
         await self._unstop(holding)
         shares, limit = holding.shares, round(price * (1 - side * CROSS_OUT), 2)
         flags = order_flags(session(now_ny()))
-        got = await self.backend.fill_limit(symbol, holding.exit, shares, limit, **flags) or {}
+        got = await self.backend.fill_limit(symbol, holding.exit, shares, limit, **flags)
+        if got is None:  # maybe sold: ``guard`` asks the account before it puts a stop back
+            self.log(f"[{symbol}] close error: the outcome is unknown")
+            raise Refused(f"It isn't known yet whether {symbol} was closed.")
         average = None
         if sold := int(got.get("filled") or 0):
             average = await self._sold(holding, sold, why, got["orderId"], got.get("avgFillPrice"))
@@ -421,15 +430,19 @@ class Account:
             if not holding.entry:
                 self._found_out(holding, held, float(row.get("avgCost") or holding.stop))
                 continue
-            if held > holding.shares:  # somebody holds more of it: only the stop can tell
-                order = await self.backend.order(holding.stop_id) if holding.stop_id else None
-                held = 0 if (order or {}).get("status") == "Filled" else held
+            if held > holding.shares and await self._stop_filled(holding):
+                held = 0  # what is left is somebody else's
             if held < holding.shares:
                 why = "stop filled or closed by hand"
                 await self._sold(holding, holding.shares - held, why, holding.stop_id, None)
                 if not held:
                     gone.append(symbol)
         return gone
+
+    async def _stop_filled(self, holding: Holding) -> bool:
+        """Where somebody holds more of the stock, or a fill is very fresh, only the stop can tell."""
+        order = await self.backend.order(holding.stop_id) if holding.stop_id else None
+        return (order or {}).get("status") == "Filled"
 
     def _found_out(self, holding: Holding, held: int, cost: float) -> None:
         """What became of an entry whose answer was lost."""
