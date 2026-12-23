@@ -150,6 +150,23 @@ def test_news_on_a_stock_it_holds_becomes_a_review(tmp_path):
     assert r.held == {} and "XYZ cuts its outlook" in r.api.requests[1]["messages"][0]["content"]
 
 
+def test_news_after_the_close_waits_for_the_morning(tmp_path):
+    """Also about a stock it holds: nothing could be done about it at night."""
+    r = Run(tmp_path, [day(100), day(101, MONDAY)], opens(), KEEP)
+    evening = replace(NEWS, id="n2", time=FRIDAY.replace(hour=17), title="XYZ names a new CFO")
+
+    async def later(algo):
+        await until(evening.time)
+        r.inbox.put(evening)
+        await until(FRIDAY.replace(hour=22))
+        assert len(r.api.requests) == 1
+
+    r.until(MONDAY + timedelta(minutes=10), meanwhile=later)
+    assert [a[0] for a in r.asked()] == ["study", "review"]
+    assert "XYZ names a new CFO" in r.api.requests[1]["messages"][0]["content"]
+    assert "Monday 2026-11-16 09:35" in r.api.requests[1]["messages"][0]["content"]
+
+
 def test_a_stop_that_filled_is_noticed_and_logged(tmp_path, log):
     r = Run(tmp_path, [day(100, count=30), day(95, FRIDAY + timedelta(minutes=30), 60)], opens())
     r.until(FRIDAY + timedelta(hours=1))
@@ -638,6 +655,19 @@ def test_the_inbox_puts_old_and_unreadable_news_aside(tmp_path):
 
 
 # --- the platform around it ---
+
+
+def test_the_alerts_see_every_serious_line_of_its_log():
+    """The Discord notifier posts an algo's lines that read as errors. A reworded one would go unseen."""
+    from app.services.algo_service import classify
+
+    root = Path(module.__file__).parents[1]
+    files = (root / "agents" / "account.py", Path(module.__file__))
+    said = re.findall(r'log\(\s*f?"([^"]*error[^"]*)"', "".join(f.read_text() for f in files))
+    assert len(said) == 6, "a serious line lost the word error, or there is a new one: count it"
+    assert {classify(line) for line in said} == {"error"}
+    for line in ("watch error: WrongAccount: set up for paper", "[XYZ] study failed: Claude API"):
+        assert classify(line) == "error"
 
 
 def test_the_log_says_what_it_decided_and_why(tmp_path, log):

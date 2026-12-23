@@ -208,6 +208,23 @@ def test_a_short_is_the_mirror_image(tmp_path):
     assert (kind, action, shares, tif) == ("STP", "BUY", 8, "GTC") and stop > 103
 
 
+def test_the_model_sees_the_market_beside_the_stock(tmp_path):
+    """It is asked how the stock does next to the market."""
+    market(tmp_path, [day(98)], "SPY")  # closed at 100 yesterday
+    keep = reply(("keep_position", {"reason": "As expected."}))
+    w = World(tmp_path, market(tmp_path, [day(100)]), opens(), keep)
+
+    async def body(desk, account):
+        await desk.study(NEWS)
+        await desk.review("XYZ")
+
+    w.run(body)
+    for request in w.api.requests:
+        shown = request["messages"][0]["content"]
+        assert "- the market (SPY): today -2.0%, the five sessions before +0.0%" in shown
+        assert "XYZ now (Friday 2026-11-13 09:40 New York time):" in shown
+
+
 def test_most_news_is_passed(tmp_path):
     w = World(tmp_path, market(tmp_path, [day(100)]), passes())
     run = w.run(lambda desk, account: desk.study(NEWS))

@@ -22,6 +22,7 @@ from agents.loop import Refused, Run, Tool, run_agent
 from app.core import clock
 from app.core.market_calendar import now_ny
 
+MARKET = "SPY"
 PROMPTS = Path(__file__).parent / "prompts"
 MAX_NEWS = 60_000  # characters; what is cut off is said
 CONVICTION = {"low": 1 / 3, "medium": 2 / 3, "high": 1.0}
@@ -102,7 +103,7 @@ class Desk:
                 ends=True,
             ),
         ]
-        prompt = f"{_news(event)}\n\n{_numbers(event.symbol, facts)}"
+        prompt = f"{_news(event)}\n\n{await self._numbers(event.symbol, facts)}"
         return await self._ask("study", event.symbol, prompt, tools, {"event": event.id})
 
     async def review(self, symbol: str, news: Event | None = None) -> Run:
@@ -133,11 +134,26 @@ class Desk:
             ),
             Tool("close_position", "Close all of it now.", Reason, close_position, ends=True),
         ]
-        prompt = f"{_position(holding, facts)}\n\n{_numbers(symbol, facts)}"
+        prompt = f"{_position(holding, facts)}\n\n{await self._numbers(symbol, facts)}"
         if news is not None:
             prompt = f"{_news(news)}\n\n{prompt}"
         tags = {"event": holding.event, "news": news and news.id}
         return await self._ask("review", symbol, prompt, tools, tags)
+
+    async def _numbers(self, symbol: str, f: Facts) -> str:
+        """The forecast is about the stock next to the market, so the market's move is shown too."""
+        lines = [
+            f"{symbol} now ({now_ny():%A %Y-%m-%d %H:%M} New York time):",
+            f"- price {f.price:.2f}, spread {f.spread:.2%} of it",
+            f"- today {f.today:+.1%}, the five sessions before {f.week:+.1%}",
+            f"- average daily range {f.day_range:.2f}, {f.day_range / f.price:.1%} of the price",
+        ]
+        if market := await self.accounts[0].facts(MARKET):
+            lines.append(
+                f"- the market ({MARKET}): today {market.today:+.1%}, the five sessions before "
+                f"{market.week:+.1%}"
+            )
+        return "\n".join(lines)
 
     async def _ask(self, kind: str, symbol: str, prompt: str, tools: list[Tool], tags: dict) -> Run:
         system = (PROMPTS / f"{kind}.md").read_text()
@@ -224,15 +240,6 @@ def _news(event: Event) -> str:
     content = json.dumps({"title": event.title, "text": text}, ensure_ascii=False)
     when = f"{event.time:%A %Y-%m-%d %H:%M}"
     return f"News about {event.symbol} from {event.source}, out since {when} New York time{note}:\n{content}"
-
-
-def _numbers(symbol: str, f: Facts) -> str:
-    return (
-        f"{symbol} now ({now_ny():%A %Y-%m-%d %H:%M} New York time):\n"
-        f"- price {f.price:.2f}, spread {f.spread:.2%} of it\n"
-        f"- today {f.today:+.1%}, the five sessions before {f.week:+.1%}\n"
-        f"- average daily range {f.day_range:.2f}, {f.day_range / f.price:.1%} of the price"
-    )
 
 
 def _position(h: Holding, f: Facts) -> str:
