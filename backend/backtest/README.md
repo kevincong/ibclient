@@ -313,8 +313,16 @@ python -m backtest daily ew:members --data backtest/data/sp500px \
 Survivorship remains: IB has no history for delisted stocks (acquired,
 bankrupt), so those members are missing. The run prints the share of the
 index that had a bar at each rebalance (min / median / last); report it
-with any result. Tickers are as of each date and some get reused by a
-later company, which the IB symbol can't tell apart.
+with any result.
+
+Tickers are as of each date and some get reused: IB then serves the current
+holder's bars for the old company's years in the index. The run warns of members
+that traded under $3M a day (median) while in the index, and `--drop-suspect`
+leaves them out. On `sp500px` these are PARA (Parabolic Technologies, not
+Paramount), BBT (Beacon Financial, not BB&T), CCU (a brewer, not Clear
+Channel), CPWR (Ocean Thermal Energy, not Compuware) and SUN (Sunoco LP, not
+Sunoco Inc), at most $2.0M a day; the thinnest real member trades $6.6M.
+Another company that trades more than the $3M isn't caught.
 
 Every `daily` run (members only with `--universe`) and every `fetch --daily`
 warns about closes that move above x2 or below x0.4 in a day, labelled by

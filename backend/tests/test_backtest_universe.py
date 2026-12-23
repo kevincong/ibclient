@@ -147,3 +147,82 @@ def test_suspect_moves_without_a_universe_checks_every_symbol():
     ]
     line = daily.describe_moves(daily.suspect_moves(dates, prices))
     assert line.startswith("2 daily moves above x2 or below x0.4 (2 glitch)")
+
+
+def _save(store, symbol, dates, volume, drift=1.0):
+    """Daily bars at $100 (drifting) with ``volume(i)`` shares on day i."""
+    rows = [
+        {
+            "date": str(d),
+            "open": 1,
+            "high": 1,
+            "low": 1,
+            "close": 100 * drift**i,
+            "volume": volume(i),
+        }
+        for i, d in enumerate(dates)
+    ]
+    store.save(symbol, rows, "1day")
+
+
+def test_suspect_members_judges_a_ticker_on_its_own_days_in_the_index(tmp_path):
+    """A real member trades tens of millions a day. The bars of a company that took over the ticker
+    don't, and only the days in the index count: what the ticker trades later says nothing."""
+    store, dates = DataStore(str(tmp_path)), _dates(40, date(2024, 1, 1))
+    thin, thick = 1_000, 1_000_000  # x $100: 0.1M / 100M a day
+    _save(store, "REUSED", dates, lambda i: thin if i < 20 else thick)
+    _save(store, "REAL", dates, lambda i: thick if i < 20 else thin)
+    _save(store, "OUTSIDER", dates, lambda i: thin)
+    _save(store, "NOVOLUME", dates, lambda i: 0)
+    universe = Membership(
+        [
+            (dates[0], frozenset({"REUSED", "REAL", "NOVOLUME"})),
+            (dates[20], frozenset({"NOVOLUME"})),
+        ]
+    )
+    symbols = ["NOVOLUME", "OUTSIDER", "REAL", "REUSED"]
+    found = daily.suspect_members(store, symbols, universe)
+    assert found == [("REUSED", 20, 100_000.0)]
+    assert "REUSED $0.1M over 20 days" in daily.describe_members(found, store)
+    # Only the run's own period is judged.
+    assert daily.suspect_members(store, symbols, universe, start=dates[20]) == []
+    assert daily.suspect_members(store, symbols, universe, end=dates[4]) == [
+        ("REUSED", 5, 100_000.0)
+    ]
+
+
+def test_cli_warns_of_a_reused_ticker_and_drop_suspect_leaves_it_out(tmp_path):
+    """The other company's bars never double in a day, so the daily-move check stays silent."""
+    store, dates = DataStore(str(tmp_path / "data")), _dates(300, date(2023, 1, 2))
+    for symbol, drift in (("SPY", 1.0004), ("BIL", 1.00015), ("AAA", 1.001)):
+        _save(store, symbol, dates, lambda i: 1_000_000, drift)
+    _save(store, "PARA", dates, lambda i: 10, 0.99)
+    (tmp_path / "data" / "contracts.json").write_text(
+        json.dumps({"PARA": {"longName": "PARABOLIC TECHNOLOGIES INC"}})
+    )
+    members = _csv(tmp_path, [("2023-01-02", "AAA,PARA")])
+
+    def run(*extra):
+        out = tmp_path / "stats.json"
+        done = subprocess.run(
+            [
+                sys.executable, "-m", "backtest", "daily", "ew:members", "--data", str(tmp_path / "data"),
+                "--universe", members, "--vs", "hold:AAA", "--json", str(out), *extra,
+            ],
+            cwd=BACKEND, capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        return done.stdout, json.loads(out.read_text())
+
+    text, stats = run()
+    assert (
+        "PARA $0.0M over 300 days (PARABOLIC TECHNOLOGIES INC); --drop-suspect leaves them out"
+        in text
+    )
+    assert "daily moves above" not in text
+    assert stats["ew:members"]["all"]["total"] < stats["hold:AAA"]["all"]["total"]
+    text, stats = run("--drop-suspect")
+    assert "(PARABOLIC TECHNOLOGIES INC); left out" in text
+    assert stats["ew:members"]["coverage"]["median"] == pytest.approx(1 / 2)
+    assert stats["ew:members"]["all"]["total"] == pytest.approx(
+        stats["hold:AAA"]["all"]["total"], abs=0.01
+    )

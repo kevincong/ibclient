@@ -403,6 +403,14 @@ def cmd_daily(args) -> None:
     elif any(spec == "ew:members" for spec in specs):
         raise SystemExit("ew:members needs --universe")
     dates, prices = daily.load_prices(store, needed)
+    if members and (thin := daily.suspect_members(store, with_bars, members, start, end)):
+        print(
+            f"warning: {daily.describe_members(thin, store)}"
+            + ("; --drop-suspect leaves them out" if not args.drop_suspect else "; left out")
+        )
+        if args.drop_suspect:
+            for symbol, *_ in thin:
+                prices[symbol] = [None] * len(dates)
     if moves := daily.suspect_moves(dates, prices, members):
         print(
             ("warning: member " if members is not None else "warning: ")
@@ -887,7 +895,8 @@ def main() -> None:
     p.add_argument(
         "--drop-suspect",
         action="store_true",
-        help="blank bars that move above x2 or below x0.4 in a day (members only with --universe)",
+        help="blank bars that move above x2 or below x0.4 in a day (members only with --universe), and "
+        "leave out members that trade too little to be one (a reused ticker's other company)",
     )
     p.set_defaults(func=cmd_daily)
     p = sub.add_parser("reconcile", help="today's simulated trades vs the algo's real fills")

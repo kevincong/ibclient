@@ -21,6 +21,7 @@ Rules that keep it honest:
 
 import itertools
 import math
+import statistics
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -236,6 +237,48 @@ def drop_moves(prices: dict[str, list[float | None]], dates: list[date], moves) 
     index = {d: i for i, d in enumerate(dates)}
     for symbol, day, *_ in moves:
         prices[symbol][index[day]] = None
+
+
+THIN_MEMBER = 3e6  # $ a day: on sp500px the thinnest real member trades 6.6M, the wrong companies at most 2.0M
+
+
+def suspect_members(
+    store: DataStore,
+    symbols: list[str],
+    universe: Membership,
+    start: date | None = None,
+    end: date | None = None,
+) -> list[tuple[str, int, float]]:
+    """``(symbol, member days, median $ volume)`` of the members that traded too little to be one, over
+    the days they were in the index. IB gives a ticker's bars to whoever holds it now, so a reused
+    ticker prices another company for the old one's years (PARA: Parabolic Technologies over
+    Paramount's 2022-25), and ``suspect_moves`` sees that only if a single day moves x2. A wrong
+    company that trades more than ``THIN_MEMBER`` isn't caught; bars without volumes aren't judged."""
+    out = []
+    for symbol in symbols:
+        traded = []
+        for bar in store.bars(symbol, "1day"):
+            day = datetime.fromtimestamp(bar.ts, NY).date()
+            if (start and day < start) or (end and day > end) or symbol not in universe.on(day):
+                continue
+            traded.append(bar.close * bar.volume)
+        if any(traded) and (median := statistics.median(traded)) < THIN_MEMBER:
+            out.append((symbol, len(traded), median))
+    return out
+
+
+def describe_members(found: list[tuple[str, int, float]], store: DataStore) -> str:
+    """One line: each member of ``suspect_members`` with the company IB has under the ticker, if saved."""
+    shown = []
+    for symbol, days, median in found:
+        name = store.contract(symbol).get("longName")
+        shown.append(
+            f"{symbol} ${median / 1e6:.1f}M over {days} days" + (f" ({name})" if name else "")
+        )
+    return (
+        f"{len(found)} index member(s) trade under ${THIN_MEMBER / 1e6:.0f}M a day, probably another "
+        f"company that has the ticker now: {', '.join(shown)}"
+    )
 
 
 def is_rebalance(dates: list[date], i: int, schedule: str) -> bool:
