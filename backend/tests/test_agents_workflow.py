@@ -78,11 +78,11 @@ def minutes(start, count, price):
 
 
 def market(tmp_path, sessions, symbol="XYZ"):
-    """``sessions``: (first minute, how many, price). Before them, 20 days between 99 and 101: an
-    average daily range of 2."""
+    """``sessions``: (first minute, how many, price). Before the first one, 20 days between 99 and 101:
+    an average daily range of 2."""
     store = DataStore(str(tmp_path / "bars"))
     store.save(symbol, [row for s in sessions for row in minutes(*s)])
-    days = [FRIDAY.date() - timedelta(days=n) for n in range(30, 0, -1)]
+    days = [sessions[0][0].date() - timedelta(days=n) for n in range(30, 0, -1)]
     daily = {"open": 100, "high": 101, "low": 99, "close": 100, "volume": 5_000_000}
     store.save(symbol, [{"date": str(d), **daily} for d in days if d.weekday() < 5], "1day")
     params = SimParams()

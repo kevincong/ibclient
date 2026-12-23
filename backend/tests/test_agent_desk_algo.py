@@ -123,6 +123,24 @@ def test_a_trade_from_the_news_to_its_last_day(tmp_path, log):
     assert [x[:9] for x in log if " review: " in x] == ["Mon 10:00", "Tue 10:00"]
 
 
+def test_a_half_day_ends_three_hours_earlier(tmp_path, log):
+    """The day before Christmas closes at 13:00: its last day's close comes at 12:50, and news after 12:45
+    waits until Monday."""
+    before = datetime(2026, 12, 23, 9, 30, tzinfo=NY)
+    half, monday = before + timedelta(days=1), before + timedelta(days=5)
+    early = replace(NEWS, time=before - timedelta(minutes=30))
+    sessions = [day(100, before), day(101, half, 210), day(102, monday)]
+    r = Run(tmp_path, sessions, opens(hold_days=1), KEEP, passes(), news=(early,))
+
+    async def late(algo):
+        await until(half.replace(hour=12, minute=46))
+        r.inbox.put(replace(NEWS, id="n2", time=now_ny()))
+
+    r.until(monday + timedelta(minutes=10), start=before, meanwhile=late)
+    assert [x[:9] for x in log if "exited" in x] == ["Thu 12:50"] and r.held == {}
+    assert [x[:9] for x in log if " study: " in x] == ["Wed 09:35", "Mon 09:35"]
+
+
 def test_news_waits_for_the_market_and_is_studied_once(tmp_path):
     late = replace(EARLY, id="n2", time=EARLY.time + timedelta(minutes=5))
     r = Run(tmp_path, [day(100)], passes(), passes(), news=(late, EARLY))
