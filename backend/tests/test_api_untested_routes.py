@@ -1,9 +1,12 @@
-"""Routes no other in-process test called (measured 2026-12-21): what each hands to its service, the
-input it refuses, and how a service's error comes back. Over the real app; no IBKR."""
+"""Routes no other in-process test called (measured 2026-12-21), or only without an answer (12-23): what
+each hands to its service, the input it refuses, and how a service's error comes back. Over the real app;
+no IBKR."""
 
 import pytest
 
 from app.core.errors import BadRequestError, NotConnectedError, NotFoundError
+from app.services.account_service import account_service
+from app.services.market_service import market_service
 from app.services.news_service import news_service
 from app.services.option_service import option_service
 from app.services.order_service import order_service
@@ -139,6 +142,77 @@ def test_news_routes(stub):
     assert providers == [((), {})] and article == [(("BRFG", "BRFG$1"), {})]
     ((args, kwargs),) = headlines  # the refused one never got there
     assert args == ("AAPL",) and kwargs["total_results"] == 5
+
+
+FLOW = (market_service, "get_order_flow")
+RVOL = (market_service, "get_relative_volume")
+QUOTES = (option_service, "get_quotes")
+RECOMMEND = (option_service, "recommend")
+MOST_ACTIVE = (watchlist_service, "get_most_active")
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "given"),
+    [
+        ("/account/profile", (account_service, "get_account_summary"), ()),
+        ("/account/pnl", (account_service, "get_pnl"), ()),
+        ("/market/flow/aapl", FLOW, ("AAPL", 60.0, "now")),
+        ("/market/flow/AAPL?seconds=15&anchor=last", FLOW, ("AAPL", 15.0, "last")),
+        ("/market/rvol/aapl", RVOL, ("AAPL", True)),
+        ("/market/rvol/AAPL?use_rth=false", RVOL, ("AAPL", False)),
+        ("/options/quotes/spy", QUOTES, ("SPY", None, "both", None, 6)),
+        (
+            "/options/quotes/SPY?expiry=20261231&right=P&strikes=600, 605.5,&around=3",
+            QUOTES,
+            ("SPY", "20261231", "P", [600.0, 605.5], 3),
+        ),
+        ("/options/recommend/spy", RECOMMEND, ("SPY", 1, None)),
+        ("/options/recommend/SPY?quantity=2&dte=45", RECOMMEND, ("SPY", 2, 45)),
+        ("/news/article/BRFG/BRFG$1", (news_service, "get_article"), ("BRFG", "BRFG$1")),
+    ],
+)
+def test_a_read_hands_over_its_parameters_and_returns_the_answer(stub, path, method, given):
+    calls = stub(*method, answer=[{"value": 1.5}])
+    r = api_request("GET", path)
+    assert (r.status_code, r.json()) == (200, {"success": True, "data": [{"value": 1.5}]})
+    assert calls == [(given, {})]
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "status"),
+    [
+        ("/market/flow/AAPL?seconds=0", FLOW, 422),
+        ("/market/flow/AAPL?seconds=3601", FLOW, 422),
+        ("/market/flow/AAPL?anchor=first", FLOW, 422),
+        ("/market/rvol/AAPL?use_rth=maybe", RVOL, 422),
+        ("/options/quotes/SPY?expiry=2026-12-31", QUOTES, 422),
+        ("/options/quotes/SPY?right=X", QUOTES, 422),
+        ("/options/quotes/SPY?around=0", QUOTES, 422),
+        ("/options/quotes/SPY?around=16", QUOTES, 422),
+        ("/options/quotes/SPY?strikes=600,abc", QUOTES, 400),
+        ("/options/recommend/SPY?quantity=0", RECOMMEND, 422),
+        ("/options/recommend/SPY?quantity=501", RECOMMEND, 422),
+        ("/options/recommend/SPY?dte=0", RECOMMEND, 422),
+        ("/watchlist/most-active?limit=0", MOST_ACTIVE, 422),
+        ("/watchlist/most-active?limit=51", MOST_ACTIVE, 422),
+    ],
+)
+def test_a_read_out_of_range_never_reaches_the_service(stub, path, method, status):
+    calls = stub(*method)
+    r = api_request("GET", path)
+    assert (r.status_code, r.json()["success"]) == (status, False)
+    assert isinstance(r.json()["detail"], str) and calls == []
+
+
+def test_watchlists_come_with_their_name(stub, monkeypatch):
+    calls = stub(watchlist_service, "get_most_active", answer=["NVDA", "TSLA"])
+    r = api_request("GET", "/watchlist/most-active?limit=2")
+    assert r.json()["data"] == {"name": "most-active", "symbols": ["NVDA", "TSLA"]}
+    assert calls == [((), {"limit": 2})]
+    monkeypatch.setattr(watchlist_service, "get_watchlist", {"rsi": ["SPY", "QQQ"]}.get)
+    r = api_request("GET", "/watchlist/rsi")
+    assert (r.status_code, r.json()["data"]) == (200, {"name": "rsi", "symbols": ["SPY", "QQQ"]})
+    assert api_request("GET", "/watchlist/unknown").status_code == 404
 
 
 def test_root_and_watchlist_reload(monkeypatch):
