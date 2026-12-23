@@ -3,9 +3,10 @@
 # ibclient
 
 **An algorithmic trading research platform for Interactive Brokers.**
-A FastAPI backend that owns the one IBKR session, a React trading desk, eleven
-paper-traded algos, a backtester that runs the same algo code on simulated time, and an
-MCP server so Claude can look at and operate the account.
+A FastAPI backend that owns the one IBKR session, a React trading desk, twelve
+paper-traded algos, a backtester that runs the same algo code on simulated time, an
+MCP server so Claude can look at and operate the account, and trading agents that run on
+Claude (in development).
 
 [![CI](https://github.com/kevincong/ibclient/actions/workflows/ci.yml/badge.svg)](https://github.com/kevincong/ibclient/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -17,6 +18,7 @@ MCP server so Claude can look at and operate the account.
 [Quick start](#quick-start) ·
 [Setup guide](docs/setup.md) ·
 [Algos](#the-algos) ·
+[Agents](#trading-agents) ·
 [Runbook](docs/runbook.md) ·
 [Data and backup](docs/data.md) ·
 [API](docs/api.md) ·
@@ -37,6 +39,8 @@ MCP server so Claude can look at and operate the account.
 flowchart LR
     UI["React dashboard<br/>:5173"] -- HTTP --> API
     ALGOS["Trading algos<br/>separate processes"] -- HTTP --> API
+    AGENTS["Trading agents<br/>in development, paper only"] -- HTTP --> API
+    AGENTS <--> CLAUDE["Claude API"]
     API["FastAPI backend :8000<br/>holds the ONE IBKR session<br/>risk state, order tags, stops"] -- ib_async --> TWS["TWS / IB Gateway<br/>7497 paper · 7496 live"]
     MCP["MCP server<br/>Claude app / Claude Code"] -- "own session<br/>client id 101-110" --> TWS
     ALGOS -.-> BT["Backtester<br/>same algo code,<br/>simulated backend and time"]
@@ -54,13 +58,14 @@ ownership ledger), so a position you place by hand is never touched by an algo.
 | **Orders** | Market, limit, stop / stop-limit, trailing, **bracket** (IB adjustable stops, OCA), quick orders, safe closes (resting exits cancelled first, whole shares), kill switches |
 | **Market data** | Live quotes with a delayed / frozen flag, history (incl. adjusted and BID/ASK bars), **Level 2 depth**, order flow (Lee-Ready), relative volume, news, any of IB's 242 scanners |
 | **Options** | Chains and greeks, a trend × volatility **regime classifier** that recommends a strategy, previews with max loss / breakevens / probability of profit, one-order combo placement, closes and rolls, a guard against uncovered short calls |
-| **Algos** | Eleven strategies with ownership ledgers, protective stops at the broker, data-feed guards, per-algo start / stop / flatten |
+| **Algos** | Twelve strategies with ownership ledgers, protective stops at the broker, data-feed guards, per-algo start / stop / flatten |
+| **Agents** | In development: Claude reads a piece of news, decides whether to trade it and places its own orders, within limits that code checks. Locked to paper accounts by the backend |
 | **Research data** | Recorders that place no orders save what IB cannot give back (every tick of SPY and QQQ, Level 2 books, scanner lists, fills); finished days become verified Parquet and the lot is copied to a private S3 bucket by an upload-only user |
 | **Backtester** | Runs the **unmodified algos** against a simulated backend on simulated time (about a second per trading day), with real spreads, a modelled order book, IBKR commissions and a paper scorecard |
 | **Dashboard** | KPIs, scanner, chart, risk-sized order ticket, options panel with payoff diagram, positions with stop coverage, algo monitor with live logs, backtest and scorecard panels |
 | **Claude** | MCP server with orders, options, `get_status`; drive a session from your phone with Remote Control; an optional hourly research loop |
 | **Discord** | Fills, an hourly summary and alerts (disconnects, missing stops, errors) on your phone |
-| **Tests** | A large pytest suite that runs **without IBKR** (mocked backend, in-process ASGI), plus CI on every PR |
+| **Tests** | A large pytest suite that runs **without IBKR** (mocked backend, in-process ASGI) and covers whole trading days and the agents' whole workflow, plus CI on every PR; smoke tests for the real backend and paper TWS |
 
 ## The algos
 
@@ -83,10 +88,26 @@ dashboard card. None has passed the bar for more than paper trading.
 | `pairs_stat_arb` | Market neutral | Multi-day | Lost on ETF and stock pairs |
 | `option_regime` | Defined-risk options | Multi-week | Untested: the backtester has no option history |
 
-Plus five non-trading tools (Book, Quote, Scan and Tick recorders for research data, and the
-Discord notifier). Strategy details, risk rules and when to turn each on or off:
+Plus six non-trading tools (Book, Quote, Scan and Tick recorders for research data, a memory
+recorder for this machine, and the Discord notifier). Strategy details, risk rules and when to turn each on or off:
 [backend/algo/README.md](backend/algo/README.md). You can add your own without publishing
 them: see [Private algos](backend/algo/README.md#private-algos).
+
+## Trading agents
+
+**In development: no agent runs yet, and there is no evidence that one makes money.** An agent is an
+algo whose decisions Claude makes. It reads a piece of news about a stock, decides whether to trade it,
+and looks after the position for up to ten trading days.
+
+- **It places its own orders, on paper accounts only.** The backend refuses an agent's order on a live
+  account. No setting lifts that.
+- **Code keeps the limits.** Size, risk, trading hours and the stop are checked for every order. The model
+  can only be told no, and why.
+- **The news can't redirect it.** The order is always in the stock the news is about, once.
+- **Costs are capped** per day, and every decision is kept with its whole conversation.
+
+The workflow is tested end to end without a network or a paid call. How it works, its limits and how to
+test it: [backend/agents/README.md](backend/agents/README.md).
 
 ## Research data and backup
 
@@ -163,6 +184,7 @@ hours, and watch it fill. Interactive API docs are at <http://localhost:8000/doc
 | [docs/data.md](docs/data.md) | Research data: what is recorded, the four tiers, tick days as Parquet, the S3 backup, restore and bucket setup |
 | [docs/api.md](docs/api.md) | The REST API |
 | [backend/algo/README.md](backend/algo/README.md) | Every algo: rules, risk, operations, private algos |
+| [backend/agents/README.md](backend/agents/README.md) | The trading agents: workflow, limits, records, testing (in development) |
 | [backend/backtest/README.md](backend/backtest/README.md) | The backtester, its data and what it models |
 | [frontend/README.md](frontend/README.md) | The dashboard |
 | [CLAUDE.md](CLAUDE.md) | Architecture notes and conventions for working on the code (also read by Claude Code) |
@@ -179,6 +201,7 @@ backend/
                       models/ (request models), services/ (business logic)
   algo/               the trading algos (HTTP clients) + utils/ (client, ledger, runtime,
                       recorders, Discord notifier); private/ is git-ignored, for your own
+  agents/             trading agents that run on Claude (in development, paper only)
   backtest/           the backtester: simulated backend, clock, broker, data fetch, reports
   tests/              pytest suite (no IBKR needed)
   main.py             API entry point          mcp_server.py   MCP server for Claude
@@ -210,6 +233,9 @@ yourself and logging TWS in to a live account. Before you do: run each algo you 
 on paper for a long stretch, compare its real fills and fees with its backtest expectation
 (the dashboard scorecard does this), start with the smallest size, and keep the kill switches
 in reach. You are responsible for what runs on your account.
+
+The trading agents stay on paper even then: each one has to be cleared for live in the code
+([how](backend/agents/README.md#paper-and-live)).
 
 ## Support
 

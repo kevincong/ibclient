@@ -88,9 +88,12 @@ backend/
   │   │                   #   top_trade_rate.open.json (open trades, for the journal),
   │   │                   #   option_regime.trades.json (the options algo's trade book)
   │   └── README.md       # Algo runbook: strategies, risk rules, on/off operations
-  ├── agents/          # Trading agents: algos whose decisions Claude makes (README.md). The core so far:
-  │                    #   loop.py (one run: tools until a decision), llm.py (every Claude call: price, daily
-  │                    #   cap `AGENT_DAILY_USD`, saved replies, simulated time), journal.py, config.py. Needs
+  ├── agents/          # Trading agents: algos whose decisions Claude makes (README.md; in development, none runs):
+  │                    #   desk.py (study news / review a position: prompts + tools), account.py (one account: every
+  │                    #   limit, orders, stops, `guard()`, the agent's book), loop.py (one run: tools until a decision),
+  │                    #   llm.py (every Claude call: price, daily cap `AGENT_DAILY_USD`, saved replies, simulated time),
+  │                    #   journal.py, config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
+  │                    #   the model is never told which kind of account it trades (a test reads all it is shown). Needs
   │                    #   requirements-agents.txt; the backend never imports it (the Docker image lacks the SDK)
   ├── backtest/        # Backtester: runs the algos on a simulated backend (README.md)
   ├── tests/           # pytest suite (no IBKR needed)
@@ -105,7 +108,7 @@ docs/                  # setup.md (first-time guide), runbook.md (operating comm
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); resume (algos a stop stopped); deploy; remote (phone)
-scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
+scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), agent_smoke.py (the trading agents against the real things: setup and Claude access free, `--claude` one paid run, `--orders SYM` the whole workflow with paper orders), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -184,7 +187,8 @@ python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lo
 python -m backtest exits replay --days 2026-12-16 --baseline x5 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.75   # from 12-16 the algo runs X5: judge a challenger against it (default baseline: the pre-ladder exit)
 ```
 
-`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day through the simulated backend and checks that it finishes without error, is flat at the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. The daily algos have their own tests.
+`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day through the simulated backend and checks that it finishes without error, is flat at the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. The daily algos have their own tests. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
+news to a closed position, on the simulated market and through the real app over a fake IB.
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
 write into the real `backend/algo/logs/` — a real algo would adopt the fake

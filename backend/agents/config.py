@@ -41,3 +41,27 @@ class Limits:
 
 
 DEFAULT_LIMITS = Limits()
+
+
+@dataclass(frozen=True)
+class TradeLimits:
+    """What an agent may do in one account. Code checks each of them before every order: the model
+    can't change them, only be refused."""
+
+    risk_usd: float  # lost if the stop fills at its level, at high conviction
+    position_usd: float
+    positions: int  # open at once
+    entries_per_day: int
+    day_loss_usd: float  # no new position once today's realized loss reaches it
+    min_price: float = 5.0
+    max_spread: float = 0.0025  # as a share of the price
+    max_drift: float = 0.5  # the price since the model was shown it, in average daily ranges
+
+
+# By the kind of account (/health ``mode``). There are none for "live_trading" on purpose: an agent
+# can't trade a live account until somebody has decided them.
+TRADE_LIMITS = {
+    "paper_trading": TradeLimits(
+        risk_usd=100, position_usd=2000, positions=5, entries_per_day=3, day_loss_usd=200
+    ),
+}

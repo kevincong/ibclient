@@ -56,6 +56,14 @@ The log summary groups the warnings and errors since `--since` and leaves out IB
 - an IB error that started with the change (e.g. 10148 "cannot cancel": a duplicate cancel)
 - `reqHistoricalData: Timeout`: IB's history farm was slow; matters only if it persists
 
+The trading agents, free and read-only (`--claude` adds one real run for under a cent):
+
+```bash
+.venv/bin/python scripts/agent_smoke.py
+```
+
+Pass: exit 0. Claude access that isn't set up is a SKIP.
+
 ## 3. Paper orders round trip (RTH)
 
 ```bash
