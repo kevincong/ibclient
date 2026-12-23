@@ -10,6 +10,7 @@ touches the real backend, its algos or its ports.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,13 +19,17 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+from utils import runtime
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# Stops on SIGINT and removes its pid marker, as a real algo does (utils/run_logger.py).
 ALGO = """
-import signal, sys, time
-signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+import os, signal, sys, time
+signal.signal(signal.SIGINT, lambda *_: (os.remove(sys.argv[1]), sys.exit(0)))
 print("up", flush=True)
 time.sleep(60)
 """
+BUSY = ALGO.replace("(os.remove(sys.argv[1]), sys.exit(0))", "None")  # hears it and stays
 
 
 class Backend:
@@ -81,20 +86,23 @@ def project(tmp_path):
         p.wait()
 
 
-def run(project, backend, *args):
+def run(project, backend, *args, **more_env):
     tmp, path, _ = project
-    env = {**os.environ, "PATH": path, "BACKEND_URL": backend.url, "STOP_WAIT": "1"}
+    env = {**os.environ, "PATH": path, "BACKEND_URL": backend.url, "STOP_WAIT": "1", **more_env}
     return subprocess.run(
         ["bash", str(tmp / "start.sh"), *args], capture_output=True, text=True, timeout=60, env=env
     )
 
 
-def algo_process(project, key):
+def algo_process(project, key, code=ALGO):
     tmp, _, procs = project
-    p = subprocess.Popen([sys.executable, "-c", ALGO], stdout=subprocess.PIPE, text=True)
+    marker = tmp / "backend" / "algo" / "logs" / f"{key}.pid"
+    p = subprocess.Popen(
+        [sys.executable, "-c", code, str(marker)], stdout=subprocess.PIPE, text=True
+    )
     procs.append(p)
     assert p.stdout.readline() == "up\n"
-    (tmp / "backend" / "algo" / "logs" / f"{key}.pid").write_text(str(p.pid))
+    marker.write_text(str(p.pid))
     return p
 
 
@@ -134,6 +142,25 @@ def test_stop_without_a_backend_still_saves_the_keys(project):
     run(project, backend, "stop")
     saved = (project[0] / "logs" / "stopped_algos.txt").read_text().splitlines()
     assert saved[1:] == ["top_trade_rate"]  # resume then starts it with its default sessions
+
+
+def test_stop_waits_longer_than_an_algo_takes_to_finish_its_order(project):
+    """An algo asked to stop finishes the order in progress first and needs the backend for it:
+    stop ended the backend after 10 s, an order can take 25 (utils/runtime.py)."""
+    script = (project[0] / "start.sh").read_text()
+    waits = re.findall(r"ALGO_STOP_WAIT:-(\d+)", script)
+    assert len(waits) == 1 and int(waits[0]) > runtime.ORDER_WORK_WAIT_S
+
+
+def test_stop_names_an_algo_that_is_still_running(project):
+    crashed = algo_process(project, "vwap_reversion", BUSY)
+    crashed.kill()
+    crashed.wait()  # its marker stays
+    quick, slow = algo_process(project, "orb"), algo_process(project, "top_trade_rate", BUSY)
+    out = run(project, Backend(ALGOS, {}), "stop", ALGO_STOP_WAIT="1")
+    assert quick.wait(10) == 0 and slow.poll() is None
+    assert "Still running after 1 s: top_trade_rate. Check their orders" in out.stdout
+    assert out.stdout.index("Still running") < out.stdout.index("All services stopped.")
 
 
 def test_start_names_the_stopped_algos(project):

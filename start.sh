@@ -174,17 +174,21 @@ stop_algos() {
     done
     echo "Saved the stopped algos to logs/stopped_algos.txt: './start.sh resume' starts them again."
     [ "$stopped" -eq 0 ] && return
-    for _ in $(seq 1 20); do  # up to 10 s for clean exits
-        alive=0
+    # An algo first finishes an order in progress (an entry waiting for its fill, a stop being
+    # replaced), for up to 25 s (ORDER_WORK_WAIT_S in algo/utils/runtime.py), and needs the
+    # backend for that: it is stopped next, so wait longer than they do.
+    local wait=${ALGO_STOP_WAIT:-30} left
+    for _ in $(seq 1 $((wait * 2))); do
+        left=()
         for marker in "$PROJECT_DIR"/backend/algo/logs/*.pid; do
             [ -e "$marker" ] || continue
             pid=$(cat "$marker" 2>/dev/null)
-            [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=1
+            [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && left+=("$(basename "$marker" .pid)")
         done
-        [ "$alive" -eq 0 ] && return
+        [ ${#left[@]} -eq 0 ] && return
         sleep 0.5
     done
-    echo "Some algos are still exiting; check the dashboard."
+    echo "Still running after $wait s: ${left[*]}. Check their orders and stops in TWS."
 }
 
 wait_port_free() {
