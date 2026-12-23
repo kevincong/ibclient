@@ -38,6 +38,7 @@ PAUSE_S = 0.25
 PAGES = 12  # of 100 filings: more than the busiest evening
 MAX_BYTES = 6_000_000  # of a filing; its texts come first, pictures and data after them
 BODY = 20_000  # characters of the filing itself when a press release follows
+SIGNED = 1_000  # characters that signatures take at most
 EXCHANGES = {"NYSE", "Nasdaq", "CBOE", "TXSE"}
 
 EVENT, FOREIGN, STAKE = "8-K", "6-K", "SCHEDULE 13D"  # as the feed names them
@@ -227,7 +228,10 @@ def _stake(filing: str) -> str:
 def _inside(text: str, form: str) -> str:
     """The main document after its cover page and before its signatures."""
     if form == FOREIGN:  # its cover page ends with boxes to tick
-        ticks = r"(?im)^.*(?:form\s*40-?f|check\s*mark|rule\s*101\s*\(b\)|12g3-2\s*\(b\)).*$"
+        ticks = (
+            r"(?im)^.*(?:form\s*40-?f|check\s*mark|rule\s*101\s*\(b\)|12g3-2\s*\(b\)).*$"
+            r"|^\W*yes[\W_xoþ]*no[\W_xoþ]*$"
+        )
         boxes = list(re.finditer(ticks, text[:6000]))
         start = boxes[-1].end() if boxes else 0
     else:  # an item's heading, else what follows the cover page's last box
@@ -239,14 +243,17 @@ def _inside(text: str, form: str) -> str:
         start = found.start() if found else cover.end() if cover else 0
     text = text[start:]
     signed = re.search(r"(?im)(?:^signatures?\b.*\n)?^.*duly caused\b", text)
-    return (text[: signed.start()] if signed else text).strip()
+    # TSMC, Honda and others put the news itself after the signatures.
+    if signed and (form == EVENT or len(text) - signed.start() <= SIGNED):
+        text = text[: signed.start()]
+    return text.strip()
 
 
 def _plain(markup: str) -> str:
     """HTML as lines of text. A row of a table is one line."""
     if re.search(r"(?i)</(?:p|div|td)>|<br", markup):  # else it is plain text, its lines are meant
         markup = re.sub(r"\s+", " ", markup)
-    markup = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", markup)
+    markup = re.sub(r"(?is)<!--.*?-->|<(script|style|head|ix:header)\b.*?</\1>", " ", markup)
     markup = re.sub(r"(?i)</(?:p|div|tr|h\d|li|table)>|<br[^>]*>", "\n", markup)
     text = html.unescape(re.sub(r"(?s)<[^>]+>", " ", markup))
     lines = (re.sub(r"[\s\u200b\ufeff]+", " ", line).strip() for line in text.split("\n"))

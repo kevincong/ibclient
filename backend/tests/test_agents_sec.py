@@ -216,9 +216,7 @@ def read_one(form, content, **listed):
     return server.run(body)
 
 
-def test_news_of_a_foreign_company():
-    """A 6-K has no numbered items; its cover page ends with boxes to tick."""
-    report = """<DOCUMENT>
+REPORT = """<DOCUMENT>
 <TYPE>6-K
 <TEXT><p>FORM 6-K</p><p>REPORT OF FOREIGN PRIVATE ISSUER</p><p>(Address of principal executive office)</p>
 <p>Indicate by check mark whether the registrant files annual reports under cover of Form 20-F or 40-F.</p>
@@ -229,9 +227,40 @@ def test_news_of_a_foreign_company():
 <TYPE>EX-99.1
 <TEXT><p>Beta wins its largest order</p></TEXT>
 </DOCUMENT>"""
-    event = read_one("6-K", report)
+
+
+def test_news_of_a_foreign_company():
+    """A 6-K has no numbered items; its cover page ends with boxes to tick."""
+    event = read_one("6-K", REPORT)
     assert event.text == "Beta signed a contract for 40 ships.\n\nBeta wins its largest order"
     assert (event.symbol, event.source) == ("BET B", "SEC 6-K")
+
+
+def test_news_after_the_signatures_of_a_foreign_company_is_kept():
+    """TSMC's and Honda's of 2026-12-23: a list of contents, the signatures, then the news itself."""
+    news = "<p>Beta buys Gamma.</p>" + "<p>One of its plants.</p>" * 50
+    text = read_one("6-K", REPORT.replace("to be signed.</p>", f"to be signed.</p>{news}")).text
+    assert text.startswith("Beta signed a contract") and "Beta buys Gamma." in text
+    # The signatures of a US company with many subsidiaries are longer, and nothing follows them.
+    us = FILING.replace("<p>By: A. Person</p>", "<p>By: A. Person</p>" * 80)
+    assert read(us.encode())[0].text == read(FILING.encode())[0].text
+
+
+def test_what_a_reader_of_the_filing_cannot_see_is_left_out():
+    """Comments with whole paragraphs in them, and tables of data longer than the cover page."""
+    data = "<ix:header>" + "<p>us-gaap 0001</p>" * 1000 + "</ix:header>"
+    odd = REPORT.replace("<TEXT><p>FORM 6-K", f"<TEXT>{data}<p>FORM 6-K").replace(
+        "<p>Beta signed", "<!--<p>Old text: Beta sinks.</p>--><p>Beta signed"
+    )
+    assert odd.count("Beta sinks") == odd.count("ix:header><p>us-gaap") == 1
+    assert read_one("6-K", odd).text == read_one("6-K", REPORT).text
+
+
+@pytest.mark.parametrize("boxes", ["Yes o No x", "Yes _______ No___X____", "Yes \uf0a8 No \u00fe"])
+def test_the_last_boxes_belong_to_the_cover_page(boxes):
+    """As in real filings of December 2026."""
+    odd = REPORT.replace("<p>Beta signed", f"<p>{boxes}</p><p>Beta signed")
+    assert read_one("6-K", odd).text == read_one("6-K", REPORT).text
 
 
 STAKE = """<DOCUMENT>
