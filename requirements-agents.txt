@@ -1,0 +1,2 @@
+# The trading agents (backend/agents) call Claude; the backend itself does not need this.
+anthropic>=2.25,<3

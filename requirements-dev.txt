@@ -1,6 +1,7 @@
 # Development / test dependencies (runtime deps are in requirements.txt)
 -r requirements.txt
 -r requirements-research.txt
+-r requirements-agents.txt
 pytest>=9.2.0
 ruff>=0.17.7
 mypy==2.4.1  # pinned: a new release can flag unchanged code; Dependabot proposes upgrades

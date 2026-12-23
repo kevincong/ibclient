@@ -68,6 +68,11 @@ def _mkt(
 CATALOG: list[Dataset] = [
     # --- recordings: gone for good if lost -------------------------------------------------
     _rec("ticks", "tick-by-tick SPY / QQQ quotes and trades (tick_recorder)"),
+    _rec(
+        "agent_desk",
+        "the agents' runs and what their model calls cost (agents/journal.py)",
+        sensitive=True,
+    ),
     _rec("book", "1-s Level 2 books of the scanner names (book_recorder)"),
     _rec("book_ttr", "books top_trade_rate read while trading (TTR_RECORD_BOOKS)"),
     _rec("book_ofi", "books order_flow_imbalance read while trading (OFI_RECORD_BOOKS)"),

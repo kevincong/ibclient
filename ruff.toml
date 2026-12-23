@@ -13,4 +13,4 @@ ignore = [
 ]
 
 [lint.isort]
-known-first-party = ["app", "main", "mcp_server", "utils", "conftest", "tests"]
+known-first-party = ["agents", "app", "main", "mcp_server", "utils", "conftest", "tests"]

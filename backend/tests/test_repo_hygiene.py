@@ -87,6 +87,7 @@ def test_backend_reload_ignores_research_output_and_algos(tmp_path):
         "backend/backtest/results/l2_calib/score.py",
         "backend/backtest/data/x.py",
         "backend/algo/top_trade_rate_algo.py",
+        "backend/agents/loop.py",
         "backend/tests/test_x.py",
         "research/notes/script.py",
         "backend/algo/logs/top_trade_rate_journal.csv",

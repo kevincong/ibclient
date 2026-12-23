@@ -19,6 +19,11 @@ def use(source: Callable[[], float] | None) -> None:
     _source = source
 
 
+def simulated() -> bool:
+    """True in a backtest, where only timers move time (``backtest.vclock``)."""
+    return _source is not None
+
+
 def time() -> float:
     return _source() if _source else _time.time()
 
