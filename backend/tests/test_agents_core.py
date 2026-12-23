@@ -369,6 +369,60 @@ def test_the_daily_cap_stops_new_calls_and_survives_a_restart(tmp_path):
     assert Journal(tmp_path).spent_today() == pytest.approx(2.0 + cost_usd(config.TRADER, USAGE))
 
 
+def test_agents_side_by_side_share_one_cap(tmp_path):
+    """Each its own process, e.g. one on paper and one live: the dollars are the same."""
+    paper, live = Journal(tmp_path), Journal(tmp_path)
+    paper.call({"cost_usd": 1.0})
+    assert (paper.spent_today(), live.spent_today()) == (1.0, 1.0)
+    live.call({"cost_usd": 0.5})
+    paper.call({"cost_usd": 0.25})
+    assert (paper.spent_today(), live.spent_today()) == (1.75, 1.75)
+    api = Api(reply(LONG))
+    assert run(api, tmp_path, cap=1.75).outcome == "failed" and api.requests == []
+
+
+def test_a_line_still_being_written_is_counted_once_complete(tmp_path):
+    j = Journal(tmp_path)
+    j.call({"cost_usd": 1.0})
+    with open(tmp_path / j._today() / "calls.jsonl", "a") as other:
+        other.write('{"cost_usd"')
+        other.flush()
+        assert j.spent_today() == 1.0
+        other.write(": 2.0}\n")
+    assert j.spent_today() == 3.0
+
+
+def test_long_lines_of_two_processes_do_not_mix(tmp_path):
+    """A run's line can be hundreds of kB: written in pieces, two of them would interleave."""
+    code = (
+        "import sys; from pathlib import Path; from agents.journal import Journal\n"
+        "j = Journal(Path(sys.argv[1]))\n"
+        "for n in range(60): j.run({'who': sys.argv[2], 'text': sys.argv[2] * 300_000})"
+    )
+    env = {**os.environ, "PYTHONPATH": BACKEND_DIR}
+    both = [
+        subprocess.Popen([sys.executable, "-c", code, str(tmp_path), who], env=env) for who in "ab"
+    ]
+    assert [p.wait(timeout=60) for p in both] == [0, 0]
+    rows = journal(tmp_path, "runs.jsonl")
+    assert len(rows) == 120 and all(set(r["text"]) == {r["who"]} for r in rows)
+
+
+def test_a_cost_that_cannot_be_saved_ends_the_run(tmp_path, monkeypatch):
+    """Going on would spend money the cap never sees."""
+
+    def full(self, row):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Journal, "call", full)
+    desk = Desk()
+    r = run(Api(reply(LONG)), tmp_path, desk)
+    assert (r.outcome, r.reason) == (
+        "failed",
+        "OSError: No space left on device",
+    ) and desk.done == []
+
+
 def test_a_new_day_starts_at_zero(tmp_path, monkeypatch):
     j = Journal(tmp_path)
     j.call({"cost_usd": 3.0})

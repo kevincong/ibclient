@@ -26,7 +26,8 @@ PRICES = {
     TRIAGE: Price(0.10, 0.125, 0.01, 0.50, long_prompt=100_000, long_factor=5.0),
 }
 
-# $ of model calls per New York day, all agents together. No new call starts once it is reached.
+# $ of model calls per New York day, all agents together, whatever account each trades. No new call
+# starts once it is reached.
 DAILY_CAP_USD = float(os.environ.get("AGENT_DAILY_USD") or 15)
 
 

@@ -41,11 +41,22 @@ run = await run_agent(
   to try again. The time limit cuts off the model, never a tool.
 - The conversation only grows. The API refuses a request whose earlier part was edited.
 
+## Paper and live
+
+Agents trade paper accounts today. So that one can go live later, or run on both, nothing in this
+folder depends on the account:
+
+- **The model isn't told which kind of account it trades.** Prompts, tools and answers read the same.
+  Otherwise its results on paper would say little about live.
+- What differs per account (the backend it talks to, its order tag, its limits) belongs to the agent's
+  algo and reaches a run only through the tools it passes.
+- The cost cap counts every process that writes to the journal: the dollars are real either way.
+
 ## Cost
 
 Every reply's token counts are priced (`config.PRICES`) and added to the day's total, which survives a
-restart. At `AGENT_DAILY_USD` (default 15) no new call starts, so a day ends at most one call per
-running agent over it. A call cut off by the time limit may be billed without being counted.
+restart. At `AGENT_DAILY_USD` (default 15) no new call starts in any agent, so a day ends at most one
+call per running agent over it. A call cut off by the time limit may be billed without being counted.
 
 ## Journal
 
