@@ -57,6 +57,8 @@ tells it to do.
 - A stop is moved only once the old one is confirmed gone. If the new one is rejected, the old one comes
   back. If neither can be placed, the position is closed. If that fails too, the log says so and the next
   `guard()` tries again.
+- Changes to one account wait for each other, so two pieces of news can't buy a stock twice and a stop
+  can't be moved while its position closes.
 - `Account.guard()` puts back a stop that went missing and cancels one whose position is gone. The
   agent's process, once there is one, has to call it at the start and every few minutes.
 

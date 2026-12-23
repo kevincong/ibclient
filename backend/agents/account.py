@@ -8,6 +8,8 @@ shares it is for, and closes a position it can get no stop for. The model reads 
 say in plain words what is wrong, and never which kind of account this is.
 """
 
+import asyncio
+import functools
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -119,6 +121,18 @@ def trading_day_after(day: date, n: int) -> date:
     return day
 
 
+def _one_at_a_time(change):
+    """Changes to one account wait for each other: two pieces of news on one stock would both find it
+    free and buy it twice, a stop moved while the position closes would be left without one."""
+
+    @functools.wraps(change)
+    async def alone(self, *args):
+        async with self._changing:
+            return await change(self, *args)
+
+    return alone
+
+
 class Account:
     """``mode``: the kind of account ``limits`` were written for (/health ``mode``). It is checked
     before every order: TWS can be logged in to another one since the start."""
@@ -138,6 +152,7 @@ class Account:
         self.mode, self.limits, self.book = mode, limits, book
         self.excluded, self.log = excluded, log
         self.ref = backend.headers["X-Order-Ref"]
+        self._changing = asyncio.Lock()
 
     # --- what the model is shown ---
 
@@ -162,6 +177,7 @@ class Account:
 
     # --- orders ---
 
+    @_one_at_a_time
     @order_work
     async def enter(self, idea: Idea) -> dict:
         """Open a position with its stop attached. One order per event, whatever becomes of it."""
@@ -203,6 +219,7 @@ class Account:
             "close_by": holding.close_by,
         }
 
+    @_one_at_a_time
     @order_work
     async def tighten(self, symbol: str, level: float) -> dict:
         """Move the stop closer to the price, never away from it."""
@@ -239,18 +256,20 @@ class Account:
         holding.stop_id = None
         return await self._bare(holding)
 
+    @_one_at_a_time
     @order_work
     async def close(self, symbol: str) -> dict:
         return await self._close(await self._current(symbol))
 
+    @_one_at_a_time
     async def guard(self) -> None:
         """Every position has its stop working, or gets it back; a stop whose position is gone is
         cancelled (it stays until cancelled, and would open the reverse position). Call it at the start
         and every few minutes: a cancel IB never confirmed would otherwise go unnoticed."""
         await self.sync()
         orders = await self.backend.open_orders()
-        if orders is None or self.backend.orders_in_progress:
-            return  # an order being worked on has its stop before it is in the book
+        if orders is None:
+            return
         mine = [o for o in orders if o.get("orderRef") == self.ref and o["orderType"] in STOPS]
         for order in mine:
             if order["symbol"] not in self.book.positions:

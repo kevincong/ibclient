@@ -647,17 +647,56 @@ def test_the_guard_cancels_a_stop_whose_position_is_gone(tmp_path):
     assert left == {} and w.positions == {} and w.working == []
 
 
-def test_the_guard_leaves_an_entry_in_progress_alone(tmp_path):
-    """Its stop is at the broker before the position is in the book."""
+def slow(client, method, seconds=0.2):
+    """The client method takes a moment, as over a network, so that other tasks get their turn."""
+    real = getattr(client, method)
 
+    async def later(*args, **kwargs):
+        answer = await real(*args, **kwargs)
+        await asyncio.sleep(seconds)
+        return answer
+
+    setattr(client, method, later)
+
+
+def test_two_pieces_of_news_at_once_do_not_buy_a_stock_twice(tmp_path):
+    w = World(tmp_path, market(tmp_path, [day(100)]))
+
+    async def body(desk, account):
+        slow(account.backend, "contract_info")
+        both = account.enter(IDEA), account.enter(replace(IDEA, event="n2"))
+        return await asyncio.gather(*both, return_exceptions=True)
+
+    first, second = w.run(body)
+    assert first["shares"] == 19 and str(second) == "XYZ is held already."
+    assert w.positions == {"XYZ": 19} and len(w.working) == 1
+
+
+def test_a_stop_moved_while_the_position_closes_is_not_left_behind(tmp_path):
     async def body(account, broker):
-        del account.book.positions["XYZ"]
-        account.backend.orders_in_progress = 1
-        await account.guard()
-        account.backend.orders_in_progress = 0
+        slow(account.backend, "quote")
+        both = account.tighten("XYZ", 98.0), account.close("XYZ")
+        return await asyncio.gather(*both, return_exceptions=True)
 
-    _, w = holding(tmp_path, body)
-    assert len(w.working) == 1
+    (moved, closed), w = holding(tmp_path, body)
+    assert moved == {"stop": 98.0} and closed["closed_shares"] == 19
+    assert w.positions == {} and w.working == []
+
+
+def test_the_guard_waits_for_an_entry_in_progress(tmp_path):
+    """Its stop is at the broker before the position is in the book: taken for one left behind, it
+    would be cancelled."""
+    w = World(tmp_path, market(tmp_path, [day(100)]))
+
+    async def body(desk, account):
+        slow(account.backend, "enter_with_stop", 20)
+        entry = asyncio.create_task(account.enter(IDEA))
+        await asyncio.sleep(10)  # filled, its stop working, not yet in the book
+        assert w.working and not account.book.positions
+        await account.guard()
+        return await entry
+
+    assert w.run(body)["shares"] == 19 and len(w.working) == 1
 
 
 def test_an_unreadable_account_forgets_nothing(tmp_path):
