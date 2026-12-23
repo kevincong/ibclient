@@ -422,6 +422,12 @@ const CONFIRM = {
         {a.horizon?.startsWith('Multi')
           ? 'It holds positions for days, overnight too.'
           : 'Positions are flattened before it would be outside its sessions.'}
+        {a.costs && (
+          <>
+            {' '}
+            It costs money to run: <b>{a.costs}</b>.
+          </>
+        )}
       </>
     ),
   }),

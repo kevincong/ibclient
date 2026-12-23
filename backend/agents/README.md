@@ -169,7 +169,7 @@ Running both needs a second backend, since one backend is logged in to one TWS, 
 ## Cost
 
 Every reply's token counts are priced (`config.PRICES`) and added to the day's total, which survives a
-restart. At `AGENT_DAILY_USD` (default 15) no new call starts in any agent, so a day ends at most one
+restart. At `AGENT_DAILY_USD` (default 3) no new call starts in any agent, so a day ends at most one
 call per running agent over it. A call cut off by the time limit may be billed without being counted.
 
 ## Records

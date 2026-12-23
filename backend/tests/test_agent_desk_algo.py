@@ -710,6 +710,11 @@ def test_the_card_starts_it_with_the_other_algos_stocks_excluded():
     entry = next(a for a in ALGOS if a["key"] == module.KEY)
     assert paper_only(algo_ref(entry["key"])) and entry["stage"] == "idea"
     assert entry["run_env"] == {"AGENT_EXCLUDE": PAPER_EXCLUDE}
+    # The Start dialog says what a day can cost, with the amount that is really the limit.
+    most, root = config.DEFAULT_DAILY_USD, Path(__file__).resolve().parents[2]
+    assert f"up to ${most} a day for Claude" in entry["costs"]
+    assert f"# AGENT_DAILY_USD={most}\n" in (root / ".env.example").read_text()
+    assert f"`AGENT_DAILY_USD` (default {most})" in (root / "backend/agents/README.md").read_text()
 
 
 def test_the_morning_check_does_not_expect_an_idea_to_run():

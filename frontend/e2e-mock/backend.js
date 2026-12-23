@@ -38,7 +38,7 @@ const algo = (key, title, over = {}) => ({
 export const ALGOS = [
   algo('top_trade_rate', 'Top Trade Rate', { configurable_sessions: ['RTH', 'EXT', 'OVERNIGHT'] }),
   algo('gap_continuation', 'Gap Continuation', { running: true, pid: 77, owned: { GME: 40 } }),
-  algo('old_idea', 'Old Idea', { stage: 'retired', verdict: 'No edge in any period', horizon: 'Multi-day' }),
+  algo('old_idea', 'Old Idea', { stage: 'retired', verdict: 'No edge in any period', horizon: 'Multi-day', costs: 'up to $3 a day' }),
   algo('book_recorder', 'Book Recorder', { trades: false, recording: { last_write: null, age_s: null, expected: true, stale: true } }),
 ]
 

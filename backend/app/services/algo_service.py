@@ -297,6 +297,8 @@ ALGOS = [
         "style": "Agent",
         "summary": "Claude studies news about a stock, decides whether to trade it for 1 to 10 trading "
         "days, and looks after the position.",
+        # Shown before a start: no other algo costs money to run.
+        "costs": "up to $3 a day for Claude (AGENT_DAILY_USD in .env)",
         "sessions": ["RTH"],
         "horizon": "Multi-day",
         "run_env": {"AGENT_EXCLUDE": PAPER_EXCLUDE},
