@@ -846,7 +846,7 @@ If you start/stop them manually:
 | `GAP_BE_ATR` | `0` (off; `a`: stop to all-cost break-even at +a ATR) | gap continuation |
 | `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
 | `AGENT_EXCLUDE`       | empty (never trade these)   | agent desk    |
-| `AGENT_DAILY_USD`     | `3` ($ of Claude calls a day, all agents) | agent desk |
+| `AGENT_DAILY_USD`     | `1` ($ of Claude calls a day, all agents) | agent desk |
 | `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |

@@ -35,7 +35,7 @@ from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.services.market_service import market_service
-from tests.test_agents_core import Api, reply
+from tests.test_agents_core import Api, reply, routine
 from utils import BackendClient
 
 LIMITS = config.TRADE_LIMITS["paper_trading"]
@@ -93,9 +93,9 @@ def market(tmp_path, sessions, symbol="XYZ"):
 class World:
     """An agent on the simulated backend: ``script`` answers for the model, ``logs`` is its log."""
 
-    def __init__(self, tmp_path, backend, *script, limits=LIMITS, names=("one",)):
+    def __init__(self, tmp_path, backend, *script, limits=LIMITS, names=("one",), sorts=()):
         self.path, self.backend, self.limits, self.names = tmp_path, backend, limits, names
-        self.api, self.logs = Api(*script, simulated=True), []
+        self.api, self.logs = Api(*script, simulated=True, sorts=list(sorts)), []
 
     def account(self, name="one", **changes):
         client = BackendClient(self.logs.append, owner=f"agent_{name}")
@@ -170,6 +170,7 @@ def test_news_to_a_position_that_its_stop_closes_days_later(tmp_path):
     # What it leaves behind: both conversations, both orders, what they cost.
     runs = w.journal("runs.jsonl")
     assert [(r["kind"], r["symbol"], r["event"]) for r in runs] == [
+        ("sort", "XYZ", "n1"),
         ("study", "XYZ", "n1"),
         ("review", "XYZ", "n1"),
     ]
@@ -177,7 +178,8 @@ def test_news_to_a_position_that_its_stop_closes_days_later(tmp_path):
         ("open", "one", True),
         ("tighten", "one", True),
     ]
-    assert sum(c["cost_usd"] for c in w.journal("calls.jsonl")) == pytest.approx(0.028)
+    costs = [c["cost_usd"] for c in w.journal("calls.jsonl")]
+    assert costs == pytest.approx([0.00035, 0.014, 0.014], rel=0.01)
 
 
 def test_the_model_closes_a_position_on_news_against_it(tmp_path):
@@ -265,7 +267,67 @@ def test_most_news_is_passed(tmp_path):
     assert (run.outcome, run.reason) == ("decided", "pass_event")
     assert w.positions == {} and w.journal("orders.jsonl") == []
     # The forecast is kept: every piece of news is scored, not only the trades.
-    assert w.journal("runs.jsonl")[0]["tool_calls"][0]["input"]["chance"] == 0.5
+    assert w.journal("runs.jsonl")[-1]["tool_calls"][0]["input"]["chance"] == 0.5
+
+
+def test_routine_news_never_reaches_the_expensive_model(tmp_path):
+    """Most filings: a buyback that goes on, shares for employees, a meeting."""
+    w = World(tmp_path, market(tmp_path, [day(100)]), sorts=[routine()])
+    run = w.run(lambda desk, account: desk.study(NEWS))
+    assert (run.outcome, run.reason) == ("decided", "routine") and w.api.requests == []
+    (asked,) = w.api.sorted
+    assert asked["model"] == config.TRIAGE and asked["output_config"] == {"effort": "low"}
+    assert "[XYZ] sort: routine. A buyback that is already running." in w.logs
+
+
+@pytest.mark.parametrize("price, says", [(103, "up by 1.5 times"), (99, "down by 0.5 times")])
+def test_the_first_reader_sees_the_text_and_how_far_the_stock_went(tmp_path, price, says):
+    """Yesterday's close was 100 and the average daily range is 2."""
+    w = World(tmp_path, market(tmp_path, [day(price)]), passes())
+    assert w.run(lambda desk, account: desk.study(NEWS)).reason == "pass_event"
+    text = w.api.sorted[0]["messages"][0]["content"]
+    assert NEWS.text in text and f"XYZ went {says} its average daily range" in text
+
+
+@pytest.mark.parametrize(
+    "answer", [reply("Hm.", stop="refusal"), reply("I can't say."), reply(("sell", {}))]
+)
+def test_what_the_first_reader_cannot_sort_goes_to_the_other_one(tmp_path, answer):
+    w = World(tmp_path, market(tmp_path, [day(100)]), passes(), sorts=[answer, answer] * 5)
+    assert w.run(lambda desk, account: desk.study(NEWS)).reason == "pass_event"
+    assert len(w.api.requests) == 1
+
+
+def test_all_stocks_share_the_same_instructions(tmp_path):
+    """They are cached by the letter: one stock's name in them, and each study pays for them again."""
+    other = replace(NEWS, id="n2", symbol="ABC", title="ABC wins a contract")
+    w = World(tmp_path, market(tmp_path, [day(100)]), passes(), passes())
+
+    async def body(desk, account):
+        await desk.study(NEWS)
+        facts = await account.screen("XYZ")
+
+        async def screen(symbol):
+            return facts
+
+        account.screen = screen
+        await desk.study(other)
+
+    w.run(body)
+    for one, two in (w.api.requests, w.api.sorted):
+        assert (one["tools"], one["system"]) == (two["tools"], two["system"])
+        assert one["messages"] != two["messages"]
+
+
+def test_a_long_text_is_cut_and_says_so(tmp_path):
+    """A fund's holdings or a mine's technical report run to millions of characters. The expensive
+    model gets less of it than the small one."""
+    w = World(tmp_path, market(tmp_path, [day(100)]), passes())
+    w.run(lambda desk, account: desk.study(replace(NEWS, text="1234567890" * 5_000)))
+    for asked, most in ((w.api.requests[0], 12_000), (w.api.sorted[0], 20_000)):
+        said = asked["messages"][0]["content"]
+        assert said.count("1234567890") == most // 10
+        assert f"(the first {most} of its 50000 characters)" in said
 
 
 def test_a_refusal_is_told_to_the_model_which_then_passes(tmp_path):
@@ -1235,7 +1297,7 @@ def real_backend(monkeypatch, tmp_path):
         monkeypatch.setattr(ib_connection, "mode", ib_connection_mode(accounts))
         monkeypatch.setattr(data_feed, "market_data_status", lambda: {"live": True})
         monkeypatch.setattr(data_feed, "schedule_probe", lambda: None)
-        api, logs = Api(*script), []
+        api, logs = Api(*script, sorts=[]), []
 
         async def agent(body):
             client = BackendClient(logs.append, owner="agent_desk")

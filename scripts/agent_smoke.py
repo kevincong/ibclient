@@ -222,7 +222,10 @@ async def orders(report: Report, client: BackendClient, symbol: str, folder: Pat
         return {"stop_price": round(h.stop + (h.entry - h.stop) / 4, 2), "reason": "smoke test"}
 
     script = Script(
-        ("open_position", entry), ("tighten_stop", closer), ("close_position", {"reason": "-"})
+        ("worth_reading", {"reason": "-"}),
+        ("open_position", entry),
+        ("tighten_stop", closer),
+        ("close_position", {"reason": "-"}),
     )
     desk = Desk(Claude(Journal(folder / "journal"), client=script), [account])
     now = now_ny()

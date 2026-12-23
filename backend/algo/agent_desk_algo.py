@@ -113,7 +113,7 @@ class AgentDeskAlgo:
             log(f"not started: {problem}")
             return
         held = ", ".join(self.account.book.positions)
-        if (problem := await self.claude.problem((config.TRADER,))) and not held:
+        if (problem := await self.claude.problem((config.TRIAGE, config.TRADER))) and not held:
             log(f"not started: {problem}")
             return
         limits = self.account.limits
@@ -298,9 +298,8 @@ class AgentDeskAlgo:
         row |= {"title": event.title, "out": event.time.isoformat()}
         try:
             facts = await self.account.screen(event.symbol)
-            moved = abs(facts.price - facts.price / (1 + facts.today)) / facts.day_range
-            self._moved[event.id] = moved
-            row |= {"moved": moved, **asdict(facts)}
+            self._moved[event.id] = facts.moved
+            row |= {"moved": facts.moved, **asdict(facts)}
         except NotNow as e:
             self._later[event.id] = now + LOOK_AGAIN
             row["not_now"] = str(e)

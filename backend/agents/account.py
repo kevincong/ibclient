@@ -54,6 +54,11 @@ class Facts:
     today: float  # change since the last close
     week: float  # change over the five sessions before today
 
+    @property
+    def moved(self) -> float:
+        """How far it went since the last close, up or down, in average daily ranges."""
+        return abs(self.price - self.price / (1 + self.today)) / self.day_range
+
 
 @dataclass(frozen=True)
 class Idea:
