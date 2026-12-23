@@ -62,7 +62,9 @@ session unless `--during-rth`. `--first soxl_soxs,news_sentiment` restarts those
 (the algos that trade overnight, e.g. before a routing change such as 2026-12-06's).
 
 `./start.sh stop` stops every algo too (SIGINT, as above) and saves which were
-running, with their sessions, to `logs/stopped_algos.txt`. `start`, `restart`
+running, with their sessions, to `logs/stopped_algos.txt`. An algo with an order in
+progress finishes it first, so the backend is stopped only after them; one still running
+after 30 s is named: check its orders and stops in TWS. `start`, `restart`
 and `deploy` never start algos; they print `NOT RUNNING: ... algo(s) stopped by
 './start.sh stop'` while that file lists any. `./start.sh resume` starts them
 again through the backend (each with its pinned `run_env`) and keeps only the
