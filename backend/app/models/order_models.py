@@ -8,6 +8,7 @@ from app.models.common import Symbol, normalize
 Action = Annotated[Literal["BUY", "SELL"], BeforeValidator(normalize)]
 # Time in force. GTC keeps a protective stop alive across sessions/days.
 Tif = Annotated[Literal["DAY", "GTC", "IOC", "FOK", "OPG"], BeforeValidator(normalize)]
+ExitTif = Annotated[Literal["DAY", "GTC"], BeforeValidator(normalize)]
 # IB OCA types: 1 = cancel the others, 2 = reduce the others by the filled
 # amount (with block), 3 = reduce (no block).
 OcaType = Literal[1, 2, 3]
@@ -132,6 +133,10 @@ class BracketOrderRequest(SizedOrderRequest):
         None, gt=0, description="If set, the adjusted stop trails by this many dollars"
     )
     tif: Tif = Field("DAY", description="Time in force for all legs")
+    exit_tif: ExitTif | None = Field(
+        None,
+        description="The exits' own time in force: GTC keeps them on later days (default: tif)",
+    )
     outside_rth: bool = Field(False, description="Allow the legs to work outside RTH")
     wait_fill: bool = Field(False, description="Block until the entry reaches a terminal state")
 

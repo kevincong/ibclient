@@ -1722,6 +1722,33 @@ def test_buy_with_stop_replaces_rejected_child(broker):
     assert result["stopOrderId"] == stops[1]["orderId"] and stops[1]["quantity"] == 10
 
 
+@pytest.mark.parametrize("overnight, tif", [(True, "GTC"), (False, None)])
+def test_an_overnight_entry_s_stop_is_gtc_on_every_path(broker, overnight, tif):
+    """The attached stop, the one that replaces it after a partial fill, and the one placed when IB
+    rejected it: a DAY stop on any path would leave the position bare the next morning."""
+    from utils import BackendClient
+
+    async def enter():
+        client = BackendClient(log=lambda m: None, owner="t")
+        client.http = broker.client()
+        try:
+            return await client.enter_with_stop("ABC", "BUY", 10, 20.0, 19.5, overnight=overnight)
+        finally:
+            await client.aclose()
+
+    asyncio.run(enter())
+    entry = broker.orders_of("limit")[-1]
+    assert entry.get("exit_tif") == tif and "tif" not in entry  # the entry itself is a DAY order
+    broker.fill_qty = 4
+    result = asyncio.run(enter())
+    stop = broker.orders_of("stop")[-1]
+    assert (stop["orderId"], stop["quantity"], stop.get("tif")) == (result["stopOrderId"], 4, tif)
+    broker.fill_qty, broker.dead_stops = None, True
+    result = asyncio.run(enter())
+    stop = broker.orders_of("stop")[-1]
+    assert (stop["orderId"], stop["quantity"], stop.get("tif")) == (result["stopOrderId"], 10, tif)
+
+
 # --- top trade rate: loss-avoidance guards and trade journal ---
 
 
