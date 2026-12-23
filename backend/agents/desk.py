@@ -150,7 +150,7 @@ class Desk:
             tools=tools,
             tags={"kind": kind, "symbol": symbol, "prompt": version, **tags},
         )
-        self.log(f"[{symbol}] {kind}: {run.outcome}, {run.reason} ({run.turns} turns)")
+        self.log(_told(kind, symbol, run))
         return run
 
     async def _each(
@@ -190,6 +190,26 @@ class Desk:
         run.end("no decision", f"the model wasn't asked: {why}")
         self.log(f"[{symbol}] {run.reason}")
         return run
+
+
+DONE = {
+    "open_position": "opened",
+    "pass_event": "passed",
+    "keep_position": "kept as it is",
+    "tighten_stop": "stop moved closer",
+    "close_position": "closed",
+}
+
+
+def _told(kind: str, symbol: str, run: Run) -> str:
+    """A run as one line of the log. A decision starts with "[SYM] study: " or "[SYM] review: ": the
+    dashboard and the alerts then take it for information, whatever words the model's reason holds."""
+    if run.outcome != "decided":
+        return f"[{symbol}] {kind} {run.outcome}: {run.reason}"
+    said = run.tool_calls[-1]["input"]
+    view = f", {said['direction']} {said['chance']:.0%}" if "chance" in said else ""
+    view += f" over {said['hold_days']} days" if "hold_days" in said else ""
+    return f"[{symbol}] {kind}: {DONE[run.reason]}{view}. {' '.join(said['reason'].split())}"
 
 
 # --- what the model reads ---

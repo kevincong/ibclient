@@ -111,6 +111,7 @@ def test_a_trade_from_the_news_to_its_last_day(tmp_path, log):
     (trip,) = r.backend.broker.trips
     entered, left = (datetime.fromtimestamp(t, NY) for t in (trip.entry_time, trip.exit_time))
     assert f"{entered:%a %H:%M}" == "Fri 09:35" and f"{left:%a %H:%M}" == "Tue 15:50"
+    assert "Fri 09:35:00 [XYZ] study: opened, up 62% over 2 days. Outlook raised." in log
     (line,) = [x for x in log if "exited" in x]
     assert (
         line.startswith("Tue 15:50")
@@ -255,7 +256,7 @@ def test_a_model_that_thinks_does_not_hold_up_a_stop(tmp_path, log, monkeypatch)
 
     r.until(FRIDAY + timedelta(minutes=40), meanwhile=later)
     assert [a[0] for a in r.asked()] == ["study", "review"]
-    exited, thought = (next(x for x in log if text in x) for text in ("exited", "review: decided"))
+    exited, thought = (next(x for x in log if text in x) for text in ("exited", "review: kept"))
     assert exited[:12] < "Fri 10:00:20" and thought[:12] > "Fri 10:01:30"
 
 
@@ -637,6 +638,23 @@ def test_the_inbox_puts_old_and_unreadable_news_aside(tmp_path):
 
 
 # --- the platform around it ---
+
+
+def test_the_log_says_what_it_decided_and_why(tmp_path, log):
+    """In the model's words, which may hold any of the words the alerts look for."""
+    from app.services.algo_service import classify
+
+    grim = "Two trials failed; the stop\n is closed, an error."
+    r = Run(tmp_path, [day(100)], passes(direction="down", chance=0.62, reason=grim), 400)
+    r.inbox.put(replace(EARLY, id="n2", time=EARLY.time + timedelta(minutes=5)))
+    r.until(FRIDAY + timedelta(minutes=10))
+    told = [x[13:] for x in log if "study" in x]
+    assert told[0] == "looked at the stocks of 2 filings: 2 to study"
+    assert told[1] == (
+        "[XYZ] study: passed, down 62% over 5 days. Two trials failed; the stop is closed, an error."
+    )
+    assert told[2].startswith("[XYZ] study failed: Claude API error")
+    assert [classify(x) for x in told] == ["info", "info", "error"]
 
 
 def test_it_can_be_started_as_a_program(tmp_path):

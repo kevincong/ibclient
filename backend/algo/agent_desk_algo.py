@@ -257,8 +257,7 @@ class AgentDeskAlgo:
 
     async def _pick(self, now: datetime) -> Event | None:
         """The next piece of news to study: about a position, else about the stock that moved most since
-        the last close, in daily ranges. Big moves on news tend to go on, and only the first few studies
-        of a day can lead to a position."""
+        the last close, in daily ranges: only the first few studies of a day can lead to a position."""
         waiting = self.inbox.waiting(now)
         for event in waiting:
             if event.symbol in self.account.book.positions:
@@ -270,10 +269,16 @@ class AgentDeskAlgo:
         except Refused as e:  # no position can be opened, so nothing is worth a study
             self._once("room", f"news waits ({len(waiting)}): {e}")
             return None
-        for event in waiting:
-            if event.id not in self._moved and self._later.get(event.id, now) <= now:
-                await self._look(event, now)
+        new = [
+            event
+            for event in waiting
+            if event.id not in self._moved and self._later.get(event.id, now) <= now
+        ]
+        for event in new:
+            await self._look(event, now)
         ready = [event for event in waiting if event.id in self._moved]
+        if new:
+            log(f"looked at the stocks of {len(new)} filings: {len(ready)} to study")
         return max(ready, key=lambda event: self._moved[event.id], default=None)
 
     async def _look(self, event: Event, now: datetime) -> None:

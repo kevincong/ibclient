@@ -19,6 +19,27 @@ flowchart LR
     REVIEW -- "tighten_stop, close_position" --> ACC
 ```
 
+## Getting it running
+
+```bash
+pip install -r requirements-agents.txt     # the Anthropic SDK; the backend itself doesn't need it
+ant auth login                             # Claude access: Anthropic's CLI, brew install anthropics/tap/ant
+echo 'SEC_USER_AGENT=Your Name you@example.com' >> .env     # the SEC wants to know who asks
+python scripts/agent_smoke.py              # free: checks all of this
+```
+
+Then press **Start** on the dashboard's Agent Desk card. The log on the card says what it decided and why:
+
+```
+looked at the stocks of 48 filings: 31 to study
+[KBH] study: passed, down 56% over 3 days. Net orders fell 24%, but it has been public for hours ...
+```
+
+Claude calls are billed to a Claude Console account, apart from any Claude plan. `ANTHROPIC_API_KEY` works
+instead of the sign-in.
+
+## The files
+
 | File | What it does |
 |---|---|
 | [`algo/agent_desk_algo.py`](../algo/agent_desk_algo.py) | the process: when to think, and the stops and last days in between |
@@ -76,8 +97,9 @@ Code sorts it before a study costs money:
 1. Filings about votes, bylaws, new debt or exhibits alone are left out, and so are corrections.
 2. At 9:35 each stock is checked against the limits above. One that can't be traded is put aside. A spread
    that is too wide just after the open is looked at again a quarter of an hour later.
-3. The stock that moved most since the last close is studied first, measured in its daily ranges. Big
-   moves on news have tended to go on (Chan 2003, Savor 2012), and only a few positions fit in a day.
+3. The stock that moved most since the last close is studied first, measured in its daily ranges: only
+   a few positions fit in a day, and a stock that hardly moved rarely pays for a study. Whether big moves
+   go on is untested.
 4. Once no position can be opened any more, nothing is studied.
 
 News counts for one trading day: what came out since 15:45 of the day before. It waits in
@@ -148,7 +170,6 @@ machine and in your own backup.
 ## Testing it
 
 ```bash
-pip install -r requirements-agents.txt          # the Anthropic SDK; the backend doesn't need it
 cd backend
 pytest tests/test_agent*.py
 ```
@@ -165,9 +186,6 @@ python scripts/agent_smoke.py               # free: SDK, Claude access, cost, ac
 python scripts/agent_smoke.py --claude      # one real run with the small model, under a cent
 python scripts/agent_smoke.py --orders T    # PAPER, regular hours: the whole workflow with real orders
 ```
-
-Claude access: `ant auth login` (Anthropic's CLI, `brew install anthropics/tap/ant`) or
-`ANTHROPIC_API_KEY`. It is billed to a Claude Console account, apart from any Claude plan.
 
 **In a backtest** simulated time jumps ahead whenever the program waits, so a model call blocks instead:
 the clock stands still, then moves on by the seconds the reply took. `Claude(replies=folder)` keeps every

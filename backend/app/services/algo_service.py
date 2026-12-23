@@ -629,8 +629,10 @@ _KINDS = [
 # whatever words they contain ("stop=1.5x", "closing ... positions").
 # "posted to ..." = the Discord notifier's record of a message it sent (#262): the message itself may say
 # "error" (an alert about another algo's errors) and must not count as one (12-01 15:55 alert loop).
+# "[SYM] study: ..." = what the trading agent decided and why, in the model's words (agents/desk.py).
 _LIFECYCLE = re.compile(
-    r"^(algo running via|flatten requested|flatten finished|stopping \(|posted to [a-z]+: )"
+    r"^(algo running via|flatten requested|flatten finished|stopping \(|posted to [a-z]+: "
+    r"|\[[A-Z0-9 ./]+\] (?:study|review): )"
 )
 _LINE = re.compile(r"^\[(?P<time>[\d\-: ]+)\]\s*(?P<text>.*)$")
 _SYMBOL = re.compile(r"^\[(?P<sym>[A-Z0-9./]+)\]")
