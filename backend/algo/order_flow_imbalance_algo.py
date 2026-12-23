@@ -408,17 +408,21 @@ class OrderFlowImbalanceAlgo:
 
     async def _reconcile(self) -> None:
         """A scalper should never inherit inventory: any leftover long in our
-        universe is exited at a marketable limit right away."""
-        positions = await self.backend.owned_positions()
+        universe is exited at a marketable limit right away, its disaster stop
+        still working at the broker cancelled first (``_exit``)."""
+        positions = await self.backend.owned_positions_answered()
+        orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol in SYMBOLS:
             held = int(positions.get(symbol, {}).get("position") or 0)
             if held > 0:
                 log(f"[{symbol}] leftover {held} shares from a previous run; exiting")
+                stop = await self.backend.adopt_exit_order(symbol, orders)
                 scalp = Scalp(
                     symbol=symbol,
                     shares=held,
                     entry_price=float(positions[symbol].get("avgCost") or 0) or 1.0,
                     entry_time=now_ny(),
+                    hard_stop_id=stop.get("orderId") if stop else None,
                 )
                 self.active[symbol] = scalp
                 await self._exit(scalp, None, "reconcile-flatten")

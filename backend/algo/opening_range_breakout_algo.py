@@ -50,6 +50,7 @@ from utils import (
     fills,
     half_spread,
     is_rth,
+    is_trail,
     make_logger,
     now_ny,
     order_work,
@@ -539,7 +540,7 @@ class OpeningRangeBreakoutAlgo:
         for symbol in sorted(bought - self.traded_today):
             log(f"[{symbol}] bought earlier today (fills): no second attempt")
             self._burn(symbol)
-        positions = await self.backend.owned_positions()
+        positions = await self.backend.owned_positions_answered()
         orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
             # A scan universe isn't known until 09:46, so every owned long is
@@ -570,23 +571,10 @@ class OpeningRangeBreakoutAlgo:
         """Take over this algo's working SELL stop / trail on ``pos.symbol``
         (a trail first, else the highest stop) and cancel any others. Returns
         what was kept, or None when nothing is working."""
-        mine = [
-            o
-            for o in orders
-            if o.get("symbol") == pos.symbol
-            and str(o.get("action", "")).upper() == "SELL"
-            and o.get("orderRef") == ORDER_REF
-            and str(o.get("orderType", "")).upper() in ("STP", "STP LMT", "TRAIL")
-        ]
-        if not mine:
+        keep = await self.backend.adopt_exit_order(pos.symbol, orders)
+        if keep is None:
             return None
-        trails = [o for o in mine if str(o["orderType"]).upper() == "TRAIL"]
-        keep = trails[0] if trails else max(mine, key=lambda o: float(o.get("auxPrice") or 0.0))
-        for o in mine:
-            if o is not keep:
-                await self.backend.cancel(o.get("orderId"))
-                log(f"[{pos.symbol}] cancelled duplicate exit order {o.get('orderId')}")
-        if keep in trails:
+        if is_trail(keep):
             pos.trailing_id, pos.trailing_placed = keep.get("orderId"), True
             return f"existing trail {keep.get('orderId')}"
         price = float(keep.get("auxPrice") or 0.0)
@@ -610,7 +598,9 @@ class OpeningRangeBreakoutAlgo:
         # One positions snapshot per cycle, shared by the monitor and the
         # entry gate (it was fetched twice before).
         need_positions = bool(self.active) or self._entry_window()
-        positions = await self.backend.positions() if need_positions else {}
+        positions = await self.backend.positions_or_none() if need_positions else {}
+        if positions is None:
+            return  # unknown isn't flat: try again next cycle
 
         await self._monitor(positions)
 

@@ -211,7 +211,9 @@ class EtfDualMomentumAlgo:
         sign = 1 if action == "BUY" else -1
         return round(ref * (1 + sign * buffer), 2)
 
-    async def _sell_holding(self, positions: dict[str, dict]) -> bool:
+    async def _sell_holding(self, positions: dict[str, dict] | None) -> bool:
+        if positions is None:
+            return False  # unknown isn't flat: retried next cycle
         symbol = self.holding
         held = positions.get(symbol, {})
         shares = int(held.get("position") or 0)
@@ -281,7 +283,7 @@ class EtfDualMomentumAlgo:
     async def _reconcile(self) -> None:
         """Adopt an existing long in the universe so a restart doesn't
         double-buy; largest position wins if several exist."""
-        positions = await self.backend.owned_positions()
+        positions = await self.backend.owned_positions_answered()
         universe = [*RISK_SYMBOLS, DEFENSIVE_SYMBOL]
         held = [
             (s, p) for s, p in positions.items() if s in universe and (p.get("position") or 0) > 0

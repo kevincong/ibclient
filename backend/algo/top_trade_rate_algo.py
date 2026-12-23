@@ -820,13 +820,13 @@ class TopTradeRateAlgo:
         self.daily_pnl, self._pnl_loaded = realized, True
         return True
 
-    async def _held_symbols(self) -> set[str]:
-        """Symbols with a live broker position (any client), to block re-entry."""
-        return {
-            sym
-            for sym, p in (await self.backend.positions()).items()
-            if (p.get("position") or 0) != 0
-        }
+    async def _held_symbols(self) -> set[str] | None:
+        """Symbols with a live broker position (any client), to block re-entry; None when
+        they can't be read: nothing is entered then."""
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            return None
+        return {sym for sym, p in positions.items() if (p.get("position") or 0) != 0}
 
     async def _contract(self, symbol: str) -> dict | None:
         """Cached /market/contract lookup (stock type, industry category)."""
@@ -842,7 +842,7 @@ class TopTradeRateAlgo:
     async def _reconcile_existing_positions(self) -> None:
         """Adopt any positions of ours (long or short) still at the broker so we
         don't double up on restart, and ensure each has a protective stop."""
-        positions = await self.backend.owned_positions()
+        positions = await self.backend.owned_positions_answered()
         open_orders = (await self.backend.open_orders_answered()) if positions else []
 
         for symbol, item in positions.items():
@@ -1015,6 +1015,8 @@ class TopTradeRateAlgo:
             self._pause_entries(blocker)
             return
         held = await self._held_symbols()
+        if held is None:
+            return
         eligible = [
             s
             for s in symbols
@@ -1415,7 +1417,10 @@ class TopTradeRateAlgo:
         if blocker:
             log(f"[{symbol}] entry blocked: {blocker}")
             return
-        if symbol in self.active_positions or symbol in await self._held_symbols():
+        held = await self._held_symbols()
+        if held is None:
+            return
+        if symbol in self.active_positions or symbol in held:
             self.watching.pop(symbol, None)
             return
         if side < 0 and SKIP_SSR_SHORTS:

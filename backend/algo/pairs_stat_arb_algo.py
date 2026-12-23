@@ -320,7 +320,7 @@ class PairsStatArbAlgo:
             return 0
         sign = 1 if action == "BUY" else -1
         limit_price = round(ref * (1 + sign * buffer), 2)
-        held = (await self.backend.owned_positions()).get(symbol, {})
+        held = (await self.backend.owned_positions() or {}).get(symbol, {})  # for its P&L line only
         result = await self.backend.fill_limit(symbol, action, shares, limit_price)
         filled = int(result.get("filled") or 0) if result else 0
         await self._log_realized(symbol, held, sign, filled, result or {})
@@ -525,6 +525,8 @@ class PairsStatArbAlgo:
         if not await self._res_load_closes():
             return
         owned = await self.backend.owned_positions()
+        if owned is None:
+            return  # unknown isn't flat: retried next cycle
         prices: dict[str, float | None] = {}
         # Stock shares held after today's orders, from the fills themselves:
         # IB's position list lags a fresh fill (seen in the 11-27 e2e: the
@@ -580,16 +582,18 @@ class PairsStatArbAlgo:
         for why, names in skipped.items():
             if names:
                 log(f"residual: skipped {len(names)} stock(s), {why}: {','.join(names)}")
-        await self._res_hedge(prices, book)
+        await self._res_hedge(prices, book, owned)
         self.res_decided_day = today
         held = sum(1 for sh in book.values() if sh)
         log(f"residual: decided ({opened} opened, {closed} closed, {held} stocks held)")
 
-    async def _res_hedge(self, prices: dict[str, float | None], book: dict[str, int]) -> None:
+    async def _res_hedge(
+        self, prices: dict[str, float | None], book: dict[str, int], owned: dict[str, dict]
+    ) -> None:
         """Each sector ETF short / long = -sum(beta x stock dollars held) / ETF
         price, from the stock shares held after today's orders (``book``, from
-        the fills: the position list lags them)."""
-        owned = await self.backend.owned_positions()
+        the fills: the position list lags them). ``owned``: the positions read before them,
+        which no stock order changes for an ETF."""
         for etf in sorted(set(RES_UNIVERSE.values())):
             dollars = 0.0
             for stock, e in RES_UNIVERSE.items():
@@ -619,7 +623,7 @@ class PairsStatArbAlgo:
                 log(f"[{etf}] residual hedge {held} -> {target}: {action} {filled}/{abs(delta)}")
 
     async def _res_flatten(self) -> None:
-        owned = await self.backend.owned_positions()
+        owned = await self.backend.owned_positions() or {}  # unread: the flatten asks again
         for sym in self._res_symbols():
             shares = int(float(owned.get(sym, {}).get("position") or 0))
             if shares:
@@ -709,7 +713,7 @@ class PairsStatArbAlgo:
         signs, so a restart manages them instead of re-entering on top; and a
         single owned leg (an unwind that missed, the other leg closed) as a
         one-legged pair, which the next cycle or a flatten closes."""
-        positions = await self.backend.owned_positions()
+        positions = await self.backend.owned_positions_answered()
         for sym_a, sym_b in PAIRS:
             pos_a = float(positions.get(sym_a, {}).get("position") or 0)
             pos_b = float(positions.get(sym_b, {}).get("position") or 0)
@@ -747,7 +751,9 @@ class PairsStatArbAlgo:
     async def _cycle(self) -> None:
         if not is_rth(now_ny()):
             return
-        positions = await self.backend.positions()
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            return  # unknown isn't flat: try again next cycle
         await self._monitor(positions)
         if RES_ENABLED:
             try:

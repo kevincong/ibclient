@@ -61,6 +61,8 @@ ORDER_DONE_STATES = {"Cancelled", "ApiCancelled", "Inactive", "Filled"}
 # open_orders_answered: asks this many times, this many seconds apart (~1 min)
 OPEN_ORDERS_TRIES = 12
 OPEN_ORDERS_PAUSE = 5.0
+# owned_positions_answered: seconds between its reads (a startup without TWS: no limit)
+POSITIONS_PAUSE = 5.0
 # A GET that keeps failing (the backend without IB over a weekend: 1,755 identical lines
 # from one algo, 2026-11-27..29) is logged once, then once per this many seconds, then
 # once when it answers again.
@@ -69,6 +71,14 @@ REPEAT_LOG_SECONDS = 900.0
 
 # IB order states that mean "no longer working and never will be".
 DEAD_ORDER_STATES = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+
+
+TRAIL_TYPES = ("TRAIL", "TRAIL LIMIT")
+
+
+def is_trail(order: dict) -> bool:
+    """An open-order row is a trailing stop."""
+    return str(order.get("orderType", "")).upper() in TRAIL_TYPES
 
 
 def _is_stock(row: dict) -> bool:
@@ -119,9 +129,9 @@ class BackendClient:
         self.orders_in_progress = 0  # ``order_work`` running now; ``run_algo`` waits for 0
         self._data_live, self._data_checked_at = True, float("-inf")
         self.ledger = OwnershipLedger(owner) if owner and ledger else None
-        self._last_positions: dict[str, dict] = {}
         # path -> [first failure (monotonic), failures, last logged (monotonic)]
         self._failing: dict[str, list[float]] = {}
+        self._last_positions: dict[str, dict] = {}
         self._flat_on_close: set[str] = set()  # symbols whose last close found no position
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
@@ -375,20 +385,37 @@ class BackendClient:
         return positions
 
     async def positions(self) -> dict[str, dict]:
-        """``positions_or_none`` that keeps the last good snapshot through a
-        failed read. Algos treat a missing symbol as closed and cancel its
-        stops, so a backend blip must not look like every position going flat."""
+        """``positions_or_none`` that keeps the last good snapshot through a failed read. Kept
+        for private algos; the shipped ones don't use it: a position opened since that snapshot
+        looks closed, and a first read that fails looks flat."""
         positions = await self.positions_or_none()
         if positions is None:
             self.log("positions read failed; using the last good snapshot")
             return self._last_positions
         return positions
 
-    async def owned_positions(self) -> dict[str, dict]:
-        """Only the positions this algo opened (capped at its own shares) —
-        what it may adopt on restart. Without an owner: all positions."""
-        positions = await self.positions()
-        return self.ledger.owned(positions) if self.ledger is not None else positions
+    async def owned_positions(self) -> dict[str, dict] | None:
+        """Only the positions this algo opened (capped at its own shares).
+        Without an owner: all positions. None when unreachable, as
+        ``positions_or_none``: an older answer instead would miss a position
+        opened since, and the algo would cancel its stop and forget it."""
+        positions = await self.positions_or_none()
+        if positions is None or self.ledger is None:
+            return positions
+        return self.ledger.owned(positions)
+
+    async def owned_positions_answered(self) -> dict[str, dict]:
+        """``owned_positions`` asked again until the backend answers: what a restart adopts. It is
+        read once, so a failed read taken for "nothing held" left the positions unmanaged for the
+        whole run (and dual momentum bought a second time). No limit: without TWS (a weekend
+        start) there is nothing to do but wait, and broker stops keep working."""
+        waiting = False
+        while (positions := await self.owned_positions()) is None:
+            if not waiting:
+                self.log("positions unreadable: waiting for them before anything else")
+                waiting = True
+            await asyncio.sleep(POSITIONS_PAUSE)
+        return positions
 
     def cap_owned(self, symbol: str, shares: float) -> None:
         """After one of this algo's broker stops / trails sold part or all of a position: it now
@@ -425,6 +452,35 @@ class BackendClient:
             f"open orders unreadable after {OPEN_ORDERS_TRIES} tries: not adopting positions without "
             "knowing which stops already work"
         )
+
+    async def adopt_exit_order(
+        self, symbol: str, orders: list[dict], action: str = "SELL"
+    ) -> dict | None:
+        """After a restart: this algo's own ``action`` stop / trail still working on ``symbol``
+        among ``orders`` (a trail first, else the tightest stop), any others cancelled: two
+        live ones would over-close. None when none works. One already being cancelled doesn't
+        count."""
+        mine = [
+            o
+            for o in orders
+            if o.get("symbol") == symbol
+            and str(o.get("action", "")).upper() == action
+            and o.get("orderRef") == self.headers.get("X-Order-Ref")
+            and str(o.get("orderType", "")).upper() in ("STP", "STP LMT", *TRAIL_TYPES)
+            and o.get("status") not in ("PendingCancel", *DEAD_ORDER_STATES)
+        ]
+        if not mine:
+            return None
+        side = 1 if action == "SELL" else -1
+        trails = [o for o in mine if is_trail(o)]
+        keep = (
+            trails[0] if trails else max(mine, key=lambda o: side * float(o.get("auxPrice") or 0))
+        )
+        for o in mine:
+            if o is not keep:
+                await self.cancel(o.get("orderId"))
+                self.log(f"[{symbol}] cancelled duplicate exit order {o.get('orderId')}")
+        return keep
 
     # --- news ---
 

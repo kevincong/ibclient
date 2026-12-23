@@ -92,7 +92,7 @@ def test_run_loads_the_day_before_anything_else(monkeypatch):
             order.append("fills")
             return [fill("BOT", 100, 100.0, "10:00:00", 1), fill("SLD", 100, 99.0, "10:00:30", 2)]
 
-        async def owned_positions(self):
+        async def owned_positions_answered(self):
             order.append("positions")
             return {}
 

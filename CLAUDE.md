@@ -863,8 +863,9 @@ own fills, shrunk to the broker's holdings on every positions read (never
 grown by manual shares; fresh fills protected for 60 s; a failed read never
 wipes it; `cap` after one of its own stops sold part of a position, idempotent; a broker stop that fills
 between polls isn't recorded, so on a symbol another owner also holds it shows only once the account drops below the
-ledger). Restart adoption (and SOXL/SOXS's holding check) uses
-`owned_positions()`, so a position placed by hand — e.g. from the Claude app
+ledger). Restart adoption uses `owned_positions_answered()` (asked again until the backend answers: it
+runs once, and a failed read taken for flat left positions unmanaged for the whole run) and SOXL/SOXS's
+holding check `owned_positions()`, so a position placed by hand — e.g. from the Claude app
 — never gets an algo's stops, profit-taking or end-of-day flatten.
 
 Only real trading algos live in `backend/algo/`; shared mechanics and
@@ -920,6 +921,9 @@ is sized from their own count, so a stop or trail that filled while cancelling n
 sold is the stop / trail order's own fill count (as order flow reads it), never the account's position, which on a
 symbol others also hold would count their shares; the ledger is capped at the rest (`BackendClient.cap_owned`) and the
 rest re-protected; news manages its positions from `owned_positions()`, as VWAP does).
+A failed positions read is None, never flat: the cycle is skipped (stops at the broker keep working). On a
+restart every algo keeps the stop / trail it already has working (`BackendClient.adopt_exit_order` for ORB, VWAP,
+news and order flow; news and order flow then cancel it before selling), never a second one beside it.
 Backstop for a broker stop that doesn't fire (IB held RUBI's for a share locate, 2026-12-22): top trade rate, ORB, gap
 and VWAP close at once when the price and the live quote are 0.5% past the stop for 20 s (`BackendClient.stop_failed`; order flow and
 SOXL/SOXS have software stops anyway).
