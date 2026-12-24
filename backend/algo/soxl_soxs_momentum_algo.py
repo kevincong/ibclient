@@ -134,6 +134,10 @@ WORKING_ORDER_STATES = {"Submitted", "PreSubmitted", "PendingSubmit", "ApiPendin
 log = make_logger("soxl_soxs", time_fmt="%m-%d %H:%M:%S")
 
 
+class HoldingUnknown(Exception):
+    """The positions couldn't be read: held or flat, nobody knows."""
+
+
 @dataclass
 class Holding:
     symbol: str
@@ -194,8 +198,11 @@ class SoxlSoxsMomentumAlgo:
         return cached
 
     async def _current_holding(self) -> Holding | None:
-        """Source of truth for what we hold: the backend portfolio."""
+        """Source of truth for what we hold: the backend portfolio. Raises HoldingUnknown when
+        it can't be read: taken for flat, the algo would buy on top of what it holds."""
         positions = await self.backend.owned_positions()
+        if positions is None:
+            raise HoldingUnknown("positions unreadable")
         for sym, item in positions.items():
             pos = item.get("position") or 0
             if sym in (LONG_SYMBOL, SHORT_SYMBOL) and pos > 0:
@@ -619,7 +626,10 @@ class SoxlSoxsMomentumAlgo:
 
     async def flatten_owned(self) -> None:
         """Close only the positions this algo holds (run_algo's flatten signal)."""
-        holding = await self._current_holding()
+        try:
+            holding = await self._current_holding()
+        except HoldingUnknown:
+            return  # run_algo asks again while anything may be held
         if holding:
             await self._exit(holding, "flatten", market_session(now_ny()))
 
@@ -630,11 +640,15 @@ class SoxlSoxsMomentumAlgo:
             f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT * 100:.1f}% cooldown={COOLDOWN_MINUTES}m "
             f"disaster stop={f'{DISASTER_STOP_PCT * 100:.1f}% (limit -{DISASTER_LIMIT_PCT * 100:.0f}%)' if DISASTER_STOP_PCT > 0 else 'off'}"
         )
+        # Before the stops of the last run are cancelled: the first cycle places a new one.
+        await self.backend.owned_positions_answered()
         # Start clean: clear any leftover resting orders from a prior run.
         await self._cancel_working_orders(LONG_SYMBOL, SHORT_SYMBOL)
         while self._running:
             try:
                 await self._cycle()
+            except HoldingUnknown:
+                pass  # nothing is decided; the client logged the failed read
             except Exception as e:
                 log(f"cycle error: {e}")
             await asyncio.sleep(CYCLE_SECONDS)

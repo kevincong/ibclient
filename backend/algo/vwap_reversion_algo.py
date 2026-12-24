@@ -382,8 +382,10 @@ class VwapReversionAlgo:
 
     async def _reconcile(self) -> None:
         """Adopt existing long positions in our universe so a restart doesn't
-        double-buy; ensure each has a protective stop and a sane target."""
-        positions = await self.backend.owned_positions()
+        double-buy; ensure each has exactly one protective stop (the one already
+        working is kept: a second beside it could sell twice) and a sane target."""
+        positions = await self.backend.owned_positions_answered()
+        orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
             if symbol not in SYMBOLS or (item.get("position") or 0) <= 0:
                 continue
@@ -398,7 +400,11 @@ class VwapReversionAlgo:
                 else round(entry * 1.005, 2)
             )
             stop = round(entry - STOP_SIGMA * stats.sigma, 2) if stats else round(entry * 0.995, 2)
-            stop_id = await self.backend.place_stop(symbol, shares, stop) if stop > 0 else None
+            kept = await self.backend.adopt_exit_order(symbol, orders)
+            if kept is not None:
+                stop_id, stop = kept.get("orderId"), float(kept.get("auxPrice") or 0.0) or stop
+            else:
+                stop_id = await self.backend.place_stop(symbol, shares, stop) if stop > 0 else None
             self.active[symbol] = ActivePosition(
                 symbol=symbol,
                 shares=shares,
@@ -409,7 +415,10 @@ class VwapReversionAlgo:
                 last_market_price=float(item.get("marketPrice") or entry),
                 hard_stop_id=stop_id,
             )
-            log(f"[{symbol}] adopted {shares} @ {entry:.2f}; stop @ {stop:.2f} target {target:.2f}")
+            log(
+                f"[{symbol}] adopted {shares} @ {entry:.2f}; "
+                f"{'existing ' if kept else ''}stop @ {stop:.2f} target {target:.2f}"
+            )
 
     # --- main loop ---
 
@@ -424,7 +433,9 @@ class VwapReversionAlgo:
         # One positions snapshot per cycle, shared by the monitor and the
         # entry gate (it was fetched twice before).
         need_positions = bool(self.active) or self._entry_window()
-        positions = await self.backend.positions() if need_positions else {}
+        positions = await self.backend.positions_or_none() if need_positions else {}
+        if positions is None:
+            return  # unknown isn't flat: try again next cycle
 
         await self._monitor(positions)
 

@@ -45,6 +45,7 @@ from utils import (
     BackendClient,
     algo_ref,
     fills,
+    is_trail,
     make_logger,
     now_ny,
     order_flags,
@@ -435,6 +436,8 @@ class NewsSentimentAlgo:
         # Its own shares only (the ledger): on a symbol others also hold, the account's position
         # would never show this algo's exit (a trail fill) and the position would stay managed.
         positions = await self.backend.owned_positions()
+        if positions is None:
+            return  # unknown isn't flat: try again next cycle
         session = market_session(now_ny())
         data_live = await self.backend.market_data_live()
         for symbol, pos in list(self.active.items()):
@@ -586,8 +589,11 @@ class NewsSentimentAlgo:
     # --- startup reconciliation ---
 
     async def _reconcile(self) -> None:
-        """Adopt existing longs in our universe so a restart doesn't double-buy."""
-        positions = await self.backend.owned_positions()
+        """Adopt existing longs in our universe so a restart doesn't double-buy, with the
+        broker trail already working on each: a second one beside it could sell twice. A plain
+        stop (put back by a flatten that couldn't close) is cancelled: the software stop takes over."""
+        positions = await self.backend.owned_positions_answered()
+        orders = (await self.backend.open_orders_answered()) if positions else []
         for symbol, item in positions.items():
             if symbol not in SYMBOLS or (item.get("position") or 0) <= 0:
                 continue
@@ -596,16 +602,25 @@ class NewsSentimentAlgo:
             if entry <= 0:
                 continue
             mkt = float(item.get("marketPrice") or entry)
-            self.active[symbol] = ActivePosition(
+            exit_order = await self.backend.adopt_exit_order(symbol, orders)
+            trail = exit_order is not None and is_trail(exit_order)
+            pos = self.active[symbol] = ActivePosition(
                 symbol=symbol,
                 shares=shares,
                 entry_price=entry,
                 entry_time=now_ny(),
                 last_market_price=mkt,
                 high_water=max(entry, mkt),
-                profit_locked=(mkt - entry) >= PROFIT_LOCK_DOLLARS,
+                # A trail is only placed once the profit is locked.
+                profit_locked=trail or (mkt - entry) >= PROFIT_LOCK_DOLLARS,
+                broker_trail_id=exit_order.get("orderId") if exit_order else None,
             )
-            log(f"[{symbol}] adopted {shares} @ {entry:.2f} (mkt {mkt:.2f})")
+            log(
+                f"[{symbol}] adopted {shares} @ {entry:.2f} (mkt {mkt:.2f})"
+                + (f"; existing trail {pos.broker_trail_id}" if trail else "")
+            )
+            if exit_order is not None and not trail:
+                await self._release_trail(pos)
 
     # --- main loop ---
 
@@ -624,11 +639,12 @@ class NewsSentimentAlgo:
             and (now - self._last_news_poll).total_seconds() < NEWS_POLL_SECONDS
         ):
             return
+        positions = await self.backend.positions_or_none()
+        if positions is None:
+            return  # what is held decides what may be bought: the headlines wait
         self._last_news_poll = now
 
-        held = {
-            s for s, p in (await self.backend.positions()).items() if (p.get("position") or 0) != 0
-        }
+        held = {s for s, p in positions.items() if (p.get("position") or 0) != 0}
         for symbol in SYMBOLS:
             try:
                 score = await self._poll_symbol_news(symbol)

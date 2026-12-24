@@ -653,7 +653,7 @@ class GapContinuationAlgo:
             if fills.traded_today(execs or [], ORDER_REF, now, since=since):
                 log("traded since the decision time today (fills): no second entry pass")
                 self._mark_entered()
-        positions = await self.backend.owned_positions()
+        positions = await self.backend.owned_positions_answered()
         if not positions:
             return
         self._mark_entered()  # today's entry pass already ran
@@ -727,7 +727,9 @@ class GapContinuationAlgo:
             await self._send_mocs()
 
         enter = self._entry_window() and not self.entered_today
-        positions = await self.backend.positions() if self.active or enter else {}
+        positions = await self.backend.positions_or_none() if self.active or enter else {}
+        if positions is None:
+            return  # unknown isn't flat: try again next cycle
         await self._monitor(positions)
         await self._basket()
         if enter:

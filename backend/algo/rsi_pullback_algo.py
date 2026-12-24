@@ -153,6 +153,8 @@ class RsiPullbackAlgo:
     async def _sell(self, symbol: str, why: str) -> bool:
         # Own shares only: another algo or a manual order may hold the symbol too.
         positions = await self.backend.owned_positions()
+        if positions is None:
+            return False  # unknown isn't flat: retried next cycle
         shares = int((positions.get(symbol) or {}).get("position") or 0)
         if shares <= 0:
             self.held.pop(symbol, None)
@@ -225,7 +227,7 @@ class RsiPullbackAlgo:
     async def _reconcile(self) -> None:
         """Adopt this algo's own positions (ledger) after a restart; their
         holding period restarts from today."""
-        owned = await self.backend.owned_positions()
+        owned = await self.backend.owned_positions_answered()
         for symbol, pos in owned.items():
             if symbol in SYMBOLS and (pos.get("position") or 0) > 0:
                 self.held[symbol] = 0
