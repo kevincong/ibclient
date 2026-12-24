@@ -356,7 +356,8 @@ contents (PR #88 wiped the backtest data this way).
 
 **Backend API:**
 - Account profile, portfolio and P&L (`GET /account/pnl`: daily / unrealized /
-  realized per account)
+  realized per account; IB's stream is replaced every 10 min: one open since the evening
+  before left out every position opened that day)
 - Order placement with multiple types (market, limit, stop, trailing stop)
   - Limit orders accept `outside_rth`, `tif`, `exchange` (e.g. `OVERNIGHT`),
     `wait_fill`, and `oca_group` / `oca_type` to join an OCA group
