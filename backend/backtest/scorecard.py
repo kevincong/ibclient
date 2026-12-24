@@ -534,6 +534,8 @@ def format_report(day: str, rows: list[dict], days: int, account: dict | None = 
         f"  {'algo':<22}{'trades':>7}{'net':>9}{'fees':>8}{'open':>6}  | so far",
     ]
     for r in rows:
+        if not (r["all_trades"] or r["open"]):
+            continue  # never traded, or test fills only: the page leaves these out too
         lines.append(
             f"  {r['algo']:<22}{r['trades']:>7}{r['net']:>+9.2f}{r['fees']:>8.2f}"
             f"{len(r['open']):>6}  | {r['all_trades']} trades {r['all_net']:+.2f}"
