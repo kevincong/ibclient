@@ -174,25 +174,29 @@ test('option chain and positions tabs load', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'Positions', exact: true })).toHaveAttribute('aria-selected', 'true')
 })
 
+const card = (page, title) => page.locator('section').filter({ has: page.getByRole('heading', { name: title, level: 2 }) }).last()
+
 test('an algo log opens, filters and closes', async ({ page }) => {
   const got = answer(page, /^\/algos\/top_trade_rate\/log/)
   await page.getByRole('button', { name: 'Top Trade Rate log' }).click()
   expect((await got).status()).toBe(200)
-  await page.getByRole('tab', { name: 'All', exact: true }).click()
+  await card(page, 'Algos').getByRole('tab', { name: 'All', exact: true }).click()
   await page.getByRole('button', { name: 'Close log' }).click()
   await expect(page.getByRole('button', { name: 'Close log' })).toHaveCount(0)
 })
 
-test('the scorecard switches days', async ({ page }) => {
-  const day = page.getByRole('combobox', { name: 'Day' })
-  await expect(day.locator('option').first()).toBeAttached() // allTextContents() doesn't wait either
-  const days = await day.locator('option').allTextContents()
-  test.skip(days.length < 2, 'one saved day')
-  const got = answer(page, /^\/backtests\/scorecard/)
-  await day.selectOption({ label: days[1] })
-  expect((await got).status()).toBe(200)
-  await expect(day).toHaveValue(days[1])
-})
+for (const [title, path] of [['Paper scorecard', '/backtests/scorecard'], ['Agent decisions', '/agents/decisions']])
+  test(`${title} switches days`, async ({ page, request }) => {
+    const { days } = (await (await request.get(BACKEND + path)).json()).data
+    test.skip(days.length < 2, 'fewer than two saved days') // the agent's card shows from its first decision on
+    const day = card(page, title).getByRole('combobox', { name: 'Day' })
+    await expect(day.locator('option')).toHaveCount(days.length)
+    const other = await day.locator('option').nth(1).textContent()
+    const got = answer(page, new RegExp(`^${path}`))
+    await day.selectOption(other)
+    expect((await got).status()).toBe(200)
+    await expect(day).toHaveValue(other)
+  })
 
 test('the new-backtest form opens and closes without running', async ({ page }) => {
   await page.getByRole('button', { name: 'New backtest' }).click()
