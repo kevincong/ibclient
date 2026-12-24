@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import gap_continuation_algo as gap
+import httpx
 import opening_range_breakout_algo as orb
 import order_flow_imbalance_algo as ofi
 import pytest
@@ -218,7 +219,7 @@ def test_gap_after_hours_close_asks_only_for_what_the_last_one_left(
     asyncio.run(algo._after_close())
     assert broker.closes == ([] if late else [(SYM, 4)])
     assert broker.positions[SYM]["position"] == 5 and 900 in broker.cancelled
-    assert algo.backend.ledger.shares(SYM) == (0 if late else 4)
+    assert algo.backend.ledger.shares(SYM) == 0  # the second close filled the rest
     assert (SYM not in book) if late else (pos.held == 4 and pos.shares == 10)
 
 
@@ -238,17 +239,91 @@ def test_gap_after_hours_close_still_cancelling_isnt_doubled(broker, make, monke
     assert not broker.closes and book[SYM].close_id == 900
 
 
+def test_a_stop_smaller_than_the_position_is_no_exit(broker, make):
+    algo = make(orb, "OpeningRangeBreakoutAlgo")
+    hold(broker, algo, mine=10, account=11)
+    broker.orders[0]["_filled"] = 4
+    broker.status[STOP_ID] = "Filled"
+    assert not asyncio.run(algo.backend.exited(SYM, 10, STOP_ID))
+    assert algo.backend.ledger.shares(SYM) == 10
+
+
+def test_ttr_keeps_a_stop_that_sold_a_part_and_still_works(broker, make):
+    algo = make(ttr, "TopTradeRateAlgo")
+    hold(broker, algo, mine=4, account=4)
+    broker.orders[0]["_filled"] = 6
+    book, _ = ttr_close(algo)
+    asyncio.run(algo._manage_native(book[SYM], 4, 0.0))
+    assert book[SYM].shares == 4 and book[SYM].hard_stop_id == STOP_ID
+
+
+def test_gap_closes_in_the_day_what_last_nights_close_left(broker, make):
+    """It filled 6 of 10. A first try the backend refuses doesn't count those 6 again."""
+    algo = make(gap, "GapContinuationAlgo")
+    hold(broker, algo, mine=4, account=9)
+    book, close = gap_close(algo)
+    pos = book[SYM]
+    pos.stop_id, pos.close_id = None, 900
+    broker.orders.append(
+        {"symbol": SYM, "orderId": 900, "quantity": 10, "_kind": "x", "_filled": 6}
+    )
+    broker.status[900] = "Cancelled"
+    broker.close_status[SYM] = 503
+    asyncio.run(close())
+    assert pos.held == 4 and SYM in book
+    broker.close_status.clear()
+    asyncio.run(close())
+    assert broker.closes == [(SYM, 4)] and broker.positions[SYM]["position"] == 5 and not book
+
+
+def test_gap_sends_its_market_on_close_order_for_the_rest(broker, make):
+    algo = make(gap, "GapContinuationAlgo")
+    hold(broker, algo, mine=4, account=4)
+    book, _ = gap_close(algo)
+    book[SYM].closed, book[SYM].oca_group = 6, "G"
+    asyncio.run(algo._send_mocs())
+    assert [o["quantity"] for o in broker.orders_of("on-close")] == [4]
+
+
+def test_gap_a_close_that_couldnt_be_sent_leaves_the_rest_to_the_next(broker, make, monkeypatch):
+    """The last close filled 6 of 10 and the next one never reached the backend: counted twice, the 6
+    made the 4 left look closed, and they stayed held with no stop and no owner."""
+    monkeypatch.setattr(gap, "session", lambda now: "EXT")
+    algo = make(gap, "GapContinuationAlgo")
+    hold(broker, algo, mine=10, account=4)
+    book, _ = gap_close(algo)
+    monkeypatch.setattr(algo, "_seconds_after_close", lambda: 600)
+    pos = book[SYM]
+    pos.stop_id = None
+    pos.close_id = algo.backend.close_order[SYM] = 900
+    broker.orders.append(
+        {"symbol": SYM, "orderId": 900, "quantity": 10, "_kind": "x", "_filled": 6}
+    )
+    broker.status[900] = "Cancelled"
+    send = algo.backend._send_post
+
+    async def unreachable(path, payload=None):
+        raise httpx.ConnectError("the backend restarts")
+
+    monkeypatch.setattr(algo.backend, "_send_post", unreachable)
+    asyncio.run(algo._after_close())
+    assert SYM in book and pos.held == 4 and algo.backend.ledger.shares(SYM) == 4
+    monkeypatch.setattr(algo.backend, "_send_post", send)
+    asyncio.run(algo._after_close())
+    assert broker.closes == [(SYM, 4)] and SYM not in broker.positions
+
+
 def test_gap_after_hours_close_isnt_sent_again_once_filled(broker, make, monkeypatch):
     monkeypatch.setattr(gap, "session", lambda now: "EXT")
     algo = make(gap, "GapContinuationAlgo")
     hold(broker, algo, mine=10, account=15)
     book, _ = gap_close(algo)
     monkeypatch.setattr(algo, "_seconds_after_close", lambda: 600)
+    broker.close_row = {"orderId": 900, "status": "Submitted"}
 
     async def run():
         await algo._after_close()
         assert broker.closes == [(SYM, 10)] and SYM in book
-        algo.backend.close_order[SYM] = book[SYM].close_id = 900
         broker.orders.append(
             {"symbol": SYM, "orderId": 900, "quantity": 10, "_kind": "x", "_filled": 10}
         )
@@ -278,7 +353,7 @@ def test_order_flow_doesnt_sell_what_a_flatten_all_sold(broker, make):
     algo, _ = scalp_exit(broker, make, account=0)
     assert SYM not in broker.positions and not broker.orders_of("limit")
     assert not algo.active and algo.daily_pnl == -10.0
-    assert STOP_ID in broker.cancelled
+    assert STOP_ID in broker.cancelled and not algo.backend.ledger.shares(SYM)
 
 
 def test_order_flow_sells_what_is_left_of_its_shares(broker, make):

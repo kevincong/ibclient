@@ -57,6 +57,7 @@ class MockBroker:
         self.mode = None  # /health mode (paper_trading | live_trading); None: not reported
         self.requests = []  # every request received (headers, paths)
         self.closes = []  # (symbol, shares asked for or None = all) of each accepted close
+        self.close_row = {}  # fields of its answer that differ
         self.close_status = {}  # symbol -> HTTP status /positions/close/{symbol} answers instead
         self.close_fills = (
             True  # False: a close is accepted but rests (after hours) and the position stays
@@ -134,7 +135,8 @@ class MockBroker:
                 if not pos["position"]:
                     self.positions.pop(sym)
             self._late_execs += self.close_execs.pop(sym, [])
-            return ok({"closed": sym})
+            row = {"closed": sym, "status": "Filled" if self.close_fills else "Submitted"}
+            return ok(row | self.close_row)
         if path == "/positions/close-all":
             self.positions.clear()
             return ok({"closed": "all"})

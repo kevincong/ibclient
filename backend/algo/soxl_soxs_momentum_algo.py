@@ -287,7 +287,8 @@ class SoxlSoxsMomentumAlgo:
     # --- orders ---
 
     async def _cancel_working_orders(self, *symbols: str) -> int:
-        """Cancel any still-working orders for the given symbols. Returns count.
+        """Cancel this algo's still-working orders for the given symbols (one placed by hand
+        stays). Returns count.
 
         Used to clear orphaned resting limits (the 06-26 run stacked up to 7
         live SELLs / accumulated to 2-3x the intended notional because unfilled
@@ -297,8 +298,12 @@ class SoxlSoxsMomentumAlgo:
         if orders is None:
             log(f"open orders unreadable: stray orders for {','.join(symbols)} not checked")
             return 0
+
+        def own(o: dict) -> bool:
+            return o.get("symbol") in symbols and o.get("orderRef") == ORDER_REF
+
         for o in orders:
-            if o.get("symbol") in symbols and o.get("status") in WORKING_ORDER_STATES:
+            if own(o) and o.get("status") in WORKING_ORDER_STATES:
                 await self.backend.cancel(o.get("orderId"))
                 cancelled += 1
         if cancelled:
@@ -309,8 +314,7 @@ class SoxlSoxsMomentumAlgo:
                 # PendingCancel can still fill: wait for a final state (an unreadable list isn't one)
                 orders = await self.backend.open_orders()
                 if orders is not None and not any(
-                    o.get("symbol") in symbols and o.get("status") not in DONE_STATES
-                    for o in orders
+                    own(o) and o.get("status") not in DONE_STATES for o in orders
                 ):
                     break
                 await asyncio.sleep(0.5)

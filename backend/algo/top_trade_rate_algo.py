@@ -843,7 +843,9 @@ class TopTradeRateAlgo:
         """Adopt any positions of ours (long or short) still at the broker so we
         don't double up on restart, and ensure each has a protective stop."""
         positions = await self.backend.owned_positions_answered()
-        open_orders = (await self.backend.open_orders_answered()) if positions else []
+        listed = (await self.backend.open_orders_answered()) if positions else []
+        # Its own orders only: one placed by hand protects other shares.
+        open_orders = [o for o in listed if o.get("orderRef") == ORDER_REF]
 
         for symbol, item in positions.items():
             held = int(item.get("position") or 0)

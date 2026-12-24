@@ -6,6 +6,7 @@ one right after an entry cancelled the new position's stop."""
 
 import asyncio
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import etf_dual_momentum_algo as dm
 import gap_continuation_algo as gap
@@ -97,6 +98,15 @@ def test_two_working_stops_become_one(broker, start):
     asyncio.run(algo._reconcile())
     assert algo.active[SYM].hard_stop_id == 78, "the tighter one stays"
     assert broker.cancelled == [STOP_ID]
+
+
+def test_a_trail_is_kept_before_a_stop(broker, start):
+    algo = start(news, "NewsSentimentAlgo")
+    hold(broker, algo)
+    working(broker, algo, level=95.0)
+    working(broker, algo, "TRAIL", order_id=78, level=0.0)
+    asyncio.run(algo._reconcile())
+    assert algo.active[SYM].broker_trail_id == 78 and broker.cancelled == [STOP_ID]
 
 
 def test_news_keeps_its_working_trail(broker, start):
@@ -253,6 +263,48 @@ def test_a_daily_algo_doesnt_forget_a_holding_it_cant_read(broker, start, module
         asyncio.run(algo._rebalance("EFA"))
         assert algo.holding == SYM
     assert not broker.orders
+
+
+def test_pairs_keeps_a_pair_whose_legs_it_cant_read(broker, start):
+    algo = start(pairs, "PairsStatArbAlgo")
+    algo.open_pairs[("XLK", "QQQ")] = SimpleNamespace(sym_a="XLK", sym_b="QQQ")
+    broker.positions_fail = True
+    asyncio.run(algo._cycle())
+    assert algo.open_pairs and not broker.orders
+
+
+def test_pairs_leaves_its_stock_book_undecided_while_the_positions_are_unknown(
+    broker, start, monkeypatch
+):
+    """Taken for flat it would open every stock of the book a second time."""
+    algo = start(pairs, "PairsStatArbAlgo")
+    monkeypatch.setattr(algo, "_res_window", lambda: True)
+
+    async def loaded():
+        return True
+
+    monkeypatch.setattr(algo, "_res_load_closes", loaded)
+    broker.positions_fail = True
+    asyncio.run(algo._res_decide())
+    assert algo.res_decided_day is None and not broker.orders
+    broker.positions_fail = False
+    asyncio.run(algo._res_decide())
+    assert algo.res_decided_day
+
+
+def test_news_reads_no_headline_while_the_positions_are_unknown(broker, start):
+    """A headline counts once: read now, it couldn't be bought and would be gone."""
+    algo = start(news, "NewsSentimentAlgo")
+
+    def headlines():
+        return [r for r in broker.requests if "/news/" in r.url.path]
+
+    broker.positions_fail = True
+    asyncio.run(algo._cycle())
+    assert not headlines()
+    broker.positions_fail = False
+    asyncio.run(algo._cycle())
+    assert headlines()
 
 
 def test_soxl_decides_nothing_while_its_holding_is_unknown(broker, start):

@@ -154,7 +154,14 @@ def test_restart_keeps_the_working_stop(broker, monkeypatch):
     broker.positions["UP"] = {"symbol": "UP", "position": 14, "avgCost": 104.0, "marketPrice": 105}
     broker.positions["HAND"] = {"symbol": "HAND", "position": 5, "avgCost": 50.0}
     broker.open_orders = [
-        {"orderId": 7, "symbol": "UP", "action": "SELL", "orderType": "STP", "auxPrice": 102.0}
+        {
+            "orderId": 7,
+            "symbol": "UP",
+            "action": "SELL",
+            "orderType": "STP",
+            "auxPrice": 102.0,
+            "orderRef": "algo:gap_continuation",
+        }
     ]
 
     async def run():
@@ -377,8 +384,15 @@ def test_restart_adopts_a_working_moc_and_the_stops_group(broker, monkeypatch):
             "orderType": "STP",
             "auxPrice": 102.0,
             "ocaGroup": "G7",
+            "orderRef": "algo:gap_continuation",
         },
-        {"orderId": 8, "symbol": "UP", "action": "SELL", "orderType": "MOC"},
+        {
+            "orderId": 8,
+            "symbol": "UP",
+            "action": "SELL",
+            "orderType": "MOC",
+            "orderRef": "algo:gap_continuation",
+        },
     ]
 
     async def run():
