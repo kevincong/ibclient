@@ -58,8 +58,16 @@ const run = (id, status, over = {}) => ({
   id, kind: 'run', algo: 'top_trade_rate', status, started: '2026-12-01T19:45:33', source: 'dashboard', overrides: {}, set: [], grid: [], from: '2026-12-01', to: '2026-12-02',
   headline: null, combos: null, errors: [], console: ['line'], trades: [], ...over,
 })
-export const RUNS = { bt_empty: run('bt_empty', 'done'), bt_running: run('bt_running', 'running') }
-const runList = (runs) => ok({ runs, algos: [{ key: 'top_trade_rate', multi_day: false }], data: { symbols: ['AAPL'], first_day: '2026-11-24', last_day: '2026-12-21', extended_hours: true } })
+const TRADE = { symbol: 'AAPL', side: 'long', shares: 5, entry_time: '2026-12-01T10:00:00-05:00', exit_time: '2026-12-01T10:30:00-05:00', entry_price: 200, exit_price: 201, pnl: 3, fees: 2, minutes: 30, exit_type: 'TARGET' }
+export const RUNS = {
+  bt_empty: run('bt_empty', 'done'),
+  bt_running: run('bt_running', 'running'),
+  bt_trade: run('bt_trade', 'done', {
+    trades: [TRADE], headline: { net_pnl: 3, trades: 1 },
+    summary: { net_pnl: 3, fees: 2, trades: 1, win_rate: 1, days_traded: 1, daily_pnl: { '2026-12-01': 3 }, open_positions: 0, exits: { TARGET: { pnl: 3, trades: 1 } }, long: { pnl: 3, trades: 1 }, short: { pnl: 0, trades: 0 } },
+  }),
+}
+export const runList = (runs) => ok({ runs, algos: [{ key: 'top_trade_rate', multi_day: false }], data: { symbols: ['AAPL'], first_day: '2026-11-24', last_day: '2026-12-21', extended_hours: true } })
 
 const book = (symbol) => ({
   symbol, bids: [{ price: 199.98, size: 800, exchange: 'ARCA' }], asks: [{ price: 200.02, size: 300, exchange: 'NASDAQ' }],

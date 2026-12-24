@@ -4,7 +4,7 @@ import { Bot, Check, Database, FlaskConical, OctagonX, Play, ScrollText, Square,
 import { useAlgoAction, useAlgoLog } from '../lib/hooks'
 import { ago, money, tone } from '../lib/format'
 import { useToast } from '../lib/toast'
-import { Badge, Button, Card, ConfirmDialog, Empty, Segmented, Spinner } from './ui'
+import { Badge, Button, Card, ConfirmDialog, Empty, Segmented, Spinner, StaleNote } from './ui'
 
 const KIND = {
   order: { label: 'ORDER', tone: 'neutral' },
@@ -224,7 +224,8 @@ function RecorderRow({ algo, onOpen, onAction, pending, busy }) {
 }
 
 function LogDrawer({ algo, onClose, onSelectSymbol }) {
-  const { data, isLoading } = useAlgoLog(algo.key, algo.running)
+  const query = useAlgoLog(algo.key, algo.running)
+  const { data, isLoading } = query
   const [filter, setFilter] = useState('trades')
   const [showSkips, setShowSkips] = useState(false)
   const scroller = useRef(null)
@@ -278,9 +279,12 @@ function LogDrawer({ algo, onClose, onSelectSymbol }) {
           )}
           <span className="ml-auto text-[11px] text-ink-3">last 400 lines</span>
         </div>
+        <StaleNote query={query} what="log" />
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-1">
           {isLoading ? (
             <Spinner label="Loading log…" />
+          ) : !data ? (
+            <Empty icon={ScrollText} title="Couldn't read the log">{query.error?.message}</Empty>
           ) : lines.length === 0 ? (
             <Empty icon={ScrollText} title="Nothing to show for this filter" />
           ) : (

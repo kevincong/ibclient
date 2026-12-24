@@ -172,6 +172,7 @@ function StrategyBuilder({ symbol, regime, catalog, onPreview, busy }) {
           </select>
         </Field>
         {chosen && <p className="-mt-1 text-xs text-ink-3">{chosen.notes}</p>}
+        {catalog.isError && <p className="-mt-1 text-xs text-warn">The other strategies can't be read: {catalog.error.message}</p>}
         <div className="grid grid-cols-2 gap-3">
           <Field
             label={sizeBy === 'qty' ? 'Contracts' : 'Max loss $'}

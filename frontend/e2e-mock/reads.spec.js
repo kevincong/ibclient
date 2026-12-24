@@ -1,7 +1,7 @@
 // A read that fails must never look like an empty answer: "no positions" says the account is flat, and
 // "no stop" invites a second one.
 import { expect, test } from '@playwright/test'
-import { AAPL, ALGOS, GME, card, checkDesk, fail, ok, openDesk } from './backend.js'
+import { AAPL, ALGOS, GME, RUNS, card, checkDesk, fail, ok, openDesk, runList } from './backend.js'
 
 test.afterEach(checkDesk)
 const DOWN = fail(503, 'IB is not answering')
@@ -157,4 +157,49 @@ test('without any the agent has no card, and an unread one says so', async ({ pa
   b.on('GET /agents/decisions', DOWN)
   await page.reload()
   await expect(card(page, 'Agent decisions')).toContainText('IB is not answering', { timeout: 20_000 })
+})
+
+// ---- what the page reads only when asked to
+
+test('an algo log: its lines by kind, a symbol in it, and since when it can no longer be read', async ({ page }) => {
+  const line = (time, kind, symbol, text) => ({ time, kind, symbol, text })
+  const lines = [
+    line('2026-12-21 09:31:00', 'info', null, 'watching TSLA NVDA'),
+    line('2026-12-21 09:32:00', 'fill', 'NVDA', '[NVDA] filled 5 @ 200.00'),
+    line('2026-12-21 09:33:00', 'error', null, 'positions error: timeout'),
+  ]
+  const algo = { ...ALGOS[1], key: 'orb', title: 'Orb', last_run: { file: 'orb_1.log', started: '2026-12-21T09:30:00-05:00', updated: '2026-12-21T09:33:00-05:00', counts: { error: 1 } } }
+  const b = await openDesk(page, { 'GET /algos/': ok([algo]), 'GET /algos/orb/log': ok({ key: 'orb', file: 'orb_1.log', lines }) })
+  await page.getByRole('button', { name: 'Orb log' }).click()
+  const log = page.getByRole('complementary')
+  await expect(log).toContainText('filled 5 @ 200.00')
+  await expect(log).not.toContainText('watching TSLA')
+  await log.getByRole('tab', { name: 'Errors' }).click()
+  await expect(log).toContainText('positions error: timeout')
+  await expect(log).not.toContainText('filled 5')
+  await log.getByRole('tab', { name: 'All' }).click()
+  await expect(log).toContainText('watching TSLA')
+  b.on('GET /algos/orb/log', DOWN) // it runs, so its log is read again every 3 s
+  await expect(log.getByRole('status')).toHaveText(/The log can't be read \(IB is not answering\): shown as of \d\d:\d\d:\d\d ET\./, { timeout: 15_000 })
+  await log.getByRole('button', { name: '[NVDA]' }).click()
+  await expect(card(page, 'Order ticket')).toContainText('NVDA')
+  expect(b.reads).toContain('/algos/orb/log?lines=400')
+})
+
+test('another scan: its own names, asked with the filters the algos are tested on', async ({ page }) => {
+  const b = await openDesk(page, { 'GET /watchlist/scan/HIGH_OPEN_GAP': ok({ code: 'HIGH_OPEN_GAP', symbols: ['MP', 'USAR'] }) })
+  const list = card(page, 'Watchlist')
+  await expect(list).toContainText('TSLA')
+  await list.getByRole('combobox').selectOption({ label: 'Gap up' })
+  await expect(list).toContainText('USAR')
+  await expect(list).not.toContainText('TSLA')
+  expect(b.reads).toContain('/watchlist/scan/HIGH_OPEN_GAP?price_above=5&avg_volume_above=1000000&market_cap_above_m=1000')
+})
+
+test('a trade of a backtest on the bars around it', async ({ page }) => {
+  const at = (minute) => Date.parse('2026-12-01T10:00:00-05:00') / 1000 + 60 * minute
+  const bars = Array.from({ length: 91 }, (_, i) => [at(i - 30), 200, 201.5, 199.5, 200 + i / 90, 1000])
+  const b = await openDesk(page, { 'GET /backtests/': runList([RUNS.bt_trade]), 'GET /backtests/bt_trade': ok(RUNS.bt_trade), 'GET /backtests/bars/AAPL': ok({ symbol: 'AAPL', bars }) })
+  await expect(card(page, 'Backtests').getByRole('img', { name: 'AAPL price around the long trade: entry 200.00, exit 201.00' })).toBeVisible()
+  expect(b.reads).toContain('/backtests/bars/AAPL?start=2026-12-01T14:30:00.000Z&end=2026-12-01T16:00:00.000Z') // half an hour either side
 })

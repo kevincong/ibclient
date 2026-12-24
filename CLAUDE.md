@@ -151,7 +151,7 @@ ruff format backend scripts             # CI checks the format of these (researc
 
 # Frontend
 cd frontend && npm run lint && npm run build
-cd frontend && npm run e2e:mock   # Playwright against a SIMULATED backend (e2e-mock/): every dashboard button's exact request (requests.json, checked against the real routes by tests/test_dashboard_requests.py) and the error cases; sends nothing; in CI (Node 24)
+cd frontend && npm run e2e:mock   # Playwright against a SIMULATED backend (e2e-mock/): every dashboard button's exact request (requests.json, checked against the real routes by tests/test_dashboard_requests.py) and the error cases: refused.spec.js refuses every route the page uses (a new route must be added there, or named in that test with who uses it); sends nothing; in CI (Node 24)
 cd frontend && npm run e2e   # Playwright against the RUNNING dashboard + backend (read-only; E2E_ORDERS=1 adds a paper order); not in CI
 
 # Backtest (from backend/; see backend/backtest/README.md)
