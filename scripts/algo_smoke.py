@@ -11,6 +11,9 @@ of (paper) commission each, in a few minutes. It ends flat with no order left, w
 out of the scorecard. The running algos aren't touched: these have tags and ledgers of their own.
 Announce it first: the orders show in TWS.
 
+Take a stock that wasn't traded today: only then does TWS's position list lag behind the first fills, by up to
+two seconds, and the closes have to cope with that (2026-12-24: a second run in the same stock never saw it).
+
 What it checks:
 - ORB, gap continuation (long and short) and top trade rate: a restart takes over its own shares and its
   own stop, not the one placed by hand; its close leaves the shares and the stop placed by hand; its next
