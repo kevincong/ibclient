@@ -2912,8 +2912,16 @@ def test_top_trade_rate_restart_adopts_broker_take_profit(broker, monkeypatch):
         "marketPrice": 50.6,
     }
     broker.open_orders = [
-        {"orderId": 90, "symbol": "ABC", "action": "SELL", "orderType": "STP", "quantity": 10},
         {
+            "orderId": 90,
+            "symbol": "ABC",
+            "action": "SELL",
+            "orderType": "STP",
+            "quantity": 10,
+            "orderRef": "algo:top_trade_rate",
+        },
+        {
+            "orderRef": "algo:top_trade_rate",
             "orderId": 91,
             "symbol": "ABC",
             "action": "SELL",
@@ -3634,8 +3642,16 @@ def test_top_trade_rate_adopts_shorts_on_restart(broker, monkeypatch):
         }
     )
     broker.open_orders = [
-        {"symbol": "ABC", "action": "BUY", "orderType": "STP", "orderId": 7, "auxPrice": 49.9},
         {
+            "symbol": "ABC",
+            "action": "BUY",
+            "orderType": "STP",
+            "orderId": 7,
+            "auxPrice": 49.9,
+            "orderRef": "algo:top_trade_rate",
+        },
+        {
+            "orderRef": "algo:top_trade_rate",
             "symbol": "ABC",
             "action": "BUY",
             "orderType": "LMT",
@@ -3643,7 +3659,13 @@ def test_top_trade_rate_adopts_shorts_on_restart(broker, monkeypatch):
             "limitPrice": 49.5,
             "remaining": 5,
         },
-        {"symbol": "DEF", "action": "SELL", "orderType": "STP", "orderId": 9},  # wrong side
+        {
+            "symbol": "DEF",
+            "action": "SELL",
+            "orderType": "STP",
+            "orderId": 9,
+            "orderRef": "algo:top_trade_rate",
+        },  # wrong side
     ]
 
     async def run():
@@ -3739,7 +3761,13 @@ def test_top_trade_rate_adopts_a_converted_adjustable_stop_as_its_trail(broker, 
         "marketPrice": 381.0,
     }
     broker.open_orders = [
-        {"symbol": "ABC", "action": "BUY", "orderType": "FIX PEGGED", "orderId": 7},
+        {
+            "symbol": "ABC",
+            "action": "BUY",
+            "orderType": "FIX PEGGED",
+            "orderId": 7,
+            "orderRef": "algo:top_trade_rate",
+        },
     ]
 
     async def run():
@@ -3767,6 +3795,7 @@ def test_top_trade_rate_restart_reads_ibs_break_even_move_under_the_ladder(broke
         {
             "symbol": "ABC", "action": "SELL", "orderType": "STP", "orderId": 7, "auxPrice": 49.0,
             "triggerPrice": 50.35, "adjustedStopPrice": 50.30, "adjustedOrderType": "STP",
+            "orderRef": "algo:top_trade_rate",
         },
     ]  # fmt: skip
 
@@ -4132,7 +4161,13 @@ def test_soxl_startup_waits_for_a_pending_cancel(broker, monkeypatch):
     as PendingCancel; a new stop must not go out until it is gone."""
     sx, algo = _soxl_with_disaster_stop(broker, monkeypatch)
     monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 5.0)
-    old = {"orderId": 7, "symbol": "SOXL", "status": "PreSubmitted", "orderType": "STP LMT"}
+    old = {
+        "orderId": 7,
+        "symbol": "SOXL",
+        "status": "PreSubmitted",
+        "orderType": "STP LMT",
+        "orderRef": "algo:soxl_soxs",
+    }
     broker.open_orders = [old]
     reads = []
     real_handler = broker.handler
@@ -4302,7 +4337,14 @@ def test_soxl_never_reads_an_unreadable_order_list_as_cancels_confirmed(broker, 
     algo = soxl.SoxlSoxsMomentumAlgo()
     algo.backend.http = broker.client()
     broker.open_orders = [
-        {"orderId": 9, "symbol": "SOXL", "action": "SELL", "status": "Submitted", "secType": "STK"}
+        {
+            "orderId": 9,
+            "symbol": "SOXL",
+            "action": "SELL",
+            "status": "Submitted",
+            "secType": "STK",
+            "orderRef": "algo:soxl_soxs",
+        }
     ]
     broker.open_orders_fail = 1  # the first read fails: nothing known, nothing cancelled
 

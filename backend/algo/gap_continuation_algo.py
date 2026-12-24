@@ -705,7 +705,9 @@ class GapContinuationAlgo:
         if not positions:
             return
         self._mark_entered()  # today's entry pass already ran
-        orders = await self.backend.open_orders_answered()
+        orders = [  # its own: one placed by hand protects other shares
+            o for o in await self.backend.open_orders_answered() if o.get("orderRef") == ORDER_REF
+        ]
         for symbol, item in positions.items():
             size = int(item.get("position") or 0)
             entry = float(item.get("avgCost") or item.get("marketPrice") or 0.0)

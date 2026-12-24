@@ -312,7 +312,8 @@ contents (PR #88 wiped the backtest data this way).
   cache shows no other client's order on and refuses the rest, `Refused`; it re-reads the positions after each pass, up to 3, for
   ones an algo opened meanwhile (the algos keep running) and reports what is left, `Residual`); a quick order against a position cancels its resting exits first,
   as a close does, under the same lock); `position_service` closes positions (one close at a time per contract,
-  `close_lock`, so two closes of one position can't both sell it; first cancels this process's
+  `close_lock`, so two closes of one position can't both sell it; one within 2 s of a fill in the stock waits until
+  TWS's position list, which can miss a fill that long, shows it (`POSITIONS_LAG_S`); first cancels this process's
   working orders on the contract: the exit side — e.g. protective stops, an earlier close; one already being
   cancelled is only waited for, IB refuses a second cancel, 10148 — and the same side, e.g. a partly
   filled entry whose remainder would reopen it unprotected; a cancel IB hasn't confirmed within 3 s
@@ -929,8 +930,10 @@ restart every algo keeps the stop / trail it already has working (`BackendClient
 news and order flow; news and order flow then cancel it before selling), never a second one beside it.
 An algo closes only its own shares: `close_symbol(symbol, shares)` (ORB, gap, top trade rate; the backend then leaves
 other owners' shares and orders alone), after `BackendClient.exited` has asked whether one of its exit orders,
-completely filled, already closed them all; order flow sells no more than the account still holds of its shares (a flatten-all sold them: booked,
-not sold again). An entry's fill is read once IB has ended the cancel of its remainder (`_cancel_remainder`).
+completely filled, already closed them all; its ledger drops the symbol once that close has filled, so what the account
+still holds is never adopted, and a start takes over (SOXL/SOXS: cancels) only orders with the algo's own tag; order flow
+sells no more than the account still holds of its shares (a flatten-all sold them: booked, not sold again). An entry's fill
+is read once IB has ended the cancel of its remainder (`_cancel_remainder`).
 Backstop for a broker stop that doesn't fire (IB held RUBI's for a share locate, 2026-12-22): top trade rate, ORB, gap
 and VWAP close at once when the price and the live quote are 0.5% past the stop for 20 s (`BackendClient.stop_failed`; order flow and
 SOXL/SOXS have software stops anyway).

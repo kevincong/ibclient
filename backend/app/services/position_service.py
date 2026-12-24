@@ -2,6 +2,7 @@ import asyncio
 import logging
 import math
 from collections import defaultdict
+from datetime import UTC
 
 from ib_async import OrderStatus, Trade
 
@@ -49,6 +50,26 @@ _missing_since: dict[
 _resync_at = -RESYNC_EVERY
 _resync_tasks: set = set()
 _resync_count = 0  # account-update re-requests on this backend's life
+
+
+# TWS's position list can miss a fill for up to 2 s, mostly one that opens a position (12-20..24: 95 of 430
+# fills, the longest 2.0 s; until then it shows 0, or the count without the shares bought just before).
+POSITIONS_LAG_S = 2.1
+
+
+async def _position_list_settled(symbol: str | None = None) -> None:
+    """Wait until the latest fill of the stock (None: of any) is ``POSITIONS_LAG_S`` old, at most
+    that long: a close that reads the list earlier finds no position, or takes an algo's part of
+    one for all of it and cancels the others' stops too."""
+    times = [
+        f.time
+        for f in ib_connection.get_ib().fills()
+        if symbol in (None, f.contract.symbol) and f.contract.secType == "STK"
+    ]
+    if times:
+        wait = POSITIONS_LAG_S - (clock.now(UTC) - max(times)).total_seconds()
+        if wait > 0:
+            await asyncio.sleep(min(wait, POSITIONS_LAG_S))
 
 
 def _unreported(ib) -> list[str]:
@@ -210,6 +231,7 @@ class PositionService:
         """Close the stock position in ``symbol``: all of it, or with ``shares`` (signed: + long,
         - short) at most those, what an algo holds of a position others share (IB nets an account's
         shares by symbol). A position on the other side isn't the caller's: NotFoundError."""
+        await _position_list_settled(symbol)
         position = next((p for p in self._stock_positions() if p.contract.symbol == symbol), None)
         if not position:
             raise NotFoundError(f"No stock position found for symbol: {symbol}")
@@ -411,6 +433,9 @@ class PositionService:
 
         for _ in range(CLOSE_ALL_PASSES):
             positions = todo()
+            if not positions:  # nothing left, or not listed yet: an entry filled a moment ago
+                await _position_list_settled()
+                positions = todo()
             if not positions:
                 break
             for position in positions:

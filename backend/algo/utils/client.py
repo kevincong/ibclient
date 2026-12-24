@@ -971,13 +971,13 @@ class BackendClient:
         count, and still returns False: the caller decides from its next positions read, since
         an empty position list is not proof enough to forget a position."""
         path = f"/positions/close/{symbol}"
+        self.close_order.pop(symbol, None)  # first: gap would count the last close's fills again
         try:
             r = await self._send_post(path, None if shares is None else {"shares": shares})
         except Exception as e:
             self.log(f"POST {path} failed: {describe(e)}")
             return False
         self._flat_on_close.discard(symbol)
-        self.close_order.pop(symbol, None)
         if r.status_code == 404:
             self._flat_on_close.add(symbol)
             self.log(f"close {symbol}: the account holds no {symbol} position (already flat?)")
@@ -990,9 +990,13 @@ class BackendClient:
             return False
         if not resp or not resp.get("success"):
             return False
-        order_id = (resp.get("data") or {}).get("orderId")
-        if order_id is not None:
-            self.close_order[symbol] = order_id
+        data = resp.get("data") or {}
+        if data.get("orderId") is not None:
+            self.close_order[symbol] = data["orderId"]
+        if shares is not None and data.get("status") in ("Filled", "AlreadyFlat"):
+            # It owns none now. Left to the next positions read, the ledger would shrink to what the
+            # account still holds: shares bought by hand, which the algo's next run then adopted.
+            self.cap_owned(symbol, 0)
         return True
 
     async def exited(self, symbol: str, shares: int, *order_ids: int | None) -> bool:
