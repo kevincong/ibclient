@@ -2,7 +2,7 @@
 and looks after the position. Paper accounts only.
 
 The thinking, the limits and the orders are in ``backend/agents`` (see its README). This is the process
-that runs them. Three loops work side by side, so that a model that thinks for a minute never holds up a
+that runs them. Four loops work side by side, so that a model that thinks for a minute never holds up a
 stop:
 
   * collect, every minute from 6:00 to 22:00: new 8-K filings of listed companies go to the inbox.
@@ -12,6 +12,7 @@ stop:
     15:50 (moved by an early close).
   * think, one thing at a time from 9:35 to 15:45: news about a position, else news about the stock that
     moved most on it, else a review of each position, once a day from 10:00.
+  * score, once after each close: which forecasts are over, and did they come true?
 
 It doesn't start on a kind of account it has no limits for. Without access to Claude it only watches the
 positions it has, and doesn't start when it has none. When it is stopped, its positions keep their stops
@@ -26,7 +27,7 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import httpx
@@ -46,7 +47,7 @@ from utils.day_state import DayState
 
 # isort: split
 # After ``utils``, which puts backend/ on the path.
-from agents import config, journal
+from agents import config, journal, score
 from agents.account import FIRST_ENTRY, LAST_ENTRY, Account, Book, NotNow
 from agents.desk import Desk
 from agents.events import Event
@@ -60,7 +61,7 @@ KEY = "agent_desk"
 EXCLUDE = frozenset(
     s.strip().upper() for s in os.environ.get("AGENT_EXCLUDE", "").split(",") if s.strip()
 )
-WATCH_S, GUARD_S, THINK_S, COLLECT_S = 15, 60, 10, 60
+WATCH_S, GUARD_S, THINK_S, COLLECT_S, SCORE_S = 15, 60, 10, 60, 300
 RETRY_S, RETRY_MAX_S = 60, 900  # after the API didn't answer: 1, 2, 4 ... 15 minutes
 REVIEW_AT = time(10, 0)
 CLOSE_AT = time(15, 50)
@@ -83,6 +84,7 @@ class AgentDeskAlgo:
         self.news = news or (Edgar(contact) if contact and not clock.simulated() else None)
         self._collected = fresh_since(now_ny())  # everything accepted before is in the inbox
         self._guarded_at = float("-inf")
+        self._scored: date | None = None  # the last trading day whose forecasts were looked at
         self._said: dict[str, tuple] = {}
         self._tries: dict[str, int] = {}
         self._unanswered = 0  # calls in a row that never got through
@@ -124,6 +126,7 @@ class AgentDeskAlgo:
         )
         async with asyncio.TaskGroup() as loops:
             loops.create_task(self._forever("watch", self._watch))
+            loops.create_task(self._forever("score", self._score, RETRY_MAX_S))
             if problem:
                 log(f"think error: {problem}. Only watching {held}")
                 return
@@ -332,6 +335,20 @@ class AgentDeskAlgo:
     def _reviewed(self, symbol: str, today) -> None:
         seen = self.day.load(today).get("reviewed", [])
         self.day.save(today, reviewed=[*seen, symbol])
+
+    # --- score ---
+
+    async def _score(self) -> float:
+        """Once after each trading day: which forecasts are over, and did they come true?"""
+        now = now_ny()
+        if is_rth(now) or (over := score.last_day_over(now)) == self._scored:
+            return SCORE_S
+        records = self.claude.journal
+        added = await score.catch_up(records, self.backend, over)
+        if n := sum(row["kind"] == "study" for row in added):
+            log(f"forecasts that ended: {n} more. {score.in_short(records.all('scores.jsonl'))}")
+        self._scored = over
+        return SCORE_S
 
     # --- stop and flatten (utils.runtime) ---
 

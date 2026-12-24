@@ -70,7 +70,7 @@ CATALOG: list[Dataset] = [
     _rec("ticks", "tick-by-tick SPY / QQQ quotes and trades (tick_recorder)"),
     _rec(
         "agent_desk",
-        "the agents' runs and what their model calls cost (agents/journal.py)",
+        "the agents' runs, what their model calls cost and what became of their forecasts (agents/journal.py)",
         sensitive=True,
     ),
     _rec("book", "1-s Level 2 books of the scanner names (book_recorder)"),
