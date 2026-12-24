@@ -153,6 +153,7 @@ npm run dev     # http://localhost:5173 (backend must be up on :8000)
 npm run lint
 npm run build
 npm run e2e:mock  # Playwright against a simulated backend: every button and error case (as CI)
+npm run shots     # retake the README's banner and pictures (docs/images) from the dashboard on a made-up day (shots/)
 npm run e2e     # Playwright against the running dashboard + backend, in your installed Chrome
 ```
 

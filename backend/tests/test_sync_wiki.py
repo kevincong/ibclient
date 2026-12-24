@@ -34,6 +34,30 @@ def test_other_files_and_images_point_at_github():
     assert "![shot](https://github.com/o/r/raw/main/docs/img/a.png)" in out
 
 
+def test_html_pictures_point_at_github():
+    """A picture for dark and one for light, and one that links to itself."""
+    raw, blob = (
+        "https://github.com/o/r/raw/main/docs/a.png",
+        "https://github.com/o/r/blob/main/docs/a.png",
+    )
+    out = sw.rewrite(
+        '<source srcset="docs/a.png"> <img src="docs/a.png"> [<img src="docs/a.png">](docs/a.png) '
+        '<img src="https://x.io/b.png">',
+        "README.md",
+        REPO,
+    )
+    assert out == (
+        f'<source srcset="{raw}"> <img src="{raw}"> [<img src="{raw}">]({blob}) <img src="https://x.io/b.png">'
+    )
+
+
+def test_the_readme_shows_pictures_that_exist():
+    root = SCRIPT.parents[1]
+    shown = set(sw.PICTURE.findall((root / "README.md").read_text()))
+    assert len(shown) >= 8
+    assert [path for _, path in shown if not (root / path).is_file()] == []
+
+
 def test_external_and_anchor_links_are_untouched():
     text = "[x](https://example.com/a.md) [y](#top) [m](mailto:a@b.c)"
     assert sw.rewrite(text, "README.md", REPO) == text

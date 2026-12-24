@@ -32,8 +32,8 @@ export default defineConfig([
     },
   },
   {
-    // Playwright: runs in Node, against the running dashboard (npm run e2e) or a simulated backend (e2e:mock)
-    files: ['e2e/**/*.js', 'e2e-mock/**/*.js', 'playwright*.config.js'],
+    // Playwright: runs in Node, against the running dashboard (npm run e2e) or a simulated backend (e2e:mock, shots)
+    files: ['e2e/**/*.js', 'e2e-mock/**/*.js', 'shots/**/*.js', 'playwright*.config.js'],
     languageOptions: { globals: globals.node },
   },
 ])

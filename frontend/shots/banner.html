@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- The repository's banner (?view=banner) and link preview (?view=social), drawn with the dashboard's own colours and fonts. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=JetBrains+Mono:wght@500;600&display=block" rel="stylesheet" />
+    <link rel="stylesheet" href="/src/index.css" />
+    <style>
+      body { margin: 0; }
+      main { position: relative; overflow: hidden; width: 1280px; height: 360px; background: var(--page); }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .words { position: absolute; left: 64px; top: 50%; transform: translateY(-50%); }
+      .name { display: flex; align-items: center; gap: 22px; }
+      .mark { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 18px; background: var(--accent); }
+      h1 { margin: 0; font-size: 92px; line-height: 1; font-weight: 700; letter-spacing: -0.045em; color: var(--ink); }
+      p { margin: 26px 0 0; font-size: 27px; line-height: 1.32; font-weight: 500; letter-spacing: -0.012em; color: var(--ink-2); }
+      small { display: block; margin-top: 20px; font: 500 15px/1 var(--font-mono); color: var(--ink-3); }
+      .social { height: 640px; }
+      .social canvas { height: 330px; }
+      .social .words { top: 58px; transform: none; }
+      .social h1 { font-size: 104px; }
+      .social .mark { width: 82px; height: 82px; border-radius: 20px; }
+      .social p { font-size: 32px; margin-top: 22px; }
+      .social small { display: none; }
+      .shot { display: none; position: absolute; left: 64px; right: 64px; top: 318px; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 -18px 60px rgb(0 0 0 / 0.45); }
+      .social .shot { display: block; width: 1152px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <canvas></canvas>
+      <div class="words">
+        <div class="name">
+          <span class="mark">
+            <svg width="56%" height="56%" viewBox="0 0 24 24" fill="none" stroke="var(--accent-ink)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+            </svg>
+          </span>
+          <h1>ibclient</h1>
+        </div>
+        <p>An open-source algo trading desk<br />for Interactive Brokers</p>
+        <small>Level 2 · options · backtests · Claude agents</small>
+      </div>
+      <img class="shot" alt="" />
+    </main>
+    <script type="module">
+      import { drawBook } from './book.js'
+      const query = new URLSearchParams(location.search)
+      document.documentElement.dataset.theme = query.get('theme') ?? 'dark'
+      if (query.get('view') === 'social') document.querySelector('main').classList.add('social')
+      await document.fonts.ready
+      drawBook(document.querySelector('canvas'))
+      document.body.dataset.ready = 'yes'
+    </script>
+  </body>
+</html>

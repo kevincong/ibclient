@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "e2e": "playwright test",
-    "e2e:mock": "playwright test -c playwright.mock.config.js"
+    "e2e:mock": "playwright test -c playwright.mock.config.js",
+    "shots": "playwright test -c playwright.shots.config.js"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
