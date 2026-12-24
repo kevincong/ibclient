@@ -564,7 +564,7 @@ class DiscordNotifier:
         active = [r for r in rows if r["trades"] or r["open"]]
         if active:
             lines.append(
-                "Today, the scorecard's way (closed trades, net after fees; test fills left out):"
+                "Today in USD, the scorecard's way (closed trades, net after fees; test fills left out):"
             )
             for r in active:
                 held = f", {len(r['open'])} open lot(s)" if r["open"] else ""
@@ -575,6 +575,9 @@ class DiscordNotifier:
             lines.append(f"• **total {total:+.2f}** over {sum(r['trades'] for r in rows)} trades")
         else:
             lines.append("No algo trades today yet.")
+        pnl, summary = await self._data("/account/pnl"), await self._data("/account/profile")
+        if account := scorecard.account_today(pnl or [], summary or [], execs, now):
+            lines.append(f"TWS shows {scorecard.account_line(account)}")
         owner = {sym: a["key"] for a in algos or [] for sym in (a.get("owned") or {})}
         prot = {
             (a["key"], s): p for a in algos or [] for s, p in (a.get("protection") or {}).items()
@@ -617,15 +620,15 @@ class DiscordNotifier:
             return None
         return slot
 
+    async def _data(self, path: str) -> list[dict] | None:
+        body = await self.backend.get(path, quiet=True)
+        return body.get("data") if body and body.get("success") else None
+
     async def tick(self) -> None:
         await self.poll_fills()
         health = await self.backend.get("/health", quiet=True)
-        data = await self.backend.get("/algos/", quiet=True)
-        algos = data.get("data") if data and data.get("success") else None
-        pnl = await self.backend.get("/account/pnl", quiet=True)
-        await self.check_alerts(
-            health, algos, pnl.get("data") if pnl and pnl.get("success") else None
-        )
+        algos = await self._data("/algos/")
+        await self.check_alerts(health, algos, await self._data("/account/pnl"))
         slot = self._highlight_due()
         if slot:
             await self.highlight(health, algos)

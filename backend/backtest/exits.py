@@ -5,7 +5,7 @@ Each closed trade in the algo's journal (``logs/top_trade_rate_journal.csv``)
 is replayed from its real entry (time, fill, side, shares, commission) along
 IB's 5-second ``BID_ASK`` and ``TRADES`` bars (``data/ttr_5s/<day>/``, from
 ``fetch``), and 1-minute bars (``data/ttr_dyn``) where those end, to the 15:55
-flatten. The initial stop, the trail trigger and the trail's starting price are
+flatten (12:55 on an early close). The initial stop, the trail trigger and the trail's starting price are
 the ones the algo really placed, read from its run logs (the stop is priced off
 the entry *limit*, so it is not fill +- R). R is the distance the stop was sized
 for, limit -> stop, with the limit recovered from the logged stop and the journal's
@@ -51,13 +51,14 @@ import time
 from dataclasses import dataclass, field, replace
 
 from app.core.costs import BREAKEVEN_SLIPPAGE_BPS, commission
+from app.core.market_calendar import close_shifted
 
 from . import BACKEND_DIR, DATA_DIR, columnar
 
 LOGS_DIR = os.path.join(BACKEND_DIR, "algo", "logs")  # read only
 FIVE_SEC_DIR = os.path.join(DATA_DIR, "ttr_5s")
 MINUTE_DIR = os.path.join(DATA_DIR, "ttr_dyn")
-FLATTEN = "15:55"
+FLATTEN = dt.time(15, 55)  # on a normal day: ``flatten_at``
 TIERS = ((1.0, 1.00), (2.0, 1.00), (3.3, 1.33), (5.3, 2.00), (8.0, 2.66))  # the algo's TRAIL_TIERS
 # exits the replay models (not hand / outage closes). ``breakeven-stop`` = the ladder's broker stop at
 # break-even (X5, 12-16 on): leaving it out would drop a trade from the sample by how it ended, the small winners.
@@ -73,6 +74,12 @@ FILL = re.compile(
 
 
 # --- data ---
+
+
+def flatten_at(day: str) -> dt.datetime:
+    """The minute the algo closes everything that day: 15:55, moved by an early close (12:55)."""
+    noon = dt.datetime.fromisoformat(f"{day}T12:00:00")
+    return dt.datetime.combine(noon.date(), close_shifted(FLATTEN, noon))
 
 
 def _read_bars(path: str, key_len: int) -> dict[str, tuple[float, float, float, float]]:
@@ -328,7 +335,8 @@ def replay(
     first = max((i for i, b in enumerate(path) if b.ts <= start), default=None)
     if first is None or not risk_r or not shares:
         return None
-    bars = [b for b in path[first:] if b.ts[11:16] <= FLATTEN]
+    flatten = f"{flatten_at(trade['date']):%H:%M}"
+    bars = [b for b in path[first:] if b.ts[11:16] <= flatten]
     if not bars:
         return None
     cost_line = entry + side * (
@@ -566,7 +574,8 @@ def _label(ladder: Ladder) -> str:
 
 
 def fetch_windows(days: list[str], logs_dir: str = LOGS_DIR, extra_minutes: int = 60) -> dict:
-    """{(day, symbol): [(start, end)]}: each trade's entry .. exit + extra, to 15:56, merged per symbol-day."""
+    """{(day, symbol): [(start, end)]}: each trade's entry .. exit + extra, to the minute after the flatten, merged
+    per symbol-day."""
     out: dict = {}
     for t in journal(days, logs_dir, modelled=False):
         day = t["date"]
@@ -574,7 +583,7 @@ def fetch_windows(days: list[str], logs_dir: str = LOGS_DIR, extra_minutes: int 
         b = min(
             dt.datetime.fromisoformat(f"{day}T{t['exit_time'][:8]}")
             + dt.timedelta(minutes=extra_minutes),
-            dt.datetime.fromisoformat(f"{day}T15:56:00"),
+            flatten_at(day) + dt.timedelta(minutes=1),
         )
         if b > a:
             out.setdefault((day, t["symbol"]), []).append([a, b])

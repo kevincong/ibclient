@@ -122,7 +122,7 @@ class BacktestService:
             )
         day = day or (days[-1] if days else None)
         if day is None:
-            return {"day": None, "days": [], "rows": []}
+            return {"day": None, "days": [], "rows": [], "account": None}
         rows = paper_scorecard.build(folder, day)
         for r in rows:
             exp = EXPECTATIONS.get(r["algo"])
@@ -144,6 +144,7 @@ class BacktestService:
             "days": days,
             "upto": paper_scorecard.saved_days(folder, day),
             "rows": rows,
+            "account": paper_scorecard.load_account(folder, day),  # the day as TWS shows it
         }
 
     # --- result folders ---

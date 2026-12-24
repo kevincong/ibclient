@@ -179,6 +179,27 @@ def test_fetch_windows_merge_per_symbol_day_and_cap_at_the_close(world):
     assert len(reqs) == 2 * (2 + 1)  # two 1-hour pages + one, both bar types
 
 
+def test_an_early_close_ends_the_day_at_12_55(world):
+    """2026-11-27 closed at 13:00: the algo was flat at 12:55, and no bar after that is the trade's."""
+    day = "2026-11-27"
+    t = dict(world["trade"], date=day, entry_time="12:50:00", exit_time="12:55:08", reason="eod")
+    write_csv(
+        os.path.join(world["logs"], "top_trade_rate_journal.csv"),
+        JOURNAL_FIELDS,
+        [[t[k] for k in JOURNAL_FIELDS]],
+    )
+    (window,) = exits.fetch_windows([day], world["logs"])[(day, "AAA")]
+    assert [x.time().isoformat() for x in window] == ["12:50:00", "12:56:00"]
+    # 100.00 for six minutes, then an after-hours fall through the stop
+    prices = [100.0] * 72 + [95.0] * 12
+    bars5(os.path.join(world["five"], day, "AAA"), "12:50:00", prices, day=day)
+    (x,) = exits.run(
+        [day], exits.Ladder(), world["logs"], five_sec_dir=world["five"], minute_dir=world["minute"]
+    )
+    assert x["why"] == "eod" and x["exit_time"] == f"{day} 12:55:55"
+    assert x["net"] == pytest.approx(-0.01 * 100 - 2.0)  # out at the touch, both commissions
+
+
 def test_ladder_parse():
     lad = exits.Ladder.parse("be=0.05,lock=0.5:0.25,trail=1.5,w=0.5")
     assert (lad.be_at, lad.be_from_cost, lad.locks, lad.trail_at, lad.first_w) == (

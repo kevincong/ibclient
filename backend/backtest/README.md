@@ -475,6 +475,23 @@ against shares held by hand first, as the ownership ledger has it, and what is
 left closes the algo's lot: those trades count in its totals and checks, and
 are reported as closed by hand. (`reconcile` still lists such a lot as open.)
 
+TWS shows another figure for the day, and a line under the total says how the two fit
+together:
+
+```
+  total                      73  -406.16  146.53
+  TWS at 17:07: -729.09 CAD = -507.45 USD: closed trades -415.95 (test and manual ones too), the rest, mostly open positions, -91.49
+```
+
+TWS's is in the account's currency and has every trade and the move of the open
+positions since the last close. The total above it is in USD and has the algos' closed
+trades only. "The rest" is mostly the open positions; a position closed today that was
+opened earlier counts there too, since the closed trades have its whole result and TWS's
+day only today's part. The day's last figures are kept (`executions/account.json`). None
+are taken once its last session has ended, when IB's turn to the next trading day's, nor
+within a minute of a fill, when they are off by hundreds for some seconds. Fills that came
+later are in the total above and not in TWS's figure: the line then says how many.
+
 `--window N` (with `--date`, the last N saved days up to that day) reads the saved
 fills only and puts each algo's trades over those days side by side: trades, net as
 billed, fees, net at Tiered, net per trade, positive days out of the days it closed
@@ -707,8 +724,8 @@ modelled book behind the same `MarketSim.book()` call.
 
 Minute bars hide what an exit needs: a gain that lasts 20 seconds. `python -m
 backtest exits fetch --days DAY,...` pulls IB's 5-second `BID_ASK` and `TRADES`
-bars for every journal trade's window (entry to exit + 60 min, capped at 15:56,
-merged per symbol-day; 11 s apart for IB's pacing) into `data/ttr_5s/<day>/`.
+bars for every journal trade's window (entry to exit + 60 min, capped at 15:56
+or 12:56 on an early close, merged per symbol-day; 11 s apart for IB's pacing) into `data/ttr_5s/<day>/`.
 `python -m backtest exits replay --days ... [--ladder ...]` replays each real
 trade from its real entry along those bars (1-minute `ttr_dyn` bars where they
 end), with the stop, trail trigger and trail start the algo really placed (read

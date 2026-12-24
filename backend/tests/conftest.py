@@ -11,6 +11,8 @@ import json
 import os
 import re
 import sys
+import time
+from types import SimpleNamespace
 
 # The in-process API tests call the app as http://test (main.ALLOWED_HOSTS is read at import).
 os.environ.setdefault("API_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],.ts.net,test")
@@ -453,19 +455,19 @@ def no_fetch_retry_pause(monkeypatch):
 # TEST_CLOCK_SHIFT_DAYS=N runs every test with the process clock (app/core/clock.py: now_ny, the
 # session calendar, the algos' clocks) N days ahead, so a dated switch in the code (e.g. routing's
 # 2026-12-06 overnight venue change) fails a test before the day it reaches every CI run.
-# Re-applied before each test: the backtester's virtual clock restores the real one when it ends.
 CLOCK_SHIFT_DAYS = float(os.environ.get("TEST_CLOCK_SHIFT_DAYS") or 0)
 
 
-@pytest.fixture(autouse=True)
-def _clock_shift():
-    if not CLOCK_SHIFT_DAYS:
-        yield
-        return
-    import time as _time
-
+def clock_ahead(monkeypatch, days):
+    """The process clock ``days`` ahead. Not through ``clock.use``: that is a backtest's simulated time,
+    in which the agents' model calls block instead of being awaited."""
     from app.core import clock
 
-    clock.use(lambda: _time.time() + CLOCK_SHIFT_DAYS * 86400)
-    yield
-    clock.use(None)
+    ahead = SimpleNamespace(time=lambda: time.time() + days * 86400, monotonic=time.monotonic)
+    monkeypatch.setattr(clock, "_time", ahead)
+
+
+@pytest.fixture(autouse=True)
+def _clock_shift(monkeypatch):
+    if CLOCK_SHIFT_DAYS:
+        clock_ahead(monkeypatch, CLOCK_SHIFT_DAYS)

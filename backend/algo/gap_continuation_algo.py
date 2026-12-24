@@ -118,9 +118,10 @@ MIN_PRICE = 5.0
 TOP_N = int(os.environ.get("GAP_TOP_N", "5"))  # positions opened per day
 MAX_ATTEMPTS = 2 * TOP_N  # ranked candidates tried before giving up
 ALLOW_SHORT = os.environ.get("GAP_SHORTS", "1") != "0"  # gap-downs are shorted
-# Research switch (off by default; under test): skip a gap-down short whose symbol is under SEC
+# Research switch (tested, off by default): skip a gap-down short whose symbol is under SEC
 # Rule 201 (or whose state is unknown) and try the next candidate. Most big gap-downs trigger
-# the restriction at the open, and IB then works the short above the bid.
+# the restriction at the open, and IB then works the short above the bid. That entry costs more,
+# but on paper 2026-12-14..23 the 7 restricted shorts made money and the other 9 lost it.
 SKIP_SSR_SHORTS = os.environ.get("GAP_SKIP_SSR_SHORTS", "0") == "1"
 
 # Sizing / risk
