@@ -2,7 +2,7 @@
 # The CI gates, locally: the same commands as .github/workflows/ci.yml's backend job (and with
 # --frontend its frontend job), in order, stopping at the first that fails.
 #
-#   scripts/ci_check.sh              # ruff check, ruff format --check, mypy, pytest
+#   scripts/ci_check.sh              # ruff check, ruff format --check, mypy, pytest, its coverage
 #   scripts/ci_check.sh --frontend   # + npm ci, lint, build, e2e:mock in frontend/
 #
 # Each step's output goes to a file; a passing step prints its last line, a failing one its last
@@ -58,7 +58,9 @@ step() {  # step NAME COMMAND...
 step "ruff check" "${BIN}ruff" check backend scripts research/judges research/check_registry.py
 step "ruff format" "${BIN}ruff" format --check backend scripts
 step "mypy" "${BIN}mypy"
-step "pytest" "${BIN}pytest"
+step "pytest" "${BIN}coverage" run -m pytest
+step "coverage data" "${BIN}coverage" combine -q
+step "coverage" "${BIN}coverage" report
 if [ $FRONTEND -eq 1 ]; then
     step "npm ci" npm --prefix frontend ci --no-audit --no-fund
     step "frontend lint" npm --prefix frontend run lint

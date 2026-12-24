@@ -26,7 +26,7 @@ def project(tmp_path):
     bin_dir = tmp_path / ".venv" / "bin"
     bin_dir.mkdir(parents=True)
     calls = tmp_path / "calls.txt"
-    for tool in ("python", "ruff", "mypy", "pytest"):
+    for tool in ("python", "ruff", "mypy", "coverage"):
         path = bin_dir / tool
         path.write_text(STUB.format(calls=calls, name=tool))
         path.chmod(0o755)
@@ -51,9 +51,11 @@ def test_every_gate_runs_in_ci_order_and_passes(tmp_path):
         ["ruff", "check"],
         ["ruff", "format"],
         ["mypy"],
-        ["pytest"],
+        ["coverage", "run"],
+        ["coverage", "combine"],
+        ["coverage", "report"],
     ]
-    assert "all 4 passed" in out.stdout
+    assert "all 6 passed" in out.stdout
     assert "PASS  ruff check" in out.stdout and "ruff output line" in out.stdout
 
 
