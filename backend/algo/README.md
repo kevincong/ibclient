@@ -441,11 +441,14 @@ gap with their index, so a basket of them is one market bet several times over. 
 scan days 11-24..12-15 (backtest, Tiered) the filter lifted the mean daily net from -31.34 to -22.69,
 cut its sd from 211 to 140 and the worst day from -443 to -297, with and without 11-24/25.
 
-Rule 201 skip (research option, off by default): `GAP_SKIP_SSR_SHORTS=1` skips a
+Rule 201 skip (tested, off by default): `GAP_SKIP_SSR_SHORTS=1` skips a
 gap-down short whose symbol is under SEC Rule 201 at the 10:00 pass, or whose state is
 unknown (`GET /market/ssr`), and tries the next candidate, as for a wide spread. Most of
 the largest gap-downs open more than 10% down and trigger the restriction at once; IB
-then works the short above the bid. Longs are never asked about.
+then works the short above the bid. Longs are never asked about. It stays off: on paper
+2026-12-14..23 the 7 restricted shorts made $163.50 at Tiered, although they cost more to enter,
+while the 9 others lost $294.15. A handful of trades: it says the skip didn't help, not that
+restricted shorts are better.
 
 Profit protection (research options, off by default; for the pre-registered test on the
 recorded scan days): `GAP_BE_ATR=a` makes each bracket's stop an IB adjustable stop that
