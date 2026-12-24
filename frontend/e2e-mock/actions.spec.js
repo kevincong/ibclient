@@ -1,7 +1,7 @@
 // Every button that changes something: exactly what it sends (requests.json), and that nothing goes out
 // before a confirmation where one is asked for.
 import { expect, test } from '@playwright/test'
-import { CREDIT, ORDER, card, checkDesk, expectSent, fail, health, ok, openDesk, toast } from './backend.js'
+import { CREDIT, ORDER, card, checkDesk, expectSent, fail, health, ok, openDesk, quote, toast } from './backend.js'
 
 const dialog = (page) => page.getByRole('dialog')
 const confirm = (page, name) => dialog(page).getByRole('button', { name, exact: true }).click()
@@ -56,6 +56,14 @@ test('bracket, sized by risk, with a target', async ({ page }) => {
   await submit(t)
   await expectSent(b, 'bracket with a target')
   await toast(page, '#901')
+})
+
+test('the button that sends it shows even with all of a bracket\'s fields and a warning', async ({ page }) => {
+  await openDesk(page, { 'GET /market/quote/AAPL': quote('AAPL', { spread_pct: 0.006 }) })
+  const t = await ticket(page, { type: 'Bracket', qty: 4 })
+  await expect(t).toContainText('wider than')
+  await expect(t.locator('button[type=submit]')).toBeInViewport({ ratio: 1 })
+  await expect(t.getByRole('checkbox', { name: 'Allow outside regular hours' })).toBeInViewport({ ratio: 1 })
 })
 
 test('short bracket without a target', async ({ page }) => {

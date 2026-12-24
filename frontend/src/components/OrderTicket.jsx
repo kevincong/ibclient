@@ -253,15 +253,21 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
             </Field>
           )}
           {type !== 'market' && (
-            <Field label="Time in force">
-              <select className={clsx(inputClass, 'font-sans')} value={tif} onChange={(e) => setTif(e.target.value)}>
-                {TIFS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <>
+              <Field label="Time in force">
+                <select className={clsx(inputClass, 'font-sans')} value={tif} onChange={(e) => setTif(e.target.value)}>
+                  {TIFS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <label className="flex h-9 items-center gap-2 self-end text-xs text-ink-2">
+                <input type="checkbox" checked={effOutsideRth} onChange={(e) => setOutsideRth(e.target.checked)} className="accent-[var(--accent)]" />
+                Allow outside regular hours
+              </label>
+            </>
           )}
         </div>
 
@@ -295,30 +301,26 @@ export default function OrderTicket({ symbol, position, netLiq, live }) {
         {type === 'limit' && session === 'OVERNIGHT' && effOutsideRth && (
           <p className="text-[11px] text-ink-3">Trades in the overnight session (needs IBKR's overnight trading permission).</p>
         )}
-        {type !== 'market' && (
-          <label className="flex items-center gap-2 text-xs text-ink-2">
-            <input type="checkbox" checked={effOutsideRth} onChange={(e) => setOutsideRth(e.target.checked)} className="accent-[var(--accent)]" />
-            Allow outside regular hours
-          </label>
-        )}
-
         {wide && (type === 'market' || type === 'bracket' || type === 'limit') && (
           <p className="flex items-start gap-1.5 text-xs text-warn">
             <AlertTriangle size={13} className="mt-px shrink-0" /> Spread is {pct(quote.spread_pct)}, wider than the 0.40% the algos will pay.
           </p>
         )}
 
-        <Button
-          type="submit"
-          variant={side === 'BUY' ? 'buy' : 'sell'}
-          className="h-10 w-full text-sm font-semibold"
-          loading={place.isPending}
-          disabled={problems.length > 0}
-          title={problems.join(' · ') || undefined}
-        >
-          {side === 'BUY' ? 'Buy' : 'Sell'} {q || ''} {symbol} {TYPES.find((t) => t.value === type).label.toLowerCase()}
-        </Button>
-        {problems.length > 0 && q > 0 && <p className="-mt-1 text-center text-[11px] text-ink-3">{problems[0]}</p>}
+        {/* In view whatever the order type asks for: the fields scroll behind it. */}
+        <div className="sticky bottom-0 -mx-3.5 -my-1.5 bg-surface px-3.5 py-1.5">
+          <Button
+            type="submit"
+            variant={side === 'BUY' ? 'buy' : 'sell'}
+            className="h-10 w-full text-sm font-semibold"
+            loading={place.isPending}
+            disabled={problems.length > 0}
+            title={problems.join(' · ') || undefined}
+          >
+            {side === 'BUY' ? 'Buy' : 'Sell'} {q || ''} {symbol} {TYPES.find((t) => t.value === type).label.toLowerCase()}
+          </Button>
+          {problems.length > 0 && q > 0 && <p className="mt-2 text-center text-[11px] text-ink-3">{problems[0]}</p>}
+        </div>
 
         <div className="flex items-center gap-2 border-t border-line pt-3">
           <span className="flex items-center gap-1 text-[11px] text-ink-3">
