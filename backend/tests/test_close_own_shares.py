@@ -3,7 +3,7 @@ ORB, gap and top trade rate closed the whole position, shares bought by hand inc
 sold shares again that a flatten-all had already sold, which opened a short."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import gap_continuation_algo as gap
@@ -18,6 +18,7 @@ import utils
 import utils.client as client
 from app.core.errors import NotFoundError
 from app.core.order_tags import ORDER_REF
+from app.services import position_service as position_mod
 from app.services.position_service import position_service
 from tests.test_close_safety import broker as ib_broker  # noqa: F401
 from tests.test_services import FakeTrade, _pos
@@ -76,6 +77,50 @@ def test_all_of_the_position_is_closed_as_before(ib_broker):  # noqa: F811
     ib.resting = [_exit(5, "algo:orb"), _exit(6, "manual:dashboard")]
     _close(12)  # the caller's count is behind: never more than is held
     assert ib.cancelled == [5, 6] and ib.placed[0][1].totalQuantity == 10
+
+
+@pytest.fixture
+def lagging(ib_broker, monkeypatch):  # noqa: F811
+    """TWS's position list goes from ``shown`` to ``held`` a moment after a fill ``ago`` seconds back. On paper,
+    2026-12-24: 2 shares bought by hand, then 3 by the algo, and the list said 3 for 1.7 s."""
+
+    def install(shown, held, ago):
+        monkeypatch.setattr(position_mod, "POSITIONS_LAG_S", 0.1)
+        ib, filled = ib_broker(shown), datetime.now(UTC) - timedelta(seconds=ago)
+        ib.fills = lambda: [SimpleNamespace(contract=AAPL, time=filled)]
+        late = filled + timedelta(seconds=0.1)
+        ib.positions = lambda: held if datetime.now(UTC) >= late else shown
+        return ib
+
+    return install
+
+
+def test_a_close_right_after_a_fill_leaves_the_others_stop(lagging):
+    ib = lagging([_pos(AAPL, 3)], [_pos(AAPL, 5)], ago=0.02)
+    ib.resting = [_exit(5, "algo:orb"), _exit(6, "manual:dashboard")]
+    _close(3)
+    assert ib.cancelled == [5] and ib.placed[0][1].totalQuantity == 3
+
+
+def test_a_position_opened_a_moment_ago_is_found(lagging):
+    lagging([], [_pos(AAPL, 3)], ago=0.02)
+    assert _close(None)["quantity"] == 3
+
+
+@pytest.mark.parametrize("ago, waits", [(3600, 0), (0.11, 0), (0.05, 0.05), (-30, 0.1)])
+def test_a_close_waits_only_after_a_fresh_fill(lagging, monkeypatch, ago, waits):
+    lagging([_pos(AAPL, 5)], [_pos(AAPL, 5)], ago)
+    slept, sleep = [], asyncio.sleep
+
+    async def counted(seconds):
+        slept.append(seconds)
+        await sleep(0)
+
+    monkeypatch.setattr(position_mod.asyncio, "sleep", counted)
+    asyncio.run(position_mod._position_list_settled("AAPL"))
+    assert sum(slept) == pytest.approx(waits, abs=0.02) and len(slept) == bool(waits)
+    asyncio.run(position_mod._position_list_settled("MSFT"))  # another stock's fill
+    assert len(slept) == bool(waits)
 
 
 def test_a_position_on_the_other_side_isnt_the_callers(ib_broker):  # noqa: F811
