@@ -61,6 +61,7 @@ function TwsFigure({ account: a }) {
     <p className="border-t border-line px-3 py-2 text-[13px] text-ink-2">
       TWS showed <span className={clsx('num', tone(a.daily))}>{money(a.daily, { sign: true, currency: a.base })}</span> for the day at{' '}
       {a.at.slice(11, 16)}
+      {a.later > 0 && ` (before ${a.later} later fill${a.later > 1 ? 's' : ''})`}
       {a.base !== 'USD' && `, ${usd(a.daily_usd)} in USD`}: closed trades {usd(a.closed_usd)} (test and manual ones too), the rest,
       mostly open positions, {usd(a.rest_usd)}.
     </p>

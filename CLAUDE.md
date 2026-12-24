@@ -650,7 +650,8 @@ contents (PR #88 wiped the backtest data this way).
   account still bills Fixed, every saved day 11-24..12-02, so the two agree), the line also shows what IB charged
   and the net at Tiered (`all_net_tiered`, each order re-priced from its fills' liquidity: what the
   trades net on the live account's Tiered plan, whatever paper bills); `account` = the day as TWS shows it (base
-  currency, every trade and the open positions' move) and its parts in USD, as of the first save after the close
+  currency, every trade and the open positions' move) and its parts in USD, as of the day's last save before its
+  after-hours session ended (`later` = fills since)
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a

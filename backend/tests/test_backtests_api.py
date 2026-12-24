@@ -215,7 +215,7 @@ def test_scorecard_reads_the_saved_fills_only(service):
     tws = {"base": "CAD", "daily": -14.0, "daily_usd": -10.0, "closed_usd": -7.0, "rest_usd": -3.0}
     scorecard.save_account(folder, tws, datetime(2026, 11, 24, 16, 37, tzinfo=scorecard.NY))
     data = api_request("GET", "/backtests/scorecard").json()["data"]
-    assert data["account"] == {"at": "2026-11-24T16:37:00-05:00", **tws}
+    assert data["account"] == {"at": "2026-11-24T16:37:00-05:00", **tws, "later": 0}
     assert data["day"] == "2026-11-24" and data["days"] == ["2026-11-23", "2026-11-24"]
     orb = next(r for r in data["rows"] if r["algo"] == "orb")
     assert (orb["trades"], orb["net"], orb["fees"]) == (1, -7.0, 2.0)

@@ -1,7 +1,7 @@
 """The daily paper scorecard (backtest/scorecard.py)."""
 
 import dataclasses
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -368,11 +368,12 @@ CAD = [
     {"tag": "ExchangeRate", "value": 1.0, "currency": "CAD", "account": "DU1"},
     {"tag": "ExchangeRate", "value": 1.436774, "currency": "USD", "account": "DU1"},
 ]
+AT = datetime(2026, 12, 23, 17, 7, tzinfo=NY)
 
 
 def test_tws_shows_the_day_in_the_accounts_currency_with_the_open_positions():
     """2026-12-23: the scorecard said -406.16 (USD, closed trades), TWS -729 (CAD, all of it)."""
-    a = scorecard.account_today(PNL, CAD)
+    a = scorecard.account_today(PNL, CAD, [], AT)
     assert a == {
         "base": "CAD", "daily": -729.09, "daily_usd": -507.45, "closed_usd": -415.95, "rest_usd": -91.49,
     }  # fmt: skip
@@ -384,7 +385,7 @@ def test_tws_shows_the_day_in_the_accounts_currency_with_the_open_positions():
 
 def test_a_usd_account_needs_no_rate_and_a_day_without_a_closed_trade_is_zero():
     usd = [{"tag": "NetLiquidation", "value": 1.0, "currency": "USD", "account": "DU1"}]
-    a = scorecard.account_today([{"dailyPnL": 12.5, "realizedPnL": None}], usd)
+    a = scorecard.account_today([{"dailyPnL": 12.5, "realizedPnL": None}], usd, [], AT)
     assert (a["daily"], a["closed_usd"], a["rest_usd"]) == (12.5, 0.0, 12.5)
     assert scorecard.account_line(a).startswith("+12.50 USD: closed trades +0.00")
 
@@ -400,46 +401,72 @@ def test_a_usd_account_needs_no_rate_and_a_day_without_a_closed_trade_is_zero():
     ],
 )
 def test_no_figure_rather_than_a_wrong_one(pnl, summary):
-    assert scorecard.account_today(pnl, summary) is None
+    assert scorecard.account_today(pnl, summary, [], AT) is None
 
 
-def test_the_first_figures_after_the_close_stay(tmp_path):
-    folder, a = str(tmp_path), scorecard.account_today(PNL, CAD)
-
-    def save(at, daily):
-        scorecard.save_account(folder, a | {"daily": daily}, datetime.fromisoformat(at))
-
-    def saved(day):
-        return (scorecard.load_account(folder, day) or {}).get("daily")
-
-    save("2026-12-23T11:00:00-05:00", 1.0)
-    save("2026-12-23T17:07:00-05:00", 2.0)  # the noon ones were not the day's result yet
-    save("2026-12-23T19:30:00-05:00", 3.0)
-    assert saved("2026-12-23") == 2.0
-    save("2026-12-24T13:05:00-05:00", 4.0)  # a half day closes at 13:00
-    save("2026-12-24T17:07:00-05:00", 5.0)
-    assert (saved("2026-12-23"), saved("2026-12-24")) == (2.0, 4.0)
-    save("2026-12-28T21:43:00-05:00", 6.0)  # after the last session: maybe the next day's
-    save("2026-12-25T12:00:00-05:00", 7.0)  # no trading day
-    assert (saved("2026-12-28"), saved("2026-12-25")) == (None, None)
+@pytest.mark.parametrize(
+    ("at", "its_own"),
+    [
+        ("2026-12-23T04:00:00-05:00", True),
+        ("2026-12-23T19:59:59-05:00", True),
+        ("2026-12-23T20:00:00-05:00", False),  # Discord's last hourly summary
+        ("2026-12-24T16:59:59-05:00", True),
+        ("2026-12-24T17:07:00-05:00", False),  # a half day's sessions end at 17:00
+        ("2026-12-25T12:00:00-05:00", False),
+    ],
+)
+def test_ibs_figures_are_the_days_own_until_its_last_session_ends(at, its_own):
+    assert (
+        scorecard.account_today(PNL, CAD, [], datetime.fromisoformat(at)) is not None
+    ) is its_own
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_the_command_saves_and_prints_it_and_does_without(tmp_path, monkeypatch, capsys, fails):
+@pytest.mark.parametrize(("seconds", "settled"), [(1, False), (59, False), (60, True)])
+def test_a_fill_moves_ibs_figure_by_hundreds_for_some_seconds(seconds, settled):
+    old = fill(1, "orb", "AAPL", "BOT", 3, 350, "2026-12-23T15:00:00+00:00")
+    new = old | {"time": (AT - timedelta(seconds=seconds)).isoformat()}
+    assert (scorecard.account_today(PNL, CAD, [old, new], AT) is not None) is settled
+
+
+def test_the_days_last_figures_stay_and_say_what_came_later(tmp_path):
+    folder, a = str(tmp_path / "new"), scorecard.account_today(PNL, CAD, [], AT)
+    assert scorecard.load_account(folder, "2026-12-23") is None
+    scorecard.save_account(folder, a | {"daily": 1.0}, AT - timedelta(hours=6))
+    scorecard.save_account(folder, a, AT)
+    scorecard.save_account(folder, a | {"daily": 3.0}, AT + timedelta(days=5))
+    saved = scorecard.load_account(folder, "2026-12-23")
+    assert saved == {"at": "2026-12-23T17:07:00-05:00", **a, "later": 0}
+    assert "  TWS at 17:07: -729.09 CAD" in scorecard.format_report("2026-12-23", [], 1, saved)
+    times = ("2026-12-23T22:06:59+00:00", "2026-12-23T23:30:00+00:00", "2026-12-24T00:59:00+00:00")
+    scorecard.save(folder, [fill(n, "orb", "X", "BOT", 1, 5, t) for n, t in enumerate(times)])
+    saved = scorecard.load_account(folder, "2026-12-23")
+    text = scorecard.format_report("2026-12-23", [], 1, saved)
+    assert saved["later"] == 2 and "  TWS at 17:07, before 2 later fill(s): -729.09" in text
+
+
+def test_a_folder_that_cant_be_written_goes_without_it(tmp_path):
+    tmp_path.chmod(0o500)
+    scorecard.save_account(str(tmp_path), {"daily": 1.0}, AT)
+    tmp_path.chmod(0o700)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("without", [None, "no answer", "a fill just now"])
+def test_the_command_saves_and_prints_it_and_does_without(tmp_path, monkeypatch, capsys, without):
     import httpx
 
-    now = datetime(2026, 12, 23, 17, 7, tzinfo=NY)
+    sold = "2026-12-23T22:06:30+00:00" if without == "a fill just now" else "2026-12-23T16:00:00Z"
     monkeypatch.setattr(scorecard, "today_ny", lambda: "2026-12-23")
-    monkeypatch.setattr(cli, "datetime", SimpleNamespace(now=lambda tz: now))
+    monkeypatch.setattr(cli, "datetime", SimpleNamespace(now=lambda tz: AT))
     fills = [
         fill(1, "orb", "AAPL", "BOT", 3, 350, "2026-12-23T15:00:00+00:00"),
-        fill(2, "orb", "AAPL", "SLD", 3, 351, "2026-12-23T16:00:00+00:00"),
+        fill(2, "orb", "AAPL", "SLD", 3, 351, sold),
     ]
     data = {"/orders/executions": fills, "/account/pnl": PNL, "/account/profile": CAD}
 
     def get(url, timeout):
         path = url.removeprefix("http://b")
-        if fails and path == "/account/pnl":
+        if without == "no answer" and path == "/account/pnl":
             raise httpx.ReadTimeout("slow")
         return httpx.Response(200, json={"success": True, "data": data[path]})
 
@@ -449,7 +476,7 @@ def test_the_command_saves_and_prints_it_and_does_without(tmp_path, monkeypatch,
     cli.cmd_scorecard(args)
     out = capsys.readouterr().out
     assert "orb" in out and "+1.00" in out
-    assert ("  TWS at 17:07: -729.09 CAD = -507.45 USD: closed" in out) is not fails
+    assert ("  TWS at 17:07: -729.09 CAD = -507.45 USD: closed" in out) is (without is None)
     args.date = "2026-12-22"  # another saved day shows its own figure, never today's
     cli.cmd_scorecard(args)
     assert "TWS at" not in capsys.readouterr().out

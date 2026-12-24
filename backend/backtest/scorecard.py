@@ -37,7 +37,7 @@ import contextlib
 import json
 import os
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from app.core import stop_fills
 from app.core.market_calendar import (
@@ -46,7 +46,6 @@ from app.core.market_calendar import (
     EXT_POST_CLOSE,
     NY,
     is_trading_day,
-    rth_close,
 )
 from app.core.order_tags import ALGO_PREFIX
 
@@ -58,6 +57,7 @@ PREFIX = ALGO_PREFIX
 EXCLUDED = "excluded.json"
 SAVED = "saved.json"
 ACCOUNT = "account.json"
+SETTLE = timedelta(minutes=1)
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 
 
@@ -126,7 +126,7 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
         out[day] = len(rows)
     if out:
         now = datetime.now(NY).isoformat(timespec="seconds")
-        _write_saved_at(folder, {**_saved_at(folder), **{day: now for day in out}})
+        _write(folder, SAVED, {**_saved_at(folder), **{day: now for day in out}})
     return out
 
 
@@ -174,25 +174,31 @@ def incomplete_days(folder: str, days: list[str]) -> list[str]:
         if saved < end:
             out.append(day)
     if learned:
-        _write_saved_at(folder, {**stamps, **learned})
+        _write(folder, SAVED, {**stamps, **learned})
     return out
 
 
 def _write(folder: str, name: str, data: dict) -> None:
+    """A file beside the days' fills. A folder that can't be written goes without it."""
     tmp = os.path.join(folder, name) + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1, sort_keys=True)
-    os.replace(tmp, os.path.join(folder, name))
+    with contextlib.suppress(OSError):
+        os.makedirs(folder, exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1, sort_keys=True)
+        os.replace(tmp, os.path.join(folder, name))
 
 
-def _write_saved_at(folder: str, stamps: dict[str, str]) -> None:
-    with contextlib.suppress(OSError):  # a read-only folder: the file times still serve
-        _write(folder, SAVED, stamps)
-
-
-def account_today(pnl: list[dict], summary: list[dict]) -> dict | None:
+def account_today(
+    pnl: list[dict], summary: list[dict], fills: list[dict], now: datetime
+) -> dict | None:
     """The day as TWS shows it, from ``/account/pnl`` and ``/account/profile``: in the account's
-    currency, every closed trade and the open positions' move included. None when IB hasn't said."""
+    currency, every closed trade and the open positions' move included. None when IB hasn't said;
+    once the day's last session has ended, when IB's figures turn to the next trading day's
+    (2026-12-23: between 19:11 and 20:18); and within a minute of one of ``fills``
+    (``/orders/executions``), when they are off by hundreds for some seconds."""
+    end = last_session_end(str(now.date()))
+    if end is None or now >= end or any(now - _when(f["time"]) < SETTLE for f in fills):
+        return None
     currencies = {r["currency"] for r in summary if r["tag"] == "NetLiquidation"}
     if not pnl or len(currencies) != 1 or any(r["dailyPnL"] is None for r in pnl):
         return None
@@ -222,21 +228,16 @@ def account_line(a: dict) -> str:
 
 
 def load_account(folder: str, day: str) -> dict | None:
-    return _read(folder, ACCOUNT).get(day)
+    """The day's figures as last saved; ``later``: how many of its fills came after them."""
+    if (account := _read(folder, ACCOUNT).get(day)) is None:
+        return None
+    at = datetime.fromisoformat(account["at"])
+    return account | {"later": sum(_when(f["time"]) > at for f in load(folder, day))}
 
 
 def save_account(folder: str, account: dict, now: datetime) -> None:
-    """The first figures after the close stay: in the evening IB's may be the next day's already."""
-    day, days = now.date(), _read(folder, ACCOUNT)
-    if not is_trading_day(day) or now.time() >= EXT_POST_CLOSE:
-        return
-    old = days.get(str(day))
-    if old is None or datetime.fromisoformat(old["at"]).time() < rth_close(day):
-        _write(
-            folder,
-            ACCOUNT,
-            {**days, str(day): {"at": now.isoformat(timespec="seconds"), **account}},
-        )
+    at = now.isoformat(timespec="seconds")
+    _write(folder, ACCOUNT, _read(folder, ACCOUNT) | {str(now.date()): {"at": at, **account}})
 
 
 def drop_open_lots(fills: list[dict], day: str) -> tuple[list[dict], list[dict]]:
@@ -544,7 +545,8 @@ def format_report(day: str, rows: list[dict], days: int, account: dict | None = 
         f"{sum(r['net'] for r in rows):>+9.2f}{sum(r['fees'] for r in rows):>8.2f}"
     )
     if account:
-        lines.append(f"  TWS at {account['at'][11:16]}: {account_line(account)}")
+        later = f", before {account['later']} later fill(s)" if account["later"] else ""
+        lines.append(f"  TWS at {account['at'][11:16]}{later}: {account_line(account)}")
     waiting = sum(status == "WAIT" for r in rows for status, _ in r["checks"])
     gaps = rows[0]["incomplete_days"] if rows else []
     if gaps:

@@ -553,7 +553,7 @@ def cmd_reconcile(args) -> None:
             )
 
 
-def _account_today(backend: str) -> dict | None:
+def _account_today(backend: str, fills: list[dict], now: datetime) -> dict | None:
     """TWS's own figure for the day; the scorecard does without when the backend can't say."""
     import httpx
 
@@ -564,7 +564,7 @@ def _account_today(backend: str) -> dict | None:
         )
     except httpx.HTTPError, ValueError:
         return None
-    return scorecard.account_today(pnl, summary)
+    return scorecard.account_today(pnl, summary, fills, now)
 
 
 def cmd_scorecard(args) -> None:
@@ -586,8 +586,9 @@ def cmd_scorecard(args) -> None:
             raise SystemExit(f"/orders/executions: {body.get('detail')}")
         saved = scorecard.save(args.executions_dir, body["data"])
         print("saved " + (", ".join(f"{d}: {n} fills" for d, n in saved.items()) or "no fills"))
-        if account := _account_today(args.backend):
-            scorecard.save_account(args.executions_dir, account, datetime.now(NY))
+        now = datetime.now(NY)
+        if account := _account_today(args.backend, body["data"], now):
+            scorecard.save_account(args.executions_dir, account, now)
     rows = scorecard.build(args.executions_dir, day)
     days = len(scorecard.saved_days(args.executions_dir, day))
     print(

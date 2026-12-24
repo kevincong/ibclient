@@ -165,8 +165,13 @@ def test_hourly_highlight_reports_pnl_positions_and_stops(dn, broker):
     assert "TWS shows" not in text  # IB gave no figures
 
 
-def test_the_highlight_ties_its_total_to_what_tws_shows(dn, monkeypatch):
-    _, n = dn
+@pytest.mark.parametrize("hour, sold, says", [(16, 90, True), (16, 5, False), (20, 90, False)])
+def test_the_highlight_ties_its_total_to_what_tws_shows(dn, broker, monkeypatch, hour, sold, says):
+    """Not at 20:00, when IB's figures are the next trading day's, nor just after a fill."""
+    module, n = dn
+    now = datetime(2026, 12, 23, hour, 0, 5, tzinfo=NY)
+    monkeypatch.setattr(module, "now_ny", lambda: now)
+    broker.executions = [_fill(1) | {"time": (now - timedelta(seconds=sold)).isoformat()}]
     answers = {
         "/account/pnl": [{"dailyPnL": -140.0, "realizedPnL": -70.0}],
         "/account/profile": [
@@ -185,8 +190,8 @@ def test_the_highlight_ties_its_total_to_what_tws_shows(dn, monkeypatch):
 
     monkeypatch.setattr(n.backend, "get", get)
     text = "\n".join(run(n.highlight(None, [])))
-    assert "TWS shows -140.00 CAD = -100.00 USD: closed trades -50.00" in text
-    assert "mostly open positions, -50.00" in text
+    assert ("TWS shows -140.00 CAD = -100.00 USD: closed trades -50.00" in text) is says
+    assert ("mostly open positions, -50.00" in text) is says
 
 
 def test_chunks_stay_under_discords_limit():

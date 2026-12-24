@@ -576,7 +576,7 @@ class DiscordNotifier:
         else:
             lines.append("No algo trades today yet.")
         pnl, summary = await self._data("/account/pnl"), await self._data("/account/profile")
-        if account := scorecard.account_today(pnl or [], summary or []):
+        if account := scorecard.account_today(pnl or [], summary or [], execs, now):
             lines.append(f"TWS shows {scorecard.account_line(account)}")
         owner = {sym: a["key"] for a in algos or [] for sym in (a.get("owned") or {})}
         prot = {
