@@ -29,7 +29,8 @@ echo 'SEC_USER_AGENT=Your Name you@example.com' >> .env     # the SEC wants to k
 python scripts/agent_smoke.py              # free: checks all of this
 ```
 
-Then press **Start** on the dashboard's Agent Desk card. The log on the card says what it decided and why:
+Then press **Start** on the dashboard's Agent Desk card. The **Agent decisions** card below shows what it read,
+what it decided and why, and what that cost. Its log says the same as it happens:
 
 ```
 looked at the stocks of 48 filings: 31 to study
@@ -54,6 +55,7 @@ instead of the sign-in.
 | `llm.py` | every call to Claude: price, daily cap, saved replies, simulated time |
 | `config.py` | models, prices, limits |
 | `journal.py` | what each run did, what it cost, what became of each order |
+| `score.py` | did its forecasts come true? |
 | `prompts/` | the instructions; each run records which version it had |
 
 ## Who decides what
@@ -81,7 +83,7 @@ tells it to do.
 
 ## The process
 
-`agent_desk` on the dashboard, started and stopped like any algo. Three loops run side by side, so a
+`agent_desk` on the dashboard, started and stopped like any algo. Four loops run side by side, so a
 model that thinks for a minute never holds up a stop:
 
 - **Collect**, every minute from 6:00 to 22:00: new filings of listed companies go to the inbox.
@@ -89,6 +91,7 @@ model that thinks for a minute never holds up a stop:
   whose stop should have fired and didn't, and closes each position at 15:50 on its last day.
 - **Think**, one thing at a time from 9:35 to 15:45: news about a position (a review of it), else news
   about another stock, else a review of each position once a day from 10:00.
+- **Score**, once after each close: which forecasts are over, and did they come true?
 
 ## The news
 
@@ -179,6 +182,28 @@ It is built so that this can change, for one agent or for both kinds side by sid
 
 Running both needs a second backend, since one backend is logged in to one TWS, with its own data folder.
 
+## Is it any good?
+
+Nobody knows yet. But every study ends in a forecast, also when the agent passes: where the stock goes next to
+the market, how sure it is of that, and over how many trading days. After each close the process measures
+the ones that are over and says so in its log. All that is known so far:
+
+```bash
+python scripts/agent_scores.py      # free, also while the agent is stopped
+```
+
+- A forecast runs from the price the model was shown to the close of its last day, dividends included, less
+  what SPY did in that time. 50% says it has no view, so those don't count.
+- An agent that says 55% should be right 55% of the time. "Its way" is how far the stock went in the
+  direction it said: a trade costs about 0.2%.
+- What the first reader sorted is followed for five days. If stocks move no more after news "worth
+  reading" than after "routine" news, it sorts no better than chance.
+- The forecasts of one day share its market, so the t counts days, not forecasts.
+
+This takes patience. In five days half of all stocks end up more than 3% away from the market, with or without
+news. Somebody who only guesses, 20 times a day, still gets anything from 45% to 55% right in a month, and
+from 47% to 53% in three months (tried on the prices of 2025 and 2026).
+
 ## Cost
 
 Measured on 2026-12-23, a quiet day, with its real filings. 71 were left after the free checks:
@@ -210,8 +235,9 @@ Three things keep it low, and are easy to undo by accident:
 
 `backtest/data/agent_desk/<day>/`: `runs.jsonl` (each run with its whole conversation), `calls.jsonl`
 (each paid call), `orders.jsonl` (each order asked for, per account, and what became of it),
-`events.jsonl` (each piece of news with its stock's numbers, or why it wasn't traded). They stay on this
-machine and in your own backup.
+`events.jsonl` (each piece of news with its stock's numbers, or why it wasn't traded), `forecasts.jsonl`
+(each forecast with the prices it was made at) and `scores.jsonl` (what became of those that ended). They stay
+on this machine and in your own backup.
 
 ## Testing it
 
@@ -223,7 +249,7 @@ pytest tests/test_agent*.py
 They take seconds, with no network and no cost: scripted answers stand in for Claude's.
 `test_agents_workflow.py` runs the whole workflow on the simulated market, where prices move, stops fill
 and days pass, and through the real backend with a fake IB, down to the orders IB would get.
-`test_agent_desk_algo.py` runs the process over several such days.
+`test_agent_desk_algo.py` runs the process over several such days, `test_agents_score.py` measures forecasts.
 
 Against the real things, from the repo root:
 

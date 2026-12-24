@@ -76,6 +76,7 @@ function answers() {
     'GET /orders/open': ok([ORDER, GME_STOP]),
     'GET /orders/executions': ok([{ execId: 'e1', time: '2026-12-21T15:00:00+00:00', symbol: 'KO', secType: 'STK', side: 'BOT', shares: 10, price: 60, orderId: 40, orderRef: 'manual:dashboard', commission: 1, realizedPNL: null }]),
     'GET /algos/': ok(ALGOS),
+    'GET /agents/decisions': ok({ day: null, days: [], rows: [], looked_at: 0, tradable: 0, cost_usd: 0 }),
     'GET /backtests/': runList([RUNS.bt_empty, RUNS.bt_running]),
     'GET /backtests/scorecard': ok({ day: '2026-12-21', days: ['2026-12-21'], upto: ['2026-12-21'], rows: [] }),
     'GET /backtests/bt_empty': ok(RUNS.bt_empty),

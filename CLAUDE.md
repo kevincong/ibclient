@@ -92,7 +92,7 @@ backend/
   │                    #   desk.py (study news / review a position: prompts + tools), account.py (one account: every
   │                    #   limit, orders, stops, `guard()`, the agent's book), loop.py (one run: tools until a decision),
   │                    #   llm.py (every Claude call: price, daily cap `AGENT_DAILY_USD`, saved replies, simulated time),
-  │                    #   journal.py, sec.py (8-K, 6-K and Schedule 13D filings as text; `SEC_USER_AGENT`, sent to www.sec.gov only), inbox.py (news still to be looked at), config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
+  │                    #   journal.py, score.py (did its forecasts come true: price shown -> close of the last day, dividends in, less SPY), sec.py (8-K, 6-K and Schedule 13D filings as text; `SEC_USER_AGENT`, sent to www.sec.gov only), inbox.py (news still to be looked at), config.py (`TRADE_LIMITS`: paper only). A `Desk` decides once for all its accounts;
   │                    #   the model is never told which kind of account it trades (a test reads all it is shown). Needs
   │                    #   requirements-agents.txt; the backend never imports it (the Docker image lacks the SDK)
   ├── backtest/        # Backtester: runs the algos on a simulated backend (README.md)
@@ -108,7 +108,7 @@ docs/                  # setup.md (first-time guide), runbook.md (operating comm
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); resume (algos a stop stopped); deploy; remote (phone)
-scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), agent_smoke.py (the trading agents against the real things: setup and Claude access free, `--claude` one paid run, `--orders SYM` the whole workflow with paper orders), algo_smoke.py SYM (paper orders: the algos' own classes restart and close beside shares and stops placed by hand; run it for every change to their order, stop or restart code; `tests/test_algo_smoke_script.py` runs all of it on a fake IB behind the real backend), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
+scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), agent_smoke.py (the trading agents against the real things: setup and Claude access free, `--claude` one paid run, `--orders SYM` the whole workflow with paper orders), algo_smoke.py SYM (paper orders: the algos' own classes restart and close beside shares and stops placed by hand; run it for every change to their order, stop or restart code; `tests/test_algo_smoke_script.py` runs all of it on a fake IB behind the real backend), agent_scores.py (did the agent's forecasts come true, free), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -629,6 +629,9 @@ contents (PR #88 wiped the backtest data this way).
   running or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT
   (stop, positions keep their broker stops) or, with `?flatten=true`, SIGUSR1
   (the algo closes only its own positions, then exits)
+- Agents (`GET /agents/decisions?day=`, `services/agent_service.py`): a row per piece of news the agents read (first look +
+  study) and per review of a position: decision, forecast, reason, order or refusal, cost, how the forecast ended; read from
+  their journal files (`backtest/data/agent_desk`), never by importing `agents` (its SDK isn't in the Docker image)
 - Backtests (`/backtests/*`, `services/backtest_service.py`; no IB needed):
   `GET /backtests/` lists the result folders (`backend/backtest/results/`,
   made here or on the command line; research folders there without a run's
@@ -707,6 +710,8 @@ contents (PR #88 wiped the backtest data this way).
   checkboxes for top trade rate), Stop, Stop & flatten; a flask button opens
   the new-backtest form for that algo; the recorders are a separate "Data
   recorders" list (last write, amber when `recording.stale`)
+- Agent decisions card (`AgentCard.jsx`, below the algo cards, hidden until an agent has decided something): a day's
+  decisions with reasons, orders and cost; Studied / Trades / All (with the routine ones)
 - Paper scorecard card (`ScorecardCard.jsx`, below the algo cards): every
   algo's real paper trades after commissions per saved day and so far, net
   per trade vs its expectation and the check badges (and per algo the e2e
@@ -1228,7 +1233,8 @@ stop is live the instant the entry fills; the stop is priced off the limit
   trend, implied volatility and short-sale state the backend measures anyway), opens a position for 1 to 10
   trading days or passes, and reviews each position once a day from 10:00. A watch loop beside it, never held up by a
   model that thinks: `Account.sync` every 15 s, `guard()` every minute (one GTC stop for exactly the shares held), the
-  `stop_failed` backstop, and the close at 15:50 (close-shifted) of the last day. `logs/agent_desk.book.json` holds the
+  `stop_failed` backstop, and the close at 15:50 (close-shifted) of the last day. After each close it scores the forecasts that are over
+  (`agents/score.py`; every study ends in one, a pass too). `logs/agent_desk.book.json` holds the
   positions with their reasons, written before each order goes out: a lost answer or a crash is settled from the account
   a minute later. Closes sell its own shares only (`fill_limit`). Without access to Claude it only watches what it holds
   (nothing held: it doesn't start). Stage `idea`: `preflight.py` doesn't expect it to run. Paper only

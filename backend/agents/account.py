@@ -181,7 +181,7 @@ class Account:
         quote = await self.backend.quote(symbol) or {}
         bars = await self.backend.history(symbol, "1 day", "2 M", use_rth=True)
         today = now_ny().date().isoformat()
-        past = [b for b in bars if _iso(b["date"]) < today]
+        past = [b for b in bars if iso_day(b["date"]) < today]
         day_range = atr(past)
         if not quote.get("bid") or not quote.get("ask") or not quote.get("live") or not day_range:
             return None
@@ -595,7 +595,7 @@ class Account:
         return self.book.positions[symbol]
 
 
-def _iso(day: object) -> str:
+def iso_day(day: object) -> str:
     """A daily bar's date as YYYY-MM-DD (the live backend and the simulator write it differently)."""
     text = str(day)
     return text[:10] if "-" in text else f"{text[:4]}-{text[4:6]}-{text[6:8]}"

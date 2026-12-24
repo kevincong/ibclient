@@ -21,10 +21,10 @@ from agents.account import Account, Facts, Holding, Idea, NotNow
 from agents.events import Event
 from agents.llm import Claude
 from agents.loop import Refused, Run, Tool, run_agent
+from agents.score import MARKET, SORT_DAYS
 from app.core import clock
 from app.core.market_calendar import now_ny
 
-MARKET = "SPY"
 PROMPTS = Path(__file__).parent / "prompts"
 # Characters of a text the model gets; a cut is said. What matters comes first: in the 36 filings worth reading
 # of 2026-12-23, some over 500,000 long, every figure that made them so stood in the first 6,300.
@@ -78,7 +78,9 @@ class Desk:
         except Refused as e:
             return self._unasked(event.symbol, str(e))
 
+        market = await self.accounts[0].facts(MARKET)
         first = await self._sort(event, facts)
+        self._note("sort", event, facts, market, first)
         if first.transient or first.reason == "routine":
             return first
 
@@ -117,8 +119,10 @@ class Desk:
                 ends=True,
             ),
         ]
-        prompt = f"{_news(event)}\n\n{await self._numbers(event.symbol, facts)}"
-        return await self._ask("study", event.symbol, prompt, tools, {"event": event.id})
+        prompt = f"{_news(event)}\n\n{await self._numbers(event.symbol, facts, market)}"
+        run = await self._ask("study", event.symbol, prompt, tools, {"event": event.id})
+        self._note("study", event, facts, market, run)
+        return run
 
     async def _sort(self, event: Event, f: Facts) -> Run:
         """The small model's look: "routine" ends it here. Where it can't say, the other one decides, so
@@ -168,13 +172,14 @@ class Desk:
             ),
             Tool("close_position", "Close all of it now.", Reason, close_position, ends=True),
         ]
-        prompt = f"{_position(holding, facts)}\n\n{await self._numbers(symbol, facts)}"
+        numbers = await self._numbers(symbol, facts, await lead.facts(MARKET))
+        prompt = f"{_position(holding, facts)}\n\n{numbers}"
         if news is not None:
             prompt = f"{_news(news)}\n\n{prompt}"
         tags = {"event": holding.event, "news": news and news.id}
         return await self._ask("review", symbol, prompt, tools, tags)
 
-    async def _numbers(self, symbol: str, f: Facts) -> str:
+    async def _numbers(self, symbol: str, f: Facts, market: Facts | None) -> str:
         """The forecast is about the stock next to the market, so the market's move is shown too."""
         lines = [
             f"{symbol} now ({now_ny():%A %Y-%m-%d %H:%M} New York time):",
@@ -183,12 +188,28 @@ class Desk:
             f"- average daily range {f.day_range:.2f}, {f.day_range / f.price:.1%} of the price",
             *(f"- {line}" for line in await self.accounts[0].background(symbol)),
         ]
-        if market := await self.accounts[0].facts(MARKET):
+        if market:
             lines.append(
                 f"- the market ({MARKET}): today {market.today:+.1%}, the five sessions before "
                 f"{market.week:+.1%}"
             )
         return "\n".join(lines)
+
+    def _note(self, kind: str, event: Event, f: Facts, market: Facts | None, run: Run) -> None:
+        """What was said about a stock, and the prices then: ``score`` measures it once it is over."""
+        if run.outcome != "decided":
+            return
+        said = run.tool_calls[-1]["input"]
+        row = {"time": clock.time(), "run": run.id, "kind": kind, "event": event.id}
+        row |= {
+            "symbol": event.symbol,
+            "said": run.reason,
+            "days": said.get("hold_days", SORT_DAYS),
+        }
+        if "chance" in said:
+            row |= {"side": 1 if said["direction"] == "up" else -1, "chance": said["chance"]}
+        row |= {"price": f.price, "day_range": f.day_range / f.price}
+        self.claude.journal.forecast(row | {"market_price": market and market.price})
 
     async def _ask(
         self,

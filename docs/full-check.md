@@ -160,6 +160,7 @@ the API; "act" = it sends something. A row that keeps passing by hand is a candi
 | Algo restart | after a deploy: `scripts/restart_algos.py --stale` (plan), then `--yes` (paper) | each algo back on current code, its owned symbols and stops re-adopted (one stop per position, `protection` ok) |
 | Stop & flatten | only when an algo holds a paper position you want closed: Stop & flatten on its card | log ends `flatten finished; stopping`; if a close keeps failing, after 2 min `flatten error: still holding ...` then a `put back` line per symbol (its own stop, or the one still working for its remaining shares). Unit tests cover the failing close (`tests/test_restore_stops.py`) |
 | Data recorders | look | last write recent; amber only when actually stale |
+| Agent decisions card | switch days, click a reason (the card is there once the agent has decided something) | the cost matches the agent's `calls.jsonl`; the whole reason shows |
 | Scorecard card | switch days | totals change with the day and match `python -m backtest scorecard` |
 | Backtests panel | open a run; open the New backtest form, then Escape (don't run) | charts render; the form lists the algos and the bar coverage |
 
