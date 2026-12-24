@@ -151,13 +151,10 @@ def test_gap_skips_what_it_cannot_or_must_not_trade(broker, monkeypatch):
     monkeypatch.setattr(m, "now_ny", lambda: FAKE_NOW)
     algo.backend.http = broker.client()
     algo.backend._data_checked_at = float("-inf")
-    quote = lambda s, bid, ask: {
-        "symbol": s,
-        "bid": bid,
-        "ask": ask,
-        "last": ask,
-        "spread_pct": 0.0001,
-    }
+
+    def quote(symbol, bid, ask):
+        return {"symbol": symbol, "bid": bid, "ask": ask, "last": ask, "spread_pct": 0.0001}
+
     broker.quotes |= {
         "PENNY": quote("PENNY", 3.99, 4.0), "WILD": quote("WILD", 9.99, 10.0), "HELD": quote("HELD", 49.99, 50.0),
         "GOOD": quote("GOOD", 49.99, 50.0),

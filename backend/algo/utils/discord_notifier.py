@@ -362,7 +362,8 @@ class DiscordNotifier:
                     return True
                 self.say(f"{channel}: Discord answered {r.status_code}")
                 return False
-            except httpx.HTTPError as e:
+            # ValueError: a 429 from Discord's front door carries a web page, not JSON
+            except (httpx.HTTPError, ValueError) as e:
                 self.say(f"{channel}: post failed ({type(e).__name__})")
                 await asyncio.sleep(2)
         return False
