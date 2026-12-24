@@ -174,6 +174,15 @@ def test_test_fills_listed_in_excluded_json_are_left_out(tmp_path):
     assert (pairs["trades"], pairs["excluded"], pairs["open"]) == (0, 2, [])
     report = scorecard.format_report("2026-11-27", rows, 1)
     assert "2 test fill(s) left out" in report
+    assert "pairs_stat_arb" not in report  # nothing but test fills
+
+
+def test_the_report_lists_an_algo_that_only_holds(tmp_path):
+    folder, day = str(tmp_path), "2026-11-27"
+    scorecard.save(folder, [fill(1, "pairs_stat_arb", "XLK", "BOT", 2, 230, f"{day}T17:00:00Z")])
+    report = scorecard.format_report(day, scorecard.build(folder, day), 1)
+    listed = [line.split()[0] for line in report.splitlines()[2:]]
+    assert listed[:2] == ["pairs_stat_arb", "total"]
 
 
 def _stamp(tmp_path, stamps):
