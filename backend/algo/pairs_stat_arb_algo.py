@@ -64,8 +64,10 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_flags,
     run_algo,
     run_logger,
+    session,
 )
 
 # Pairs as A:B, comma-separated. Same-industry / same-index ETFs whose spread
@@ -304,8 +306,9 @@ class PairsStatArbAlgo:
     async def _marketable_leg(
         self, symbol: str, action: str, shares: int, gate_spread: bool
     ) -> int:
-        """One leg at a marketable limit; returns shares filled (0 on skip/miss).
-        Entries gate on spread; exits never do (getting flat beats price)."""
+        """One leg at a marketable limit, routed for the hour (a flatten may come after the close);
+        returns shares filled (0 on skip/miss). Entries gate on spread; exits never do (getting flat
+        beats price)."""
         quote = await self.backend.quote(symbol)
         if not quote:
             return 0
@@ -321,7 +324,8 @@ class PairsStatArbAlgo:
         sign = 1 if action == "BUY" else -1
         limit_price = round(ref * (1 + sign * buffer), 2)
         held = (await self.backend.owned_positions() or {}).get(symbol, {})  # for its P&L line only
-        result = await self.backend.fill_limit(symbol, action, shares, limit_price)
+        flags = order_flags(session(now_ny()))
+        result = await self.backend.fill_limit(symbol, action, shares, limit_price, **flags)
         filled = int(result.get("filled") or 0) if result else 0
         await self._log_realized(symbol, held, sign, filled, result or {})
         return filled

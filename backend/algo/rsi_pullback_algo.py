@@ -41,7 +41,9 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_flags,
     run_algo,
+    session,
 )
 
 SYMBOLS = [
@@ -136,12 +138,14 @@ class RsiPullbackAlgo:
         bars = await self.backend.history(symbol, "1 day", LOOKBACK_DURATION, use_rth=True)
         return [b for b in bars or [] if b.get("close") and b["close"] > 0]
 
-    async def _limit_price(self, symbol: str, action: str) -> float | None:
+    async def _limit_price(
+        self, symbol: str, action: str, any_spread: bool = False
+    ) -> float | None:
         quote = await self.backend.quote(symbol)
         if not quote:
             return None
         spread = quote.get("spread_pct")
-        if spread is not None and spread > MAX_SPREAD_PCT:
+        if not any_spread and spread is not None and spread > MAX_SPREAD_PCT:
             log(f"[{symbol}] skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%")
             return None
         ref = quote.get("ask") if action == "BUY" else quote.get("bid")
@@ -150,7 +154,7 @@ class RsiPullbackAlgo:
         sign = 1 if action == "BUY" else -1
         return round(ref * (1 + sign * QUOTE_BUFFER_PCT), 2)
 
-    async def _sell(self, symbol: str, why: str) -> bool:
+    async def _sell(self, symbol: str, why: str, any_spread: bool = False) -> bool:
         # Own shares only: another algo or a manual order may hold the symbol too.
         positions = await self.backend.owned_positions()
         if positions is None:
@@ -159,10 +163,11 @@ class RsiPullbackAlgo:
         if shares <= 0:
             self.held.pop(symbol, None)
             return True
-        price = await self._limit_price(symbol, "SELL")
+        price = await self._limit_price(symbol, "SELL", any_spread)
         if price is None:
             return False
-        result = await self.backend.fill_limit(symbol, "SELL", shares, price)
+        flags = order_flags(session(now_ny()))
+        result = await self.backend.fill_limit(symbol, "SELL", shares, price, **flags)
         filled = int(result.get("filled") or 0) if result else 0
         if filled < shares:
             log(f"[{symbol}] exit partial/unfilled {filled}/{shares}; retrying next cycle")
@@ -234,8 +239,9 @@ class RsiPullbackAlgo:
                 log(f"adopted existing holding: {symbol} x{int(pos['position'])}")
 
     async def flatten_owned(self) -> None:
+        """Asked for by hand: at any hour and at any spread."""
         for symbol in list(self.held):
-            await self._sell(symbol, "flatten")
+            await self._sell(symbol, "flatten", any_spread=True)
 
     async def run(self) -> None:
         await self._reconcile()
