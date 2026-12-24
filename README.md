@@ -1,12 +1,13 @@
 <div align="center">
 
-# ibclient
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
+  <img src="docs/images/banner-light.png" width="100%" alt="ibclient: an open-source algo trading desk for Interactive Brokers">
+</picture>
 
-**An algorithmic trading research platform for Interactive Brokers.**
-A FastAPI backend that owns the one IBKR session, a React trading desk, twelve
-paper-traded algos, a backtester that runs the same algo code on simulated time, an
-MCP server so Claude can look at and operate the account, and trading agents that run on
-Claude (in development).
+A trading desk, twelve algos, a backtester that runs the same algo code on simulated time, an MCP server for
+Claude and, in development, a Claude agent that reads company news and places its own paper orders.
+**Every algo carries the verdict of its own tests, and so far none has a proven edge.**
 
 [![CI](https://github.com/kevincong/ibclient/actions/workflows/ci.yml/badge.svg)](https://github.com/kevincong/ibclient/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -25,6 +26,13 @@ Claude (in development).
 [Backtester](backend/backtest/README.md) ·
 [Dashboard](frontend/README.md)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img src="docs/images/dashboard-light.png" width="100%" alt="The dashboard: account figures, a watchlist with the algos' positions, a live chart and the order ticket">
+</picture>
+
+<sub>The real dashboard on a made-up day. No price, position or result in these pictures is real.</sub>
+
 </div>
 
 > [!WARNING]
@@ -32,6 +40,43 @@ Claude (in development).
 > lose more than you put in. The bundled algos are experiments and none of them has a proven
 > edge: their own verdicts, below, say so. **Run everything on an IBKR *paper* account first,
 > for weeks.** Moving to live trading is your decision and nothing here does it for you.
+
+## A look around
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Positions**, who holds each, and whether it has its stop
+
+<img src="docs/images/positions.png" alt="Six positions with the algo that holds each, profit, and the stop or trail that protects it, above the working orders">
+
+</td>
+<td width="50%" valign="top">
+
+**Options** as one order, with the most you can lose
+
+<img src="docs/images/options.png" alt="A bull call spread with its legs, payoff diagram, maximum profit and loss, breakeven and chance of profit">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Backtest** the algos' own code, and see every trade
+
+<img src="docs/images/backtest.png" alt="A backtest: net result after fees, trades, win rate, drawdown and the curve of cumulative profit">
+
+</td>
+<td width="50%" valign="top">
+
+**Algos** you can start, stop or flatten one by one
+
+<img src="docs/images/algos.png" alt="Algo cards with state, orders, fills, exits, the last log line and buttons to stop or flatten">
+
+</td>
+</tr>
+</table>
 
 ## What it is
 
@@ -247,3 +292,5 @@ not a purchase: support isn't promised and nothing here is a trading service.
 
 [MIT](LICENSE). The software is provided "as is", without warranty of any kind. Nothing here
 is investment advice.
+
+Not affiliated with or endorsed by Interactive Brokers.

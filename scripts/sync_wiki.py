@@ -46,14 +46,23 @@ SIDEBAR = [
 
 # [text](target) and ![alt](target); targets with a scheme, a bare #anchor or a mailto are left alone
 LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)")
+PICTURE = re.compile(r'\b(src|srcset)="([^"\s]+)"')  # of an HTML <img> or <source>
+ELSEWHERE = re.compile(r"[a-z][a-z0-9+.-]*:|#", re.I)
 
 
 def rewrite(text: str, source: str, repo: str) -> str:
     base = posixpath.dirname(source)
 
+    def picture(m: re.Match) -> str:
+        name, target = m.groups()
+        if ELSEWHERE.match(target):
+            return m.group(0)
+        path = posixpath.normpath(posixpath.join(base, target))
+        return f'{name}="https://github.com/{repo}/raw/main/{path}"'
+
     def fix(m: re.Match) -> str:
         bang, label, target = m.groups()
-        if re.match(r"^([a-z][a-z0-9+.-]*:|#)", target, re.I):
+        if ELSEWHERE.match(target):
             return m.group(0)
         path, _, anchor = target.partition("#")
         resolved = posixpath.normpath(posixpath.join(base, path)) if path else source
@@ -62,7 +71,7 @@ def rewrite(text: str, source: str, repo: str) -> str:
         kind = "raw" if bang else "blob"
         return f"{bang}[{label}](https://github.com/{repo}/{kind}/main/{resolved}{'#' + anchor if anchor else ''})"
 
-    return LINK.sub(fix, text)
+    return LINK.sub(fix, PICTURE.sub(picture, text))
 
 
 def build(out: Path, repo: str, root: Path = ROOT) -> list[str]:
