@@ -553,6 +553,20 @@ def cmd_reconcile(args) -> None:
             )
 
 
+def _account_today(backend: str, fills: list[dict], now: datetime) -> dict | None:
+    """TWS's own figure for the day; the scorecard does without when the backend can't say."""
+    import httpx
+
+    try:
+        pnl, summary = (
+            httpx.get(f"{backend}{path}", timeout=30).json().get("data") or []
+            for path in ("/account/pnl", "/account/profile")
+        )
+    except httpx.HTTPError, ValueError:
+        return None
+    return scorecard.account_today(pnl, summary, fills, now)
+
+
 def cmd_scorecard(args) -> None:
     import httpx
 
@@ -572,8 +586,14 @@ def cmd_scorecard(args) -> None:
             raise SystemExit(f"/orders/executions: {body.get('detail')}")
         saved = scorecard.save(args.executions_dir, body["data"])
         print("saved " + (", ".join(f"{d}: {n} fills" for d, n in saved.items()) or "no fills"))
+        now = datetime.now(NY)
+        if account := _account_today(args.backend, body["data"], now):
+            scorecard.save_account(args.executions_dir, account, now)
     rows = scorecard.build(args.executions_dir, day)
-    print(scorecard.format_report(day, rows, len(scorecard.saved_days(args.executions_dir, day))))
+    days = len(scorecard.saved_days(args.executions_dir, day))
+    print(
+        scorecard.format_report(day, rows, days, scorecard.load_account(args.executions_dir, day))
+    )
     if args.json:
         with open(args.json, "w") as f:
             json.dump(rows, f, indent=1, default=str)

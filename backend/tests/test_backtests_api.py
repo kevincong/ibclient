@@ -3,7 +3,7 @@ trade, and launching the backtest command."""
 
 import json
 import time
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from backtest import columnar, fetch
@@ -203,7 +203,7 @@ def test_scorecard_reads_the_saved_fills_only(service):
     from backtest import scorecard
 
     empty = api_request("GET", "/backtests/scorecard").json()["data"]
-    assert empty == {"day": None, "days": [], "rows": []}
+    assert empty == {"day": None, "days": [], "rows": [], "account": None}
     folder = service.data_dir + "/executions"
     scorecard.save(folder, [
         _fill(1, "orb", "AAA", "BOT", 10, 100.0, "2026-11-23T15:00:00+00:00"),
@@ -212,7 +212,10 @@ def test_scorecard_reads_the_saved_fills_only(service):
         _fill(4, "orb", "BBB", "SLD", 5, 49.0, "2026-11-24T15:30:00+00:00"),
         _fill(5, "gap_continuation", "CCC", "BOT", 3, 20.0, "2026-11-24T15:00:00+00:00"),
     ])  # fmt: skip
+    tws = {"base": "CAD", "daily": -14.0, "daily_usd": -10.0, "closed_usd": -7.0, "rest_usd": -3.0}
+    scorecard.save_account(folder, tws, datetime(2026, 11, 24, 16, 37, tzinfo=scorecard.NY))
     data = api_request("GET", "/backtests/scorecard").json()["data"]
+    assert data["account"] == {"at": "2026-11-24T16:37:00-05:00", **tws, "later": 0}
     assert data["day"] == "2026-11-24" and data["days"] == ["2026-11-23", "2026-11-24"]
     orb = next(r for r in data["rows"] if r["algo"] == "orb")
     assert (orb["trades"], orb["net"], orb["fees"]) == (1, -7.0, 2.0)
@@ -221,7 +224,7 @@ def test_scorecard_reads_the_saved_fills_only(service):
     gap = next(r for r in data["rows"] if r["algo"] == "gap_continuation")
     assert gap["all_trades"] == 0 and gap["open"][0]["symbol"] == "CCC"
     first = api_request("GET", "/backtests/scorecard?day=2026-11-23").json()["data"]
-    assert first["upto"] == ["2026-11-23"]
+    assert first["upto"] == ["2026-11-23"] and first["account"] is None
     assert next(r for r in first["rows"] if r["algo"] == "orb")["all_trades"] == 1
     missing = api_request("GET", "/backtests/scorecard?day=2026-11-25")
     assert missing.status_code == 404 and "2026-11-23, 2026-11-24" in missing.json()["detail"]
