@@ -29,5 +29,22 @@
   "run a backtest": { "method": "POST", "path": "/backtests/run", "body": { "algo": "top_trade_rate", "kind": "run", "start": "2026-12-01", "end": null, "overrides": ["STOP_VOL_MULT=2.0"], "grid": [] } },
   "run a sweep": { "method": "POST", "path": "/backtests/run", "body": { "algo": "top_trade_rate", "kind": "sweep", "start": null, "end": null, "overrides": [], "grid": ["STOP_VOL_MULT=1.0,2.0"] } },
   "stop a backtest": { "method": "POST", "path": "/backtests/bt_running/stop", "body": null },
-  "delete a backtest": { "method": "DELETE", "path": "/backtests/bt_empty", "body": null }
+  "delete a backtest": { "method": "DELETE", "path": "/backtests/bt_empty", "body": null },
+  "limit good till cancelled at any hour": { "method": "POST", "path": "/orders/limit", "body": { "symbol": "AAPL", "action": "BUY", "quantity": 5, "tif": "GTC", "outside_rth": true, "limit_price": 200.02 } },
+  "limit kept to regular hours": { "method": "POST", "path": "/orders/limit", "body": { "symbol": "AAPL", "action": "SELL", "quantity": 5, "tif": "DAY", "outside_rth": false, "limit_price": 201.25 } },
+  "stop for a short from the ticket": { "method": "POST", "path": "/orders/stop", "body": { "symbol": "TSLA", "action": "BUY", "quantity": 150, "tif": "GTC", "outside_rth": false, "stop_price": 204 } },
+  "protect a short with a stop": { "method": "POST", "path": "/orders/stop", "body": { "symbol": "TSLA", "action": "BUY", "quantity": 150, "stop_price": 210, "tif": "GTC", "outside_rth": false } },
+  "protect a short with the index": { "method": "POST", "path": "/orders/market", "body": { "symbol": "QQQM", "action": "BUY", "quantity": 150 } },
+  "price a call for a short": { "method": "POST", "path": "/options/strategy/preview", "body": { "symbol": "TSLA", "strategy": "protective_call", "quantity": 1 } },
+  "protect a short with a call": { "method": "POST", "path": "/options/order", "body": { "symbol": "TSLA", "legs": [{ "expiry": "20300118", "strike": 220, "right": "C", "action": "BUY", "ratio": 1 }], "quantity": 1, "limit_price": 6, "tif": "DAY" } },
+  "protect the rest with a stop": { "method": "POST", "path": "/orders/stop", "body": { "symbol": "AAPL", "action": "SELL", "quantity": 150, "stop_price": 190, "tif": "GTC", "outside_rth": false } },
+  "price a collar": { "method": "POST", "path": "/options/strategy/preview", "body": { "symbol": "AAPL", "strategy": "collar", "quantity": 1 } },
+  "protect with a collar": { "method": "POST", "path": "/options/order", "body": { "symbol": "AAPL", "legs": [{ "expiry": "20300118", "strike": 190, "right": "P", "action": "BUY", "ratio": 1 }, { "expiry": "20300118", "strike": 210, "right": "C", "action": "SELL", "ratio": 1 }], "quantity": 1, "limit_price": -0.45, "tif": "DAY" } },
+  "preview three contracts": { "method": "POST", "path": "/options/strategy/preview", "body": { "symbol": "AAPL", "strategy": "auto", "quantity": 3 } },
+  "place at the natural price": { "method": "POST", "path": "/options/order", "body": { "symbol": "AAPL", "legs": [{ "expiry": "20300118", "strike": 200, "right": "C", "action": "BUY", "ratio": 1 }, { "expiry": "20300118", "strike": 210, "right": "C", "action": "SELL", "ratio": 1 }], "quantity": 1, "limit_price": 3.3, "tif": "DAY" } },
+  "place at a typed price": { "method": "POST", "path": "/options/order", "body": { "symbol": "AAPL", "legs": [{ "expiry": "20300118", "strike": 200, "right": "C", "action": "BUY", "ratio": 1 }, { "expiry": "20300118", "strike": 210, "right": "C", "action": "SELL", "ratio": 1 }], "quantity": 1, "limit_price": 3.05, "tif": "DAY" } },
+  "preview for another risk budget": { "method": "POST", "path": "/options/strategy/preview", "body": { "symbol": "AAPL", "strategy": "bull_put_spread", "max_risk": 750 } },
+  "preview two legs of a later month": { "method": "POST", "path": "/options/order/preview", "body": { "symbol": "AAPL", "legs": [{ "expiry": "20300215", "strike": 210, "right": "C", "action": "SELL", "ratio": 1 }, { "expiry": "20300215", "strike": 190, "right": "P", "action": "BUY", "ratio": 1 }], "quantity": 1 } },
+  "stop a recorder": { "method": "POST", "path": "/algos/book_recorder/stop", "body": null },
+  "run a sweep again": { "method": "POST", "path": "/backtests/run", "body": { "algo": "top_trade_rate", "kind": "sweep", "start": "2026-12-01", "end": "2026-12-02", "overrides": ["TTR_RANK=1"], "grid": ["STOP_VOL_MULT=1.0,1.5,2.0"] } }
 }

@@ -516,7 +516,7 @@ function Preview({ data, pricedAt, onRefresh, refreshing, live }) {
 
       <div className="flex flex-col gap-3 rounded-lg bg-surface-2 p-3">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-[auto_1fr_110px]">
-          <Field label="Price at" className="col-span-2 sm:col-span-1">
+          <Field group label="Price at" className="col-span-2 sm:col-span-1">
             <Segmented
               value={limit !== '' ? null : mode}
               onChange={(v) => {

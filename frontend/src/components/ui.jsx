@@ -89,15 +89,17 @@ export function Segmented({ value, onChange, options, className }) {
   )
 }
 
-export function Field({ label, hint, children, className }) {
+/** A control with its label. The hint is drawn beside the label but comes after the control: a <label>
+ * belongs to the first control inside it, so a button in the hint would get the label's clicks. `group`: a
+ * set of buttons, whose label must not press the first one. */
+export function Field({ label, hint, children, className, group = false }) {
+  const Box = group ? 'div' : 'label'
   return (
-    <label className={clsx('flex flex-col gap-1', className)}>
-      <span className="flex items-baseline justify-between text-[11px] font-medium text-ink-3 uppercase">
-        {label}
-        {hint && <span className="normal-case">{hint}</span>}
-      </span>
-      {children}
-    </label>
+    <Box className={clsx('grid grid-cols-[1fr_auto] content-start items-baseline gap-y-1', className)} {...(group && { role: 'group', 'aria-label': label })}>
+      <span className="text-[11px] font-medium text-ink-3 uppercase">{label}</span>
+      <div className="col-span-2 row-start-2 flex min-w-0 flex-col">{children}</div>
+      {hint && <span className="col-start-2 row-start-1 text-[11px] font-medium text-ink-3">{hint}</span>}
+    </Box>
   )
 }
 
