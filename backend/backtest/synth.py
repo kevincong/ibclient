@@ -103,6 +103,10 @@ class SimParams:
     fee_max_pct: float = 0.01  # of the trade's value
     portfolio_refresh: float = 60.0  # seconds between /positions/ marketPrice updates
     news_delay: float = 60.0  # seconds after its (whole-minute) stamp a headline is served
+    # Trouble, to test the algos with (tests/test_algo_failures.py): the share of requests that never
+    # get to the backend or are answered 503, and how often the algo is stopped and started again.
+    fail: float = 0.0
+    restarts: int = 0
 
     @classmethod
     def names(cls) -> set[str]:

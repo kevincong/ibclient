@@ -187,7 +187,7 @@ python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lo
 python -m backtest exits replay --days 2026-12-16 --baseline x5 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.75   # from 12-16 the algo runs X5: judge a challenger against it (default baseline: the pre-ladder exit)
 ```
 
-`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day and one half day (13:00 close) through the simulated backend and checks that it finishes without error, is flat by the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. The daily algos have their own tests. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
+`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day and one half day (13:00 close) through the simulated backend and checks that it finishes without error, is flat by the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. `tests/test_algo_failures.py` runs them through days on which requests fail and the algo restarts (`sim.fail`, `sim.restarts`): nothing may be left behind. The daily algos have their own tests. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
 news to a closed position, on the simulated market and through the real app over a fake IB.
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -1030,7 +1030,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`SOXL_DISASTER_STOP_PCT`; off in the script, 6% in its paper `run_env`): a GTC stop-limit
   (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00,
   so a backend / algo outage isn't uncovered; cancelled and confirmed before
-  every software exit, replaced after a restart. Missing, too few or old bars (> 5 min) are
+  every software exit, kept by a restart. Missing, too few or old bars (> 5 min) are
   an unknown regime: no entry and no regime exit, only the stop. The regime reads
   04:00-20:00 bars only (`SOXL_NIGHT_BARS=1` adds the exchanges' night session, served
   by IB since 2026-12-06): with the night in its window it traded the night and its day

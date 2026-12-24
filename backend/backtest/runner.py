@@ -22,6 +22,7 @@ import difflib
 import importlib
 import multiprocessing
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -29,7 +30,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import asdict
 from datetime import date, datetime, time
 
-from app.core import costs
+from app.core import clock, costs
 from app.core.market_calendar import NY, is_trading_day
 
 from . import vclock, workers
@@ -117,7 +118,7 @@ def run_window(task: dict) -> dict:
     """One backtest. ``task``: ``algo``, ``data_dir``, ``start`` / ``end``
     (epoch seconds), ``overrides`` and optionally ``out_dir`` (keeps the
     algo's log there) and ``verbose`` (echo the algo's log)."""
-    from utils import run_logger  # the algos' own logging module (backend/algo)
+    from utils import run_logger, runtime  # the algos' own modules (backend/algo)
 
     module_name, class_name = ALGOS[task["algo"]]
     constants, sim, env = split_overrides(task.get("overrides") or {})
@@ -149,22 +150,28 @@ def run_window(task: dict) -> dict:
     saved_logger = (run_logger.LOG_DIR, run_logger.write_line)
     run_logger.LOG_DIR = log_dir
     run_logger.write_line = lambda prefix, line: log_file and log_file.write(line + "\n")
-    error = None
+    error, starts = None, 0
 
     async def main(module) -> None:
-        nonlocal error
-        algo = getattr(module, class_name)()
-        await algo.backend.http.aclose()
-        algo.backend.http = backend.client()
-        running = asyncio.create_task(algo.run())
-        await asyncio.wait({running}, timeout=task["end"] - task["start"])
-        if running.done() and not running.cancelled() and running.exception():
-            error = repr(running.exception())
-        running.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await running
+        nonlocal error, starts
+        rng = random.Random(f"{params.seed}:restarts")
+        stops = (rng.uniform(task["start"], task["end"]) for _ in range(params.restarts))
+        for until in [*sorted(stops), task["end"]]:
+            algo = getattr(module, class_name)()
+            await algo.backend.http.aclose()
+            algo.backend.http = backend.client()
+            starts += 1
+            running = asyncio.create_task(algo.run())
+            await asyncio.wait({running}, timeout=until - clock.time())
+            if until < task["end"]:
+                await runtime.finish_orders(algo, lambda line: None)  # as its process stops
+            if running.done() and not running.cancelled() and running.exception():
+                error = repr(running.exception())
+            running.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await running
+            await algo.close()
         broker.advance(task["end"])
-        await algo.close()
 
     try:
         os.environ.update(env)
@@ -210,8 +217,11 @@ def run_window(task: dict) -> dict:
         "combo": task.get("combo", 0),
         "trades": [trip_row(t) for t in broker.trips],
         "open": [trip_row(t, unrealized) for t, unrealized in broker.open_trips(task["end"])],
+        "working": [(o.symbol, o.quantity - o.filled) for o in broker.live.values()],
         "executions": len(broker.executions),
         "requests": backend.requests,
+        "failed": backend.failed,
+        "starts": starts,
         "screener": backend.screener,
         "books": {"served": books.served, "synthetic": books.synthetic} if books else {},
         "journal": journal,

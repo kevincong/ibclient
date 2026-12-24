@@ -4346,24 +4346,24 @@ def test_soxl_never_reads_an_unreadable_order_list_as_cancels_confirmed(broker, 
             "orderRef": "algo:soxl_soxs",
         }
     ]
-    broker.open_orders_fail = 1  # the first read fails: nothing known, nothing cancelled
+    broker.open_orders_fail = 1  # the first read fails: asked again
+    monkeypatch.setattr("utils.client.OPEN_ORDERS_PAUSE", 0)
 
     async def run():
-        assert await algo._cancel_working_orders("SOXL") == 0
         reads = []
         real = algo.backend.open_orders
 
         async def listing():  # the cancel's confirmation reads fail, then show it done
             reads.append(1)
-            if len(reads) == 1:
+            if len(reads) <= 2:
                 return await real()
-            if len(reads) < 4:
+            if len(reads) < 5:
                 return None
             return [{**broker.open_orders[0], "status": "Cancelled"}]
 
         monkeypatch.setattr(algo.backend, "open_orders", listing)
         assert await algo._cancel_working_orders("SOXL") == 1
-        assert len(reads) == 4  # waited through the unreadable reads
+        assert len(reads) == 5  # waited through the unreadable reads
         await algo.backend.aclose()
 
     asyncio.run(run())

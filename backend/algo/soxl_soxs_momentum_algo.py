@@ -286,21 +286,46 @@ class SoxlSoxsMomentumAlgo:
 
     # --- orders ---
 
+    async def _take_over_orders(self, owned: dict[str, dict]) -> None:
+        """At a start: what the last run left at IB. Its disaster stop, good till cancelled, goes on
+        working and is kept; ``_ensure_disaster_stop`` replaces one that no longer fits, once IB has
+        confirmed its cancel. (A start used to cancel it and place a new one: with the order list
+        unreadable or the cancel lost both worked, and both selling opens a short.) The algo's other
+        orders are cancelled."""
+        stops = [
+            o
+            for o in await self.backend.open_orders_answered()
+            if DISASTER_STOP_PCT > 0
+            and o.get("symbol") in (LONG_SYMBOL, SHORT_SYMBOL)
+            and o.get("orderRef") == ORDER_REF
+            and o.get("status") in WORKING_ORDER_STATES
+            and str(o.get("orderType")).startswith("STP")
+        ]
+        if stops:
+            stop = max(stops, key=lambda o: o["symbol"] in owned)  # the one of what is held
+            self._dstop = {
+                "id": stop["orderId"],
+                "symbol": stop["symbol"],
+                "shares": int(stop["quantity"]),
+                "placed": clock.monotonic() - POSITION_LAG_SECONDS,  # no fresh fill to wait for
+            }
+            log(f"[{stop['symbol']}] disaster stop {stop['orderId']} still working: kept")
+        await self._cancel_working_orders(LONG_SYMBOL, SHORT_SYMBOL)
+
     async def _cancel_working_orders(self, *symbols: str) -> int:
-        """Cancel this algo's still-working orders for the given symbols (one placed by hand
-        stays). Returns count.
+        """Cancel this algo's still-working orders for the given symbols (one placed by hand stays,
+        and the disaster stop it keeps). Returns count.
 
         Used to clear orphaned resting limits (the 06-26 run stacked up to 7
         live SELLs / accumulated to 2-3x the intended notional because unfilled
         DAY limits filled later)."""
         cancelled = 0
-        orders = await self.backend.open_orders()
-        if orders is None:
-            log(f"open orders unreadable: stray orders for {','.join(symbols)} not checked")
-            return 0
+        orders = await self.backend.open_orders_answered()
+        kept = self._dstop["id"] if self._dstop else None
 
         def own(o: dict) -> bool:
-            return o.get("symbol") in symbols and o.get("orderRef") == ORDER_REF
+            ours = o.get("symbol") in symbols and o.get("orderRef") == ORDER_REF
+            return ours and o.get("orderId") != kept
 
         for o in orders:
             if own(o) and o.get("status") in WORKING_ORDER_STATES:
@@ -644,10 +669,7 @@ class SoxlSoxsMomentumAlgo:
             f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT * 100:.1f}% cooldown={COOLDOWN_MINUTES}m "
             f"disaster stop={f'{DISASTER_STOP_PCT * 100:.1f}% (limit -{DISASTER_LIMIT_PCT * 100:.0f}%)' if DISASTER_STOP_PCT > 0 else 'off'}"
         )
-        # Before the stops of the last run are cancelled: the first cycle places a new one.
-        await self.backend.owned_positions_answered()
-        # Start clean: clear any leftover resting orders from a prior run.
-        await self._cancel_working_orders(LONG_SYMBOL, SHORT_SYMBOL)
+        await self._take_over_orders(await self.backend.owned_positions_answered())
         while self._running:
             try:
                 await self._cycle()

@@ -345,8 +345,8 @@ backend is down, 04:00-20:00 (IB ignores `outsideRth` on a plain stop, so it is
 a stop-limit; not the overnight session). It is cancelled, and the cancel
 confirmed, before every software exit; if the cancel doesn't land the algo
 doesn't sell (two sells could go out) and retries. A stop filled at IB starts
-the cooldown. After a restart the startup cancel clears the old one and the
-first cycle places a new one. Evidence (2026-11-25): replayed on
+the cooldown. A restart keeps the one still working, or replaces one that no
+longer fits once IB has confirmed its cancel. Evidence (2026-11-25): replayed on
 2026-04..11 with real quotes, 6% fired on 0 of ~900 trades; a 5-hour outage's
 1st-percentile loss fell from -13..-20% to about -6%. One paper test: the
 stop-limit triggered 71 s after a trade at its trigger on a thin evening, and
