@@ -389,7 +389,8 @@ contents (PR #88 wiped the backtest data this way).
 - Order tracking: open orders (`GET /orders/open`), one order's status /
   fills / rejection messages (`GET /orders/{order_id}`, which also carries an
   adjustable stop's `triggerPrice` / `adjustedStopPrice` / `adjustedOrderType` /
-  `adjustedTrailingAmount`), today's executions
+  `adjustedTrailingAmount`; one that finished before the last reconnect to TWS has no status report
+  any more: its fills come from `filledQuantity` and its executions, `order_service._progress`), today's executions
   with commissions and the fill's `liquidity` (`add` / `remove` / `routed`, IB's
   `lastLiquidity`: what a fill costs on Tiered; saved with the day's fills, and
   `scripts/preflight.py` prints the mix) and its order's arrival quote
