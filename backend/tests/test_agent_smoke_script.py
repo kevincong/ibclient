@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import agent_smoke
+import paper_checks
 from backtest import vclock
 
 from agents import config
@@ -41,7 +42,7 @@ def smoke(tmp_path, monkeypatch, capsys):
     """``smoke(prepare)``: (the report's lines, the broker, the excluded fills) of one ``orders`` run."""
     monkeypatch.setattr(agent_smoke, "Script", Script)
     monkeypatch.setattr(
-        agent_smoke, "check_health", lambda health: []
+        paper_checks, "check_health", lambda health: []
     )  # the simulator's is smaller
     monkeypatch.setattr(agent_smoke, "EXCLUDED", str(tmp_path / "excluded.json"))
 
@@ -106,7 +107,7 @@ def test_it_sends_nothing_off_paper_or_outside_the_session(smoke, monkeypatch, h
     good = {"mode": "paper_trading", "accounts": ["DU1"], "ib_connected": True, "session": "RTH"}
     good |= {"market_data": {"live": True}}
     assert check_health(good) == []
-    monkeypatch.setattr(agent_smoke, "check_health", lambda _: check_health(good | health))
+    monkeypatch.setattr(paper_checks, "check_health", lambda _: check_health(good | health))
     lines, broker, _ = smoke()
     assert len(lines) == 1 and lines[0].startswith("FAIL") and why in lines[0]
     assert "U1234567" not in lines[0] and broker.orders == {}

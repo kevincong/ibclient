@@ -38,7 +38,8 @@ sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "algo"), str(ROOT 
 import anthropic  # noqa: E402
 import httpx  # noqa: E402
 from backtest.redact import mask  # noqa: E402
-from fee_probe import EXCLUDED, add_exclusions, algo_symbols, check_health  # noqa: E402
+from fee_probe import EXCLUDED, add_exclusions  # noqa: E402
+from paper_checks import Report, flat, refusal  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from agents import config  # noqa: E402
@@ -55,18 +56,6 @@ from utils import BackendClient, OwnershipLedger  # noqa: E402
 
 OWNER = "agent_smoke"
 RISK_USD = 10.0  # a few shares
-
-
-class Report:
-    def __init__(self) -> None:
-        self.failed = 0
-
-    def __call__(self, ok: bool | None, what: str, detail: object = "") -> bool:
-        """``ok`` None: skipped."""
-        word = "SKIP" if ok is None else "PASS" if ok else "FAIL"
-        self.failed += ok is False
-        print(mask(f"{word}  {what}{f': {detail}' if detail != '' else ''}"))
-        return bool(ok)
 
 
 # --- always ---
@@ -185,20 +174,6 @@ class Script:
         )
 
 
-async def refusal(client: BackendClient, symbol: str) -> list[str]:
-    """Why no order may be sent (empty: go)."""
-    bad = check_health(await client.get("/health") or {})
-    algos = (await client.get("/algos/") or {}).get("data") or []
-    if symbol in algo_symbols(algos):
-        bad.append(f"{symbol} is an algo's")
-    if ((await client.positions_or_none() or {}).get(symbol) or {}).get("position"):
-        bad.append(f"{symbol} is held")
-    quote = await client.quote(symbol) or {}
-    if not quote.get("live") or not 5 <= (quote.get("bid") or 0) <= 100:
-        bad.append(f"{symbol} has no live price between $5 and $100")
-    return bad
-
-
 async def orders(report: Report, client: BackendClient, symbol: str, folder: Path) -> None:
     bad = await refusal(client, symbol)
     if not report(not bad, "paper orders allowed now", "; ".join(bad) or symbol):
@@ -271,28 +246,6 @@ async def orders(report: Report, client: BackendClient, symbol: str, folder: Pat
         await flat(report, client, symbol)
         fills = [f for f in await client.executions() or [] if f.get("orderRef") == f"algo:{OWNER}"]
         add_exclusions(EXCLUDED, fills, f"{now:%Y-%m-%d}", "agent smoke test")
-
-
-async def flat(report: Report, client: BackendClient, symbol: str) -> None:
-    """Close what is left and cancel this test's orders, then look."""
-
-    async def left() -> tuple[float, list]:
-        held = ((await client.positions_or_none() or {}).get(symbol) or {}).get("position") or 0
-        return held, [o for o in await client.open_orders_answered() if o["symbol"] == symbol]
-
-    held, rows = await left()
-    if held:
-        await client.close_symbol(symbol)
-    for o in rows if not held else (await left())[1]:
-        await client.cancel(o["orderId"])
-    for _ in range(10):
-        await asyncio.sleep(1)
-        held, rows = await left()
-        if not held and not rows:
-            break
-    report(
-        not held and not rows, "left flat, no order working", f"{held:g} shares, {len(rows)} orders"
-    )
 
 
 async def main() -> int:

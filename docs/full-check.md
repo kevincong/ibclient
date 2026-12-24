@@ -76,6 +76,14 @@ cancelled), a 1-share marketable buy, a protective stop, and `POST /positions/cl
 the stop and sell). It always ends flat with no working order on the symbol, and adds its fills to
 `excluded.json`. Cost: about $2 of commissions and the spread.
 
+Then the algos' own restarts and closes, in a stock that is also held by hand:
+
+```bash
+.venv/bin/python scripts/algo_smoke.py VZ           # same refusals; 39 small orders, 24 fill; a stock not traded that day
+```
+
+Pass: `OK` and exit 0. Cost: about $24 of (paper) commissions.
+
 Outside RTH, the venue check (also after IBKR changes its session routing, e.g. the 2026-12-06
 cutover from its `OVERNIGHT` venue to SMART):
 
