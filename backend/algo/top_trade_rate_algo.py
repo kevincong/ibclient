@@ -1876,6 +1876,7 @@ class TopTradeRateAlgo:
         """
         if 0 < broker_qty < pos.shares:
             sold = pos.shares - broker_qty
+            await self._forget_undersized_stop(pos)
             banked = pos.gain(pos.tp_price) * sold
             self.daily_pnl += banked
             pos.booked_pnl += banked
@@ -1927,6 +1928,21 @@ class TopTradeRateAlgo:
 
         if pos.trailing_placed:
             await self._maybe_widen_trail(pos, pnl_pct)
+
+    async def _forget_undersized_stop(self, pos: ActivePosition) -> None:
+        """A stop smaller than the position (TWS left SNDK's at 10 of 17, 12-22) that has filled
+        completely protects nothing more. Forget it before ``shares`` shrinks to what is left, or
+        its fill would later read as having closed that too (``BackendClient.exited``)."""
+        for name in ("hard_stop_id", "trailing_id"):
+            order_id = getattr(pos, name)
+            order = await self.backend.order(order_id) if order_id is not None else None
+            if (
+                order
+                and order.get("status") == "Filled"
+                and float(order.get("filled") or 0) < pos.shares
+            ):
+                setattr(pos, name, None)
+                log(f"[{pos.symbol}] stop {order_id} filled for fewer shares than were held")
 
     # --- software-managed protection (outside RTH) ---
 

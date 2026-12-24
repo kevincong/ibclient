@@ -72,6 +72,7 @@ from utils import (
     run_algo,
     session,
 )
+from utils.client import ORDER_DONE_STATES
 from utils.day_state import DayState
 
 ORDER_REF = algo_ref("gap_continuation")  # BackendClient(owner="gap_continuation") tags our orders
@@ -172,6 +173,12 @@ class ActivePosition:
     oca_group: str | None = None  # the stop's OCA group as TWS named it (GAP_EXIT_MOC)
     moc_id: int | None = None  # the accepted market-on-close order
     close_id: int | None = None  # the last after-hours close sent
+    closed: int = 0  # shares its earlier after-hours closes already closed
+
+    @property
+    def held(self) -> int:
+        """What is left to close. ``shares`` stays the entry's: the exit is booked over all of it."""
+        return self.shares - self.closed
 
     @property
     def risk(self) -> float:
@@ -540,12 +547,12 @@ class GapContinuationAlgo:
             action = "SELL" if pos.side > 0 else "BUY"
             await self.backend.quote(symbol)  # an arrival quote for execq (see _flatten_all)
             result = await self.backend.place_on_close(
-                symbol, action, pos.shares, oca_group=pos.oca_group, oca_type=MOC_OCA_TYPE
+                symbol, action, pos.held, oca_group=pos.oca_group, oca_type=MOC_OCA_TYPE
             )
             status = (result or {}).get("status")
             if result and result.get("orderId") and status not in DEAD_ORDER_STATES:
                 pos.moc_id = result["orderId"]
-                log(f"[{symbol}] MOC {action} {pos.shares} sent (OCA {pos.oca_group}, {status})")
+                log(f"[{symbol}] MOC {action} {pos.held} sent (OCA {pos.oca_group}, {status})")
             else:
                 pos.oca_group = None  # no second try: it closes at FLATTEN_AT
                 log(f"[{symbol}] MOC refused ({status}); closing at {FLATTEN_AT:%H:%M}")
@@ -580,7 +587,7 @@ class GapContinuationAlgo:
                 port is None
                 or (port.get("position") or 0) == 0
                 or await self.backend.exited(
-                    symbol, pos.shares, pos.stop_id, pos.moc_id, pos.close_id
+                    symbol, pos.held, pos.stop_id, pos.moc_id, pos.close_id
                 )
             ):
                 await self._handle_exit(pos, "moc" if pos.moc_id is not None else "close")
@@ -600,16 +607,44 @@ class GapContinuationAlgo:
         while the market is CLOSED (weekend, holiday): the next session's first cycle resends."""
         if session(now_ny()) == "CLOSED":
             return
+        if not await self._settle_last_close(pos):
+            return
         await self.backend.cancel(pos.stop_id)
         pos.stop_id = None
         await self.backend.quote(pos.symbol)
-        sent = await self.backend.close_symbol(pos.symbol, pos.side * pos.shares)
+        sent = await self.backend.close_symbol(pos.symbol, pos.side * pos.held)
         pos.close_id = self.backend.close_order.get(pos.symbol)
         log(
             f"[{pos.symbol}] after-hours close "
             + ("sent; booked once flat" if sent else self.backend.close_outcome(pos.symbol))
             + "; resent next cycle while held"
         )
+
+    async def _settle_last_close(self, pos: ActivePosition) -> bool:
+        """End the last after-hours close and count what it filled, so the next one asks only for
+        the rest: with shares bought by hand in the account, asking for all of them again would
+        sell those. False: nothing to send now (it closed the rest, or is still cancelling)."""
+        if pos.close_id is None:
+            return True
+        order = await self.backend.order(pos.close_id)
+        if order and order.get("status") not in ORDER_DONE_STATES:
+            await self.backend.cancel_confirmed(pos.close_id)
+            order = await self.backend.order(pos.close_id)
+        if order is None:
+            return True  # the backend no longer knows it (a restart): close what is held
+        if order.get("status") not in ORDER_DONE_STATES:
+            log(f"[{pos.symbol}] after-hours close {pos.close_id} still cancelling; next cycle")
+            return False
+        filled = int(order.get("filled") or 0)
+        pos.close_id = None
+        if filled:
+            pos.closed = min(pos.shares, pos.closed + filled)
+            self.backend.cap_owned(pos.symbol, pos.held)
+            log(f"[{pos.symbol}] after-hours close filled {filled}; {pos.held} left")
+        if pos.held:
+            return True
+        await self._handle_exit(pos, "close")
+        return False
 
     async def _flatten_all(self, keep_moc: bool = False) -> None:
         # With keep_moc a position whose MOC still works is left to the closing auction.
@@ -627,8 +662,10 @@ class GapContinuationAlgo:
     @order_work
     async def _close(self, pos: ActivePosition, reason: str) -> None:
         symbol = pos.symbol
-        if await self.backend.exited(symbol, pos.shares, pos.stop_id):
+        if await self.backend.exited(symbol, pos.held, pos.stop_id, pos.close_id):
             await self._handle_exit(pos, "stop")
+            return
+        if not await self._settle_last_close(pos):  # last night's, still held this morning
             return
         # Cancel-then-close: a live stop next to the closing order could
         # trade twice and flip the position.
@@ -639,7 +676,7 @@ class GapContinuationAlgo:
         # is, so 16 of the 17 closes of 11-30..12-03 went out unmeasured by `execq`. The
         # read only measures: the close goes out whatever it returns.
         await self.backend.quote(symbol)
-        if await self.backend.close_symbol(symbol, pos.side * pos.shares):
+        if await self.backend.close_symbol(symbol, pos.side * pos.held):
             await self._handle_exit(pos, reason)
         else:
             log(f"[{symbol}] EOD close {self.backend.close_outcome(symbol)}; will retry next tick")

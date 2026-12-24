@@ -156,10 +156,86 @@ def test_nothing_is_closed_once_its_stop_sold_everything(broker, make, module, c
     algo = make(module, cls)
     hold(broker, algo, mine=10, account=5)
     broker.orders[0]["_filled"] = 10
+    broker.status[STOP_ID] = "Filled"
     book, close = setup(algo)
     asyncio.run(close())
     assert broker.closes == [] and broker.positions[SYM]["position"] == 5
     assert not book and not algo.backend.ledger.shares(SYM)
+
+
+@pytest.mark.parametrize("module, cls, setup", CLOSES, ids=["orb", "gap", "ttr", "ttr-now"])
+def test_what_a_part_filled_stop_left_is_closed(broker, make, module, cls, setup):
+    """Its stop sold 6 of 10 and still works; the algo counts the 4 left (ttr after a positions
+    read, ORB and gap after a restart). The 6 sold don't make it flat."""
+    algo = make(module, cls)
+    hold(broker, algo, mine=4, account=4)
+    broker.orders[0]["_filled"] = 6
+    book, close = setup(algo)
+    book[SYM].shares = 4
+    asyncio.run(close())
+    assert broker.closes == [(SYM, 4)] and SYM not in broker.positions
+    assert STOP_ID in broker.cancelled and not book
+
+
+@pytest.mark.parametrize("slot", ["hard_stop_id", "trailing_id"])
+def test_ttr_a_stop_too_small_for_the_position_doesnt_end_it(broker, make, slot):
+    """TWS left a stop at 6 of 10 and it filled completely: the other 4 are still held."""
+    algo = make(ttr, "TopTradeRateAlgo")
+    hold(broker, algo, mine=4, account=4)
+    broker.orders[0]["_filled"] = 6
+    broker.status[STOP_ID] = "Filled"
+    book, close = ttr_close(algo)
+    pos = book[SYM]
+    pos.hard_stop_id = None
+    setattr(pos, slot, STOP_ID)
+
+    async def run():
+        await algo._manage_native(pos, 4, 0.0)
+        assert pos.shares == 4 and getattr(pos, slot) is None
+        await close()
+
+    asyncio.run(run())
+    assert broker.closes == [(SYM, 4)] and SYM not in broker.positions and not book
+
+
+@pytest.mark.parametrize("late", [0, 4])
+def test_gap_after_hours_close_asks_only_for_what_the_last_one_left(
+    broker, make, monkeypatch, late
+):
+    """The last close filled 6 of 10, and ``late`` more while it was cancelled; 5 more shares were
+    bought by hand and stay."""
+    monkeypatch.setattr(gap, "session", lambda now: "EXT")
+    algo = make(gap, "GapContinuationAlgo")
+    hold(broker, algo, mine=10, account=9 - late)
+    book, _ = gap_close(algo)
+    monkeypatch.setattr(algo, "_seconds_after_close", lambda: 600)
+    pos = book[SYM]
+    pos.stop_id, pos.close_id = None, 900
+    broker.orders.append(
+        {"symbol": SYM, "orderId": 900, "quantity": 10, "_kind": "x", "_filled": 6}
+    )
+    broker.cancel_ends[900] = ("Filled" if late else "Cancelled", 6 + late)
+    asyncio.run(algo._after_close())
+    assert broker.closes == ([] if late else [(SYM, 4)])
+    assert broker.positions[SYM]["position"] == 5 and 900 in broker.cancelled
+    assert algo.backend.ledger.shares(SYM) == (0 if late else 4)
+    assert (SYM not in book) if late else (pos.held == 4 and pos.shares == 10)
+
+
+def test_gap_after_hours_close_still_cancelling_isnt_doubled(broker, make, monkeypatch):
+    monkeypatch.setattr(gap, "session", lambda now: "EXT")
+    monkeypatch.setattr(client, "CANCEL_CONFIRM_SECONDS", 0)
+    algo = make(gap, "GapContinuationAlgo")
+    hold(broker, algo, mine=10, account=9)
+    book, _ = gap_close(algo)
+    monkeypatch.setattr(algo, "_seconds_after_close", lambda: 600)
+    book[SYM].close_id = 900
+    broker.orders.append(
+        {"symbol": SYM, "orderId": 900, "quantity": 10, "_kind": "x", "_filled": 6}
+    )
+    broker.cancel_ends[900] = ("PendingCancel", 6)
+    asyncio.run(algo._after_close())
+    assert not broker.closes and book[SYM].close_id == 900
 
 
 def test_gap_after_hours_close_isnt_sent_again_once_filled(broker, make, monkeypatch):
@@ -176,6 +252,7 @@ def test_gap_after_hours_close_isnt_sent_again_once_filled(broker, make, monkeyp
         broker.orders.append(
             {"symbol": SYM, "orderId": 900, "quantity": 10, "_kind": "x", "_filled": 10}
         )
+        broker.status[900] = "Filled"
         await algo._after_close()
 
     asyncio.run(run())

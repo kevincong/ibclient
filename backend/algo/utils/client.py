@@ -999,12 +999,19 @@ class BackendClient:
         """One of these exit orders of this algo (a stop, a trail, an on-close order, an earlier
         close) already closed all its ``shares`` (unsigned) of ``symbol``. Asked before a close: while the account
         also holds shares bought by hand its position doesn't go flat with the algo's, and the
-        close would sell those. The ledger then says it owns none."""
+        close would sell those. The ledger then says it owns none.
+
+        Only a finished order counts: a stop for 10 that has sold 6 is still working for the 4 left,
+        and its 6 say nothing about those 4."""
         for order_id in order_ids:
             if order_id is None:
                 continue
             order = await self.order(order_id)
-            if order and float(order.get("filled") or 0) >= shares:
+            if (
+                order
+                and order.get("status") == "Filled"
+                and float(order.get("filled") or 0) >= shares
+            ):
                 self.log(
                     f"[{symbol}] order {order_id} already closed all {shares}: nothing to close"
                 )
