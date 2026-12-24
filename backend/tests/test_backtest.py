@@ -66,13 +66,13 @@ def test_virtual_loop_skips_sleeps_and_drives_the_clock():
         await asyncio.gather(asyncio.sleep(30), asyncio.sleep(60))
         return start, now_ny(), clock.monotonic()
 
-    began = wall.monotonic()
+    began, before = wall.monotonic(), clock.time()
     start, end, mono = vclock.run(main(), OPEN)
     assert wall.monotonic() - began < 2
     assert start == datetime(2026, 11, 13, 9, 30, tzinfo=NY)
     assert (end - start).total_seconds() == pytest.approx(3660, abs=0.01)
     assert mono == pytest.approx(OPEN + 3660, abs=0.01)
-    assert abs(clock.time() - wall.time()) < 5  # the real clock is back
+    assert abs(clock.time() - before) < 5  # the clock from before is back
 
 
 def test_virtual_loop_timeouts_fire_in_simulated_time():
