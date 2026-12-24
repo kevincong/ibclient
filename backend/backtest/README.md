@@ -726,8 +726,8 @@ modelled book behind the same `MarketSim.book()` call.
 
 Minute bars hide what an exit needs: a gain that lasts 20 seconds. `python -m
 backtest exits fetch --days DAY,...` pulls IB's 5-second `BID_ASK` and `TRADES`
-bars for every journal trade's window (entry to exit + 60 min, capped at 15:56,
-merged per symbol-day; 11 s apart for IB's pacing) into `data/ttr_5s/<day>/`.
+bars for every journal trade's window (entry to exit + 60 min, capped at 15:56
+or 12:56 on an early close, merged per symbol-day; 11 s apart for IB's pacing) into `data/ttr_5s/<day>/`.
 `python -m backtest exits replay --days ... [--ladder ...]` replays each real
 trade from its real entry along those bars (1-minute `ttr_dyn` bars where they
 end), with the stop, trail trigger and trail start the algo really placed (read
