@@ -57,14 +57,14 @@ _resync_count = 0  # account-update re-requests on this backend's life
 POSITIONS_LAG_S = 2.1
 
 
-async def _position_list_settled(symbol: str) -> None:
-    """Wait until the stock's latest fill is ``POSITIONS_LAG_S`` old, at most that long: a close that
-    reads the list earlier finds no position, or takes an algo's part of one for all of it and
-    cancels the others' stops too."""
+async def _position_list_settled(symbol: str | None = None) -> None:
+    """Wait until the latest fill of the stock (None: of any) is ``POSITIONS_LAG_S`` old, at most
+    that long: a close that reads the list earlier finds no position, or takes an algo's part of
+    one for all of it and cancels the others' stops too."""
     times = [
         f.time
         for f in ib_connection.get_ib().fills()
-        if f.contract.symbol == symbol and f.contract.secType == "STK"
+        if symbol in (None, f.contract.symbol) and f.contract.secType == "STK"
     ]
     if times:
         wait = POSITIONS_LAG_S - (clock.now(UTC) - max(times)).total_seconds()
@@ -433,6 +433,9 @@ class PositionService:
 
         for _ in range(CLOSE_ALL_PASSES):
             positions = todo()
+            if not positions:  # nothing left, or not listed yet: an entry filled a moment ago
+                await _position_list_settled()
+                positions = todo()
             if not positions:
                 break
             for position in positions:

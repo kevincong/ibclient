@@ -312,7 +312,8 @@ contents (PR #88 wiped the backtest data this way).
   cache shows no other client's order on and refuses the rest, `Refused`; it re-reads the positions after each pass, up to 3, for
   ones an algo opened meanwhile (the algos keep running) and reports what is left, `Residual`); a quick order against a position cancels its resting exits first,
   as a close does, under the same lock); `position_service` closes positions (one close at a time per contract,
-  `close_lock`, so two closes of one position can't both sell it; first cancels this process's
+  `close_lock`, so two closes of one position can't both sell it; one within 2 s of a fill in the stock waits until
+  TWS's position list, which can miss a fill that long, shows it (`POSITIONS_LAG_S`); first cancels this process's
   working orders on the contract: the exit side — e.g. protective stops, an earlier close; one already being
   cancelled is only waited for, IB refuses a second cancel, 10148 — and the same side, e.g. a partly
   filled entry whose remainder would reopen it unprotected; a cancel IB hasn't confirmed within 3 s

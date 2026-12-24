@@ -12,7 +12,7 @@ import opening_range_breakout_algo as orb
 import order_flow_imbalance_algo as ofi
 import pytest
 import top_trade_rate_algo as ttr
-from ib_async import Stock
+from ib_async import Option, Stock
 
 import utils
 import utils.client as client
@@ -87,7 +87,9 @@ def lagging(ib_broker, monkeypatch):  # noqa: F811
     def install(shown, held, ago):
         monkeypatch.setattr(position_mod, "POSITIONS_LAG_S", 0.1)
         ib, filled = ib_broker(shown), datetime.now(UTC) - timedelta(seconds=ago)
-        ib.fills = lambda: [SimpleNamespace(contract=AAPL, time=filled)]
+        option = Option("AAPL", "20261218", 200, "C", "SMART", conId=999)
+        fills = [(AAPL, filled), (AAPL, filled - timedelta(hours=1)), (option, datetime.now(UTC))]
+        ib.fills = lambda: [SimpleNamespace(contract=c, time=t) for c, t in fills]
         late = filled + timedelta(seconds=0.1)
         ib.positions = lambda: held if datetime.now(UTC) >= late else shown
         return ib
@@ -107,6 +109,12 @@ def test_a_position_opened_a_moment_ago_is_found(lagging):
     assert _close(None)["quantity"] == 3
 
 
+def test_the_kill_switch_closes_a_position_opened_a_moment_ago(lagging):
+    ib = lagging([], [_pos(AAPL, 3)], ago=0.02)
+    rows = asyncio.run(position_service.close_all_positions())
+    assert [(r["symbol"], r["quantity"]) for r in rows] == [("AAPL", 3)] and len(ib.placed) == 1
+
+
 @pytest.mark.parametrize("ago, waits", [(3600, 0), (0.11, 0), (0.05, 0.05), (-30, 0.1)])
 def test_a_close_waits_only_after_a_fresh_fill(lagging, monkeypatch, ago, waits):
     lagging([_pos(AAPL, 5)], [_pos(AAPL, 5)], ago)
@@ -121,6 +129,8 @@ def test_a_close_waits_only_after_a_fresh_fill(lagging, monkeypatch, ago, waits)
     assert sum(slept) == pytest.approx(waits, abs=0.02) and len(slept) == bool(waits)
     asyncio.run(position_mod._position_list_settled("MSFT"))  # another stock's fill
     assert len(slept) == bool(waits)
+    asyncio.run(position_mod._position_list_settled())  # any stock's
+    assert len(slept) == 2 * bool(waits)
 
 
 def test_a_position_on_the_other_side_isnt_the_callers(ib_broker):  # noqa: F811
