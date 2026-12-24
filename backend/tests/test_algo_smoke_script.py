@@ -24,7 +24,7 @@ from app.core import clock
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.services import data_feed, order_service
+from app.services import data_feed, order_service, position_service
 from app.services.market_service import market_service
 from tests.test_agents_workflow import Broker
 from utils import BackendClient, OwnershipLedger, run_logger
@@ -69,7 +69,10 @@ class FakeIB(Broker):
         )  # fmt: skip
         report = SimpleNamespace(execId=execution.execId, commissionAndFees=1.0, realizedPNL=0.0)
         fill = SimpleNamespace(
-            contract=trade.contract, execution=execution, commissionReport=report
+            contract=trade.contract,
+            execution=execution,
+            commissionReport=report,
+            time=execution.time,
         )
         trade.fills.append(fill)
         self.done.append(fill)
@@ -112,6 +115,7 @@ def smoke(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(data_feed, "market_data_status", lambda: {"live": True})
     monkeypatch.setattr(data_feed, "schedule_probe", lambda: None)
     monkeypatch.setattr(client_module, "POSITIONS_PAUSE", 0.001)
+    monkeypatch.setattr(position_service, "POSITIONS_LAG_S", 0)  # the fake IB's list never lags
     monkeypatch.setattr("utils.fills.EXIT_FILL_PAUSE", 0)
     monkeypatch.setattr(algo_smoke.Smoke, "pause", 0.001)
     monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path))
