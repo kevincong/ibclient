@@ -29,6 +29,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/news/providers`, `/news/headlines/{symbol}`, `/news/article/{provider}/{id}` | News |
 | GET  | `/watchlist/`, `/watchlist/{name}`, `/watchlist/most-active`, `/watchlist/top-trade-rate` | Watchlists and scanners |
 | GET  | `/algos/`, `/algos/{key}/log` | Algo status, owned symbols, log tail |
+| GET  | `/agents/decisions?day=` | What the trading agents read that day, what they decided and why, what it cost, how their forecasts ended |
 | POST | `/algos/{key}/start`, `/algos/{key}/stop?flatten=` | Start (optional `sessions`) / stop / stop & flatten |
 | GET  | `/positions/hedge/{symbol}?quantity=` | Protective stop (2 x ATR) and a VOO / QQQM market hedge sized by beta, with commissions |
 | GET  | `/watchlist/scan/{scan_code}`, `/watchlist/scan-codes` | Any of IB's stock scanners (`HIGH_OPEN_GAP`, `HOT_BY_VOLUME`, ...) with filters; the list of codes |

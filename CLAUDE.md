@@ -629,6 +629,9 @@ contents (PR #88 wiped the backtest data this way).
   running or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT
   (stop, positions keep their broker stops) or, with `?flatten=true`, SIGUSR1
   (the algo closes only its own positions, then exits)
+- Agents (`GET /agents/decisions?day=`, `services/agent_service.py`): a row per piece of news the agents read (first look +
+  study) and per review of a position: decision, forecast, reason, order or refusal, cost, how the forecast ended; read from
+  their journal files (`backtest/data/agent_desk`), never by importing `agents` (its SDK isn't in the Docker image)
 - Backtests (`/backtests/*`, `services/backtest_service.py`; no IB needed):
   `GET /backtests/` lists the result folders (`backend/backtest/results/`,
   made here or on the command line; research folders there without a run's
@@ -707,6 +710,8 @@ contents (PR #88 wiped the backtest data this way).
   checkboxes for top trade rate), Stop, Stop & flatten; a flask button opens
   the new-backtest form for that algo; the recorders are a separate "Data
   recorders" list (last write, amber when `recording.stale`)
+- Agent decisions card (`AgentCard.jsx`, below the algo cards, hidden until an agent has decided something): a day's
+  decisions with reasons, orders and cost; Studied / Trades / All (with the routine ones)
 - Paper scorecard card (`ScorecardCard.jsx`, below the algo cards): every
   algo's real paper trades after commissions per saved day and so far, net
   per trade vs its expectation and the check badges (and per algo the e2e

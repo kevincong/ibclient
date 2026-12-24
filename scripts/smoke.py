@@ -297,6 +297,7 @@ class Smoke:
         c("GET", "/algos/")
         c("GET", "/algos/top_trade_rate/log?lines=20")
         c("GET", "/algos/nope/log", expect=(404,))
+        c("GET", "/agents/decisions", nonempty=False)
         bt = c("GET", "/backtests/")
         c("GET", "/backtests/scorecard")
         runs = ((bt or {}).get("data") or {}).get("runs") or []

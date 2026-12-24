@@ -29,7 +29,8 @@ echo 'SEC_USER_AGENT=Your Name you@example.com' >> .env     # the SEC wants to k
 python scripts/agent_smoke.py              # free: checks all of this
 ```
 
-Then press **Start** on the dashboard's Agent Desk card. The log on the card says what it decided and why:
+Then press **Start** on the dashboard's Agent Desk card. The **Agent decisions** card below shows what it read,
+what it decided and why, and what that cost. Its log says the same as it happens:
 
 ```
 looked at the stocks of 48 filings: 31 to study
