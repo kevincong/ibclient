@@ -389,7 +389,8 @@ contents (PR #88 wiped the backtest data this way).
 - Order tracking: open orders (`GET /orders/open`), one order's status /
   fills / rejection messages (`GET /orders/{order_id}`, which also carries an
   adjustable stop's `triggerPrice` / `adjustedStopPrice` / `adjustedOrderType` /
-  `adjustedTrailingAmount`), today's executions
+  `adjustedTrailingAmount`; one that finished before the last reconnect to TWS has no status report
+  any more: its fills come from `filledQuantity` and its executions, `order_service._progress`), today's executions
   with commissions and the fill's `liquidity` (`add` / `remove` / `routed`, IB's
   `lastLiquidity`: what a fill costs on Tiered; saved with the day's fills, and
   `scripts/preflight.py` prints the mix) and its order's arrival quote
@@ -649,7 +650,9 @@ contents (PR #88 wiped the backtest data this way).
   re-priced at IBKR Fixed (`pnl_fixed`: the expectations were written under Fixed; the paper
   account still bills Fixed, every saved day 11-24..12-02, so the two agree), the line also shows what IB charged
   and the net at Tiered (`all_net_tiered`, each order re-priced from its fills' liquidity: what the
-  trades net on the live account's Tiered plan, whatever paper bills)
+  trades net on the live account's Tiered plan, whatever paper bills); `account` = the day as TWS shows it (base
+  currency, every trade and the open positions' move) and its parts in USD, as of the day's last save before its
+  after-hours session ended (`later` = fills since)
 
 **Frontend (single-page trading desk, see `frontend/README.md`):**
 - Top bar: mode, TWS / IB-server / live-data status (red banner naming what a
@@ -706,8 +709,8 @@ contents (PR #88 wiped the backtest data this way).
 - Paper scorecard card (`ScorecardCard.jsx`, below the algo cards): every
   algo's real paper trades after commissions per saved day and so far, net
   per trade vs its expectation and the check badges (and per algo the e2e
-  test fills left out and lots dropped after an early save); a day picker; today
-  appears once `python -m backtest scorecard` saved it after the close
+  test fills left out and lots dropped after an early save); a day picker; how TWS's figure for
+  the day fits the total; today appears once `python -m backtest scorecard` saved it after the close
 - Backtests panel (`BacktestPanel.jsx`, charts in `BacktestCharts.jsx`): run
   list, New backtest / sweep form, and per run the headline stats, equity
   curve by trade, daily P&L bars, P&L by symbol / exit type / side, the

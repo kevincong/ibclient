@@ -8,7 +8,7 @@ from app.core.config import get_quick_order_amount
 from app.core.contracts import contracts
 from app.core.errors import AppError, BadRequestError, NotConnectedError, NotFoundError
 from app.core.ib_connection import ib_connection, ib_request
-from app.core.ib_numbers import num
+from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
@@ -39,6 +39,27 @@ def option_terms(contract) -> dict:
     }
 
 
+def _progress(trade) -> dict:
+    """How much of an order is done.
+
+    After a reconnect (a backend restart, TWS's nightly one) IB lists the day's finished orders
+    again without their status report: ``orderStatus.filled`` stays None and a filled order's
+    ``totalQuantity`` is 0. Read as they are, all 154 filled orders of 2026-12-23 were "Filled,
+    0 of 0". Their count is in the order's own ``filledQuantity``, the price in the executions."""
+    o, s = trade.order, trade.orderStatus
+    total, filled = qty(o.totalQuantity), num(s.filled)
+    remaining, price = qty(s.remaining), qty(s.avgFillPrice)
+    if filled is None:
+        filled = qty(o.filledQuantity)
+        total = total or filled
+        remaining = total - filled
+        # A combo's legs are executions too, at their own prices.
+        own = [f.execution for f in trade.fills if f.contract.secType == trade.contract.secType]
+        if shares := sum(qty(e.shares) for e in own):
+            price = round(sum(qty(e.shares) * qty(e.price) for e in own) / shares, 6)
+    return {"quantity": total, "filled": filled, "remaining": remaining, "avgFillPrice": price}
+
+
 def trade_info(trade) -> dict:
     """Full status of one order: identity, prices, fill progress, and any
     IB messages (rejection reasons arrive as error log entries)."""
@@ -64,7 +85,6 @@ def trade_info(trade) -> dict:
         or None,
         "action": o.action,
         "orderType": o.orderType,
-        "quantity": num(o.totalQuantity) or 0.0,
         "limitPrice": _price(o.lmtPrice),
         "auxPrice": _price(o.auxPrice),
         "trailingPercent": _price(o.trailingPercent),
@@ -82,9 +102,7 @@ def trade_info(trade) -> dict:
         "ocaGroup": tws.ocaGroup or None,
         "ocaType": tws.ocaType or None,
         "status": s.status,
-        "filled": float(s.filled or 0),
-        "remaining": float(s.remaining or 0),
-        "avgFillPrice": float(s.avgFillPrice or 0.0),
+        **_progress(trade),
         "messages": [e.message for e in trade.log if e.errorCode],
     }
 

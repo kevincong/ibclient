@@ -27,12 +27,17 @@ window, and pairing a later day's fills with it misprices both (11-25's SOXL
 lot made soxl's 11-27 read +163 instead of +47). Those lots are dropped from
 the algo's trades and reported (``dropped``). The save time of each day is kept
 in ``saved.json`` (the file's modification time for days saved before it).
+
+TWS's figure for the day is another one: in the account's currency, with every
+trade and the move of the open positions. ``account.json`` keeps it per day, and
+the report says how the two fit together.
 """
 
+import contextlib
 import json
 import os
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from app.core import stop_fills
 from app.core.market_calendar import (
@@ -51,6 +56,8 @@ EXECUTIONS_DIR = os.path.join(DATA_DIR, "executions")
 PREFIX = ALGO_PREFIX
 EXCLUDED = "excluded.json"
 SAVED = "saved.json"
+ACCOUNT = "account.json"
+SETTLE = timedelta(minutes=1)
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 
 
@@ -119,16 +126,20 @@ def save(folder: str, executions: list[dict]) -> dict[str, int]:
         out[day] = len(rows)
     if out:
         now = datetime.now(NY).isoformat(timespec="seconds")
-        _write_saved_at(folder, {**_saved_at(folder), **{day: now for day in out}})
+        _write(folder, SAVED, {**_saved_at(folder), **{day: now for day in out}})
     return out
 
 
-def _saved_at(folder: str) -> dict[str, str]:
+def _read(folder: str, name: str) -> dict:
     try:
-        with open(os.path.join(folder, SAVED)) as f:
+        with open(os.path.join(folder, name)) as f:
             return json.load(f)
     except FileNotFoundError:
         return {}
+
+
+def _saved_at(folder: str) -> dict[str, str]:
+    return _read(folder, SAVED)
 
 
 def last_session_end(day: str) -> datetime | None:
@@ -163,18 +174,70 @@ def incomplete_days(folder: str, days: list[str]) -> list[str]:
         if saved < end:
             out.append(day)
     if learned:
-        _write_saved_at(folder, {**stamps, **learned})
+        _write(folder, SAVED, {**stamps, **learned})
     return out
 
 
-def _write_saved_at(folder: str, stamps: dict[str, str]) -> None:
-    try:
-        tmp = os.path.join(folder, SAVED) + ".tmp"
+def _write(folder: str, name: str, data: dict) -> None:
+    """A file beside the days' fills. A folder that can't be written goes without it."""
+    tmp = os.path.join(folder, name) + ".tmp"
+    with contextlib.suppress(OSError):
+        os.makedirs(folder, exist_ok=True)
         with open(tmp, "w") as f:
-            json.dump(stamps, f, indent=1, sort_keys=True)
-        os.replace(tmp, os.path.join(folder, SAVED))
-    except OSError:
-        pass  # a read-only folder: the file times still serve
+            json.dump(data, f, indent=1, sort_keys=True)
+        os.replace(tmp, os.path.join(folder, name))
+
+
+def account_today(
+    pnl: list[dict], summary: list[dict], fills: list[dict], now: datetime
+) -> dict | None:
+    """The day as TWS shows it, from ``/account/pnl`` and ``/account/profile``: in the account's
+    currency, every closed trade and the open positions' move included. None when IB hasn't said;
+    once the day's last session has ended, when IB's figures turn to the next trading day's
+    (2026-12-23: between 19:11 and 20:18); and within a minute of one of ``fills``
+    (``/orders/executions``), when they are off by hundreds for some seconds."""
+    end = last_session_end(str(now.date()))
+    if end is None or now >= end or any(now - _when(f["time"]) < SETTLE for f in fills):
+        return None
+    currencies = {r["currency"] for r in summary if r["tag"] == "NetLiquidation"}
+    if not pnl or len(currencies) != 1 or any(r["dailyPnL"] is None for r in pnl):
+        return None
+    base = currencies.pop()
+    rates = [r["value"] for r in summary if (r["tag"], r["currency"]) == ("ExchangeRate", "USD")]
+    rate = 1.0 if base == "USD" else rates[0] if rates else 0.0
+    if not rate:
+        return None
+    daily = sum(r["dailyPnL"] for r in pnl)
+    closed = sum(r["realizedPnL"] or 0.0 for r in pnl)
+    return {
+        "base": base,
+        "daily": round(daily, 2),
+        "daily_usd": round(daily / rate, 2),
+        "closed_usd": round(closed / rate, 2),
+        "rest_usd": round((daily - closed) / rate, 2),
+    }
+
+
+def account_line(a: dict) -> str:
+    """How TWS's figure and the scorecard's total (USD, closed trades only) fit together."""
+    usd = "" if a["base"] == "USD" else f" = {a['daily_usd']:+,.2f} USD"
+    return (
+        f"{a['daily']:+,.2f} {a['base']}{usd}: closed trades {a['closed_usd']:+,.2f} (test and manual "
+        f"ones too), the rest, mostly open positions, {a['rest_usd']:+,.2f}"
+    )
+
+
+def load_account(folder: str, day: str) -> dict | None:
+    """The day's figures as last saved; ``later``: how many of its fills came after them."""
+    if (account := _read(folder, ACCOUNT).get(day)) is None:
+        return None
+    at = datetime.fromisoformat(account["at"])
+    return account | {"later": sum(_when(f["time"]) > at for f in load(folder, day))}
+
+
+def save_account(folder: str, account: dict, now: datetime) -> None:
+    at = now.isoformat(timespec="seconds")
+    _write(folder, ACCOUNT, _read(folder, ACCOUNT) | {str(now.date()): {"at": at, **account}})
 
 
 def drop_open_lots(fills: list[dict], day: str) -> tuple[list[dict], list[dict]]:
@@ -465,7 +528,7 @@ def build(folder: str, day: str, live: list[dict] | None = None) -> list[dict]:
     return out
 
 
-def format_report(day: str, rows: list[dict], days: int) -> str:
+def format_report(day: str, rows: list[dict], days: int, account: dict | None = None) -> str:
     lines = [
         f"paper scorecard {day} (net of commissions, USD; {days} saved day(s))",
         f"  {'algo':<22}{'trades':>7}{'net':>9}{'fees':>8}{'open':>6}  | so far",
@@ -481,6 +544,9 @@ def format_report(day: str, rows: list[dict], days: int) -> str:
         f"  {'total':<22}{sum(r['trades'] for r in rows):>7}"
         f"{sum(r['net'] for r in rows):>+9.2f}{sum(r['fees'] for r in rows):>8.2f}"
     )
+    if account:
+        later = f", before {account['later']} later fill(s)" if account["later"] else ""
+        lines.append(f"  TWS at {account['at'][11:16]}{later}: {account_line(account)}")
     waiting = sum(status == "WAIT" for r in rows for status, _ in r["checks"])
     gaps = rows[0]["incomplete_days"] if rows else []
     if gaps:

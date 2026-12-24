@@ -115,7 +115,8 @@ standalone algos.
   today's): the picked day's trades and net, all trades, net and fees so far,
   net per trade against the expectation the algo was given before its paper
   run, open lots, and the forward-test checks (in range / outside / wait;
-  hover a badge for its numbers).
+  hover a badge for its numbers). A line below the table says how TWS's figure for
+  the day (the account's currency, open positions included) fits the total.
 - **Backtests**: every result folder of the backtester
   (`backend/backtest/results/`, whether started here or with `python -m
   backtest`), newest first. **New backtest** (or the flask button on an algo
