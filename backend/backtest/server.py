@@ -180,7 +180,7 @@ class SimBackend:
             if head == "orders" and len(tail) == 1:
                 return await self._order(tail[0], body or {}, ref)
             if head == "positions" and tail[:1] == ["close"] and len(tail) == 2:
-                return await self._close(tail[1].upper(), ref)
+                return await self._close(tail[1].upper(), ref, (body or {}).get("shares"))
         raise ApiError(404, f"{method} {path} is not simulated")
 
     # --- market data ---
@@ -421,12 +421,14 @@ class SimBackend:
             **extra,
         }
 
-    async def _close(self, symbol: str, ref: str | None) -> dict:
+    async def _close(self, symbol: str, ref: str | None, shares: int | None = None) -> dict:
         """POST /positions/close: cancel the resting exits, then a market
-        order in RTH, else a marketable limit off the touch."""
+        order in RTH, else a marketable limit off the touch. ``shares`` (signed): at most those."""
         broker = self.broker
         broker.advance(clock.time())
-        if symbol not in broker.positions:
+        if symbol not in broker.positions or (
+            shares is not None and (shares > 0) != (broker.positions[symbol].qty > 0)
+        ):
             raise ApiError(404, f"No stock position found for symbol: {symbol}")
         exit_action = "SELL" if broker.positions[symbol].qty > 0 else "BUY"
         cancelled = []
@@ -446,7 +448,8 @@ class SimBackend:
                 "status": "AlreadyFlat",
                 "cancelledOrders": cancelled,
             }
-        base = {"symbol": symbol, "action": exit_action, "quantity": abs(pos.qty), "ref": ref}
+        quantity = abs(pos.qty) if shares is None else min(abs(pos.qty), abs(shares))
+        base = {"symbol": symbol, "action": exit_action, "quantity": quantity, "ref": ref}
         name = session(datetime.fromtimestamp(now, NY))
         if name == "RTH":
             order, order_type, limit = broker.place(now, type="MKT", **base), "MARKET", None

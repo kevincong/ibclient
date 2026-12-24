@@ -132,6 +132,7 @@ class BackendClient:
         # path -> [first failure (monotonic), failures, last logged (monotonic)]
         self._failing: dict[str, list[float]] = {}
         self._last_positions: dict[str, dict] = {}
+        self.close_order: dict[str, int] = {}  # symbol -> the order of its last accepted close
         self._flat_on_close: set[str] = set()  # symbols whose last close found no position
         # Sent with every request (not baked into the client), so the tag
         # survives anything that swaps self.http.
@@ -570,7 +571,17 @@ class BackendClient:
         if order_id is None:
             return filled, avg_fill_price
         await self.cancel(order_id)
-        final = await self.order(order_id)
+        # The fill is final only once IB has ended the order: a read right after the cancel was
+        # sent missed shares filled on the way, held then with no stop and in no ledger.
+        deadline = clock.monotonic() + CANCEL_CONFIRM_SECONDS
+        while True:
+            final = await self.order(order_id)
+            ended = final is not None and final.get("status") in ORDER_DONE_STATES
+            if ended or clock.monotonic() >= deadline:
+                break
+            await asyncio.sleep(CANCEL_POLL_SECONDS)
+        if not ended:
+            self.log(f"order {order_id}: cancel not confirmed, counting the fills reported so far")
         if final:
             final_filled = int(final.get("filled") or 0)
             if final_filled > filled:
@@ -949,8 +960,10 @@ class BackendClient:
 
     # --- position exits ---
 
-    async def close_symbol(self, symbol: str) -> bool:
-        """Close the account's whole stock position in ``symbol``; True once the close is sent.
+    async def close_symbol(self, symbol: str, shares: int | None = None) -> bool:
+        """Close the stock position in ``symbol``; True once the close is sent. ``shares`` (signed:
+        + long, - short) = at most those, what an algo holds itself; without it the account's
+        whole position, shares bought by hand included.
 
         A 404 means the backend's positions hold none, usually because a stop or the algo's
         own exit flattened it a moment earlier (top trade rate's session-end flattens: ABNB
@@ -959,11 +972,12 @@ class BackendClient:
         an empty position list is not proof enough to forget a position."""
         path = f"/positions/close/{symbol}"
         try:
-            r = await self._send_post(path)
+            r = await self._send_post(path, None if shares is None else {"shares": shares})
         except Exception as e:
             self.log(f"POST {path} failed: {describe(e)}")
             return False
         self._flat_on_close.discard(symbol)
+        self.close_order.pop(symbol, None)
         if r.status_code == 404:
             self._flat_on_close.add(symbol)
             self.log(f"close {symbol}: the account holds no {symbol} position (already flat?)")
@@ -974,7 +988,36 @@ class BackendClient:
         except Exception as e:
             self.log(f"POST {path} failed: {describe(e)}")
             return False
-        return bool(resp and resp.get("success"))
+        if not resp or not resp.get("success"):
+            return False
+        order_id = (resp.get("data") or {}).get("orderId")
+        if order_id is not None:
+            self.close_order[symbol] = order_id
+        return True
+
+    async def exited(self, symbol: str, shares: int, *order_ids: int | None) -> bool:
+        """One of these exit orders of this algo (a stop, a trail, an on-close order, an earlier
+        close) already closed all its ``shares`` (unsigned) of ``symbol``. Asked before a close: while the account
+        also holds shares bought by hand its position doesn't go flat with the algo's, and the
+        close would sell those. The ledger then says it owns none.
+
+        Only a finished order counts: a stop for 10 that has sold 6 is still working for the 4 left,
+        and its 6 say nothing about those 4."""
+        for order_id in order_ids:
+            if order_id is None:
+                continue
+            order = await self.order(order_id)
+            if (
+                order
+                and order.get("status") == "Filled"
+                and float(order.get("filled") or 0) >= shares
+            ):
+                self.log(
+                    f"[{symbol}] order {order_id} already closed all {shares}: nothing to close"
+                )
+                self.cap_owned(symbol, 0)
+                return True
+        return False
 
     def close_found_flat(self, symbol: str) -> bool:
         """The last ``close_symbol`` of ``symbol`` was refused because the account held none."""

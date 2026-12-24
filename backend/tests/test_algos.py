@@ -1286,7 +1286,8 @@ def _ofi_scalp(broker, monkeypatch, shares=10, entry=500.0):
     }  # fmt: skip
     broker.orders.append(stop)
     broker.positions["SPY"] = {"symbol": "SPY", "position": shares, "avgCost": entry}
-    scalp = ofi.Scalp("SPY", shares, entry, FAKE_NOW, hard_stop_id=77)
+    algo.backend.ledger.add("SPY", shares)
+    scalp = ofi.Scalp("SPY", shares, entry, FAKE_NOW - timedelta(seconds=30), hard_stop_id=77)
     algo.active["SPY"] = scalp
     return ofi, algo, scalp, stop
 

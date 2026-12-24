@@ -2,6 +2,7 @@ from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.common import Symbol
+from app.models.order_models import ClosePositionRequest
 from app.services.hedge_service import hedge_service
 from app.services.position_service import NOT_CLOSED, position_service
 
@@ -25,8 +26,8 @@ async def get_hedge(
 
 
 @router.post("/close/{symbol}")
-async def close_position(symbol: Symbol):
-    return ok(await position_service.close_position(symbol))
+async def close_position(symbol: Symbol, req: ClosePositionRequest | None = None):
+    return ok(await position_service.close_position(symbol, req.shares if req else None))
 
 
 @router.post("/close-all")

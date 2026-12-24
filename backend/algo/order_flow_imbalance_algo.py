@@ -57,6 +57,7 @@ SYMBOLS = [s.strip().upper() for s in os.environ.get("OFI_SYMBOLS", "SPY").split
 # Cadence / session. Skips the opening rotation (the book is theater until
 # ~9:45) and stops entering before the closing auction imbalances take over.
 POLL_SECONDS = 2.0
+ENTRY_SETTLE_SECONDS = 15  # a fresh fill may be missing from the positions this long
 ENTRY_START = time(9, 45)
 ENTRY_END = time(15, 30)
 FLATTEN_AT = time(15, 50)
@@ -290,9 +291,23 @@ class OrderFlowImbalanceAlgo:
     async def _exit(self, scalp: Scalp, bid: float | None, reason: str) -> None:
         """Cancel the disaster stop, then sell what is still held at a
         bid-crossing limit. Cancel-then-place — a live SELL stop plus our SELL
-        limit would over-sell."""
+        limit would over-sell. Never more than the account still holds of this
+        algo's shares: a flatten-all or a close by hand may have sold them, and selling
+        them again would open a short."""
+        owned = await self.backend.owned_positions()
+        if owned is None:
+            log(f"[{scalp.symbol}] {reason} exit: positions unreadable; retried next poll")
+            return
+        held = int((owned.get(scalp.symbol) or {}).get("position") or 0)
+        age = (now_ny() - scalp.entry_time).total_seconds()
+        if held < scalp.shares and age < ENTRY_SETTLE_SECONDS:
+            return  # the fill may not be in the positions yet: retried next poll
         if not await self._retire_stop(scalp):
             return
+        if held < scalp.shares:
+            await self._sold_elsewhere(scalp, scalp.shares - max(held, 0), bid)
+            if not scalp.shares:
+                return
 
         if bid is None:
             quote = await self.backend.quote(scalp.symbol)
@@ -311,6 +326,16 @@ class OrderFlowImbalanceAlgo:
             scalp.hard_stop_id = await self.backend.place_stop(scalp.symbol, scalp.shares, disaster)
             return
         self._closed(scalp, exit_price, reason)
+
+    async def _sold_elsewhere(self, scalp: Scalp, gone: int, bid: float | None) -> None:
+        """Book ``gone`` shares someone else sold (a flatten-all, a close by hand), at an
+        estimate: their fills carry another tag."""
+        price = bid or scalp.entry_price
+        self._bank(scalp, gone, price)
+        self.backend.cap_owned(scalp.symbol, scalp.shares)
+        log(f"[{scalp.symbol}] {gone} shares were sold elsewhere, ~@ {price:.2f} est.")
+        if not scalp.shares:
+            self._closed(scalp, price, "sold elsewhere")
 
     async def _retire_stop(self, scalp: Scalp) -> bool:
         """Cancel the disaster stop (confirmed) and account for anything it already sold:
