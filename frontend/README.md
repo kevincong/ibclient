@@ -110,6 +110,10 @@ standalone algos.
   quiet for longer than its limit in a session it should record turns amber
   ("Not recording"), and a stopped one shows red in those sessions: a missed
   recording can't be made up later.
+- **Agent decisions**: shown once the trading agent has decided something. For the picked day each filing it
+  read, the latest first: the decision (passed, opened, closed ...), its forecast, the reason in the model's
+  words (click it for all of it and the first look), the order or why it was refused, and what it cost. A
+  forecast whose last day is over also shows what the stock did next to SPY. Routine filings are under *All*.
 - **Paper scorecard**: every algo's real paper trades after commissions, from
   the fills `python -m backtest scorecard` saves after each close (IB keeps only
   today's): the picked day's trades and net, all trades, net and fees so far,

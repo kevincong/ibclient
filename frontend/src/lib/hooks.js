@@ -155,6 +155,9 @@ export function useTradeAction(pathFn) {
 /** Paper scorecard from the fills saved after each close (`day` null = the latest saved day). */
 export const useScorecard = (day) =>
   usePoll(['backtests', 'scorecard', day], `/backtests/scorecard${day ? `?day=${day}` : ''}`, 300000)
+/** What the trading agents read and decided (`day` null = the last day with any). */
+export const useAgentDecisions = (day) =>
+  usePoll(['agents', 'decisions', day], `/agents/decisions${day ? `?day=${day}` : ''}`, 30000, { placeholderData: (shown) => shown })
 // Result folders on disk; polled fast only while one is running.
 export const useBacktests = () =>
   useQuery({

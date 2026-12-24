@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import (
     account,
+    agents,
     algos,
     backtests,
     health,
@@ -162,4 +163,5 @@ app.include_router(watchlist.router)
 app.include_router(market.router)
 app.include_router(news.router)
 app.include_router(algos.router)
+app.include_router(agents.router)
 app.include_router(backtests.router)

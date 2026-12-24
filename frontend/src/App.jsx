@@ -9,6 +9,7 @@ import OrderTicket from './components/OrderTicket'
 import PositionsTable from './components/PositionsTable'
 import ExposureChart from './components/ExposureChart'
 import OrdersPanel from './components/OrdersPanel'
+import AgentCard from './components/AgentCard'
 import AlgosPanel from './components/AlgosPanel'
 import BacktestPanel from './components/BacktestPanel'
 import ScorecardCard from './components/ScorecardCard'
@@ -277,6 +278,8 @@ export default function App() {
             document.getElementById('backtests')?.scrollIntoView({ behavior: 'smooth' })
           }}
         />
+
+        <AgentCard onSelectSymbol={setPicked} />
 
         <ScorecardCard titles={algoTitles} />
 
