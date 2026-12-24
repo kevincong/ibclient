@@ -5,7 +5,10 @@
 - ``runs.jsonl``: a line per run with its whole conversation, tool calls included, so any decision
   can be read back;
 - ``orders.jsonl``: a line per order a decision led to, in each account, with what became of it;
-- ``events.jsonl``: a line per piece of news and look at its stock: the numbers, or why it isn't traded.
+- ``events.jsonl``: a line per piece of news and look at its stock: the numbers, or why it isn't traded;
+- ``forecasts.jsonl``: a line per forecast, with the prices it was made at;
+- ``scores.jsonl``: the same line again once it is over, with what the prices did (``score.py``). It is in
+  the folder of the day it was measured.
 
 The folder is the real day, also when the clock is simulated: that is the day the money is spent.
 """
@@ -59,10 +62,22 @@ class Journal:
     def event(self, row: dict) -> None:
         self._append("events.jsonl", row)
 
+    def forecast(self, row: dict) -> None:
+        self._append("forecasts.jsonl", row)
+
+    def score(self, row: dict) -> None:
+        self._append("scores.jsonl", row)
+
     def read(self, name: str, day: str) -> list[dict]:
         """A day's rows."""
         path = self.root / day / name
         return _rows(path.read_text()) if path.exists() else []
+
+    def all(self, name: str) -> list[dict]:
+        """The rows of every day, oldest first."""
+        return [
+            row for path in sorted(self.root.glob(f"*/{name}")) for row in _rows(path.read_text())
+        ]
 
     def _append(self, name: str, row: dict) -> None:
         """One write per line, so lines of several processes don't mix. A failed write raises: a cost
