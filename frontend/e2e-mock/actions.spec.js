@@ -64,6 +64,15 @@ test('short bracket without a target', async ({ page }) => {
   await expectSent(b, 'bracket without a target')
 })
 
+// Until 2026-12-24 each click on one of these tabs sent the order as it stood.
+test('choosing a side or an order type sends nothing', async ({ page }) => {
+  const b = await openDesk(page, { 'POST /orders/market': ok(PLACED), 'POST /orders/trailing-stop': ok(PLACED) })
+  const t = await ticket(page, { type: 'Market', qty: 3 })
+  for (const name of ['Sell', 'Trail', 'Buy', 'Limit', 'Market']) await t.getByRole('tab', { name, exact: true }).click()
+  await submit(t)
+  await expectSent(b, 'market buy')
+})
+
 test('the Protect button fills in a GTC stop for the whole position', async ({ page }) => {
   const b = await openDesk(page, { 'POST /orders/stop': ok(PLACED) })
   const t = card(page, 'Order ticket')

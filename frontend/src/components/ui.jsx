@@ -47,9 +47,11 @@ const BTN = {
   sell: 'bg-short text-white hover:brightness-110',
 }
 
-export function Button({ variant = 'outline', size = 'md', loading, disabled, className, children, ...rest }) {
+/* A button in a form submits it unless its type says otherwise, so only `type="submit"` does here. */
+export function Button({ variant = 'outline', size = 'md', type = 'button', loading, disabled, className, children, ...rest }) {
   return (
     <button
+      type={type}
       className={clsx(
         'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
         size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-9 px-3.5 text-sm',
@@ -71,6 +73,7 @@ export function Segmented({ value, onChange, options, className }) {
       {options.map((o) => (
         <button
           key={o.value}
+          type="button"
           role="tab"
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
