@@ -48,6 +48,9 @@ class FakeIB:
     def positions(self):
         return self._positions
 
+    def fills(self):
+        return []
+
     def placeOrder(self, contract, order):
         order.orderId = len(self.placed) + 1
         self.placed.append((contract, order))
