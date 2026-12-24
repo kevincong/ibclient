@@ -39,6 +39,7 @@ CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 
   unchanged.
 - **Only the backend talks to IBKR.** Algos and the dashboard are HTTP clients.
 - **Order and risk changes** need a paper end-to-end check; say what you ran in the PR.
+  `scripts/algo_smoke.py SYMBOL` covers the algos' restarts and closes.
 - **Never write into `backend/algo/logs/` from tests.** `conftest.py` redirects it to a temp
   folder; keep it that way.
 - **No secrets or account data** in code, tests, fixtures or screenshots.
