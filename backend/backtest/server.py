@@ -11,8 +11,10 @@ simulated: article bodies, options, order flow and RVOL (404).
 """
 
 import asyncio
+import random
 from datetime import datetime
 
+import httpx
 from pydantic import ValidationError
 
 from app.core import clock
@@ -61,6 +63,10 @@ class SimHTTP:
         self.backend = backend
 
     async def request(self, method, path, params=None, json=None, headers=None) -> SimResponse:
+        if trouble := self.backend.trouble(path):
+            if trouble == "unreachable":
+                raise httpx.ConnectError("simulated: the backend can't be reached")
+            return SimResponse(503, {"success": False, "detail": "simulated: no answer from TWS"})
         try:
             data = await self.backend.handle(method.upper(), path, params or {}, json, headers)
             if path == "/health":
@@ -100,6 +106,9 @@ class SimBackend:
         self.news = news or SimNews(delay=market.params.news_delay)
         self.scans = scans or SimScans()
         self.requests = 0
+        self.failed = 0  # requests that got no answer (``sim.fail``)
+        self._trouble = random.Random(f"{market.params.seed}:trouble")
+        self._burst: dict[str, int] = {}  # kind of request -> how many more of it fail
         self._ssr_book = None
         # Top-trade-rate lists served: from the recording (of which empty for a
         # gap in it, and names listed / with bars), or the day's fixed names.
@@ -124,6 +133,21 @@ class SimBackend:
 
     def client(self) -> SimHTTP:
         return SimHTTP(self)
+
+    def trouble(self, path: str) -> str | None:
+        """``sim.fail``: what goes wrong with this request, before the backend does anything. The
+        next few of its kind often fail too, as they do while TWS or the backend restarts."""
+        if not (share := self.market.params.fail):
+            return None
+        kind = "/".join("id" if p.isdigit() else p for p in path.split("/")[1:3])
+        if left := self._burst.get(kind, 0):
+            self._burst[kind] = left - 1
+        elif self._trouble.random() < share:
+            self._burst[kind] = self._trouble.choice((0, 0, 1, 2, 5))
+        else:
+            return None
+        self.failed += 1
+        return "unreachable" if self._trouble.random() < 0.3 else "refused"
 
     async def handle(self, method: str, path: str, params: dict, body, headers) -> object:
         self.requests += 1

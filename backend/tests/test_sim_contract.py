@@ -62,6 +62,9 @@ def test_only_the_health_module_answers_without_the_envelope():
 
 
 class _Echo:
+    def trouble(self, path):
+        return None
+
     async def handle(self, method, path, params, json, headers):
         return {"answer": path}
 

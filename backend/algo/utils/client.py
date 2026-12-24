@@ -52,6 +52,9 @@ POST_RESEND_PAUSE = 1.0
 # cancel_confirmed: how long a cancel is waited for, polled this often (the backend answers a
 # cancel as soon as it is sent, before IB confirms it)
 CANCEL_CONFIRM_SECONDS = 3.0
+# cancel: a request the backend can't take (it restarts, TWS is away) is sent again for this long
+CANCEL_SEND_SECONDS = 10.0
+CANCEL_SEND_PAUSE = 1.0
 STOP_FAIL_PCT = 0.005  # this far past the stop ...
 STOP_FAIL_SECONDS = (
     20.0  # ... for this long: a working stop has filled long before (``stop_failed``)
@@ -818,9 +821,26 @@ class BackendClient:
         return placed
 
     async def cancel(self, order_id: int | None) -> None:
+        """Ask for a cancel, again while the backend can't take it: most callers have done with the
+        order then, and one whose cancel got lost would work on with nobody knowing it (the rest of
+        an entry, a sell beside a new stop)."""
         if order_id is None:
             return
-        await self.post(f"/orders/cancel/{order_id}")
+        path, deadline = f"/orders/cancel/{order_id}", clock.monotonic() + CANCEL_SEND_SECONDS
+        while True:
+            again = True
+            try:
+                r = await self._send_post(path)
+                # else refused (another client's order): no use. 409: it was resent to a backend
+                # that has restarted since; asking for a cancel twice does no harm
+                again = r.status_code >= 500 or r.status_code == 409
+                r.raise_for_status()
+                return
+            except Exception as e:
+                if not again or clock.monotonic() >= deadline:
+                    self.log(f"POST {path} failed: {describe(e)}")
+                    return
+            await asyncio.sleep(CANCEL_SEND_PAUSE)
 
     async def stop_failed(self, symbol: str, side: int, level: float, price: float) -> bool:
         """True once ``price`` (the last seen) and the live quote have been STOP_FAIL_PCT past the stop
