@@ -230,8 +230,15 @@ class VwapReversionAlgo:
     @order_work
     async def _try_enter(self, symbol: str, look: Look) -> None:
         side = look.side
-        if not side or not await self.backend.market_data_live():
-            return  # inside its usual range, or prices are delayed / frozen
+        if not side:  # said, so that a quiet look can be told from none
+            log(
+                f"[{symbol}] entry skipped: {look.close:.2f} is not past its usual range "
+                f"{look.down:.2f}..{look.up:.2f} and VWAP {look.vwap:.2f}"
+            )
+            return
+        if not await self.backend.market_data_live():
+            log(f"[{symbol}] entry skipped: market data not live")
+            return
         quote = await self.backend.quote(symbol) or {}
         bid, ask, spread = quote.get("bid"), quote.get("ask"), quote.get("spread_pct")
         if not bid or not ask:
