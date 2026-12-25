@@ -67,7 +67,7 @@ def test_the_readme_says_in_words_what_this_is():
     (title,) = re.findall(r"^# (.+)$", text, re.M)
     assert "Interactive Brokers" in title
     first = text.split(f"# {title}\n", 1)[1].strip().split("\n\n", 1)[0]
-    for word in ("Interactive Brokers", "IBKR", "Python", "trading platform", "MCP server"):
+    for word in ("Interactive Brokers", "IBKR", "Python", "algorithmic trading", "MCP server"):
         assert word in first, word
 
 
