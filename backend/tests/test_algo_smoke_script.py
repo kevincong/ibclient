@@ -29,7 +29,7 @@ from app.services.market_service import market_service
 from tests.test_agents_workflow import Broker
 from utils import BackendClient, OwnershipLedger, run_logger
 
-CHECKS = 29
+CHECKS = 31
 MORNING = datetime(
     2026, 12, 21, 10, 30, tzinfo=NY
 ).timestamp()  # the algos close another way at night
@@ -157,11 +157,16 @@ def test_all_of_it_goes_through_and_ends_flat(smoke):
     lines, ib, excluded = smoke()
     assert [x for x in lines if x.startswith("FAIL")] == [] and len(lines) == CHECKS
     assert ib.held == 0 and ib.openTrades() == []
+    assert (len(ib.sent), len(ib.done)) == (43, 26), "the numbers in the script's text and the docs"
     assert len(excluded) == len(ib.done) and "algo smoke test" in excluded[0]["reason"]
 
 
 async def nothing(*args, **kwargs):
     return None
+
+
+async def yes(*args):
+    return True
 
 
 def whole_position(close):
@@ -178,8 +183,9 @@ def whole_position(close):
         (BackendClient, "close_symbol", whole_position(BackendClient.close_symbol), "its close"),
         (OwnershipLedger, "cap", lambda *args: None, "it owns nothing then"),
         (algo_smoke.ofi.OrderFlowImbalanceAlgo, "_sold_elsewhere", nothing, "isn't sold again"),
+        (algo_smoke.vwap.VwapReversionAlgo, "_release_stop", yes, "one working at a time"),
     ],
-    ids=["second-stop", "whole-position", "ledger", "sold-again"],
+    ids=["second-stop", "whole-position", "ledger", "sold-again", "stop-beside-a-stop"],
 )
 def test_it_notices_a_fault_and_still_ends_flat(smoke, monkeypatch, owner, name, broken, says):
     monkeypatch.setattr(owner, name, broken)
