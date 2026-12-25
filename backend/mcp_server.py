@@ -4,6 +4,7 @@ import sys
 from contextlib import asynccontextmanager
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter, ValidationError
 
 # Add backend to path so we can import app modules
@@ -104,10 +105,30 @@ async def _call(fn) -> str:
         ORDER_REF.reset(token)
 
 
+# --- What a tool may do ---
+
+
+def _tool(title: str, *, reads: bool, trades: bool):
+    """Registers a tool with MCP's hints: Claude's apps go by them when they decide whether to ask the user
+    first. Always say it: Claude Code takes a tool without a hint for a harmless one."""
+    hints = ToolAnnotations(read_only_hint=reads, destructive_hint=trades)
+    return mcp.tool(title=title, annotations=hints)
+
+
+def _reads(title: str):
+    """Only looks: no order, nothing changed in the account."""
+    return _tool(title, reads=True, trades=False)
+
+
+def _trades(title: str):
+    """Sends or cancels orders, or closes positions."""
+    return _tool(title, reads=False, trades=True)
+
+
 # --- Connection Tools ---
 
 
-@mcp.tool()
+@_tool("Connect to TWS", reads=False, trades=False)
 async def connect() -> str:
     """Connect or reconnect to IBKR TWS/Gateway."""
 
@@ -123,7 +144,7 @@ async def connect() -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Connection and algo status")
 async def get_status() -> str:
     """Platform status: IBKR connection (and this server's client id; when it is down,
     ``connect_error`` says why TWS refused it and what to do), whether
@@ -178,19 +199,19 @@ async def get_status() -> str:
 # --- Account Tools ---
 
 
-@mcp.tool()
+@_reads("Account summary")
 async def get_account_profile() -> str:
     """Get account summary: net liquidation, cash, buying power, gross position value, margin."""
     return await _call(account_service.get_account_summary)
 
 
-@mcp.tool()
+@_reads("Portfolio")
 async def get_portfolio() -> str:
     """Get full portfolio with all positions and their P&L details."""
     return await _call(account_service.get_portfolio)
 
 
-@mcp.tool()
+@_reads("Today's profit and loss")
 async def get_pnl() -> str:
     """Get today's P&L per account: daily, unrealized and realized."""
     return await _call(account_service.get_pnl)
@@ -199,13 +220,13 @@ async def get_pnl() -> str:
 # --- Position Tools ---
 
 
-@mcp.tool()
+@_reads("Positions")
 async def get_positions() -> str:
     """Get all current positions with market price, value, and unrealized/realized P&L."""
     return await _call(position_service.get_positions)
 
 
-@mcp.tool()
+@_trades("Close a stock position")
 async def close_position(symbol: str) -> str:
     """Close an existing stock position. Cancels resting exit orders on it (e.g. a
     protective stop) first, then flattens with a market order in RTH or a
@@ -217,7 +238,7 @@ async def close_position(symbol: str) -> str:
     return await _call(lambda: position_service.close_position(_symbol.validate_python(symbol)))
 
 
-@mcp.tool()
+@_trades("Close ALL stock positions")
 async def close_all_positions() -> str:
     """Close ALL open stock positions. Use with caution."""
     return await _call(position_service.close_all_positions)
@@ -226,7 +247,7 @@ async def close_all_positions() -> str:
 # --- Market Data Tools ---
 
 
-@mcp.tool()
+@_reads("Stock price")
 async def get_stock_price(symbol: str) -> str:
     """Get the current market price for a stock.
 
@@ -241,7 +262,7 @@ async def get_stock_price(symbol: str) -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Stock quote (bid / ask)")
 async def get_quote(symbol: str) -> str:
     """Get the live bid/ask/last and spread for a stock (use to price limit orders).
 
@@ -254,7 +275,7 @@ async def get_quote(symbol: str) -> str:
 # --- Order Tools ---
 
 
-@mcp.tool()
+@_trades("Send a market order")
 async def place_market_order(symbol: str, action: str, quantity: int) -> str:
     """Place a market order to buy or sell a stock.
 
@@ -271,7 +292,7 @@ async def place_market_order(symbol: str, action: str, quantity: int) -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send a limit order")
 async def place_limit_order(
     symbol: str,
     action: str,
@@ -307,7 +328,7 @@ async def place_limit_order(
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send a stop order")
 async def place_stop_order(
     symbol: str, action: str, quantity: int, stop_price: float, tif: str = "DAY"
 ) -> str:
@@ -332,7 +353,7 @@ async def place_stop_order(
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send a trailing stop")
 async def place_trailing_stop_order(
     symbol: str, action: str, quantity: int, trailing_percent: float, tif: str = "DAY"
 ) -> str:
@@ -361,7 +382,7 @@ async def place_trailing_stop_order(
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send an entry with its stop and target")
 async def place_bracket_order(
     symbol: str,
     action: str,
@@ -407,7 +428,7 @@ async def place_bracket_order(
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send a quick order")
 async def place_quick_order(symbol: str, action: str) -> str:
     """Place a quick order using the configured dollar amount. Automatically calculates quantity and handles position reversal for shortable stocks. A market order in regular hours; outside them a marketable limit off the bid / ask (routed to the overnight venue at night), so it trades now instead of waiting for the open.
 
@@ -423,13 +444,13 @@ async def place_quick_order(symbol: str, action: str) -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Working orders")
 async def get_open_orders() -> str:
     """List all working orders (with prices, fill progress and any IB messages)."""
     return await _call(order_service.get_open_orders)
 
 
-@mcp.tool()
+@_reads("Status of one order")
 async def get_order_status(order_id: int) -> str:
     """Get status, fill progress and rejection messages for one order.
 
@@ -439,13 +460,13 @@ async def get_order_status(order_id: int) -> str:
     return await _call(lambda: order_service.get_order(order_id))
 
 
-@mcp.tool()
+@_reads("Today's fills")
 async def get_executions() -> str:
     """List today's fills with commissions and realized P&L."""
     return await _call(order_service.get_executions)
 
 
-@mcp.tool()
+@_trades("Cancel one order")
 async def cancel_order(order_id: int) -> str:
     """Cancel one working order.
 
@@ -455,7 +476,7 @@ async def cancel_order(order_id: int) -> str:
     return await _call(lambda: order_service.cancel_order(order_id))
 
 
-@mcp.tool()
+@_trades("Cancel ALL orders")
 async def cancel_all_orders() -> str:
     """Cancel EVERY open order in the account (kill switch). Use with caution."""
     return await _call(order_service.cancel_all_orders)
@@ -464,7 +485,7 @@ async def cancel_all_orders() -> str:
 # --- Watchlist Tools ---
 
 
-@mcp.tool()
+@_reads("Watchlists")
 async def list_watchlists() -> str:
     """List all available watchlist names."""
 
@@ -474,7 +495,7 @@ async def list_watchlists() -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Symbols of a watchlist")
 async def get_watchlist(name: str) -> str:
     """Get the symbols in a specific watchlist.
 
@@ -488,7 +509,7 @@ async def get_watchlist(name: str) -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Busiest US stocks")
 async def get_top_trade_rate(limit: int = 20) -> str:
     """Get IBKR's 'Top Trade Rate' US stocks via market scanner.
 
@@ -506,7 +527,7 @@ async def get_top_trade_rate(limit: int = 20) -> str:
 # --- Options Tools ---
 
 
-@mcp.tool()
+@_reads("Options strategies")
 async def list_option_strategies() -> str:
     """The option strategy catalog (legs by target delta, target DTE) and the
     trend × volatility playbook that maps a market regime to a strategy."""
@@ -517,7 +538,7 @@ async def list_option_strategies() -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Trend, volatility and the options strategy that fits")
 async def analyze_option_regime(symbol: str) -> str:
     """Classify the underlying's trend (strong up/uptrend/range/downtrend/strong
     down via EMA20/50, slope, ROC and ADX), volatility (IV rank, else realized
@@ -534,7 +555,7 @@ async def analyze_option_regime(symbol: str) -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Option expirations and strikes")
 async def get_option_chain(symbol: str) -> str:
     """Listed option expirations (YYYYMMDD) and strikes for an underlying.
 
@@ -548,7 +569,7 @@ async def get_option_chain(symbol: str) -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Option quotes and greeks")
 async def get_option_quotes(
     symbol: str,
     expiry: str | None = None,
@@ -581,7 +602,7 @@ async def get_option_quotes(
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Preview an options strategy (no order)")
 async def preview_option_strategy(
     symbol: str,
     strategy: str = "auto",
@@ -624,7 +645,7 @@ async def preview_option_strategy(
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send an options strategy")
 async def place_option_strategy(
     symbol: str,
     strategy: str = "auto",
@@ -682,7 +703,7 @@ async def place_option_strategy(
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Preview option legs (no order)")
 async def preview_option_order(symbol: str, legs: list[dict], quantity: int = 1) -> str:
     """Price explicit option legs WITHOUT placing them (same output as
     preview_option_strategy).
@@ -704,7 +725,7 @@ async def preview_option_order(symbol: str, legs: list[dict], quantity: int = 1)
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Send an options order")
 async def place_option_order(
     symbol: str,
     legs: list[dict],
@@ -753,7 +774,7 @@ async def place_option_order(
     return await _call(run)
 
 
-@mcp.tool()
+@_reads("Option positions")
 async def get_option_positions() -> str:
     """Open option positions with strike, right, expiry, DTE and P&L."""
 
@@ -763,7 +784,7 @@ async def get_option_positions() -> str:
     return await _call(run)
 
 
-@mcp.tool()
+@_trades("Close an option position")
 async def close_option_position(
     con_id: int, price_mode: str = "natural", limit_price: float | None = None
 ) -> str:
