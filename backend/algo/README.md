@@ -851,6 +851,9 @@ If you start/stop them manually:
 | `AGENT_EXCLUDE`       | empty (never trade these)   | agent desk    |
 | `AGENT_DAILY_USD`     | `1` ($ of Claude calls a day, all agents) | agent desk |
 | `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk |
+| `NEWS_SYMBOLS`        | `AAPL,MSFT,NVDA,AMZN,META,TSLA,GOOGL,AMD` | news sentiment |
+| `NEWS_SESSIONS`       | `RTH,EXT,OVERNIGHT` (sessions it may enter in) | news sentiment |
+| `SOXL_NIGHT_BARS`     | `0` (`1`: its regime also reads the night session's bars; lost more in a year's replay) | SOXL/SOXS |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |
 | `DM_CASH_PROXY`       | `BIL`                       | dual momentum |
@@ -866,6 +869,7 @@ If you start/stop them manually:
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
 | `OFI_NOTIONAL`        | `5000`                      | order flow    |
 | `OFI_RECORD_BOOKS`    | `0` (`1`: save every book read to `backtest/data/book_ofi/`; the dashboard's Start sets it) | order flow    |
+| `OFI_MAX_BOOK_AGE`    | `10` (seconds: no entry on a book unchanged for longer) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_EXIT_LADDER`     | `1` (X5 exit ladder; `0`: the exits before it) | top trade rate|
 | `TTR_SHORT_BE_AT_COST`| `1` (`0`: shorts at +0.5×; only without the ladder) | top trade rate|
@@ -896,6 +900,11 @@ If you start/stop them manually:
 | `OPT_DAILY_LOSS_LIMIT`| `300`                       | option regime |
 | `OPT_EXIT_DTE`        | `10`                        | option regime |
 | `OPT_STRATEGIES`      | verticals, iron condor, long options | option regime |
+| `QREC_FOLLOW_SECONDS` | `1` (how often the symbols a followed algo holds are saved) | quote recorder |
+| `QREC_FOLLOW_MAX`     | `8` (held symbols at once: each takes a quote line) | quote recorder |
+| `QREC_HELD_DIR`       | `backtest/data/quotes_held` (where they are saved) | quote recorder |
+| `REC_SCANNER_DIR`     | `backtest/data/scanner` (the scanner's names, a file a day) | book recorder |
+| `SREC_DIR`            | `backtest/data/scans`       | scan recorder |
 
 Strategy parameters (thresholds, sizes, windows) are constants at the top of
 each algo file, documented inline.
