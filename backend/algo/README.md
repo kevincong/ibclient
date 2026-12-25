@@ -37,7 +37,7 @@ All algos follow the same execution rules (mechanics in `utils/`):
   `MAX_SPREAD_PCT` — the round-trip cost would eat the edge. Exits never gate.
 - **Orders never rest**: an unfilled or partially filled limit is cancelled
   immediately, so it can't fill later as an orphan and grow the position.
-- **Entries carry their stop**: the RTH entry algos (ORB, VWAP reversion, gap
+- **Entries carry their stop**: the RTH entry algos (ORB, VWAP breakout, gap
   continuation, top trade rate, order-flow imbalance) enter via `BackendClient.buy_with_stop`, an
   IB bracket whose protective stop is live at the broker the instant the entry
   fills. The stop is priced before the fill, off the limit (the worst-case
@@ -398,14 +398,25 @@ Backtest it on recorded days (`--set UNIVERSE_SCAN=...`, bars from `fetch
 --scans`); its test is pre-registered in the research log and needs about 15
 recorded days.
 
-### `vwap_reversion_algo.py` — index-ETF mean reversion (RTH, midday)
+### `vwap_reversion_algo.py` — index-ETF breakout with a VWAP stop (RTH)
 
-On `VWAP_SYMBOLS` (default SPY/QQQ): buys closes stretched ≥2σ below the
-running session VWAP when a fast RSI(5) confirms the dip is washed out, ~$1,000
-notional. Target VWAP−0.25σ, broker stop 2.5σ below entry, 60-minute time
-stop, 20-minute cooldown per symbol. Entries 10:00–15:00 only (skips the
-trendy open and close); flat by 15:55. A sigma floor skips sessions too quiet
-to pay the round-trip cost.
+The name is history: until 2026-12-25 it bought dips below VWAP, which earned
+nothing before costs. Now it goes **with** the move. Every 30 minutes from
+10:00, for each of `VWAP_SYMBOLS` (default SPY/QQQ; IVV/DIA on paper):
+
+- **Usual range**: the mean move from the open at this time of day over the
+  last 14 sessions, added above the higher and below the lower of today's open
+  and yesterday's close. Fewer than 14 sessions: no trade.
+- **Entry** (last look 15:00): the minute that has just closed is above the
+  range and above the session VWAP: long; below both: short. ~$5,000 a trade:
+  at $1,000 the least commission alone costs more than the rule earns.
+- **Stop**: at VWAP, at the broker from the first fill. Each later look moves
+  it to the VWAP of then, only ever closer; a close beyond it is sold at once.
+- **Out** 5 minutes before the close. A later look may enter again.
+
+About two thirds of the trades end at the stop, a few long days pay for them:
+expect many small losses. A look that can't be read within 3 minutes (no bars,
+data not live) is skipped. No new entries after -$200 on the day.
 
 ### `gap_continuation_algo.py` — overnight-gap continuation (RTH, one pass a day)
 

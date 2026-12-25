@@ -839,7 +839,7 @@ time (about a second per trading day). `SimHTTP` replaces
   simulated `/watchlist/top-trade-rate` serves the TOP_TRADE_RATE recording too
   (empty after 2.5 min without a list; a fixed stand-in with a warning on
   unrecorded days: don't quote those as top trade rate's results).
-- Supported: top trade rate, ORB, VWAP reversion, gap continuation, order
+- Supported: top trade rate, ORB, VWAP breakout, gap continuation, order
   flow imbalance, SOXL/SOXS, pairs, dual momentum, RSI pullback, news
   sentiment (continuous run; `/news/headlines` is served from the headline
   archive, `backtest/news.py` / `--news-dir`, each headline `sim.news_delay`
@@ -1069,13 +1069,16 @@ stop is live the instant the entry fills; the stop is priced off the limit
   day's universe is the top `ORB_UNIVERSE_TOP` (20) of an IB scan (e.g.
   `SCAN_stVolumeVsAvg5min_DESC`, stocks in play) at 09:46, filtered like the
   Scan Recorder, so it backtests on the recordings unchanged.
-- `vwap_reversion_algo.py` — mean reversion on deep-liquidity index ETFs
-  (`VWAP_SYMBOLS`, default SPY/QQQ): buys closes stretched ≥2σ below the
-  running session VWAP with a washed-out fast RSI, targets VWAP−0.25σ, broker
-  stop 2.5σ below entry, 60-min time stop (a broker-stop exit logs `realized=` at the stop's fills,
-  `fills.exit_fill`, read by `scripts/pnl_check.py`; the last price seen, `est.`, only before they
-  arrive). Entries from 10:00 until an hour
-  before the close; flat 5 min before the close.
+- `vwap_reversion_algo.py` — VWAP breakout on deep-liquidity index ETFs (`VWAP_SYMBOLS`, default SPY/QQQ; the key
+  keeps its old name; until 2026-12-25 it bought dips below VWAP). Every 30 min from 10:00 it looks at the minute that
+  has just closed (`look_at`): outside the usual range for that time of day (`usual_moves`: mean |close / open - 1| over
+  14 sessions, from 30-min bars, around today's open and yesterday's close) and on the same side of the session VWAP it
+  enters in that direction, long or short, ~$5,000 (at $1,000 the minimum commission costs more than the rule earns);
+  last entry look 15:00. The broker stop sits at VWAP and moves at each look, only closer (`_move_stop`, cancel
+  confirmed first); a close past it at a look, or 5 min before the close, ends the trade. A look unreadable for 3 min is
+  skipped. A broker-stop exit logs `realized=` at the stop's fills (`fills.exit_fill`, read by `scripts/pnl_check.py`;
+  the last price seen, `est.`, only before they arrive). On unseen days (SPY / QQQ 2022-24) it beat the old rule,
+  +7.5 against -0.6 bp a trade before costs; on IVV / DIA, 2024-12..2026-12, it about breaks even.
 - `gap_continuation_algo.py` — overnight-gap continuation. At 10:00 it ranks
   the TOP_TRADE_RATE scanner names (or `GAP_SYMBOLS`) by overnight gap (open
   vs previous close, daily bars) and enters the 5 largest of ≥ 1%

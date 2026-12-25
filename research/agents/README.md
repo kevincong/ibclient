@@ -65,19 +65,22 @@ python research/agents/make_bars.py RUN/data/round1 FIRST LAST SPY QQQ --data ba
 python research/agents/make_bars.py RUN/check/round1 FIRST LAST SPY QQQ --data backend/backtest/data/spyqqq1m   # skeptic only
 ```
 
-1. **The current algo first.** The researchers rebuild its rule in their script. Its trades must agree with the backtester's on
+1. **The current algo first.** The coordinator rebuilds its rule in one script for everybody. Its trades must agree with the backtester's on
    practice days before anything is compared: both versions then get the same prices, fills and costs.
 2. **A round.** At most two ideas a researcher, four versions each, on the practice days. An idea carries its `round`; the
    researcher names one version (`chosen`, counted from 0) before the skeptic looks.
 3. **The check.** The skeptic tests that one version on the round's check stretch, once. If it is broken, the next round may
    practise on that stretch too, and is checked on a new one.
-4. **The final test.** One finalist, locked and run once as above. If nothing survives three rounds, there is none.
+4. **The final test.** The judge gets the two rules and the pass rule as text without a result. Before the lock its script runs on
+   practice days and must give the numbers known from there. One finalist, locked and run once as above. If nothing survives three rounds, there is none.
 
 It passes if, on the unseen days and after costs, the new version minus the current one, a day:
 
 - is > 0 with t over days at least `--bar` (handed over by `check_run.py`), and > 0 in both halves;
 - is > 0 without its best day, and with costs raised by half;
-- doesn't come from trading less: at least half as many trades as the current one, or the new version makes money itself.
+- is > 0 **before costs** too, with t at least `--bar`: against a losing algo a version that only trades less saves
+  commission and wins. In the first run, made-up markets with nothing in them passed the other rules 32% of the time;
+- has at least half as many trades as the current one, or makes money itself.
 
 The script also prints `MAKES MONEY YES` or `NO`: better than now can still be a loss. A pass becomes a pull request that says
 which; the changed algo then runs through the backtester, with its real code, before it is merged.

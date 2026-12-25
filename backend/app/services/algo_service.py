@@ -142,12 +142,13 @@ ALGOS = [
     {
         "key": "vwap_reversion",
         "stage": "paper",
-        "verdict": "Lost in both halves of the 2025-26 backtest (-$693 / -$535).",
-        "title": "VWAP Reversion",
+        "verdict": "Beat the dip-buying rule it replaced on unseen days (2022-24), but only about "
+        "breaks even after costs on the ETFs it trades.",
+        "title": "VWAP Breakout",
         "script": "vwap_reversion_algo.py",
-        "style": "Mean reversion",
-        "summary": "Buys index ETFs stretched 2 sigma below session VWAP with a "
-        "washed-out RSI; targets VWAP, 60-min time stop.",
+        "style": "Breakout",
+        "summary": "Goes with the move, long or short, once an index ETF has left its usual "
+        "range for the time of day; the stop follows VWAP, flat before the close.",
         "sessions": ["RTH"],
         "horizon": "Intraday",
         "run_env": {"VWAP_SYMBOLS": PAPER_SYMBOLS["vwap_reversion"]},

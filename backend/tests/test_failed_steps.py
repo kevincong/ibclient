@@ -116,7 +116,7 @@ def test_orb_puts_a_break_even_stop_back_when_the_trail_is_refused(broker, orb_l
     assert 100 < back < 101 and pos.hard_stop_id and not pos.trailing_placed
 
 
-# ---- VWAP: 10 shares at 100, target 101, stop 97
+# ---- VWAP: 10 shares at 100, stop 97
 
 
 def vwap_long(broker, monkeypatch):
@@ -126,7 +126,7 @@ def vwap_long(broker, monkeypatch):
     algo = vwap.VwapReversionAlgo()
     algo.backend.http = broker.client()
     hold(broker, algo, "DIA", 10, 100.0, 101.5)
-    pos = vwap.ActivePosition("DIA", 10, 100.0, 101.0, 97.0, FAKE_NOW, hard_stop_id=77)
+    pos = vwap.ActivePosition("DIA", 1, 10, 100.0, 97.0, FAKE_NOW, hard_stop_id=77)
     algo.active["DIA"] = pos
     return algo, pos
 
@@ -134,7 +134,7 @@ def vwap_long(broker, monkeypatch):
 def test_vwap_protects_what_a_partly_filled_exit_leaves(broker, monkeypatch):
     algo, pos = vwap_long(broker, monkeypatch)
     broker.fill_qty = 4
-    do(algo, lambda: algo._sell_position(pos, "target"))
+    do(algo, lambda: algo._close_position(pos, "vwap"))
     assert broker.cancelled[0] == 77  # the old stop ended before anything was sold
     assert broker.sent()[-1] == ("stop", 6, 97.0) and pos.shares == 6 and "DIA" in algo.active
 
@@ -142,7 +142,7 @@ def test_vwap_protects_what_a_partly_filled_exit_leaves(broker, monkeypatch):
 def test_vwap_sells_nothing_while_its_stop_may_still_work(broker, monkeypatch):
     algo, pos = vwap_long(broker, monkeypatch)
     broker.cancel_ends[77] = ("PendingCancel", 0)
-    do(algo, lambda: algo._sell_position(pos, "target"))
+    do(algo, lambda: algo._close_position(pos, "vwap"))
     assert broker.sent() == [] and pos.hard_stop_id == 77
 
 

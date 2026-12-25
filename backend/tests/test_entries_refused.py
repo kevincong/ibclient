@@ -29,13 +29,8 @@ def vwap(monkeypatch):
     import vwap_reversion_algo as m
 
     algo = m.VwapReversionAlgo()
-    algo.stats = m.VwapStats(vwap=103.0, sigma=1.0, last=100.5, z=-2.5, rsi=10.0)
-
-    async def stats(symbol):
-        return algo.stats
-
-    monkeypatch.setattr(algo, "_stats", stats)
-    return m, algo, lambda: algo._try_enter(SYMBOL)
+    algo.look = m.Look(close=100.5, vwap=99.0, up=100.0, down=97.0)
+    return m, algo, lambda: algo._try_enter(SYMBOL, algo.look)
 
 
 def gap(monkeypatch):
@@ -117,32 +112,6 @@ def test_it_stays_out(broker, desk, monkeypatch, why):
     assert algo.active == {}
     working = [o for o in broker.orders if o["orderId"] not in broker.cancelled]
     assert working == [] or why == "refused"
-
-
-@pytest.mark.parametrize(
-    ("change", "why"),
-    [
-        ({"sigma": 0.01, "last": 102.97}, "too quiet a day to pay the costs"),
-        ({"z": -1.9}, "not stretched enough"),
-        ({"rsi": 30.0}, "not washed out"),
-        ({"vwap": 100.6}, "already back at its target"),
-        (None, "no session VWAP yet"),
-    ],
-)
-def test_vwap_waits_for_a_real_dip(broker, monkeypatch, change, why):
-    m, algo, enter = vwap(monkeypatch)
-    algo.backend.http = broker.client()
-    algo.backend._data_checked_at = float("-inf")
-    broker.quotes[SYMBOL] = {
-        "symbol": SYMBOL,
-        "bid": 100.49,
-        "ask": 100.5,
-        "last": 100.5,
-        "spread_pct": 0.0001,
-    }
-    algo.stats = None if change is None else m.VwapStats(**{**vars(algo.stats), **change})
-    go(algo, enter)
-    assert broker.orders == [], why
 
 
 def test_gap_skips_what_it_cannot_or_must_not_trade(broker, monkeypatch):

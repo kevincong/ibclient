@@ -417,8 +417,18 @@ EXPECTATIONS = {
     "top_trade_rate": Expectation(
         -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="424dbb43"
     ),
+    # Re-set 2026-12-25 with the breakout rule at $5,000 a trade: the algo itself in the backtester on
+    # IVV / DIA, 506 days 2024-12-18..2026-12-24, at Fixed: 874 trades (1.73 a day), -$1.58 each, sd $19.3,
+    # worst -$46. The symbols are the same, so the run_env is too.
     "vwap_reversion": Expectation(
-        -2.2, 2.0, (0, 6), 10.0, 40, source=ALL_PAPER, run_env="a367f337"
+        -1.6,
+        19.3,
+        (0.5, 4),
+        80.0,
+        80,
+        source="breakout rule on IVV / DIA 2024-12..2026-12",
+        since="2026-12-28",
+        run_env="a367f337",
     ),
     # run_env 2026-12-12: GAP_EXIT_MOC=1 pinned. The band still holds: it only moves the 15:55 close of
     # the positions left at 15:45 into the closing auction, +$0.075 a trade in the backtest on the

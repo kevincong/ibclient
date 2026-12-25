@@ -127,7 +127,7 @@ dashboard card. None has passed the bar for more than paper trading.
 |---|---|---|---|
 | `top_trade_rate` | Order book | Intraday | Entries on Level 2 imbalance; the measured edge (~0.03) is smaller than the spread cost |
 | `orb` | Opening-range breakout | Intraday | Kept on paper to compare real fills with the simulator; lost in every backtest period |
-| `vwap_reversion` | Mean reversion | Intraday | Lost in both halves of the 2025-26 backtest |
+| `vwap_reversion` | VWAP breakout | Intraday | Beat the rule it replaced on unseen days, but only about breaks even after costs |
 | `gap_continuation` | Momentum | Intraday | No edge in any of four universes |
 | `order_flow_imbalance` | Microstructure | Scalp | Gross about zero against ~$2 of fees a trade |
 | `news_sentiment` | Event-driven | Intraday | No edge on six months of IB headlines |
