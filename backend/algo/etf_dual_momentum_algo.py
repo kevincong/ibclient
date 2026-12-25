@@ -45,7 +45,9 @@ from utils import (
     is_rth,
     make_logger,
     now_ny,
+    order_flags,
     run_algo,
+    session,
 )
 
 # Universe: deep-liquidity asset-class ETFs. RISK are ranked against each
@@ -190,14 +192,16 @@ class EtfDualMomentumAlgo:
 
     # --- execution ---
 
-    async def _limit_price(self, symbol: str, action: str) -> float | None:
+    async def _limit_price(
+        self, symbol: str, action: str, any_spread: bool = False
+    ) -> float | None:
         """Marketable limit off the live touch; None when the spread gate or
         missing quote says don't trade."""
         quote = await self.backend.quote(symbol)
         if not quote:
             return None
         spread = quote.get("spread_pct")
-        if spread is not None and spread > MAX_SPREAD_PCT:
+        if not any_spread and spread is not None and spread > MAX_SPREAD_PCT:
             log(f"[{symbol}] skipped: spread {spread * 100:.2f}% > {MAX_SPREAD_PCT * 100:.2f}%")
             return None
         if action == "BUY":
@@ -211,7 +215,9 @@ class EtfDualMomentumAlgo:
         sign = 1 if action == "BUY" else -1
         return round(ref * (1 + sign * buffer), 2)
 
-    async def _sell_holding(self, positions: dict[str, dict] | None) -> bool:
+    async def _sell_holding(
+        self, positions: dict[str, dict] | None, any_spread: bool = False
+    ) -> bool:
         if positions is None:
             return False  # unknown isn't flat: retried next cycle
         symbol = self.holding
@@ -220,10 +226,11 @@ class EtfDualMomentumAlgo:
         if shares <= 0:
             self.holding = None
             return True
-        limit_price = await self._limit_price(symbol, "SELL")
+        limit_price = await self._limit_price(symbol, "SELL", any_spread)
         if limit_price is None:
             return False
-        result = await self.backend.fill_limit(symbol, "SELL", shares, limit_price)
+        flags = order_flags(session(now_ny()))
+        result = await self.backend.fill_limit(symbol, "SELL", shares, limit_price, **flags)
         filled = int(result.get("filled") or 0) if result else 0
         net = None
         if 0 < filled <= shares:  # a sell of the long only closes shares
@@ -314,9 +321,10 @@ class EtfDualMomentumAlgo:
         await self._rebalance(target)
 
     async def flatten_owned(self) -> None:
-        """Close only the positions this algo holds (run_algo's flatten signal)."""
+        """Close only the positions this algo holds (run_algo's flatten signal): asked for by hand, so at
+        any hour and at any spread."""
         if self.holding:
-            await self._sell_holding(await self.backend.owned_positions())
+            await self._sell_holding(await self.backend.owned_positions(), any_spread=True)
 
     async def run(self) -> None:
         await self._reconcile()
