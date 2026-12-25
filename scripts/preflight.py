@@ -6,7 +6,8 @@ Exit status 1 if anything is FAIL (not paper, IB down, disk nearly full); WARN l
 
 Checks: /health is paper_trading with a DU account and IB connected; the portfolio holds every
 position TWS reports (else /positions answers 503); market data live; every algo
-and recorder that should run is running, not stale and not on an outdated env; free disk;
+and recorder that should run is running, not stale and not on an outdated env or older code; the
+dashboard opens, also at the address `tailscale serve` gives the phone; free disk;
 the S3 backup settings, the credentials of the upload profile, a root default AWS profile; and
 that the last after-close / tick-close S3 sync was recent and without FAILED lines; and that the
 commissions of the last saved paper day look like the plan in IB_PRICING (a plan switch takes a
@@ -15,7 +16,9 @@ had no FAIL.
 """
 
 import argparse
+import contextlib
 import glob
+import http.client
 import json
 import os
 import shutil
@@ -23,6 +26,7 @@ import subprocess
 import sys
 import urllib.request
 from datetime import date, datetime
+from urllib.parse import urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
@@ -33,9 +37,71 @@ from app.core.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION  # noqa
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 
 
+# By number, as `tailscale serve --bg 5173` forwards to it: "localhost" can also be the IPv6 address.
+DASHBOARD = "http://127.0.0.1:5173"
+# The command, or the one inside the Mac app.
+TAILSCALE = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+
+
 def get_json(url: str):
     with urllib.request.urlopen(url, timeout=10) as r:
         return json.load(r)
+
+
+def status_of(url: str) -> int | None:
+    """The HTTP status ``url`` answers with; None when nothing answers there. Not urlopen: that goes
+    wherever the answer sends it (a redirect) and through the system's proxy."""
+    to = urlsplit(url)
+    link = http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection
+    try:
+        with contextlib.closing(link(to.netloc, timeout=10)) as c:
+            c.request("GET", to.path)
+            return c.getresponse().status
+    except OSError, http.client.HTTPException:
+        return None
+
+
+def tailscale_serve() -> dict:
+    """What `tailscale serve` shows to the tailnet; {} without Tailscale."""
+    for cli in TAILSCALE:
+        try:
+            r = subprocess.run(
+                [cli, "serve", "status", "--json"], capture_output=True, text=True, timeout=10
+            )
+            return json.loads(r.stdout) or {}
+        except OSError, subprocess.TimeoutExpired, ValueError:
+            continue
+    return {}
+
+
+def phone_addresses(serve: dict) -> list[str]:
+    """The addresses at which `tailscale serve` forwards to the dashboard."""
+    out = []
+    for host, web in (serve.get("Web") or {}).items():
+        target = ((web.get("Handlers") or {}).get("/") or {}).get("Proxy") or ""
+        if urlsplit(target).port == urlsplit(DASHBOARD).port:
+            plain = ((serve.get("TCP") or {}).get(host.rpartition(":")[2]) or {}).get("HTTP")
+            out.append(f"{'http' if plain else 'https'}://{host}")
+    return out
+
+
+def check_dashboard(get=status_of, serve=tailscale_serve) -> list[tuple[str, str]]:
+    """The page, its way to the backend, and both through the address the phone uses. A page server
+    listening on [::1] only opens on this computer and is a 502 on the phone (2026-12-20..24)."""
+    page, api = get(f"{DASHBOARD}/"), get(f"{DASHBOARD}/api/health")
+    if page is None:
+        return [(WARN, f"dashboard: nothing answers at {DASHBOARD} (logs/frontend.log)")]
+    if page != 200 or api != 200:
+        return [(WARN, f"dashboard: the page answers {page}, the backend through it {api}")]
+    out = [(OK, "dashboard opens")]
+    for url in phone_addresses(serve()):  # the address itself isn't printed: it names the tailnet
+        got = get(f"{url}/api/health")
+        out.append(
+            (OK, "dashboard opens at its Tailscale address (the phone's)")
+            if got == 200
+            else (WARN, f"dashboard at its Tailscale address (the phone's): {got or 'no answer'}")
+        )
+    return out
 
 
 def check_health(h: dict) -> list[tuple[str, str]]:
@@ -92,7 +158,7 @@ def check_health(h: dict) -> list[tuple[str, str]]:
 
 
 def check_algos(rows: list[dict]) -> list[tuple[str, str]]:
-    out, down, stale_env, stale_rec = [], [], [], []
+    out, down, stale_env, stale_code, stale_rec = [], [], [], [], []
     for a in rows:
         if a.get("stage") == "retired" or (a.get("stage") == "idea" and not a.get("running")):
             continue  # an idea isn't expected to run yet
@@ -101,6 +167,8 @@ def check_algos(rows: list[dict]) -> list[tuple[str, str]]:
             continue
         if a.get("run_env_stale"):
             stale_env.append(a["key"])
+        if a.get("code_stale"):
+            stale_code.append(a["key"])
         if (a.get("recording") or {}).get("stale"):
             stale_rec.append(a["key"])
     running = sum(1 for a in rows if a.get("running"))
@@ -112,6 +180,8 @@ def check_algos(rows: list[dict]) -> list[tuple[str, str]]:
     )
     if stale_env:
         out.append((WARN, f"restart to apply new settings: {', '.join(stale_env)}"))
+    if stale_code:
+        out.append((WARN, f"run older code than the checkout: {', '.join(stale_code)}"))
     if stale_rec:
         out.append((WARN, f"recorder quiet longer than expected: {', '.join(stale_rec)}"))
     return out
@@ -457,6 +527,10 @@ def main() -> int:
         results += check_algos(get_json(args.backend + "/algos/")["data"])
     except Exception as e:  # unreachable backend is the first thing to know
         results.append((FAIL, f"backend {args.backend} not answering: {type(e).__name__}: {e}"))
+    try:
+        results += check_dashboard()
+    except Exception as e:  # Tailscale may answer in another shape one day: the rest goes on
+        results.append((WARN, f"dashboard not checked: {type(e).__name__}"))
     results += check_disk(shutil.disk_usage(ROOT).free / 1e9, args.min_free_gb)
     from app.core import costs
 

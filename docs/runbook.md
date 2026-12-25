@@ -143,7 +143,7 @@ tiered` on the saved day.
 ## Check the platform, the backup and the disk
 
 ```bash
-.venv/bin/python scripts/preflight.py          # before a session: paper? IB up? algos and recorders running? disk? backup?
+.venv/bin/python scripts/preflight.py          # before a session: paper? IB up? algos and recorders running? dashboard? disk? backup?
 .venv/bin/python scripts/verify_backup.py      # weekly: is everything a sync promises in the bucket?
 .venv/bin/python scripts/disk_report.py        # weekly: data by tier, free disk, days until full
 scripts/rotate_logs.sh --dry-run               # logs/*.log over 50 MB (MAX_MB) are gzipped and emptied
@@ -152,7 +152,8 @@ scripts/rotate_logs.sh --dry-run               # logs/*.log over 50 MB (MAX_MB) 
 `preflight.py` prints `OK` / `WARN` / `FAIL` lines and exits 1 on a FAIL (not a paper account, IB
 down, the portfolio missing held positions: restart the backend for a fresh IB session, disk
 nearly full). A WARN needs a look: an algo not running, a recorder quiet for too long,
-settings that need a restart, a missing S3 setting, a default AWS profile that is the root user, a
+settings or code that need a restart (`scripts/restart_algos.py --stale` plans it), a dashboard that doesn't open
+here or at its Tailscale address, a missing S3 setting, a default AWS profile that is the root user, a
 sync with `FAILED` lines. `verify_backup.py` lists the bucket with the upload profile and exits 1
 if a finished file or an archive is missing; a growing journal may differ in size (expected).
 Their output is masked (account numbers, keys, e-mails, your home folder; the bucket shows as
