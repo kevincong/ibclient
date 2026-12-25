@@ -31,28 +31,32 @@ INTRADAY = [
     "top_trade_rate",
     "vwap_reversion",
 ]
-# the day -> (the seed of its made-up prices, the algos that trade on it)
+# VWAP's usual range from the one session there is before the day, instead of 14
+OVERRIDES = {"vwap_reversion": {"NOISE_DAYS": 1}}
+# (the day, the seed of its made-up prices) -> the algos that trade on it
 DAYS = {
-    date(2026, 11, 10): (5, {"orb", "top_trade_rate", "vwap_reversion"}),
-    # Closes at 13:00. With this seed ORB, gap and top trade rate still hold something shortly before, and
-    # VWAP would enter too late to get out: one that forgot about the early close is left with a position.
-    date(2026, 12, 24): (21, {"gap_continuation", "orb", "order_flow_imbalance", "top_trade_rate"}),
+    (date(2026, 11, 10), 7): {"orb", "order_flow_imbalance", "top_trade_rate", "vwap_reversion"},
+    # Two days that close at 13:00, on which ORB (the first), VWAP (the second), gap and top trade rate (both)
+    # still hold something shortly before: one that forgot about the early close is left with a position.
+    (date(2026, 12, 24), 21): {"gap_continuation", "orb", "order_flow_imbalance", "top_trade_rate"},
+    (date(2026, 12, 24), 39): {"gap_continuation", "orb", "top_trade_rate", "vwap_reversion"},
 }
 
 
 @pytest.fixture(scope="module", params=DAYS, ids=str)
 def day(request, tmp_path_factory):
-    """(the day, its data)"""
+    """(the day, its data, the algos that trade on it)"""
     s = DataStore(str(tmp_path_factory.mktemp("replay") / "gen"))
-    fetch.generate(s, NAMES, 2, request.param, seed=DAYS[request.param][0], say=lambda _: None)
-    return request.param, s
+    when, seed = request.param
+    fetch.generate(s, NAMES, 2, when, seed=seed, say=lambda _: None)
+    return when, s, DAYS[request.param]
 
 
 def replay(day, algo):
-    when, store = day
+    when, store, _ = day
     (label, start, end) = runner.windows(store, when, when, (time(9, 25), time(16, 5)), False)[0]
     task = {"algo": algo, "data_dir": store.root, "label": label, "start": start, "end": end}
-    return runner.run_window(task)
+    return runner.run_window(task | {"overrides": OVERRIDES.get(algo, {})})
 
 
 @pytest.mark.parametrize("algo", INTRADAY)
@@ -61,7 +65,7 @@ def test_an_intraday_algo_runs_a_whole_day_and_books_consistently(day, algo):
     assert r["error"] is None, r["error"]
     assert r["open"] == [], "an intraday algo must be flat at the close"
     assert r["requests"] > 10, "the algo never talked to the backend"
-    if algo in DAYS[day[0]][1]:
+    if algo in day[2]:
         assert r["trades"], f"{algo} traded on this day before and no longer does"
     for t in r["trades"]:
         assert t["ref"] == f"algo:{algo}"

@@ -33,7 +33,7 @@ def position(name, side):
     else:
         algo = vwap.VwapReversionAlgo()
         held = algo.active
-        pos = vwap.ActivePosition(SYM, 164, ENTRY, 9.0, stop, NOW, hard_stop_id=8)
+        pos = vwap.ActivePosition(SYM, side, 164, ENTRY, stop, NOW, hard_stop_id=8)
     held[SYM] = pos
     return algo, held, pos
 

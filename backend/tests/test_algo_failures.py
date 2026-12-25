@@ -33,9 +33,9 @@ SETTINGS = {
         1000,
     ),
     "top_trade_rate": ({}, 1500),
-    "vwap_reversion": ({}, 2500),
+    "vwap_reversion": ({"NOISE_DAYS": 1}, 5000),
 }
-SHORTS = ("gap_continuation", "top_trade_rate")
+SHORTS = ("gap_continuation", "top_trade_rate", "vwap_reversion")
 
 
 @pytest.fixture(scope="module", params=SEEDS)

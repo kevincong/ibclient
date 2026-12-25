@@ -124,7 +124,7 @@ def test_vwap_keeps_the_stop_its_failed_exit_re_armed(broker, monkeypatch):
     monkeypatch.setattr(vwap, "now_ny", lambda: NOW)
     algo = vwap.VwapReversionAlgo()
     algo.backend.http = broker.client()
-    algo.active["SPY"] = vwap.ActivePosition(symbol="SPY", shares=3, entry_price=600.0, target_price=603.0,
+    algo.active["SPY"] = vwap.ActivePosition(symbol="SPY", side=1, shares=3, entry_price=600.0,
                                              stop_price=595.0, entry_time=NOW)  # fmt: skip
     broker.open_orders = [{"orderId": 9, "symbol": "SPY", "action": "SELL", "orderType": "STP",
                            "orderRef": "algo:vwap_reversion", "status": "Submitted", "quantity": 3,

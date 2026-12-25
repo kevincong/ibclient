@@ -229,7 +229,7 @@ def test_soxl_cancels_no_stop_until_the_positions_are_read(broker, start, monkey
     [
         (orb, "OpeningRangeBreakoutAlgo", lambda t: orb.ActivePosition(SYM, 10, 100.0, 98.0, t, hard_stop_id=STOP_ID)),
         (gap, "GapContinuationAlgo", lambda t: gap.ActivePosition(SYM, 1, 10, 100.0, 98.0, t, stop_id=STOP_ID)),
-        (vwap, "VwapReversionAlgo", lambda t: vwap.ActivePosition(SYM, 10, 100.0, 105.0, 98.0, t, hard_stop_id=STOP_ID)),
+        (vwap, "VwapReversionAlgo", lambda t: vwap.ActivePosition(SYM, 1, 10, 100.0, 98.0, t, hard_stop_id=STOP_ID)),
         (news, "NewsSentimentAlgo", lambda t: news.ActivePosition(SYM, 10, 100.0, t, broker_trail_id=STOP_ID)),
     ],
     ids=["orb", "gap", "vwap", "news"],

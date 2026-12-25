@@ -367,7 +367,7 @@ def test_vwap_reversion_logs_a_stop_exit_at_the_fills(broker, monkeypatch):
 
     def held():
         algo.active["DIA"] = vr.ActivePosition(
-            symbol="DIA", shares=1, entry_price=507.39, target_price=510.0, stop_price=506.58,
+            symbol="DIA", side=1, shares=1, entry_price=507.39, stop_price=506.58,
             entry_time=entry, last_market_price=506.91,
         )  # fmt: skip
 
@@ -383,71 +383,6 @@ def test_vwap_reversion_logs_a_stop_exit_at_the_fills(broker, monkeypatch):
         held()
         await algo._monitor({})
         assert "[DIA] exited ~@ 506.91 est. realized=-0.48 (stop)" in lines[-1]
-        await algo.backend.aclose()
-
-    asyncio.run(run())
-
-
-def test_vwap_reversion_entry_and_target_exit(broker, monkeypatch):
-    """Deep stretch below VWAP with washed-out RSI enters; snap-back to the
-    target exits at a bid-crossing limit and starts the cooldown."""
-    import vwap_reversion_algo as vr
-
-    fake_now = FAKE_NOW.replace(hour=11)
-    monkeypatch.setattr(vr, "now_ny", lambda: fake_now)
-
-    # 30 flat bars at 500, then 25 bars declining ~2.5 pts: z << -2, RSI ~ 0.
-    specs = [(9, 30 + i, 500, 500.1, 499.9, 500.0, 10000) for i in range(30)]
-    specs += [
-        (
-            10,
-            i,
-            500 - 0.1 * i,
-            500 - 0.1 * i + 0.05,
-            500 - 0.1 * i - 0.1,
-            500 - 0.1 * i - 0.05,
-            10000,
-        )
-        for i in range(25)
-    ]
-    broker.history["SPY"] = bars_for(DAY, specs)
-    broker.history["QQQ"] = []
-    last = specs[-1][5]
-    broker.quotes["SPY"] = {
-        "symbol": "SPY",
-        "bid": last - 0.01,
-        "ask": last + 0.01,
-        "last": last,
-        "spread_pct": 0.00004,
-    }
-
-    algo = vr.VwapReversionAlgo()
-    algo.backend.http = broker.client()
-
-    async def run():
-        await algo._cycle()
-        assert "SPY" in algo.active, "stretch entry did not trigger"
-        pos = algo.active["SPY"]
-        assert pos.shares == int(vr.TARGET_NOTIONAL // pos.entry_price)
-        assert pos.stop_price < pos.entry_price < pos.target_price
-        assert broker.orders_of("stop")[-1]["stop_price"] == pos.stop_price
-
-        # Snap-back to target -> sell crosses the bid, position closed.
-        broker.positions["SPY"]["marketPrice"] = pos.target_price + 0.01
-        broker.quotes["SPY"] = {
-            "symbol": "SPY",
-            "bid": pos.target_price,
-            "ask": pos.target_price + 0.02,
-            "last": pos.target_price + 0.01,
-            "spread_pct": 0.00004,
-        }
-        pos.entry_time = fake_now - timedelta(minutes=5)
-        await algo._cycle()
-        assert "SPY" not in algo.active, "target exit did not fire"
-        sells = broker.orders_of("limit", action="SELL")
-        assert sells and sells[-1]["limit_price"] <= pos.target_price
-        assert algo.daily_pnl > 0
-        assert algo._in_cooldown("SPY")
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -4736,7 +4671,7 @@ def _vwap_pos(broker, monkeypatch, shares=10):
         "spread_pct": 0.0004,
     }
     pos = vr.ActivePosition(
-        "DIA", shares, 500.0, 504.0, 495.0, FAKE_NOW.replace(hour=10), 505.0, hard_stop_id=88
+        "DIA", 1, shares, 500.0, 495.0, FAKE_NOW.replace(hour=10), 505.0, hard_stop_id=88
     )
     algo.active["DIA"] = pos
     return algo, pos
@@ -4749,7 +4684,7 @@ def test_vwap_exit_never_sells_what_its_stop_sold_while_cancelling(broker, monke
     broker.positions.clear()
 
     async def run():
-        assert await algo._sell_position(pos, "target") is False
+        assert await algo._close_position(pos, "vwap") is False
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -4762,7 +4697,7 @@ def test_vwap_exit_waits_while_its_stop_cancel_is_unconfirmed(broker, monkeypatc
     broker.cancel_ends[88] = ("PendingCancel", 0)
 
     async def run():
-        assert await algo._sell_position(pos, "target") is False
+        assert await algo._close_position(pos, "vwap") is False
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -4775,7 +4710,7 @@ def test_vwap_exit_after_a_partly_filled_stop_protects_what_is_left(broker, monk
     broker.positions["DIA"]["position"] = 4
 
     async def run():
-        assert await algo._sell_position(pos, "target") is False
+        assert await algo._close_position(pos, "vwap") is False
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -4792,7 +4727,7 @@ def test_vwap_exit_reads_what_its_stop_sold_from_the_stop_not_the_positions(brok
     broker.cancel_ends[88] = ("Filled", 10)  # the positions still show 10
 
     async def run():
-        assert await algo._sell_position(pos, "target") is False
+        assert await algo._close_position(pos, "vwap") is False
         await algo.backend.aclose()
 
     asyncio.run(run())
@@ -4810,7 +4745,7 @@ def test_vwap_exit_on_a_shared_symbol_never_counts_the_others_shares(broker, mon
     broker.cancel_ends[88] = ("Filled", 10)
 
     async def run():
-        assert await algo._sell_position(pos, "target") is False
+        assert await algo._close_position(pos, "vwap") is False
         assert pos.hard_stop_id is None and algo.backend.ledger.shares("DIA") == 0
         assert "DIA" not in await algo.backend.owned_positions()
         await algo.backend.aclose()
@@ -4825,7 +4760,7 @@ def test_vwap_exit_on_a_shared_symbol_never_counts_the_others_shares(broker, mon
     broker.cancel_ends[88] = ("Cancelled", 6)
 
     async def partly():
-        assert await algo._sell_position(pos, "target") is False
+        assert await algo._close_position(pos, "vwap") is False
         await algo.backend.aclose()
 
     asyncio.run(partly())
