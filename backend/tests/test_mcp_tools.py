@@ -5,6 +5,8 @@ hand through MCP; and no tool may be missing here."""
 import asyncio
 import inspect
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -123,6 +125,13 @@ def arrives(monkeypatch):
 
 def test_no_tool_is_missing_here():
     assert {t.name for t in asyncio.run(server.mcp.list_tools())} == set(TOOLS) | ELSEWHERE
+
+
+def test_the_page_about_the_server_names_each_tool_and_no_other():
+    page = (Path(__file__).resolve().parents[2] / "docs/mcp-server.md").read_text()
+    table = page[page.index("## What Claude can do with it") : page.index("Ask in plain words")]
+    named = re.findall(r"`([a-z_]+)`", table)
+    assert sorted(named) == sorted(set(TOOLS) | ELSEWHERE)
 
 
 @pytest.mark.parametrize("tool", TOOLS)
