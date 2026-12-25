@@ -201,7 +201,8 @@ Options (`.env`, defaults shown): `DN_POLL_SECONDS=5`,
 
 ## Claude, phone and the research loop (optional)
 
-**Claude app / Claude Code (MCP).** [Claude Code](https://claude.com/claude-code)
+**Claude app / Claude Code (MCP).** Set-up step by step, the tools and what protects you:
+[Interactive Brokers MCP server for Claude](mcp-server.md). [Claude Code](https://claude.com/claude-code)
 reads `.mcp.json` and starts the `ibkr` MCP server with `.venv/bin/python`, so
 Claude can read the account, quote, preview and place orders (always asking
 you first) and see which algos own which symbols. For the Claude desktop app,
