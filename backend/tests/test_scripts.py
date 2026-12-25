@@ -94,6 +94,114 @@ def levels(rows):
     return [lvl for lvl, _ in rows]
 
 
+def test_preflight_names_the_algos_that_run_old_code():
+    """A process keeps the code it imported: 18 ran on 2026-12-24, ten of them older than the checkout."""
+    rows = [
+        {"key": "orb", "running": True, "code_stale": []},
+        {"key": "ttr", "running": True, "code_stale": ["backend/algo/utils/client.py"]},
+        {"key": "gap", "running": False, "code_stale": None},
+    ]
+    ran, old = preflight.check_algos(rows)
+    assert ran == ("WARN", "2 running, not running: gap")
+    assert old == ("WARN", "run older code than the checkout: ttr")
+    assert levels(preflight.check_algos(rows[:1])) == ["OK"]
+
+
+def serving(host, target="http://127.0.0.1:5173", tcp=None):
+    """`tailscale serve status --json`."""
+    web = {host: {"Handlers": {"/": {"Proxy": target}}}}
+    return {"TCP": tcp or {host.rpartition(":")[2]: {"HTTPS": True}}, "Web": web}
+
+
+def test_preflight_opens_the_dashboard_as_the_phone_does():
+    phone = serving("mac.tail1234.ts.net:80", tcp={"80": {"HTTP": True}})
+    asked, answers = [], {}
+
+    def get(url):
+        asked.append(url)
+        return answers.get(url, 200)
+
+    rows = preflight.check_dashboard(get, lambda: phone)
+    assert levels(rows) == ["OK", "OK"]
+    assert asked == [
+        "http://127.0.0.1:5173/",
+        "http://127.0.0.1:5173/api/health",
+        "http://mac.tail1234.ts.net:80/api/health",
+    ]
+    for broken, says in ((502, "502"), (None, "no answer")):
+        answers[asked[2]] = broken
+        rows = preflight.check_dashboard(get, lambda: phone)
+        assert levels(rows) == ["OK", "WARN"] and says in rows[1][1]
+        assert "tail1234" not in str(rows)  # the output can be pasted: it doesn't name the tailnet
+
+
+def test_preflight_says_when_the_dashboard_itself_is_down():
+    def never():
+        raise AssertionError("the phone's address needs no look then")
+
+    page, api = "http://127.0.0.1:5173/", "http://127.0.0.1:5173/api/health"
+    (row,) = preflight.check_dashboard({page: None, api: None}.get, never)
+    assert row[0] == "WARN" and "nothing answers at http://127.0.0.1:5173" in row[1]
+    (row,) = preflight.check_dashboard({page: 200, api: 502}.get, never)
+    assert row == ("WARN", "dashboard: the page answers 200, the backend through it 502")
+    (row,) = preflight.check_dashboard({page: 404, api: 200}.get, never)
+    assert row[0] == "WARN" and "404" in row[1]
+
+
+def test_preflight_finds_the_dashboards_tailscale_address():
+    find = preflight.phone_addresses
+    assert find({}) == [] and find({"Web": None}) == []
+    assert find(serving("mac.t.ts.net:443")) == ["https://mac.t.ts.net:443"]
+    assert find(serving("mac.t.ts.net:8443", "http://localhost:5173/")) == [
+        "https://mac.t.ts.net:8443"
+    ]
+    assert (
+        find(serving("mac.t.ts.net:443", "http://127.0.0.1:8000")) == []
+    )  # something else is served
+    assert find({"Web": {"mac.t.ts.net:443": {"Handlers": {"/": {"Text": "hello"}}}}}) == []
+
+
+def test_preflight_asks_tailscale_and_does_without_it(monkeypatch, tmp_path):
+    missing, broken, cli = (str(tmp_path / n) for n in ("missing", "broken", "tailscale"))
+    Path(broken).write_text("#!/bin/sh\necho not running >&2; exit 1\n")
+    Path(cli).write_text('#!/bin/sh\n[ "$*" = "serve status --json" ] && echo \'{"Web": {}}\'\n')
+    for path in (broken, cli):
+        os.chmod(path, 0o755)
+    for names, want in (
+        ((missing, broken, cli), {"Web": {}}),
+        ((missing, broken), {}),
+    ):
+        monkeypatch.setattr(preflight, "TAILSCALE", names)
+        assert preflight.tailscale_serve() == want
+
+
+def test_preflight_tells_an_error_page_from_no_answer(monkeypatch):
+    import http.client
+    import io
+    import urllib.error
+
+    def answer(got):
+        def urlopen(url, timeout):
+            if isinstance(got, Exception):
+                raise got
+            return got
+
+        monkeypatch.setattr(preflight.urllib.request, "urlopen", urlopen)
+        return preflight.status_of("http://127.0.0.1:5173/")
+
+    class Page(io.BytesIO):
+        status = 200
+
+    assert answer(Page()) == 200
+    assert answer(urllib.error.HTTPError("u", 502, "Bad Gateway", {}, None)) == 502
+    for nothing in (
+        urllib.error.URLError("refused"),
+        TimeoutError(),
+        http.client.BadStatusLine("?"),
+    ):
+        assert answer(nothing) is None
+
+
 def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
     fixed = [
         {"permId": 1, "shares": 30, "commission": 1.0},

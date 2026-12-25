@@ -167,6 +167,9 @@ def test_smoke_refuses_its_order_phase_on_a_live_account(server, run, option):
 def preflight(monkeypatch, tmp_path):
     script = load("preflight")
     monkeypatch.setattr(script, "ROOT", str(tmp_path))
+    monkeypatch.setattr(
+        script, "check_dashboard", lambda: [("WARN", "dashboard: asked")]
+    )  # not the real one
     (tmp_path / "backend/backtest/data/executions").mkdir(parents=True)
     return script
 
@@ -174,7 +177,7 @@ def preflight(monkeypatch, tmp_path):
 def test_preflight_passes_on_a_healthy_backend_and_fails_on_a_live_one(server, run, preflight):
     server.answers["/algos/"] = data([])
     code, out = run(preflight, "--backend", server.url, "--skip-aws", "--min-free-gb", 0)
-    assert "0 FAIL" in out and code == 0
+    assert "0 FAIL" in out and code == 0 and "[WARN] dashboard: asked" in out
     server.answers["/health"] = HEALTH | {"mode": "live_trading", "accounts": ["U7654321"]}
     code, out = run(preflight, "--backend", server.url, "--skip-aws", "--min-free-gb", 0)
     assert code == 1 and "do not act" in out and "7654321" not in out
