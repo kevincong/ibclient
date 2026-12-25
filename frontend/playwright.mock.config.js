@@ -4,7 +4,8 @@
 // in the browser, and the dev server started below forwards any that slipped through to a closed port.
 import { defineConfig } from '@playwright/test'
 
-const PORT = 5198
+// By number, as Tailscale reaches the page: a server that listens on [::1] only fails every test here.
+const URL = 'http://127.0.0.1:5198'
 
 export default defineConfig({
   testDir: './e2e-mock',
@@ -16,7 +17,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'e2e-report' }]],
   outputDir: 'e2e-results',
   use: {
-    baseURL: `http://localhost:${PORT}`,
+    baseURL: URL,
     channel: process.env.E2E_BROWSER_CHANNEL ?? 'chrome', // installed on GitHub's runners too
     headless: !process.env.E2E_HEADED,
     viewport: { width: 1600, height: 1000 },
@@ -24,8 +25,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: `npx vite --port ${PORT} --strictPort`,
-    url: `http://localhost:${PORT}`,
+    command: 'npx vite --port 5198 --strictPort',
+    url: URL,
     reuseExistingServer: false, // never a server someone started against the real backend
     env: { API_PROXY_TARGET: 'http://127.0.0.1:9', VITE_API_BASE_URL: '' },
   },

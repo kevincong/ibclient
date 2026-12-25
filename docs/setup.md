@@ -348,6 +348,13 @@ in, the API isn't enabled (step 3), or the port differs: TWS paper 7497, TWS
 live 7496, Gateway paper 4002, Gateway live 4001. The backend keeps retrying,
 so fixing TWS is enough; no restart needed.
 
+**The phone shows a 502 while the dashboard opens on the Mac** — Tailscale
+forwards to `127.0.0.1:5173` (`tailscale serve status` names it), and nothing
+listens there. `lsof -nP -iTCP:5173 -sTCP:LISTEN` should show `127.0.0.1:5173`;
+if it shows only `[::1]:5173`, the page's server runs an old `vite.config.js`:
+pull and run `./start.sh restart`. Use the full `*.ts.net` address: the short
+machine name is refused.
+
 **Quotes are delayed / `data_type` is not live / algos "paused"** — no
 real-time subscription (step 2), or the same IBKR username is logged in
 elsewhere (mobile app, Client Portal). Check `market_data` in `/health`.
