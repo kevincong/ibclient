@@ -55,7 +55,7 @@ step() {  # step NAME COMMAND...
     echo "PASS  $name (${took}s): $(grep -v '^[[:space:]]*$' "$log" | tail -n 1)"
 }
 
-step "ruff check" "${BIN}ruff" check backend scripts research/judges research/check_registry.py
+step "ruff check" "${BIN}ruff" check backend scripts research/judges research/agents research/check_registry.py
 step "ruff format" "${BIN}ruff" format --check backend scripts
 step "mypy" "${BIN}mypy"
 step "pytest" "${BIN}coverage" run -m pytest

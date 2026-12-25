@@ -22,6 +22,11 @@ checkout it runs in, so run them in the main checkout where the data is.
 
 Days are `YYYY-MM-DD`. The tune days pick one (signal, horizon) per symbol; the judge days decide.
 
+## agents/
+
+The research team: three researchers, a skeptic and a judge, each a Claude agent, and the scripts that keep a run to its
+rules. See [agents/README.md](agents/README.md).
+
 ## REGISTRY.md
 
 [REGISTRY.md](REGISTRY.md) is the index of every experiment: the question, the data, how many

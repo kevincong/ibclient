@@ -101,7 +101,7 @@ backend/
   ├── main.py          # FastAPI entry point (lifespan, error handlers, middleware, routers)
   ├── mcp_server.py    # MCP server for the Claude app / Claude Code
   └── config.json      # IBKR connection settings
-research/              # judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md); judges/multiplicity.py = the t a PASS needs after the variants its dataset has seen (check_registry enforces it); a day span written `[days: SOURCE START..END = N]` is counted from the recordings by check_registry (trading / scans:CODE / dir:NAME)
+research/              # agents/ = the research team (roles in .claude/agents, its data copy and check_run.py, which refuses a run that breaks the rules; runs live in the git-ignored research/private/agents); judges, experiment registry (REGISTRY.md + check_registry.py), rules (README.md); judges/multiplicity.py = the t a PASS needs after the variants its dataset has seen (check_registry enforces it); a day span written `[days: SOURCE START..END = N]` is counted from the recordings by check_registry (trading / scans:CODE / dir:NAME)
 frontend/              # React + Vite dashboard (see frontend/README.md)
 docs/                  # setup.md (first-time guide), runbook.md (operating commands), api.md, mcp-server.md (the MCP server for its users: set-up, tools, limits), full-check.md (end-to-end check after big upgrades)
 .github/workflows/     # CI: ruff, mypy, pytest, frontend lint + build + e2e:mock, Docker image build, gitleaks (history scan); wiki sync; clock-ahead.yml: weekly (Mon) pytest with the clock 45 days ahead (`TEST_CLOCK_SHIFT_DAYS`, tests/conftest.py), so a dated switch or a year the market calendar doesn't list fails weeks early
@@ -150,7 +150,7 @@ coverage run -m pytest && coverage combine -q && coverage report --show-missing
 mypy
 
 # Lint / format (config in ruff.toml)
-ruff check backend scripts research/judges research/check_registry.py   # as CI
+ruff check backend scripts research/judges research/agents research/check_registry.py   # as CI
 ruff format backend scripts             # CI checks the format of these (research scripts keep their compact style)
 
 # Frontend
