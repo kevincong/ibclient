@@ -28,6 +28,7 @@ const clickNext = (page, past) =>
   }, past)
 
 test('a click sends nothing unless it says so', async ({ page }) => {
+  test.slow() // over 40 rounds of clicks: 30 s was too short on a busy CI machine (2026-12-25)
   const b = await openDesk(page)
   const t = card(page, 'Order ticket')
   const [clicked, seen] = [[], new Set()]
