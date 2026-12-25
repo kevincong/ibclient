@@ -118,10 +118,26 @@ shares per old share):
 
 Splits after a symbol's last 1-minute bar are undone by one constant factor on
 all its bars (daily ones too; volume by the inverse). A split inside the data
-stays adjusted. The CSVs always keep IB's prices. Nothing fetches split dates:
-take them from the issuer's notice, and check the result against a price you
-know. Every run prints the gross P&L and the fees in bp of notional, and warns
-when a symbol's median trade is under 5 shares.
+stays adjusted. The CSVs always keep IB's prices. Every run prints the gross P&L
+and the fees in bp of notional, and warns when a symbol's median trade is under
+5 shares.
+
+The splits are in the bars themselves (`splits.py`): IB divides the volumes by
+what it multiplies the prices with, and real volumes are whole shares.
+
+```bash
+python -m backtest splits --data backtest/data/soxl_y0           # what the bars say, next to splits.json
+python -m backtest splits --data ... --symbols SOXS --write      # adds what splits.json lacks
+```
+
+A split after the data's last bar is written with the day after that bar, since
+its real day isn't in the data. Spin-offs and odd ratios show as "no whole factor".
+
+**A price filter on adjusted bars looks into the future.** LCID reads $33 in
+March 2024 and passes "price >= $5"; it traded at $3.30 and reads $33 only because
+it fell far enough to need a 1-for-10 in 2025. Such a filter fills a universe with
+later losers and flatters every rule that sells short. Divide by
+`splits.factors(volumes)` first.
 
 ## Overrides
 

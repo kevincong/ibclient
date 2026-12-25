@@ -17,7 +17,8 @@ traded at: whole-share sizes, per-share fees and tick-sized spreads are all
 wrong. ``splits.json`` (``{"SOXS": [["2026-03-05", 0.05], ["2026-07-15", 0.1]]}``)
 undoes the splits that came after a symbol's last 1-minute bar (last daily bar
 if it has none): one constant factor for all its bars. A split inside the data
-stays adjusted, so prices never jump under an open position.
+stays adjusted, so prices never jump under an open position. ``python -m backtest
+splits`` finds the splits in the bars' own volumes (splits.py).
 """
 
 import json
@@ -105,8 +106,8 @@ class DataStore:
             return []
         return [f[:-4] for f in columnar.names(folder)]
 
-    def _raw_bars(self, symbol: str, kind: str) -> list[Bar]:
-        """The file's bars as IB sent them: what ``save`` merges into."""
+    def raw(self, symbol: str, kind: str = "1min") -> list[Bar]:
+        """The file's bars as IB sent them, adjusted for later splits: what ``save`` merges into."""
         key = (symbol, kind)
         if key not in self._raw:
             try:
@@ -119,7 +120,7 @@ class DataStore:
         """The symbol's bars on the scale it traded at (see ``splits.json``)."""
         key = (symbol, kind)
         if key not in self._bars:
-            self._bars[key] = self._unsplit(symbol, self._raw_bars(symbol, kind))
+            self._bars[key] = self._unsplit(symbol, self.raw(symbol, kind))
             self._ts[key] = [b.ts for b in self._bars[key]]
         return self._bars[key]
 
@@ -138,7 +139,7 @@ class DataStore:
         if not splits or not bars:
             return bars
         # Every series of a symbol shares the 1-minute data's scale.
-        last = str(ny_date((self._raw_bars(symbol, "1min") or bars)[-1].ts))
+        last = str(ny_date((self.raw(symbol, "1min") or bars)[-1].ts))
         factor = math.prod(ratio for day, ratio in splits if day > last)
         if factor == 1:
             return bars
@@ -167,7 +168,7 @@ class DataStore:
     def save(self, symbol: str, rows: list[dict], kind: str = "1min") -> int:
         """Merge backend bar rows into the symbol's file; returns its bar count."""
         daily = kind == "1day"
-        merged = {b.ts: b for b in self._raw_bars(symbol, kind)}
+        merged = {b.ts: b for b in self.raw(symbol, kind)}
         merged.update({b.ts: b for b in parse_bars(rows)})
         bars = [merged[ts] for ts in sorted(merged)]
         path = self._path(kind, symbol)

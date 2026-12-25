@@ -159,6 +159,7 @@ python -m backtest fetch --scanner --days 20      # bars from the running backen
 python -m backtest fetch --data backtest/data/adj --symbols SPY,BIL --days 1 --daily "15 Y" --adjusted  # total-return daily bars
 python -m backtest fetch --symbols SPY,QQQ --ext --quotes   # plus IB's real bid/ask bars (1min_bidask/): the simulator then quotes real spreads
 python -m backtest fetch --data backtest/data/spyqqq1m --symbols QQQ --end 2016-11-24 --days 480   # resume a long fetch where it stopped (a stopped symbol prints this line and exits 1)
+python -m backtest splits --data backtest/data/soxl_y0 --write   # later splits, found in the volumes IB divided (backtest/splits.py) -> splits.json; a price filter on adjusted bars looks into the future: divide by splits.factors(volumes) first
 python -m backtest run top_trade_rate --set STOP_VOL_MULT=2.0
 python -m backtest sweep top_trade_rate --grid STOP_VOL_MULT=1.0,1.5,2.0 --grid sim.edge=0,0.1,0.2
 python -m backtest edge                            # the book's real edge, from book_recorder.py recordings (+ median / trimmed / without the top-3 symbol-days)
@@ -750,7 +751,7 @@ time (about a second per trading day). `SimHTTP` replaces
   quoted spread; the model covers the rest and is 2-10x off in many windows.
 - Split-adjusted history: IB's bars are adjusted for later splits (SOXS reads
   at 200x its 2025 price), which breaks whole-share sizing. `splits.json` in a
-  data folder puts a symbol back on its traded scale on read (`data.py`; the
+  data folder (written by `python -m backtest splits --write`) puts a symbol back on its traded scale on read (`data.py`; the
   CSVs keep IB's prices); run summaries show gross vs fees in bp and warn when
   the median trade is under 5 shares.
 - Broker (`broker.py`): limits take the book then rest; stops / trails /

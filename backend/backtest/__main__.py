@@ -354,6 +354,20 @@ def cmd_info(args) -> None:
         )
 
 
+def cmd_splits(args) -> None:
+    from . import splits
+
+    store = DataStore(args.data)
+    symbols = (
+        args.symbols.upper().split(",")
+        if args.symbols
+        else sorted({*store.symbols("1day"), *store.symbols()})
+    )
+    if not symbols:
+        raise SystemExit(f"no bars in {args.data}")
+    print("\n".join(splits.report(store, symbols, args.write)))
+
+
 def cmd_edge(args) -> None:
     result = edge.measure(
         args.book,
@@ -1116,6 +1130,18 @@ def main() -> None:
     p.add_argument("--top", type=int, default=12, help="processes to list (default 12)")
     p.add_argument("--dir", help="samples folder (default backtest/data/sysmem)")
     p.set_defaults(func=cmd_memory)
+
+    p = sub.add_parser(
+        "splits", help="later splits in a folder's bars, found in their volumes (splits.json)"
+    )
+    common(p, algo=False)
+    p.add_argument("--symbols", help="comma-separated (default: every symbol of the folder)")
+    p.add_argument(
+        "--write",
+        action="store_true",
+        help="add what splits.json lacks (its own rows are never changed)",
+    )
+    p.set_defaults(func=cmd_splits)
 
     p = sub.add_parser("info", help="what the data folder holds")
     common(p, algo=False)
