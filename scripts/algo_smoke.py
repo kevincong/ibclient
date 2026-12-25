@@ -6,7 +6,7 @@ by symbol, so that is where an algo can sell what isn't its own or leave a stop 
 Usage: scripts/algo_smoke.py SYMBOL [--backend URL]
 
 PAPER ONLY, regular hours. It refuses unless /health is a paper account with live data, and SYMBOL is
-$5-100, not held, without a working order and no algo's. 39 orders of 1 to 3 shares, of which 24 fill at $1
+$5-100, not held, without a working order and no algo's. 43 orders of 1 to 3 shares, of which 26 fill at $1
 of (paper) commission each, in a few minutes. It ends flat with no order left, whatever failed, and its fills are left
 out of the scorecard. The running algos aren't touched: these have tags and ledgers of their own.
 Announce it first: the orders show in TWS.
@@ -19,8 +19,8 @@ What it checks:
   own stop, not the one placed by hand; its close leaves the shares and the stop placed by hand; its next
   start adopts nothing.
 - ORB, stopped out while others still hold the stock: its end-of-day close sells nothing.
-- VWAP, started while the backend can't be reached, waits, then keeps its working stop. News keeps its
-  working trail.
+- VWAP, started while the backend can't be reached, waits, then keeps its working stop; it takes over a short
+  and moves its stop, one working at a time. News keeps its working trail.
 - Order flow: a restart cancels its stop and sells the leftover; what was closed by hand isn't sold again.
 - SOXL/SOXS: a start cancels its own old order, not one placed by hand, and keeps its working stop.
 - Close on the dashboard (no share count) still closes everything.
@@ -282,6 +282,25 @@ class Smoke:
         self.report(owns == {} and not own, f"{name}: sold, its stop gone", f"{owns}, orders {own}")
         await algo.backend.aclose()
 
+    async def vwap_short(self) -> None:
+        """VWAP sells short too, and moves its stop at each look."""
+        first = await self.enter(vwap, "smoke-vwap2", -1)
+        await self.held(-MINE)
+        algo, pos = await self.start(vwap, "smoke-vwap2")
+        took = pos and (pos.side, pos.shares, pos.hard_stop_id)
+        closer = round((await self.price())["last"] * 1.02, 2)
+        if pos:
+            await algo._move_stop(pos, closer)
+        own = await self.orders("algo:smoke-vwap2")
+        self.report(
+            took == (-1, MINE, first)
+            and own == [pos.hard_stop_id] != [first]
+            and pos.stop_price == closer,
+            "vwap: a restart takes over a short; its stop moves, one working at a time",
+            f"took {took}, its stop {first}, then its orders {own} @ {closer}",
+        )
+        await self.sold(algo, "vwap's short")
+
     async def news_trail(self) -> None:
         stop = await self.enter(news, "smoke-news")
         await self.held(MINE)
@@ -370,6 +389,7 @@ class Smoke:
         stop = await self.buy_by_hand(-1)
         await self.restart_and_close(gap, "smoke-gap2", -1, stop)
         await self.close_by_hand("a short")
+        await self.vwap_short()
         await self.news_trail()
         await self.order_flow()
         await self.soxl_start()
