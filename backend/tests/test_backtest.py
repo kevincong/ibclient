@@ -1047,7 +1047,7 @@ def test_fetch_asks_quotes_again_and_reports_a_page_left_without_them(tmp_path, 
         transport=httpx.MockTransport(handler),
     )  # fmt: skip
     assert quote_asks == {None: 2, "2026-11-08": fetch.EMPTY_RETRIES + 1}
-    assert [str(ny_date(b.ts)) for b in store._raw_bars("TLT", "1min_bidask")] == ["2026-11-09"]
+    assert [str(ny_date(b.ts)) for b in store.raw("TLT", "1min_bidask")] == ["2026-11-09"]
     assert incomplete == [
         "TLT: no quotes for the 5 trading days to 2026-11-08; "
         "refill: --symbols TLT --end 2026-11-08 --days 5 --quotes"

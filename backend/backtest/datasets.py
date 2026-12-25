@@ -152,6 +152,11 @@ CATALOG: list[Dataset] = [
         " them on date into factors_daily (percent per day)",
     ),
     _mkt("bars30", "30-day 1-min bars"),
+    _mkt(
+        "metr",
+        "VGIT daily and 1-min bars (month-end Treasury algo)",
+        'python -m backtest fetch --data backtest/data/metr --symbols VGIT --days 84 --daily "2 Y"',
+    ),
     _mkt("orb20y", "ORB 20-name set, bars"),
     _mkt(
         "spyqqq1m",
