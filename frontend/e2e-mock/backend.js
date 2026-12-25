@@ -131,7 +131,7 @@ export async function openDesk(page, over = {}) {
   test.info().backend = backend
   page.on('pageerror', (e) => backend.errors.push(String(e)))
   await page.route(
-    (url) => url.hostname !== 'localhost',
+    (url) => url.hostname !== '127.0.0.1',
     (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }), // web fonts: nothing leaves the machine
   )
   await page.route(
