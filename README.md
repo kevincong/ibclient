@@ -5,10 +5,10 @@
   <img src="docs/images/banner-light.png" width="100%" alt="ibclient: an open-source algo trading desk for Interactive Brokers">
 </picture>
 
-# Interactive Brokers algo trading with Python and Claude
+# Backtest and run trading bots on Interactive Brokers
 
-ibclient is an open-source algorithmic trading platform for Interactive Brokers (IBKR): a trading desk in the
-browser, twelve algos (trading bots you start and stop one by one), a backtester that runs the same algo code on
+ibclient is an open-source algorithmic trading platform in Python for Interactive Brokers (IBKR): a trading desk in
+the browser, twelve algos (trading bots you start and stop one by one), a backtester that runs the same algo code on
 simulated time, and an [MCP server](docs/mcp-server.md) that lets Claude see your account and trade it. In
 development: an AI agent that reads company news and places its own paper orders.
 **Every algo carries the verdict of its own tests, and so far none has a proven edge.**

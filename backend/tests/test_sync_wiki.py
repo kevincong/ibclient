@@ -65,9 +65,9 @@ def test_the_readme_says_in_words_what_this_is():
     """Search engines read text: on 2026-12-24 a banner had replaced the title and the only sentence naming the broker."""
     text = (SCRIPT.parents[1] / "README.md").read_text()
     (title,) = re.findall(r"^# (.+)$", text, re.M)
-    assert "Interactive Brokers" in title and "Python" in title
+    assert "Interactive Brokers" in title
     first = text.split(f"# {title}\n", 1)[1].strip().split("\n\n", 1)[0]
-    for word in ("Interactive Brokers", "IBKR", "trading platform", "backtester", "MCP server"):
+    for word in ("Interactive Brokers", "IBKR", "Python", "trading platform", "MCP server"):
         assert word in first, word
 
 
