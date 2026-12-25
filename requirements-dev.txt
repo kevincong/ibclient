@@ -3,5 +3,6 @@
 -r requirements-research.txt
 -r requirements-agents.txt
 pytest>=9.2.0
+coverage>=7.18.0  # .coveragerc: CI fails when the tests run less of the code than its fail_under
 ruff>=0.17.7
 mypy==2.4.1  # pinned: a new release can flag unchanged code; Dependabot proposes upgrades

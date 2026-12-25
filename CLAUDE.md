@@ -134,12 +134,15 @@ fastapi dev backend/main.py
 scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
 ./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
 
-# CI's gates in one go (ruff check, format check, mypy, pytest; --frontend adds npm ci, lint, build):
+# CI's gates in one go (ruff check, format check, mypy, pytest, its coverage; --frontend adds npm ci, lint, build):
 # stops at the first failure with its exit code; use it rather than chaining the commands through `| tail`
 scripts/ci_check.sh
 
 # Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
 pytest
+
+# What the tests don't run (CI fails under 90%, .coveragerc; lines and both ways of each branch count)
+coverage run -m pytest && coverage combine -q && coverage report --show-missing
 
 # Type check (mypy.ini: the app, algo/utils and the data modules; the modules with known errors are listed
 # there with ignore_errors and skipped; fix one and delete its section, never add one for new code)

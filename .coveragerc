@@ -1,0 +1,22 @@
+# How much of the project's own code the tests run: CI fails when it falls under fail_under.
+# Locally: coverage run -m pytest; coverage combine; coverage report (--show-missing names the lines).
+[run]
+branch = True
+core = sysmon
+parallel = True
+patch = subprocess
+source =
+    backend
+    scripts
+omit =
+    */tests/*
+    */private/*
+    backend/backtest/data/*
+    backend/backtest/results/*
+
+[report]
+fail_under = 90
+precision = 1
+exclude_also =
+    if __name__ == .__main__.:
+    if TYPE_CHECKING:

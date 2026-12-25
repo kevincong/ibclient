@@ -221,6 +221,48 @@ def test_select_separates_spread_on_coarse_grid():
     assert legs[0]["strike"] < legs[1]["strike"]
 
 
+def _coarse(strikes, calls, puts):
+    """One expiry's rows on a grid so wide that two legs' delta targets meet on one strike."""
+    side = lambda right, deltas: [  # noqa: E731
+        {"expiry": "20270115", "strike": k, "right": right, "delta": d}
+        for k, d in zip(strikes, deltas, strict=True)
+    ]
+    return {"front": side("C", calls) + side("P", puts)}
+
+
+@pytest.mark.parametrize(
+    ("name", "want"),
+    [
+        (
+            "iron_condor",
+            [("SELL", "P", 90), ("BUY", "P", 80), ("SELL", "C", 110), ("BUY", "C", 120)],
+        ),
+        (
+            "iron_butterfly",
+            [("SELL", "C", 100), ("SELL", "P", 100), ("BUY", "C", 110), ("BUY", "P", 90)],
+        ),
+        ("bull_put_spread", [("SELL", "P", 90), ("BUY", "P", 80)]),
+        ("bear_call_spread", [("SELL", "C", 110), ("BUY", "C", 120)]),
+    ],
+)
+def test_on_a_coarse_grid_the_wing_moves_out_not_the_short_leg(name, want):
+    chains = _coarse(
+        [80, 90, 100, 110, 120], [0.99, 0.9, 0.5, 0.12, 0.01], [-0.01, -0.12, -0.5, -0.9, -0.99]
+    )
+    legs = strategies.select_legs(strategies.STRATEGIES[name], chains, 100.0)
+    assert [(leg["action"], leg["right"], leg["strike"]) for leg in legs] == want
+
+
+def test_a_spread_whose_legs_cannot_be_told_apart_is_refused():
+    chains = _coarse([100, 110], [0.5, 0.12], [-0.5, -0.88])
+    with pytest.raises(ValueError, match="Strike grid too coarse to build bear_call_spread"):
+        strategies.select_legs(strategies.STRATEGIES["bear_call_spread"], chains, 100.0)
+    with pytest.raises(ValueError, match="No P option found for leg 1 of long_put"):
+        strategies.select_legs(
+            strategies.STRATEGIES["long_put"], {"front": chains["front"][:2]}, 100.0
+        )
+
+
 def test_pick_expiry_and_calendar_back_month():
     today = market_calendar.now_ny().date()
     exps = [(today + timedelta(days=d)).strftime("%Y%m%d") for d in (3, 17, 31, 45, 66)]
