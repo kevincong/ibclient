@@ -1,12 +1,12 @@
 # The research team
 
-Five Claude agents that look for a trading rule, and the checks that keep them honest. Their roles are in
+Claude agents that look for a trading rule, or for a better version of one that runs, and the checks that keep them honest. Their roles are in
 [`.claude/agents/`](../../.claude/agents); a Claude Code session in this repo coordinates them.
 
 | Role | How many | Does | Never sees |
 |---|---|---|---|
-| [Researcher](../../.claude/agents/algo-researcher.md) | 3, a direction each | finds at most two ideas and tests them | a day after the data copy ends |
-| [Skeptic](../../.claude/agents/algo-skeptic.md) | 1 | repeats each result with its own code and tries to break it | the same |
+| [Researcher](../../.claude/agents/algo-researcher.md) | 3, a direction each (2 to improve an algo) | finds at most two ideas and tests them | a day after their data copy ends |
+| [Skeptic](../../.claude/agents/algo-skeptic.md) | 1 | repeats each result with its own code and tries to break it | the judge's days |
 | [Judge](../../.claude/agents/algo-judge.md) | 1 | writes the deciding test from the written rule | any result |
 
 The coordinator prepares the data, starts the roles, locks the judge's scripts and runs each one once. The
@@ -51,6 +51,36 @@ On the unseen days, after commissions and the real spread, all of:
 - better than the algo it would replace on the same days, if there is one.
 
 A pass earns a place on the paper account, with its expected result written down. It is not proof of an edge.
+
+## Improving an algo that runs
+
+A team of four (two researchers, skeptic, judge) for one algo: one researcher asks when to get in or stay out, the other how to
+get out and what the trade costs. The dollars in a trade stay what they are: a larger one is the owner's decision.
+
+`run.json` then has `algo`, `rounds` (at most three, each `last_seen_day`, `check_first`, `check_last`), `judge_first`, `judge_last`
+and `final_tests`: how many final tests are planned over all algos, which sets the t a pass needs.
+
+```bash
+python research/agents/make_bars.py RUN/data/round1 FIRST LAST SPY QQQ --data backend/backtest/data/spyqqq1m    # practice
+python research/agents/make_bars.py RUN/check/round1 FIRST LAST SPY QQQ --data backend/backtest/data/spyqqq1m   # skeptic only
+```
+
+1. **The current algo first.** The researchers rebuild its rule in their script. Its trades must agree with the backtester's on
+   practice days before anything is compared: both versions then get the same prices, fills and costs.
+2. **A round.** At most two ideas a researcher, four versions each, on the practice days. An idea carries its `round`; the
+   researcher names one version (`chosen`, counted from 0) before the skeptic looks.
+3. **The check.** The skeptic tests that one version on the round's check stretch, once. If it is broken, the next round may
+   practise on that stretch too, and is checked on a new one.
+4. **The final test.** One finalist, locked and run once as above. If nothing survives three rounds, there is none.
+
+It passes if, on the unseen days and after costs, the new version minus the current one, a day:
+
+- is > 0 with t over days at least `--bar` (handed over by `check_run.py`), and > 0 in both halves;
+- is > 0 without its best day, and with costs raised by half;
+- doesn't come from trading less: at least half as many trades as the current one, or the new version makes money itself.
+
+The script also prints `MAKES MONEY YES` or `NO`: better than now can still be a loss. A pass becomes a pull request that says
+which; the changed algo then runs through the backtester, with its real code, before it is merged.
 
 ## The first run: a new algo on the most active stocks
 

@@ -16,7 +16,10 @@ For each candidate in `ideas/`:
 3. Take away the best day, the best stock, the first half hour. Raise the costs by half. Enter a minute later.
 4. Shuffle: give the signal to a random stock of the same list and minute. The rule must beat that clearly.
 
+If the run improves an algo, do this first on the practice days, then once, for the `chosen` version only, on the round's
+check stretch (`check/round<k>`): it must beat the current algo there too. Report the numbers, not the days it lost on.
+
 Write what you found into the idea's `skeptic` field: `survives` or `broken`, and the reason in a few sentences with
 numbers. You propose no ideas and no repairs: a repaired rule is a new version, and those are counted.
 
-You read nothing but the data copy. No orders, no algo starts, nothing changed outside the run folder.
+You read nothing but the data copy and the check stretch. No orders, no algo starts, nothing changed outside the run folder.
