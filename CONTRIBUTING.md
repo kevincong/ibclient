@@ -33,6 +33,8 @@ CI runs the same on every PR (backend, Docker image, frontend on Node 22 / 24 / 
 ## Ground rules
 
 - **Branch from `main`**, one focused change per PR, with tests and updated docs.
+- **A new route goes into `docs/api.md`, a new setting into the table in `backend/algo/README.md`** or the page
+  it belongs to, with its default: `tests/test_docs_match_code.py` fails otherwise.
 - **New tests go in a new file** rather than the end of a shared one (two PRs appending to the
   same file conflict).
 - **Algo code reads time through `utils.now_ny()` / `clock.monotonic()` and sleeps through
