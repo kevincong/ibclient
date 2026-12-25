@@ -265,6 +265,20 @@ def test_no_new_trade_past_the_days_loss_limit_or_beside_somebodys_shares(desk):
     assert desk.at(10, 30, 105.9) is None and not desk.broker.orders
 
 
+def test_a_look_without_a_trade_says_why_once(desk):
+    desk.path = lambda i: 100.0
+    desk.at(10, 0, 100.0)
+    said = [x for x in desk.lines if "skipped" in x]
+    assert said == [
+        "[IVV] entry skipped: 100.00 is not past its usual range 99.00..102.01 and VWAP 100.00"
+    ]
+    desk.at(10, 1, 100.0)
+    assert [x for x in desk.lines if "skipped" in x] == said
+    desk.path = lambda i: 100.0 + i * 0.1
+    desk.broker.data_live = False
+    assert desk.at(10, 30, 105.9) is None and "market data not live" in desk.lines[-1]
+
+
 def test_no_trade_when_the_price_is_back_at_vwap_or_there_is_no_quote(desk):
     desk.path = lambda i: 100.0 + i * 0.1
     assert desk.at(10, 0, 101.0) is None and "already back at VWAP" in desk.lines[-1]
