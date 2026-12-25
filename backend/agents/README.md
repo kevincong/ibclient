@@ -118,8 +118,9 @@ Code sorts the news before a study costs money:
    only can't be traded right now (a wide spread after the open, no price, no answer from the backend) is
    looked at again a quarter of an hour later.
 3. The stock that moved most since the last close is studied first, measured in its daily ranges: only
-   a few positions fit in a day, and a stock that hardly moved rarely pays for a study. Whether big moves
-   go on is untested.
+   a few positions fit in a day, and a stock that hardly moved rarely pays for a study. That is all the
+   order rests on. Tested on five years of 8-Ks, going with the big moves for up to two weeks earned a
+   little in 2022 to 2024 and lost in 2025 and 2026, when big moves went on no more than small ones.
 4. Once no position can be opened any more, nothing is studied.
 
 What is left goes to a small model first, with the text and how far the stock moved. It sorts out what is
