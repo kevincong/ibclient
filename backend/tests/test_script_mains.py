@@ -190,6 +190,17 @@ def test_preflight_without_a_backend_is_a_fail_and_goes_on(nobody, run, prefligh
     )
 
 
+def test_preflight_goes_on_when_the_dashboard_cant_be_checked(server, run, preflight, monkeypatch):
+    def broken():
+        raise AttributeError("'list' object has no attribute 'get'")
+
+    monkeypatch.setattr(preflight, "check_dashboard", broken)
+    server.answers["/algos/"] = data([])
+    code, out = run(preflight, "--backend", server.url, "--skip-aws", "--min-free-gb", 0)
+    assert "[WARN] dashboard not checked: AttributeError" in out and "GB free" in out
+    assert code == 0 and "0 FAIL, " in out
+
+
 def test_preflight_reads_the_saved_days(preflight, tmp_path):
     folder = tmp_path / "backend/backtest/data/executions"
     backend = str(tmp_path / "backend")

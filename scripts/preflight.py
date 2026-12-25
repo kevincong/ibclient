@@ -16,6 +16,7 @@ had no FAIL.
 """
 
 import argparse
+import contextlib
 import glob
 import http.client
 import json
@@ -23,7 +24,6 @@ import os
 import shutil
 import subprocess
 import sys
-import urllib.error
 import urllib.request
 from datetime import date, datetime
 from urllib.parse import urlsplit
@@ -39,10 +39,8 @@ OK, WARN, FAIL = "OK", "WARN", "FAIL"
 
 # By number, as `tailscale serve --bg 5173` forwards to it: "localhost" can also be the IPv6 address.
 DASHBOARD = "http://127.0.0.1:5173"
-TAILSCALE = (
-    "tailscale",
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-)  # the Mac app's own
+# The command, or the one inside the Mac app.
+TAILSCALE = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 
 
 def get_json(url: str):
@@ -51,12 +49,14 @@ def get_json(url: str):
 
 
 def status_of(url: str) -> int | None:
-    """The HTTP status ``url`` answers with; None when nothing answers there."""
+    """The HTTP status ``url`` answers with; None when nothing answers there. Not urlopen: that goes
+    wherever the answer sends it (a redirect) and through the system's proxy."""
+    to = urlsplit(url)
+    link = http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
-            return r.status
-    except urllib.error.HTTPError as e:
-        return e.code
+        with contextlib.closing(link(to.netloc, timeout=10)) as c:
+            c.request("GET", to.path)
+            return c.getresponse().status
     except OSError, http.client.HTTPException:
         return None
 
@@ -527,7 +527,10 @@ def main() -> int:
         results += check_algos(get_json(args.backend + "/algos/")["data"])
     except Exception as e:  # unreachable backend is the first thing to know
         results.append((FAIL, f"backend {args.backend} not answering: {type(e).__name__}: {e}"))
-    results += check_dashboard()
+    try:
+        results += check_dashboard()
+    except Exception as e:  # Tailscale may answer in another shape one day: the rest goes on
+        results.append((WARN, f"dashboard not checked: {type(e).__name__}"))
     results += check_disk(shutil.disk_usage(ROOT).free / 1e9, args.min_free_gb)
     from app.core import costs
 

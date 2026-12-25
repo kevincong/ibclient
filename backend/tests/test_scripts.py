@@ -6,7 +6,9 @@ import json
 import os
 import stat
 import subprocess
+import threading
 from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -175,31 +177,56 @@ def test_preflight_asks_tailscale_and_does_without_it(monkeypatch, tmp_path):
         assert preflight.tailscale_serve() == want
 
 
-def test_preflight_tells_an_error_page_from_no_answer(monkeypatch):
-    import http.client
-    import io
-    import urllib.error
+def test_preflight_reads_a_status_and_goes_nowhere_else(monkeypatch):
+    """An error page is told from no answer. A redirect isn't followed and no proxy is used: whoever
+    answers can't make this computer ask another address."""
+    asked = []
 
-    def answer(got):
-        def urlopen(url, timeout):
-            if isinstance(got, Exception):
-                raise got
-            return got
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(int(self.path[1:4]))
+            self.send_header("Location", "/200/elsewhere")
+            self.end_headers()
 
-        monkeypatch.setattr(preflight.urllib.request, "urlopen", urlopen)
-        return preflight.status_of("http://127.0.0.1:5173/")
+        def log_message(self, *a):
+            pass
 
-    class Page(io.BytesIO):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # nobody there
+    try:
+        assert [preflight.status_of(f"{base}/{n}") for n in (200, 502, 302)] == [200, 502, 302]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked == ["/200", "/502", "/302"]
+    for nobody in (base, "http://a\r\nX: 1:80/", "http://127.0.0.1:port/", "https://127.0.0.1:9/"):
+        assert preflight.status_of(nobody) is None
+
+
+def test_preflight_asks_a_tailscale_address_by_https(monkeypatch):
+    made = []
+
+    class Link:
+        def __init__(self, host, timeout):
+            made.append((host, timeout))
+
+        def request(self, method, path):
+            made.append((method, path))
+
+        def getresponse(self):
+            return self
+
         status = 200
 
-    assert answer(Page()) == 200
-    assert answer(urllib.error.HTTPError("u", 502, "Bad Gateway", {}, None)) == 502
-    for nothing in (
-        urllib.error.URLError("refused"),
-        TimeoutError(),
-        http.client.BadStatusLine("?"),
-    ):
-        assert answer(nothing) is None
+        def close(self):
+            made.append("closed")
+
+    monkeypatch.setattr(preflight.http.client, "HTTPSConnection", Link)
+    assert preflight.status_of("https://mac.t.ts.net:443/api/health") == 200
+    assert made == [("mac.t.ts.net:443", 10), ("GET", "/api/health"), "closed"]
 
 
 def test_preflight_pricing_check_tells_fixed_from_tiered_fills():
