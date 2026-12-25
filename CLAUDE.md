@@ -44,7 +44,8 @@ Algorithmic trading platform using IBKR (Interactive Brokers) with ib_async Pyth
   (one per Claude app window / Claude Code session), each taking the first
   free id of 101-110 (`IB_CLIENT_ID_POOL`; error 326 fails over immediately).
   Tool inputs are validated with the same pydantic request models as the REST
-  API. `get_status` reports connection/client id, TWS's API `server_version` (as `/health`), live market data (it probes
+  API. Each tool is registered with `_reads(title)` or `_trades(title)`: MCP's hints, by which
+  Claude's apps decide whether to ask first. `get_status` reports connection/client id, TWS's API `server_version` (as `/health`), live market data (it probes
   its own feed), session, and which algos run and which symbols they own;
   orders placed through MCP are tagged `manual:mcp` and never adopted by an
   algo

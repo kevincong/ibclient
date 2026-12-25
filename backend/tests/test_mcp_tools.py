@@ -127,6 +127,25 @@ def test_no_tool_is_missing_here():
     assert {t.name for t in asyncio.run(server.mcp.list_tools())} == set(TOOLS) | ELSEWHERE
 
 
+def test_each_tool_says_whether_it_only_reads_or_trades():
+    """Judged by the service method behind it, not by the tool's own name. Claude's apps ask before a tool that
+    trades; one that says nothing may count as harmless."""
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    says = {
+        n: (t.annotations.read_only_hint, t.annotations.destructive_hint) for n, t in tools.items()
+    }
+    sends = {
+        n
+        for n, (_, _, method, _) in TOOLS.items()
+        if method.startswith(("place_", "close_", "cancel_"))
+    }
+    assert len(sends) == 13
+    want = {n: (n not in sends, n in sends) for n in TOOLS}
+    assert says == want | {"get_status": (True, False), "connect": (False, False)}
+    titles = [t.title for t in tools.values()]
+    assert all(titles) and len(set(titles)) == len(titles)
+
+
 def test_the_page_about_the_server_names_each_tool_and_no_other():
     page = (Path(__file__).resolve().parents[2] / "docs/mcp-server.md").read_text()
     table = page[page.index("## What Claude can do with it") : page.index("Ask in plain words")]

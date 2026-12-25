@@ -65,6 +65,8 @@ Ask in plain words:
 
 - Claude is told to ask you before it places, cancels or closes anything. That is an instruction, not a lock. The
   app asks too before it uses a tool, unless you have allowed that tool or turned those questions off.
+- Each tool is marked as one that only reads or one that trades. The app can go by that: let Claude look things up
+  without asking, and ask before an order.
 - An options order that could lose without limit is refused, unless the order itself says that this is wanted.
 - Its orders are marked `manual:mcp`, so the platform's algos leave them alone. Claude sees which stocks an algo
   is trading and is told to warn you.
