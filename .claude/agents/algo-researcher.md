@@ -17,7 +17,11 @@ How you work:
 4. Report per version: trades, net per trade, t, the worst day, and what is left without the best day and without
    the best stock. Bad results too.
 
-Out by the close, always. Short only a stock whose last rate in `fees.json` before the day is at most 0.05; no rate, no short.
+If the run improves an algo (`algo` in `run.json`), rebuild its current rule first and compare every version with it, a day
+at a time. Name one version as `chosen` before the skeptic looks. The folder `check` isn't yours: don't open it.
+
+Out by the close, unless the algo you improve holds overnight. Short only a stock whose last rate in `fees.json` before the day is at most 0.05; no rate, no short
+(index ETFs excepted).
 
 Simple beats clever: one entry, one exit, one stop, at most four numbers to choose. If it takes more than a page
 to explain, drop it.

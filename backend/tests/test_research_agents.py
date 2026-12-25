@@ -22,7 +22,7 @@ def load(name):
     return mod
 
 
-make_data, check_run = load("make_data"), load("check_run")
+make_data, make_bars, check_run = load("make_data"), load("make_bars"), load("check_run")
 
 # ---- the data copy
 
@@ -272,6 +272,136 @@ def test_missing_data_doesnt_spend_the_run_but_a_crash_does(run):
 def test_a_verdict_nobody_locked_is_noticed(run):
     run.verdict("R1").write_text("VERDICT PASS\n")
     run.problem("a verdict without a lock")
+
+
+# ---- a run that improves an algo
+
+
+@pytest.fixture
+def better(run):
+    run.plan = {
+        "question": "?", "algo": "vwap_reversion", "researchers": ["direction", "relative"], "final_tests": 10,
+        "rounds": [
+            {"last_seen_day": "2018-12-31", "check_first": "2019-01-02", "check_last": "2019-12-31"},
+            {"last_seen_day": "2019-12-31", "check_first": "2020-01-02", "check_last": "2020-12-31"},
+        ],
+        "judge_first": "2022-01-03", "judge_last": "2024-10-31",
+    }  # fmt: skip
+    run.save()
+    return run
+
+
+def test_a_better_version_from_round_to_verdict(better, capsys):
+    for k in (1, 2):  # two ideas a round, not two in all
+        better.idea(f"A{k}", round=k, versions=4, chosen=3, skeptic="broken: 2019 loses")
+        better.idea(f"B{k}", round=k)
+    better.finalist("C2", who="relative", round=2, chosen=0)
+    better.script("C2").write_text(
+        'import sys\nprint(sys.argv[1:])\nprint("MAKES MONEY NO")\nprint("VERDICT PASS")\n'
+    )
+    check_run.lock(better.root, "C2")
+    assert check_run.judge(better.root, "C2") == "PASS"
+    assert "C2: PASS, makes money: NO" in capsys.readouterr().out
+    said = better.verdict("C2").read_text()
+    assert (
+        "['2022-01-03', '2024-10-31', '--bar', '2.58" in said
+    )  # 0.05 / 10 one-sided, 739 weekdays
+
+
+def test_better_but_silent_about_money_is_no_verdict(better):
+    better.finalist("A1", round=1, chosen=0)
+    check_run.lock(better.root, "A1")
+    with pytest.raises(SystemExit, match="no clear verdict"):
+        check_run.judge(better.root, "A1")
+
+
+@pytest.mark.parametrize(
+    ("change", "words"),
+    [
+        (lambda p: p["rounds"][0].update(check_first="2018-12-31"), "round 1: its check must come after"),
+        (lambda p: p["rounds"][1].update(last_seen_day="2018-12-31", check_first="2019-12-31"), "round 2: its check reuses"),
+        (lambda p: p.update(judge_first="2020-12-31"), "must come after every check"),
+        (lambda p: p.update(judge_last="2021-12-31"), "must come after every check"),
+        (lambda p: p.update(rounds=p["rounds"] * 2), "4 rounds, at most 3"),
+        (lambda p: p.update(rounds=[]), "0 rounds, at most 3"),
+        (lambda p: p.update(final_tests=0), "final_tests"),
+        (lambda p: p.pop("final_tests"), "unreadable run: KeyError"),
+        (lambda p: p["researchers"].append("cheap"), "3 researchers, at most 2"),
+    ],
+)  # fmt: skip
+def test_the_stretches_of_an_improving_run_dont_touch(better, change, words):
+    assert check_run.problems(better.root) == []
+    change(better.plan)
+    better.save()
+    better.problem(words)
+
+
+def test_rounds_finalists_and_the_one_look_are_counted(better):
+    for name in ("A", "B", "C"):
+        better.idea(name, round=1)
+    better.problem("direction: 3 ideas, at most 2")
+    better.idea("C", round=3)
+    better.problem("C: no round 3")
+    better.idea("C")
+    better.problem("C: no round None")
+    better.idea("C", round=2, versions=2, skeptic="broken: all of them")
+    better.problem("C: checked without one chosen version")
+    better.idea("C", round=2, versions=2, skeptic="broken: all of them", chosen=2)
+    better.problem("C: checked without one chosen version")
+    better.finalist("C", round=2, chosen=0)
+    better.finalist("D", round=2, chosen=0)
+    better.problem("2 finalists, at most 1")
+
+
+def test_only_the_skeptic_reads_the_check_stretch(better):
+    for path in ("run/check/round1/1min", "check"):
+        (better.root / "work/direction/test.py").write_text(f"open({path!r})")
+        better.problem("work/direction/test.py: reads the skeptic's check stretch")
+    (better.root / "work/direction/test.py").write_text("checked = check(1)")
+    (better.root / "work/skeptic").mkdir()
+    (better.root / "work/skeptic/test.py").write_text("open('check/round1')")
+    assert check_run.problems(better.root) == []
+
+
+def test_the_bar_copy_holds_only_its_days(tmp_path, monkeypatch, capsys):
+    days = ("2018-12-31", "2019-01-02", "2019-01-03", "2019-01-04")
+    for name in ("SPY", "QQQ"):
+        table(tmp_path / f"in/1min/{name}.parquet", [{"date": f"{d} 09:30:00-05:00"} for d in days])
+    table(tmp_path / "in/1day/SPY.parquet", [{"date": d} for d in days])
+    span = ["2019-01-02", "2019-01-03"]
+    args = [
+        "make_bars.py",
+        str(tmp_path / "copy"),
+        *span,
+        "SPY",
+        "QQQ",
+        "--data",
+        str(tmp_path / "in"),
+    ]
+    monkeypatch.setattr(sys, "argv", args)
+    make_bars.main()
+    assert "'1min/SPY': 2, '1day/SPY': 2, '1min/QQQ': 2" in capsys.readouterr().out
+    got = pq.read_table(tmp_path / "copy/1min/QQQ.parquet")["date"].to_pylist()
+    assert [d[:10] for d in got] == span
+    with pytest.raises(SystemExit, match="exists already"):
+        make_bars.main()
+
+
+def test_a_bar_copy_that_isnt_right_is_removed(tmp_path, monkeypatch):
+    table(tmp_path / "in/1min/SPY.parquet", [{"date": f"2019-01-0{d} 09:30"} for d in (2, 3, 4)])
+    make = lambda *span, names=("SPY",): make_bars.build(tmp_path / "in", tmp_path / "copy", *span, list(names))  # noqa: E731  # fmt: skip
+    with pytest.raises(SystemExit, match="no 1-minute bars of QQQ"):
+        make("2019-01-02", "2019-01-03", names=("SPY", "QQQ"))
+    with pytest.raises(SystemExit, match="is after"):
+        make("2019-01-03", "2019-01-02")
+    cut = make_bars.cut
+    monkeypatch.setattr(
+        make_bars, "cut", lambda src, dst, *_: cut(src, dst, "2019-01-02", "2019-01-04")
+    )
+    for span in (("2019-01-03", "2019-01-04"), ("2019-01-02", "2019-01-03")):
+        with pytest.raises(SystemExit, match="a row outside"):
+            make(*span)
+        assert not (tmp_path / "copy").exists()
 
 
 def test_a_wrong_call_explains_itself():
