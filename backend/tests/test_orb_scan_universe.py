@@ -75,5 +75,5 @@ def test_fixed_list_is_unchanged_by_default(tmp_path):
 def test_live_scan_asks_what_the_recorder_recorded():
     import opening_range_breakout_algo as orb
 
-    job = next(j for j in scans.JOBS if j.code == CODE)
+    job = next(j for j in scans.JOBS if j.name == CODE)
     assert job.params == orb.UNIVERSE_PARAMS  # else live and backtest see different lists

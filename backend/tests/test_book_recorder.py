@@ -2,7 +2,7 @@
 
 import asyncio
 import random
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 import pytest
@@ -53,16 +53,21 @@ def recorder(broker, tmp_path, monkeypatch):
     from utils import book_recorder as rec
 
     monkeypatch.setattr(rec, "RECORD_DIR", str(tmp_path / "book"))
+    monkeypatch.setattr(rec, "PRE_DIR", str(tmp_path / "book_pre"))
     monkeypatch.setattr(rec, "SCANNER_DIR", str(tmp_path / "scanner"))
     monkeypatch.setattr(rec, "SYMBOLS", [])
     monkeypatch.setattr(rec, "DEPTH_LINES", 2)
     now = {"t": datetime(2026, 11, 10, 10, 0, tzinfo=NY)}
     monkeypatch.setattr(rec, "now_ny", lambda: now["t"])
     scanner = {"symbols": ["AAA", "BBB", "OTCX", "PENNY", "CCC"]}
+    hot: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/watchlist/top-trade-rate":
             return httpx.Response(200, json={"success": True, "data": scanner})
+        if request.url.path == "/watchlist/scan/HOT_BY_VOLUME":
+            hot.append(dict(request.url.params))
+            return httpx.Response(200, json={"success": True, "data": {"symbols": ["CCC", "BBB"]}})
         return broker.handler(request)
 
     for symbol, price in (
@@ -88,6 +93,7 @@ def recorder(broker, tmp_path, monkeypatch):
         transport=httpx.MockTransport(handler), base_url="http://test"
     )
     algo.now, algo.scanner, algo.dir = now, scanner, str(tmp_path / "book")
+    algo.pre_dir, algo.hot = str(tmp_path / "book_pre"), hot
     return algo
 
 
@@ -159,6 +165,97 @@ def test_recorder_pauses_outside_rth_and_without_live_data(recorder, broker):
         await recorder.close()
 
     asyncio.run(go())
+
+
+def test_recorder_before_the_open_has_its_own_files_and_lines(recorder, tmp_path):
+    """07:00-09:28 with three books, in book_pre; the day's scanner universe is left alone."""
+    recorder.now["t"] = datetime(2026, 11, 10, 7, 0, tzinfo=NY)
+
+    async def go():
+        await recorder.refresh_watch()
+        await recorder.poll_depth()
+        assert recorder.watching == ["AAA", "BBB", "CCC"]
+        # the turn is cut at 09:28, before the next refresh: nothing more is read or written
+        recorder.now["t"] = datetime(2026, 11, 10, 9, 28, tzinfo=NY)
+        await recorder.poll_depth()
+        await recorder.refresh_watch()
+        assert recorder.watching == [] and recorder._paused
+        # the regular session starts clean: two lines, no quote track of the pre-market names
+        recorder.now["t"] = datetime(2026, 11, 10, 9, 30, tzinfo=NY)
+        recorder.scanner["symbols"] = ["BBB"]
+        await recorder.refresh_watch()
+        assert recorder.watching == ["BBB"] and recorder.following == {}
+        await recorder.poll_depth()
+        await recorder.close()
+
+    asyncio.run(go())
+    assert [len(book.read(DAY, s, recorder.pre_dir)) for s in ("AAA", "BBB", "CCC")] == [1, 1, 1]
+    assert [len(book.read(DAY, s, recorder.dir)) for s in ("AAA", "BBB", "CCC")] == [0, 1, 0]
+    assert recorder.hot == [], "asked for the stand-in although the list had names"
+    assert DataStore(str(tmp_path)).scanner(DAY) == ["BBB"]
+
+
+def test_recorder_takes_hot_by_volume_when_the_list_is_empty_before_the_open(recorder):
+    recorder.scanner["symbols"] = []
+
+    async def go(hour, minute):
+        recorder.now["t"] = datetime(2026, 11, 10, hour, minute, tzinfo=NY)
+        await recorder.refresh_watch()
+        return list(recorder.watching)
+
+    async def both():
+        early, rth = await go(7, 0), await go(9, 30)
+        await recorder.close()
+        return early, rth
+
+    assert asyncio.run(both()) == (["CCC", "BBB"], [])  # never in the regular session
+    assert [q["price_above"] for q in recorder.hot] == ["5"]
+
+
+@pytest.mark.parametrize(
+    ("start", "hhmm", "expected"),
+    [
+        ("07:00", (6, 59), None),
+        ("07:00", (7, 0), "PRE"),
+        ("07:00", (9, 27), "PRE"),
+        ("07:00", (9, 28), None),
+        ("07:00", (17, 0), None),
+        ("", (8, 0), None),
+        ("", (10, 0), "RTH"),
+    ],
+)
+def test_what_the_recorder_records_when(monkeypatch, start, hhmm, expected):
+    from utils import book_recorder as rec
+
+    monkeypatch.setattr(rec, "PRE_FROM", start)
+    monkeypatch.setattr(rec, "now_ny", lambda: datetime(2026, 11, 10, *hhmm, tzinfo=NY))
+    assert rec.period() == expected
+    monkeypatch.setattr(rec, "now_ny", lambda: datetime(2026, 11, 26, *hhmm, tzinfo=NY))
+    assert rec.period() is None  # Thanksgiving
+
+
+def test_a_turn_ends_with_its_period(recorder, monkeypatch):
+    """The five-minute turn begun at 09:25 must not run into the open: the loop refreshes at
+    09:28 instead of 09:30."""
+    from utils import book_recorder as rec
+
+    recorder.now["t"] = datetime(2026, 11, 10, 9, 25, tzinfo=NY)
+    refreshed, real = [], recorder.refresh_watch
+
+    async def refresh():
+        refreshed.append(f"{recorder.now['t']:%H:%M}")
+        await real()
+        if len(refreshed) == 2:
+            recorder._running = False
+
+    async def sleep(seconds):
+        recorder.now["t"] += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(recorder, "refresh_watch", refresh)
+    monkeypatch.setattr(rec.asyncio, "sleep", sleep)
+    recorder._running = True
+    asyncio.run(recorder._scan_loop())
+    assert refreshed == ["09:25", "09:28"]
 
 
 def test_recorder_skips_an_unusable_book(recorder, broker):

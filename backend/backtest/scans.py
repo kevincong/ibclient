@@ -70,6 +70,20 @@ class Job:
 CORP = {**CORE, "filter": "stkTypes=inc:CORP"}  # common stock only: no ETFs
 
 JOBS = [
+    # The pre-market, for a test of top trade rate there: the algo's own list as it asks for it (IB
+    # may serve it empty outside the regular session: rank -1 rows then say so), and two lists that
+    # do answer. Files of their own (``<CODE>_PRE``): replays and studies of the regular session
+    # read the others by code.
+    Job(
+        "TOP_TRADE_RATE",
+        "07:00",
+        "09:30",
+        1,
+        {"location": "STK.US"},
+        save_as="TOP_TRADE_RATE_PRE",
+    ),
+    Job("HOT_BY_VOLUME", "07:00", "09:30", 1, CORE, save_as="HOT_BY_VOLUME_PRE"),
+    Job("TOP_PERC_GAIN", "07:00", "09:30", 5, CORE, save_as="TOP_PERC_GAIN_PRE"),
     # Opening auction imbalance, every minute of the half hour before the open (IB's lists are full
     # then and gone minutes after it: probed 2026-12-22). In files of their own, so what reads the
     # closing lists below, by code, never meets a morning one.
@@ -171,13 +185,14 @@ def read(folder: str, day: date | str, code: str) -> dict[str, list[str]]:
 
 def symbols_on(folder: str, day: date | str, codes: list[str] | None = None) -> list[str]:
     """Every symbol any scan (of ``codes``) recorded on ``day``, for fetching
-    their bars."""
+    their bars. The pre-market lists (``_PRE``) count only when named in ``codes``: they would
+    add names to the nightly load that nothing reads yet (IB keeps minute bars for years)."""
     seen: dict[str, None] = {}
     folder_day = os.path.join(folder, str(day))
     if not os.path.isdir(folder_day):
         return []
     for name in columnar.names(folder_day, recording=True):
-        if not codes or name[:-4] in codes:
+        if name[:-4] in codes if codes else not name[:-4].endswith("_PRE"):
             for symbols in read(folder, day, name[:-4]).values():
                 seen.update(dict.fromkeys(symbols))
     return list(seen)

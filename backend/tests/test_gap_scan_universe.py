@@ -81,5 +81,5 @@ def test_live_scans_ask_what_the_recorder_recorded():
     import gap_continuation_algo as gap
 
     for code in (UP, DOWN):
-        job = next(j for j in scans.JOBS if j.code == code)
+        job = next(j for j in scans.JOBS if j.name == code)
         assert job.params == gap.UNIVERSE_PARAMS  # else live and backtest see different lists

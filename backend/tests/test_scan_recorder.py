@@ -59,11 +59,9 @@ def test_opening_imbalances_have_their_own_files(tmp_path, monkeypatch):
 
     morning = _recorder(tmp_path, monkeypatch, at("09:29"))
     asyncio.run(morning.check())
-    assert [p for p, _ in morning.backend.calls] == [
-        f"/watchlist/scan/{buy}",
-        f"/watchlist/scan/{sell}",
-    ]
-    assert all(q["filter"] == "stkTypes=inc:CORP" for _, q in morning.backend.calls)
+    auction = [(p, q) for p, q in morning.backend.calls if p.endswith("_RATIO")]
+    assert [p for p, _ in auction] == [f"/watchlist/scan/{buy}", f"/watchlist/scan/{sell}"]
+    assert all(q["filter"] == "stkTypes=inc:CORP" for _, q in auction)
     assert scans.read(folder, DAY, f"{buy}_OPEN") == {"09:29": ["DELL", "SNDK"]}
     assert scans.read(folder, DAY, buy) == {}
     with pytest.raises(scans.ScanNotRecorded):  # at noon: no closing list yet, never the morning's
@@ -76,6 +74,27 @@ def test_opening_imbalances_have_their_own_files(tmp_path, monkeypatch):
     again = _recorder(tmp_path, monkeypatch, at("09:29"))  # a restart repeats no slot
     asyncio.run(again.check())
     assert again.backend.calls == []
+
+
+def test_pre_market_lists_have_their_own_files_and_stay_out_of_the_nightly_load(
+    tmp_path, monkeypatch
+):
+    """07:00-09:29 into ``<CODE>_PRE``: the simulator, which asks by code, finds nothing under the
+    plain names, and the nightly bars (``symbols_on`` without codes) skip these names."""
+    folder, lists = str(tmp_path), ("TOP_TRADE_RATE", "HOT_BY_VOLUME", "TOP_PERC_GAIN")
+    for code, every in zip(lists, (1, 1, 5), strict=True):
+        labels = [s.strftime("%H:%M") for s in job(f"{code}_PRE").slots(DAY)]
+        assert labels[0] == "07:00" and labels[-1] == f"09:{30 - every:02d}"
+        assert len(labels) == 150 // every
+    early = _recorder(tmp_path, monkeypatch, at("07:00"))
+    asyncio.run(early.check())
+    assert [p.split("/")[-1] for p, _ in early.backend.calls] == list(lists)
+    for code in lists:
+        assert scans.read(folder, DAY, f"{code}_PRE") == {"07:00": ["DELL", "SNDK"]}
+        assert scans.read(folder, DAY, code) == {}
+    assert scans.SimScans(folder).recent("TOP_TRADE_RATE", at("09:31").timestamp(), 1e6) is None
+    assert scans.symbols_on(folder, DAY) == []
+    assert scans.symbols_on(folder, DAY, ["HOT_BY_VOLUME_PRE"]) == ["DELL", "SNDK"]
 
 
 def test_movers_into_the_close_and_the_once_a_day_option_scans():

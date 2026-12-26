@@ -5,7 +5,7 @@ cannot: does book imbalance predict the next move (``sim.edge``)? The
 recordings are measured with ``python -m backtest edge`` (see
 backend/backtest/README.md).
 
-What it does, in the regular session only:
+What it does in the regular session:
 
   * every REC_WATCH_SECONDS (default 300) it takes the next REC_DEPTH_LINES
     (default 3) symbols of the TOP_TRADE_RATE scanner — least recently
@@ -21,6 +21,13 @@ What it does, in the regular session only:
     first) to ``backend/backtest/data/scanner/<date>.json``, the day's
     universe for backtests of that day (merged with a list ``fetch --scanner``
     saved; not written with REC_SYMBOLS).
+
+Before the open (REC_PRE_FROM, default 07:00, to 09:28; empty = off) it does the
+same with REC_PRE_DEPTH_LINES books (default 3: no algo reads books then) into
+``backend/backtest/data/book_pre/<date>/``, to test top trade rate's signal
+there. IB may leave the TOP_TRADE_RATE list empty at that hour: then the names
+come from HOT_BY_VOLUME (price > $5, volume > 1M, cap > $1B). The day's scanner
+file is not touched. At 09:28 the lines are free for the open.
 
 IB allows 3 concurrent depth requests per account, shared with everything
 else that reads depth. Run this *instead of* the top trade rate and order
@@ -56,14 +63,18 @@ from utils import session as market_session
 
 # isort: split
 # Importable only after utils has put backend/ on the path.
-from backtest import DATA_DIR
-from backtest.book import BOOK_DIR, BookWriter, merge_levels
+from backtest import DATA_DIR, scans
+from backtest.book import BOOK_DIR, PRE_BOOK_DIR, BookWriter, merge_levels
 
 WATCH_SECONDS = int(os.environ.get("REC_WATCH_SECONDS", "300"))  # a group's depth turn
 FOLLOW_SECONDS = int(os.environ.get("REC_FOLLOW_SECONDS", "180"))  # quote track after a turn
 DEPTH_LINES = int(os.environ.get("REC_DEPTH_LINES", "3"))  # IB allows 3 concurrent depth requests
 SYMBOLS = [s.strip().upper() for s in os.environ.get("REC_SYMBOLS", "").split(",") if s.strip()]
 RECORD_DIR = os.environ.get("REC_DIR", BOOK_DIR)
+PRE_FROM = os.environ.get("REC_PRE_FROM", "07:00")  # New York time; "" = no pre-market recording
+PRE_UNTIL = "09:28"  # the lines are free again before the algos' first reads at 09:30
+PRE_DEPTH_LINES = int(os.environ.get("REC_PRE_DEPTH_LINES", "3"))
+PRE_DIR = os.environ.get("REC_PRE_DIR", PRE_BOOK_DIR)
 SCANNER_DIR = os.environ.get("REC_SCANNER_DIR", os.path.join(DATA_DIR, "scanner"))
 DEPTH_POLL_SECONDS = 1.0
 FOLLOW_POLL_SECONDS = 5.0
@@ -82,11 +93,33 @@ DEPTH_USERS = ("top_trade_rate", "order_flow_imbalance")  # algos that also hold
 log = make_logger("book_recorder")
 
 
+def period() -> str | None:
+    """What is recorded now: "RTH", "PRE" (REC_PRE_FROM to PRE_UNTIL) or None."""
+    now = now_ny()
+    session = market_session(now)
+    if session == "RTH":
+        return "RTH"
+    if session == "EXT" and PRE_FROM and PRE_FROM <= f"{now:%H:%M}" < PRE_UNTIL:
+        return "PRE"
+    return None
+
+
+def turn_seconds() -> float:
+    """A group's turn: WATCH_SECONDS, cut at PRE_UNTIL before the open."""
+    if period() != "PRE":
+        return WATCH_SECONDS
+    now = now_ny()
+    end = now.replace(hour=int(PRE_UNTIL[:2]), minute=int(PRE_UNTIL[3:]), second=0, microsecond=0)
+    return min(WATCH_SECONDS, max(1.0, (end - now).total_seconds()))
+
+
 class BookRecorder:
     def __init__(self) -> None:
         # owner only names its reads on /market/depth/active (it places no orders, keeps no ledger)
         self.backend = BackendClient(log=log, owner="book_recorder", ledger=False)
         self.writer = BookWriter(RECORD_DIR)
+        self.pre_writer = BookWriter(PRE_DIR)
+        self.period: str | None = None  # the period the current turn belongs to
         self.watching: list[str] = []
         self.following: dict[str, float] = {}  # symbol -> clock time its quote track ends
         self._last_watched: dict[str, float] = {}
@@ -100,6 +133,7 @@ class BookRecorder:
 
     async def close(self) -> None:
         self.writer.close()
+        self.pre_writer.close()
         await self.backend.aclose()
 
     async def flatten_owned(self) -> None:
@@ -114,11 +148,19 @@ class BookRecorder:
         if not data or not data.get("success"):
             return []
         symbols = list(dict.fromkeys(data["data"].get("symbols", [])))
+        if self.period == "PRE":
+            return symbols or await self._hot_by_volume()
         try:
             self._save_scanner(symbols)
         except OSError as e:
             log(f"could not save the scanner list: {e}")
         return symbols
+
+    async def _hot_by_volume(self) -> list[str]:
+        data = await self.backend.get(
+            "/watchlist/scan/HOT_BY_VOLUME", params={**scans.CORE, "limit": 20}
+        )
+        return (data["data"].get("symbols") or []) if data and data.get("success") else []
 
     def _save_scanner(self, symbols: list[str]) -> None:
         """Add the names not saved yet to today's scanner file (the backtester's
@@ -179,7 +221,12 @@ class BookRecorder:
         self.watching = symbols
 
     async def refresh_watch(self) -> None:
-        if market_session(now_ny()) != "RTH":
+        now_in = period()
+        if now_in != self.period:  # nothing carries over: each period has its own files
+            self._set_watching([])
+            self.following = {}
+            self.period = now_in
+        if now_in is None:
             self._pause("outside the regular session")
             return
         if not await self.backend.market_data_live():
@@ -191,7 +238,7 @@ class BookRecorder:
         candidates.sort(key=lambda s: self._last_watched.get(s, 0.0))
         chosen: list[str] = []
         for symbol in candidates:
-            if len(chosen) >= DEPTH_LINES:
+            if len(chosen) >= (PRE_DEPTH_LINES if now_in == "PRE" else DEPTH_LINES):
                 break
             if await self._is_eligible(symbol):
                 self._last_watched[symbol] = clock.monotonic()
@@ -201,16 +248,18 @@ class BookRecorder:
         if changed or clock.monotonic() - self._status_at >= STATUS_SECONDS:
             self._status_at = clock.monotonic()
             log(
-                f"recording depth: {', '.join(chosen) or '(none)'} | "
-                f"candidates {len(candidates)} | rows saved {self.writer.rows}"
+                f"recording depth{' before the open' if now_in == 'PRE' else ''}: "
+                f"{', '.join(chosen) or '(none)'} | candidates {len(candidates)} | "
+                f"rows saved {self.writer.rows + self.pre_writer.rows}"
             )
 
     # --- recording ---
 
     async def poll_depth(self) -> None:
         symbols = list(self.watching)
-        if not symbols:
-            return
+        if not symbols or period() != self.period:
+            return  # the turn's period is over: its last reads would go to the wrong file
+        writer = self.pre_writer if self.period == "PRE" else self.writer
         books = await asyncio.gather(
             *(self.backend.depth(s, DEPTH_ROWS, quiet=True) for s in symbols)
         )
@@ -229,7 +278,7 @@ class BookRecorder:
             self._failures[symbol] = 0
             bids = merge_levels(raw_bids, True, DEPTH_LEVELS)
             asks = merge_levels(raw_asks, False, DEPTH_LEVELS)
-            self.writer.write(
+            writer.write(
                 now.date(), symbol, now.timestamp(), bids[0][0], asks[0][0], imbalance, bids, asks
             )
 
@@ -237,14 +286,15 @@ class BookRecorder:
         cutoff = clock.monotonic()
         self.following = {s: until for s, until in self.following.items() if until > cutoff}
         symbols = list(self.following)
-        if not symbols or market_session(now_ny()) != "RTH":
+        if not symbols or period() is None or period() != self.period:
             return
+        writer = self.pre_writer if self.period == "PRE" else self.writer
         quotes = await asyncio.gather(*(self.backend.quote(s) for s in symbols))
         now = now_ny()
         for symbol, quote in zip(symbols, quotes, strict=True):
             bid, ask = (quote or {}).get("bid"), (quote or {}).get("ask")
             if quote and quote.get("live") and bid and ask and 0 < bid < ask:
-                self.writer.write(now.date(), symbol, now.timestamp(), bid, ask)
+                writer.write(now.date(), symbol, now.timestamp(), bid, ask)
 
     # --- main loops ---
 
@@ -263,7 +313,7 @@ class BookRecorder:
             except Exception as e:
                 log(f"scan loop error: {e}")
             # While paused, look again soon so recording starts with the session.
-            await asyncio.sleep(PAUSED_RETRY_SECONDS if self._paused else WATCH_SECONDS)
+            await asyncio.sleep(PAUSED_RETRY_SECONDS if self._paused else turn_seconds())
 
     async def run(self) -> None:
         self._running = True
