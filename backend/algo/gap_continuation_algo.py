@@ -1,9 +1,9 @@
 """Gap continuation algo ("gap and go").
 
 Once a day, half an hour after the open, rank the active names by the size of
-their overnight gap (today's open vs yesterday's close) and trade the biggest
-ones *in the direction of the gap*: long the gap-ups, short the gap-downs.
-Hold to the close.
+their overnight gap (today's open vs yesterday's close) and sell the biggest
+gap-downs short. Hold to the close. (``GAP_LONGS=1`` also buys the gap-ups, as it
+did until 2026-12: the big ones fell too, see "Longs" below.)
 
 Why: a large gap on an active stock is news being priced, and the pricing
 rarely finishes at the open (the intraday-momentum evidence of Gao/Han/Li/Zhou
@@ -30,6 +30,10 @@ Rules:
   * Size: a fixed notional per position. The edge is a fraction of a percent
     per trade, so commissions have to stay small against the position: at
     IBKR's $1 minimum per order, $1,500 costs 0.13% a round trip.
+  * Longs: off (``GAP_LONGS``). On 1,218 days (2022-02..2026-12, the 5 largest gaps among
+    stocks trading $20M a day, real 1-minute bars, 0.2% of costs a round trip) buying the
+    gap-ups and shorting the gap-downs lost about $4.60 a trade; shorting only the 5 largest
+    gap-downs with the wider stop came out even, and was better in every year.
   * Stop: a broker stop STOP_ATR_MULT daily ATRs from entry. It is a disaster
     stop, not a trade-management tool: tighter stops lost money in testing,
     because a gap name's noise is wide and the edge is in holding to the close.
@@ -117,6 +121,7 @@ MAX_GAP_PCT = 0.5  # beyond this it is a split, a symbol change or bad data
 MIN_PRICE = 5.0
 TOP_N = int(os.environ.get("GAP_TOP_N", "5"))  # positions opened per day
 MAX_ATTEMPTS = 2 * TOP_N  # ranked candidates tried before giving up
+ALLOW_LONG = os.environ.get("GAP_LONGS", "0") == "1"  # gap-ups are bought (off: they lost)
 ALLOW_SHORT = os.environ.get("GAP_SHORTS", "1") != "0"  # gap-downs are shorted
 # Research switch (tested, off by default): skip a gap-down short whose symbol is under SEC
 # Rule 201 (or whose state is unknown) and try the next candidate. Most big gap-downs trigger
@@ -126,7 +131,7 @@ SKIP_SSR_SHORTS = os.environ.get("GAP_SKIP_SSR_SHORTS", "0") == "1"
 
 # Sizing / risk
 NOTIONAL = float(os.environ.get("GAP_NOTIONAL", "1500"))  # $ per position
-STOP_ATR_MULT = 1.0  # disaster stop: this many daily ATRs from entry
+STOP_ATR_MULT = float(os.environ.get("GAP_STOP_ATR", "3"))  # disaster stop: daily ATRs from entry
 # Research options (off by default; the 2026-11-25 pre-registered gap test, variants BE and BK):
 # BE: once a position is GAP_BE_ATR daily ATRs in profit, IB moves its stop to break-even after
 # all costs (an IB adjustable stop, so it works while the algo is down; the half-spread is the
@@ -344,7 +349,7 @@ class GapContinuationAlgo:
             gap, atr = read
             if not MIN_GAP_PCT <= abs(gap) <= MAX_GAP_PCT:
                 continue
-            if gap < 0 and not ALLOW_SHORT:
+            if not (ALLOW_LONG if gap > 0 else ALLOW_SHORT):
                 continue
             out.append(GapCandidate(symbol, gap, atr))
         out.sort(key=lambda c: -abs(c.gap))
@@ -792,7 +797,7 @@ class GapContinuationAlgo:
 
     async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
         """A flatten that couldn't close: each position still held gets its disaster stop back
-        (one ATR away, as entered), or keeps the one still working."""
+        (as entered), or keeps the one still working."""
         out: dict[str, str | None] = {}
         for symbol, shares in held.items():
             pos = self.active.get(symbol)
@@ -817,7 +822,7 @@ class GapContinuationAlgo:
             )
             + f"top {TOP_N} gaps >= {MIN_GAP_PCT * 100:.1f}% at {DECISION_TIME:%H:%M} "
             f"notional=${NOTIONAL:.0f} stop={STOP_ATR_MULT:g} ATR "
-            f"shorts={'on' if ALLOW_SHORT else 'off'}"
+            f"longs={'on' if ALLOW_LONG else 'off'} shorts={'on' if ALLOW_SHORT else 'off'}"
             + (" (not under Rule 201)" if SKIP_SSR_SHORTS and ALLOW_SHORT else "")
             + (f" exit=MOC at {MOC_AT:%H:%M}" if EXIT_MOC else "")
         )

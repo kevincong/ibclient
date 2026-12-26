@@ -412,8 +412,8 @@ EXPECTATIONS = {
     # day). The shipped config simulated on the recorded screener days 11-24..12-01: 10 / 16 / 22 / 38 / 18;
     # real 19-34 a day 11-16..12-01. The user expects ttr to trade a lot, more if anything: 10-60 still flags
     # a stuck algo (< 10) or a runaway (> 60, about 2x today's busiest day).
-    # run_env 2026-12-22 (this one and gap_continuation): VGIT, month_end_treasury's, joined the excluded
-    # symbols. Both bands still hold: a Treasury ETF was in 7 rows of 19 days of recorded scans.
+    # run_env 2026-12-22: VGIT, month_end_treasury's, joined the excluded symbols. The band still holds:
+    # a Treasury ETF was in 7 rows of 19 days of recorded scans.
     "top_trade_rate": Expectation(
         -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="424dbb43"
     ),
@@ -430,11 +430,18 @@ EXPECTATIONS = {
         since="2026-12-28",
         run_env="a367f337",
     ),
-    # run_env 2026-12-12: GAP_EXIT_MOC=1 pinned. The band still holds: it only moves the 15:55 close of
-    # the positions left at 15:45 into the closing auction, +$0.075 a trade in the backtest on the
-    # recorded scan days 11-25..12-11 (R46), far inside the $45 sd; entries and stops unchanged.
+    # Re-set 2026-12-25 for shorts only with a 3-ATR stop, before its first day: 6,065 trades of the 5 largest
+    # gap-downs on 1,218 days 2022-02..2026-12 (1-minute bars, 0.2% of costs a round trip, $1,500 each): mean
+    # $0.01, sd $85, one in 500 lost over $450. Judged from its first possible day on.
     "gap_continuation": Expectation(
-        -2.0, 45.0, (0, 5), 150.0, 40, source=ALL_PAPER, run_env="540449b2"
+        0.0,
+        85.0,
+        (0, 5),
+        450.0,
+        40,
+        source="gap-downs short, 3-ATR stop, 2022-26",
+        since="2026-12-28",
+        run_env="75e41fd4",
     ),
     # Re-set 2026-12-04 for SOXX (#140 moved it off XLF 11-26 without a new expectation, so the
     # check pooled both symbols against XLF's one-day sd: -2.57 over 186 trades, OUTSIDE -2.49..-1.91;

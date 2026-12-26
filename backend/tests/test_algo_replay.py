@@ -38,7 +38,7 @@ DAYS = {
     (date(2026, 11, 10), 7): {"orb", "order_flow_imbalance", "top_trade_rate", "vwap_reversion"},
     # Two days that close at 13:00, on which ORB (the first), VWAP (the second), gap and top trade rate (both)
     # still hold something shortly before: one that forgot about the early close is left with a position.
-    (date(2026, 12, 24), 21): {"gap_continuation", "orb", "order_flow_imbalance", "top_trade_rate"},
+    (date(2026, 12, 24), 98): {"gap_continuation", "orb", "order_flow_imbalance", "top_trade_rate"},
     (date(2026, 12, 24), 39): {"gap_continuation", "orb", "top_trade_rate", "vwap_reversion"},
 }
 

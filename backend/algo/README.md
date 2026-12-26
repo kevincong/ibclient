@@ -422,12 +422,16 @@ data not live) is skipped. No new entries after -$200 on the day.
 
 At 10:00 it reads the overnight gap (today's open vs the previous close, daily
 bars) of the TOP_TRADE_RATE scanner names (up to 50; or `GAP_SYMBOLS`) and
-enters the 5 largest (`GAP_TOP_N`) of at least 1% **in the gap's direction**:
-long the gap-ups, short the gap-downs (`GAP_SHORTS=0` for longs only). Names
-it cannot trade (spread above 0.3%, price under $5, no fill) are replaced by
-the next in the ranking, up to twice the target count. Each position is a
-fixed $1,500 (`GAP_NOTIONAL`) with a broker stop one 14-day ATR from entry,
-and everything is closed at 15:55. One entry pass a day: started after 10:30
+sells the 5 largest gap-**downs** (`GAP_TOP_N`) of at least 1% **short**. The
+gap-ups are left alone since 2026-12-25: bought in the gap's direction, as the
+algo did until then, they lost (`GAP_LONGS=1` buys them again, `GAP_SHORTS=0`
+turns the shorts off). Names it cannot trade (spread above 0.3%, price under
+$5, no fill) are replaced by the next in the ranking, up to twice the target
+count. Each position is a fixed $1,500 (`GAP_NOTIONAL`) with a broker stop
+three 14-day ATRs from entry (`GAP_STOP_ATR`; one ATR until 2026-12-25), and
+everything is closed in the closing auction. On 1,218 days of 2022-26 this came
+out even, against about -$4.60 a trade for the old rule; single trades can lose
+more than before, because the stop is wider. One entry pass a day: started after 10:30
 it does nothing until tomorrow. The pass is saved in `logs/gap_continuation.day.json`,
 so a restart in the window doesn't run a second one (without the file, one of its own
 fills since 10:00 today stands in).
@@ -502,7 +506,7 @@ due once 15 days are recorded.
 The stop is a disaster stop, not trade management. Tighter stops and trails
 lost most of the edge in testing, and risk-based sizing made positions so
 small that the $1-per-order minimum commission ate it. So the loss on a
-stopped trade is about one ATR on $1,500 (roughly $40-$90 on these names),
+stopped trade is about three ATRs on $1,500 (roughly $120-$270 on these names),
 and a bad day is several of those at once: size `GAP_NOTIONAL` with that in
 mind.
 
@@ -848,6 +852,8 @@ If you start/stop them manually:
 | `VWAP_SYMBOLS`        | `SPY,QQQ`                   | VWAP          |
 | `GAP_SYMBOLS`         | empty (the scanner's names) | gap continuation |
 | `GAP_TOP_N`           | `5` (positions a day)       | gap continuation |
+| `GAP_LONGS`           | `0` (`1` = also buy gap-ups) | gap continuation |
+| `GAP_STOP_ATR`        | `3` (daily ATRs to the stop) | gap continuation |
 | `GAP_EXCLUDE`         | empty (never trade these)   | gap continuation |
 | `TTR_EXCLUDE`         | empty (never trade these)   | top trade rate |
 | `GAP_UNIVERSE_SCANS`  | empty (scanner / `GAP_SYMBOLS`) | gap continuation |
