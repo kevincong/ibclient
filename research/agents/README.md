@@ -58,7 +58,7 @@ A team of four (two researchers, skeptic, judge) for one algo: one researcher as
 get out and what the trade costs. The dollars in a trade stay what they are: a larger one is the owner's decision.
 
 `run.json` then has `algo`, `rounds` (at most three, each `last_seen_day`, `check_first`, `check_last`), `judge_first`, `judge_last`
-and `final_tests`: how many final tests are planned over all algos, which sets the t a pass needs.
+and `final_tests`: how many final tests are planned over all algos, which sets the t printed beside the result.
 
 ```bash
 python research/agents/make_bars.py RUN/data/round1 FIRST LAST SPY QQQ --data backend/backtest/data/spyqqq1m    # practice
@@ -74,13 +74,21 @@ python research/agents/make_bars.py RUN/check/round1 FIRST LAST SPY QQQ --data b
 4. **The final test.** The judge gets the two rules and the pass rule as text without a result. Before the lock its script runs on
    practice days and must give the numbers known from there. One finalist, locked and run once as above. If nothing survives three rounds, there is none.
 
-It passes if, on the unseen days and after costs, the new version minus the current one, a day:
+**It passes when it beats the current version**; it needn't prove an edge (the owner's rule since 2026-12-25). On the unseen
+days the new version minus the current one, a day, must be:
 
-- is > 0 with t over days at least `--bar` (handed over by `check_run.py`), and > 0 in both halves;
-- is > 0 without its best day, and with costs raised by half;
-- is > 0 **before costs** too, with t at least `--bar`: against a losing algo a version that only trades less saves
-  commission and wins. In the first run, made-up markets with nothing in them passed the other rules 32% of the time;
-- has at least half as many trades as the current one, or makes money itself.
+- > 0 after costs, and > 0 in both halves;
+- > 0 **before costs** too: against a losing algo a version that only trades less saves commission and wins;
+- > 0 without its best day, and > 0 with costs raised by half;
+- from at least half as many trades as the current one, unless the new version makes money itself.
+
+The script prints t over days beside `--bar` (handed over by `check_run.py`: what a t must reach for the number of final tests
+planned). It doesn't decide, but it belongs in the pull request: made-up markets with nothing in them passed a list like this one
+about 20% of the time. Two rules follow from that:
+
+- **Write down who becomes the finalist before a check stretch is opened**: among the versions that beat the current one there,
+  the one with the largest gain. Without a winner there is no final test, and its days stay unread.
+- **Run the finalist on the symbols the algo really trades before quoting a result in dollars.**
 
 The script also prints `MAKES MONEY YES` or `NO`: better than now can still be a loss. A pass becomes a pull request that says
 which; the changed algo then runs through the backtester, with its real code, before it is merged.
