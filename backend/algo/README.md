@@ -729,7 +729,7 @@ how to test it: [agents/README.md](../agents/README.md).
   so a restart finds them again.
 - Exit lines log `realized=`, IB's P&L after both commissions.
 
-### `utils/book_recorder.py` — Level 2 recorder (RTH, no trading)
+### `utils/book_recorder.py` — Level 2 recorder (07:00-09:28 and RTH, no trading)
 
 Not a strategy: it places no orders and owns nothing. It saves the live book
 of the top-trade-rate names once a second (3 symbols at a time, rotating
@@ -740,8 +740,11 @@ on. See `backend/backtest/README.md`, "Measuring the real edge".
 
 It uses the account's 3 depth lines. Stop top trade rate and order flow
 imbalance while it records, or split the lines (`TTR_DEPTH_LINES=2`,
-`REC_DEPTH_LINES=1`). It pauses outside the regular session and while market
-data is not live. Settings: `REC_WATCH_SECONDS` (300), `REC_FOLLOW_SECONDS`
+`REC_DEPTH_LINES=1`). It pauses outside these hours and while market
+data is not live. Before the open it records 3 books at a time into `book_pre/`
+(names from HOT_BY_VOLUME when IB leaves the top-trade-rate list empty) and gives
+the lines back at 09:28. Settings: `REC_PRE_FROM` (07:00; empty = off),
+`REC_PRE_DEPTH_LINES` (3), `REC_PRE_DIR`, `REC_WATCH_SECONDS` (300), `REC_FOLLOW_SECONDS`
 (180), `REC_DEPTH_LINES` (3), `REC_SYMBOLS` (a fixed list instead of the
 scanner), `REC_DIR`.
 

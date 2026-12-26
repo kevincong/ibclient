@@ -784,7 +784,9 @@ time (about a second per trading day). `SimHTTP` replaces
   `backtest/data/book/<date>/<SYMBOL>.csv` (`backtest/book.py`), rotating 3
   symbols every 5 minutes and tracking each one's quote for 3 minutes after
   its turn; every scanner name it sees is added to
-  `backtest/data/scanner/<date>.json`, that day's backtest universe. It needs the 3 depth lines: stop the order-book algos or split
+  `backtest/data/scanner/<date>.json`, that day's backtest universe. From 07:00 to 09:28 it records
+  3 books at a time into `book_pre/` (`REC_PRE_FROM`, empty = off; names from HOT_BY_VOLUME when IB leaves the
+  top-trade-rate list empty). In the session it needs the 3 depth lines: stop the order-book algos or split
   the lines (`TTR_DEPTH_LINES` / `REC_DEPTH_LINES`). `python -m backtest edge`
   (`backtest/edge.py`) reports the imbalance-to-next-move correlation with an
   interval, what followed the entry signal, and the `sim.edge` that
@@ -821,7 +823,8 @@ time (about a second per trading day). `SimHTTP` replaces
   HIGH/LOW_OPEN_GAP 09:31-10:31 every 15 min, SCAN_stVolumeVsAvg5min_DESC
   (common stock only) and HOT_BY_VOLUME 09:30-11:30 every 5 min, buy/sell
   closing imbalance 15:45-16:00 every minute (moves with an early close), the same two scans 09:00-09:29 every
-  minute for the opening auction (common stock only, saved as `<CODE>_OPEN`),
+  minute for the opening auction (common stock only, saved as `<CODE>_OPEN`), TOP_TRADE_RATE / HOT_BY_VOLUME every
+  minute and TOP_PERC_GAIN every 5 from 07:00 to 09:29 (`<CODE>_PRE`; their names stay out of the nightly bars),
   HALTED every 5 min, TOP_PERC_LOSE / TOP_PERC_GAIN at 15:45 / 15:50 / 15:55 and HIGH_OPT_IMP_VOLAT_OVER_HIST /
   HOT_BY_OPT_VOLUME once at 15:30 (both close-shifted, from 2026-12-14), TOP_TRADE_RATE every
   minute (as the algo asks it, no filters, but 50 rows: the algo reads the top 20, and IB's

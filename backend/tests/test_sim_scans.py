@@ -182,7 +182,7 @@ def test_a_day_without_a_recording_uses_the_fixed_names_and_says_so(tmp_path, mo
 def test_the_recorder_asks_for_the_list_as_the_algo_does():
     from utils import scan_recorder
 
-    job = next(j for j in scans.JOBS if j.code == "TOP_TRADE_RATE")
+    job = next(j for j in scans.JOBS if j.name == "TOP_TRADE_RATE")
     # no tradable filter; 50 rows, of which the algo reads the top 20
     assert scan_recorder.query(job) == {"location": "STK.US", "limit": 50}
     slots = job.slots(DAY)

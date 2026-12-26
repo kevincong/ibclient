@@ -331,8 +331,8 @@ ALGOS = [
         "script": "utils/book_recorder.py",
         "style": "Research",
         "summary": "Places no orders. Saves the live Level 2 book of the top-trade-rate "
-        "names once a second, to measure whether book imbalance predicts the next move "
-        "(python -m backtest edge). Uses the 3 depth lines: stop the order-book algos "
+        "names once a second, before the open too (07:00-09:28), to measure whether book "
+        "imbalance predicts the next move (python -m backtest edge). Uses the 3 depth lines: stop the order-book algos "
         "while it records.",
         "sessions": ["RTH"],
         "horizon": "Data",
