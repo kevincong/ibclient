@@ -34,6 +34,7 @@ SITE = "https://www.sec.gov"
 FEED = (
     "/cgi-bin/browse-edgar?action=getcurrent&type={}&owner=include&output=atom&count=100&start={}"
 )
+COMPANY = "/cgi-bin/browse-edgar?action=getcompany&CIK={:010}&type=8-K&output=atom&count=100"
 SYMBOLS = "/files/company_tickers_exchange.json"
 PAUSE_S = 0.25
 PAGES = 12  # of 100 filings: more than the busiest evening
@@ -45,6 +46,7 @@ EXCHANGES = {"NYSE", "Nasdaq", "CBOE", "TXSE"}
 EVENT, FOREIGN, STAKE = "8-K", "6-K", "SCHEDULE 13D"  # as the feed names them
 SOURCES = {EVENT: "SEC 8-K", FOREIGN: "SEC 6-K", STAKE: "SEC Schedule 13D"}
 
+ITEM = re.compile(r"Item (\d\.\d\d)")
 RESULTS = "2.02"
 # 8-K items that can move a stock for days. Left out: votes, bylaws, new debt, share sales, exhibits alone.
 ITEMS = {
@@ -120,6 +122,21 @@ class Edgar:
         text = _stake(raw) if filing.form == STAKE else _texts(raw, filing.form)
         return replace(filing.event, text=text)
 
+    async def past_results(self, symbol: str) -> list[datetime]:
+        """When the company filed its earlier results, the latest first: among its last 100 8-Ks."""
+        await self._load_symbols()
+        cik = next((c for c, s in self._symbols.items() if s == symbol), None)
+        if cik is None:
+            return []
+        atom, found = "{http://www.w3.org/2005/Atom}", []
+        for entry in ElementTree.fromstring(await self._get(COMPANY.format(cik))).iter(
+            f"{atom}entry"
+        ):
+            if RESULTS in ITEM.findall(entry.findtext(f"{atom}summary", "")):
+                when = datetime.fromisoformat(entry.findtext(f"{atom}updated", ""))
+                found.append(when.astimezone(NY))
+        return sorted(found, reverse=True)
+
     def _filing(self, e: Entry) -> Filing | None:
         """None when it isn't about a listed company or holds nothing that moves a stock. A stake is
         listed twice: under the company and under who holds it."""
@@ -168,7 +185,7 @@ def _entries(feed: bytes) -> list[Entry]:
             continue
         form, company, cik, role = named.groups()
         when = datetime.fromisoformat(accepted).astimezone(NY)
-        items = re.findall(r"Item (\d\.\d\d)", entry.findtext(f"{atom}summary", ""))
+        items = ITEM.findall(entry.findtext(f"{atom}summary", ""))
         found.append(Entry(form, company.strip(), int(cik), role, accession, when, items))
     return found
 

@@ -46,6 +46,9 @@ class News:
     async def read(self, one):
         return one.event
 
+    async def past_results(self, symbol):
+        return []
+
     async def aclose(self):
         pass
 

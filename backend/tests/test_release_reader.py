@@ -6,6 +6,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 
+import httpx
 import pytest
 import release_reader_algo as module
 
@@ -39,6 +40,7 @@ class News:
 
     def __init__(self, *filings):
         self.listed, self.asked, self.read_ones = list(filings), [], []
+        self.past = []
 
     async def filings(self, since, forms):
         self.asked.append((since, tuple(forms)))
@@ -47,6 +49,11 @@ class News:
     async def read(self, one):
         self.read_ones.append(one.event.symbol)
         return one.event
+
+    async def past_results(self, symbol):
+        if isinstance(self.past, Exception):
+            raise self.past
+        return self.past
 
     async def aclose(self):
         pass
@@ -216,6 +223,66 @@ def test_what_the_model_gets_to_see(world, broker, monkeypatch):
     )
 
 
+def shown(world, n=0):
+    return world.api.requests[n]["messages"][0]["content"]
+
+
+def test_it_sees_how_the_stock_took_its_earlier_results(world, broker):
+    """An evening release counts from the next session, a morning one on its own day; this release, filed
+    again an hour before, isn't one of the earlier ones."""
+    world.jump("XYZ", 0.10)
+    bars = {b["date"]: b for b in broker.history["XYZ"]}
+    bars["2026-11-17"] |= {"open": 107.0, "close": 104.86}  # Tuesday after a Monday evening
+    bars["2026-11-05"] |= {"open": 95.0, "close": 96.9}
+    news = News(filing("XYZ"))
+    news.past = [
+        EVENING - timedelta(hours=1),
+        datetime(2026, 11, 16, 16, 5, tzinfo=NY),
+        datetime(2026, 11, 5, 7, 0, tzinfo=NY),
+        datetime(2020, 2, 3, 7, 0, tzinfo=NY),  # before the first bar
+    ]
+    world.cycles(world.start(news, says()))
+    _, _, told = shown(world).partition("The stock after its earlier results:\n")
+    assert told.splitlines() == [
+        "- 2026-11-17: opened +7.0%, then -2.0% to the close",
+        "- 2026-11-05: opened -5.0%, then +2.0% to the close",
+    ]
+
+
+def test_only_the_last_eight_are_shown(world):
+    world.jump("XYZ", 0.10)
+    news = News(filing("XYZ"))
+    news.past = [datetime(2026, 11, d, 7, tzinfo=NY) for d in (24, 23, 20, 19, 18, 17, 16, 13, 12)]
+    world.cycles(world.start(news, says()))
+    assert shown(world).count("to the close\n") + shown(world).endswith("to the close") == 8
+
+
+def test_without_the_dates_the_release_is_read_all_the_same(world):
+    world.jump("XYZ", 0.10)
+    news = News(filing("XYZ"))
+    news.past = RuntimeError("the SEC is down")
+    world.cycles(world.start(news, says()))
+    assert len(world.rows("forecasts.jsonl")) == 1 and "earlier results" not in shown(world)
+    assert any("earlier results unknown: RuntimeError: the SEC is down" in x for x in world.logs)
+
+
+def test_it_sees_what_others_of_the_industry_did(world):
+    """Small moves too. Not its own, not another industry's."""
+    chips, homes = LISTED | {"category": "Semiconductors"}, LISTED | {"category": "Home Builders"}
+    for symbol, gap, what in (("AAA", 0.02, chips), ("BBB", -0.12, chips), ("HHH", 0.2, homes), ("XYZ", 0.10, chips)):  # fmt: skip
+        world.jump(symbol, gap, listed=what)
+    reader = world.start(News(*map(filing, ("AAA", "BBB", "HHH", "XYZ"))), says(), says(), says())
+    world.cycles(reader, 4)
+    assert asked(world.api) == ["HHH", "BBB", "XYZ"]
+    head = "First moves of others in its industry (Semiconductors) that reported lately:"
+    assert head not in shown(world, 0) and "in its industry" not in shown(world, 0)
+    _, _, told = shown(world, 2).partition(head + "\n")
+    assert sorted(told.splitlines()) == [
+        "- AAA, out 2026-12-07: +2.0%",
+        "- BBB, out 2026-12-07: -12.0%",
+    ]
+
+
 def test_the_answer_is_written_down_and_reading_orders_nothing(world, broker):
     world.jump("XYZ", 0.10)
     reader = world.start(News(filing("XYZ")), says(direction="down", chance=0.62))
@@ -323,6 +390,44 @@ def test_the_feed_can_be_asked_for_one_form_and_tells_the_items():
     assert found.items == ("2.02", "9.01") and CONTACT
     asked = [r.url.params["type"] for r in sec.requests if "browse-edgar" in str(r.url)]
     assert set(asked) == {"8-K"}
+
+
+def test_a_companys_own_list_gives_the_dates_of_its_results():
+    def row(day, *items):
+        listed = "".join(f"&lt;br&gt;Item {i}: Heading" for i in items)
+        return f"<entry><title>8-K  - Current report</title><summary>{listed}</summary><updated>{day}T16:02:00{'-04:00' if day < '2026-11' else '-05:00'}</updated></entry>"
+
+    body = feed(
+        row("2026-09-24", "2.02", "9.01"), row("2026-12-17", "2.02"), row("2026-11-05", "5.02")
+    )
+
+    class One(Sec):
+        def __call__(self, request):
+            if request.url.params.get("action") == "getcompany":
+                self.requests.append(request)
+                return httpx.Response(200, content=body.encode("latin-1"))
+            return super().__call__(request)
+
+    sec = One()
+
+    async def ask(edgar):
+        return await edgar.past_results("BET B"), await edgar.past_results("NOPE")
+
+    found, nothing = sec.run(ask)
+    assert [f"{t:%Y-%m-%d %H:%M}" for t in found] == ["2026-12-17 16:02", "2026-09-24 16:02"]
+    assert nothing == []
+    [one] = [x for x in sec.requests if x.url.params.get("action") == "getcompany"]
+    assert (one.url.params["CIK"], one.url.host) == ("0000000002", "www.sec.gov")
+
+
+def test_the_journal_gives_the_last_days_only(tmp_path):
+    journal = Journal(tmp_path)
+    today = datetime.fromisoformat(journal._today())
+    for ago in (14, 13, 0):
+        folder = tmp_path / str((today - timedelta(days=ago)).date())
+        folder.mkdir()
+        (folder / "events.jsonl").write_text(json.dumps({"ago": ago}) + "\n")
+    assert [r["ago"] for r in journal.last_days("events.jsonl", 14)] == [13, 0]
 
 
 def test_its_calls_show_on_the_dashboards_card(world, monkeypatch, tmp_path):

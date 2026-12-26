@@ -152,8 +152,11 @@ gap nor the first two hours told which way. Does the text of the release? A prog
   stands 1.5 or more of its average daily ranges from the last close, the largest move first: after the close from 16:05
   to 19:50, before the open from 6:00 to 9:20 (both only with a spread of 0.5% or less, looked at again every ten
   minutes), and from 9:35 to 11:00 by where it opened.
+- The filing often comes later than the press release: by about 20 minutes in the middle of 56 releases with headlines
+  (a rough count), at once for others. The first jump is over by then.
 - The model sees the release (its first 16,000 characters), the move, the quarters the company had reported to the SEC
-  before, and the market. It takes a side until the next close (in the evening: tomorrow's), or stays out and guesses all
+  before, how the stock took its last eight results, how others of its industry that this program saw in the last
+  two weeks took theirs, and the market. It takes a side until the next close (in the evening: tomorrow's), or stays out and guesses all
   the same.
 - A release costs 5 to 8 cents. The daily cap (`AGENT_DAILY_USD`, $1) is shared with every other agent; what is left when
   it is reached stays unread.

@@ -8,6 +8,7 @@ What to look for
 - What the headline doesn't say: where the growth came from, one-off gains or costs, orders, prices and volumes, margins, cash flow against profit, debts, shares issued.
 - The outlook: raised, confirmed, lowered, or missing where the company usually gives one. Compare it with what the company reached so far.
 - Whether the news is about this company alone or about its whole industry.
+- How the stock took its earlier results, and how others of its industry took theirs in the last days, where shown: is this move out of line with them, and does the release say why?
 - A gap that is too large or too small for all that.
 
 How to answer
