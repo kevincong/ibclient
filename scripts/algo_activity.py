@@ -9,7 +9,7 @@ day's counts, the last fill and the most frequent skip and error lines (symbols 
 blanked, so "[QQQ] skip: width 5.00 > 300" and "[SPY] skip: width 2.50 > 300" count together).
 
 IDLE = no fill on the day nor on the trading days before it, N days in a row by the algo's registry
-horizon (``IDLE_DAYS``: 3 for scalp / intraday, 10 multi-day, 20 multi-week, 65 multi-month; ``--idle-days``
+horizon (``IDLE_DAYS``: 3 for scalp / intraday, 10 multi-day, 45 overnight, 20 multi-week, 65 multi-month; ``--idle-days``
 overrides it for all), with the reasons it gave. An algo without a fill on the day also gets a line with its
 most frequent skips, whatever its horizon, so a silent bug (option_regime skipped QQQ 11-27..30 on an unlisted
 strike width, unnoticed for 4 days) shows up the first evening.
@@ -93,13 +93,24 @@ def top(counter: Counter) -> str:
 
 # Trading days without a fill before an algo reads IDLE, by its registry horizon: an intraday algo
 # quiet for 3 days is news, a monthly rotation quiet for 3 days is normal.
-IDLE_DAYS = {"Scalp": 3, "Intraday": 3, "Multi-day": 10, "Multi-week": 20, "Multi-month": 65}
+IDLE_DAYS = {
+    "Scalp": 3,
+    "Intraday": 3,
+    "Overnight": 45,
+    "Multi-day": 10,
+    "Multi-week": 20,
+    "Multi-month": 65,
+}
 DEFAULT_IDLE_DAYS = 3
 
 
 def report(day: str, logs: str, idle_days: int | None = None) -> str:
     """``idle_days`` (in a row, the day included) overrides the per-horizon ``IDLE_DAYS``."""
-    rule = f"{idle_days} trading days" if idle_days else "3 / 10 / 20 / 65 trading days by horizon"
+    rule = (
+        f"{idle_days} trading days"
+        if idle_days
+        else "3 / 10 / 20 / 45 / 65 trading days by horizon"
+    )
     out = [f"algo activity {day} (run-log lines dated that day; IDLE = no fill in {rule})"]
     idle = []
     for a in ALGOS:

@@ -131,7 +131,7 @@ dashboard card. None has passed the bar for more than paper trading.
 | `gap_continuation` | Momentum | Intraday | Buying gap-ups lost in every test; selling gap-downs short broke even over 2022-26 |
 | `order_flow_imbalance` | Microstructure | Scalp | Gross about zero against ~$2 of fees a trade |
 | `news_sentiment` | Event-driven | Intraday | No edge on six months of IB headlines |
-| `soxl_soxs` | Regime switch | Intraday | Every out-of-sample cell lost money |
+| `soxl_soxs` | Mean reversion | Overnight | SOXL the morning after a falling day: each year of 2019-24 positive on days not looked at before, lost in autumn 2026 |
 | `etf_dual_momentum` | Trend following | Multi-month | +79% vs +186% for holding SPY (2017-26 replay) |
 | `rsi_pullback` | Mean reversion | Multi-day | A small gain over the market's drift in 17 years of daily prices, not proven |
 | `month_end_treasury` | Calendar | 3 days a month | +0.13% a month after fees on 2019-26 daily closes; its test on a sister ETF narrowly missed significance |

@@ -471,9 +471,19 @@ EXPECTATIONS = {
     "news_sentiment": Expectation(
         -2.0, 15.0, (0, 3), 45.0, 20, source=ALL_PAPER, run_env="026ce72e"
     ),
-    # Trades per day re-set 2026-12-01 (user OK): its own 40-day backtest (results/soxl_unknown_ab) trades
-    # 3.3 / 10.9 a day by half; 1-4 took the first half only. Paper: 6 a day lately.
-    "soxl_soxs": Expectation(-1.0, 30.0, (3, 11), 60.0, 40, source=ALL_PAPER, run_env="20a241f3"),
+    # Re-set 2026-12-26 for the rule after a falling day, before its first trade: SOXL's 30-minute bars
+    # 2019-01..2024-10, days not looked at while the rule was found: 186 trades (0.13 a day), $8.2 each at Fixed,
+    # sd $64, worst -$132. A night 20% down, seen four times in 2026, costs $200 on $1,000.
+    "soxl_soxs": Expectation(
+        8.2,
+        64.0,
+        (0, 1),
+        250.0,
+        30,
+        source="after a falling day, SOXL 2019-24",
+        since="2026-12-28",
+        run_env="2e9b22c3",
+    ),
     # Trades per day re-set 2026-12-18 (user OK; the per-trade and loss lines unchanged): 0-1 was written
     # 11-24 for the two ETF pairs alone. The residual book (61 stocks vs their sector ETFs, on since 11-26)
     # trades most days: its 20-year backtest (al1) made 562 round trips a year on 90 names, ~1.5 a day

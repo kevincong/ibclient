@@ -72,4 +72,8 @@ def test_idle_follows_the_horizon_but_the_days_skips_always_show(tmp_path):
     text = aa.report("2026-11-30", str(tmp_path))
     assert "IDLE option_regime" not in text
     assert "      skips: 'skip: option quotes not live' x1" in text
-    assert aa.IDLE_DAYS["Multi-week"] == 20 and aa.IDLE_DAYS["Intraday"] == 3
+    assert (
+        aa.IDLE_DAYS["Multi-week"] == 20
+        and aa.IDLE_DAYS["Overnight"] == 45
+        and aa.IDLE_DAYS["Intraday"] == 3
+    )

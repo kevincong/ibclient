@@ -109,7 +109,7 @@ docs/                  # setup.md (first-time guide), runbook.md (operating comm
 CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md   # community files
 Dockerfile             # the backend API only (docs/setup.md, "Docker")
 start.sh               # start | stop | restart backend + frontend (output in logs/); resume (algos a stop stopped); deploy; remote (phone)
-scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), agent_smoke.py (the trading agents against the real things: setup and Claude access free, `--claude` one paid run, `--orders SYM` the whole workflow with paper orders), algo_smoke.py SYM (paper orders: the algos' own classes restart and close beside shares and stops placed by hand; run it for every change to their order, stop or restart code; `tests/test_algo_smoke_script.py` runs all of it on a fake IB behind the real backend), agent_scores.py (did the agent's forecasts come true, free), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
+scripts/               # operations tools (index: scripts/README.md): ci_check.sh (CI's gates locally, stops at the first failure), preflight.py (pre-open check), after_close.sh (daily data routine), tick_close.sh (tick days to Parquet + S3 sync, after midnight NY), verify_backup.py (bucket vs what a sync promises), restore_from_s3.sh, aws_bootstrap.sh, disk_report.py, rotate_logs.sh, pnl_check.py (scorecard vs algo logs), algo_activity.py (each algo's day from its run logs; top skips on a day without a fill; IDLE after 3 / 10 / 20 / 45 / 65 trading days without one, by horizon), fee_probe.py (tagged paper round trips: charged commissions vs the fee model; paper + RTH only), agent_smoke.py (the trading agents against the real things: setup and Claude access free, `--claude` one paid run, `--orders SYM` the whole workflow with paper orders), algo_smoke.py SYM (paper orders: the algos' own classes restart and close beside shares and stops placed by hand; run it for every change to their order, stop or restart code; `tests/test_algo_smoke_script.py` runs all of it on a fake IB behind the real backend), agent_scores.py (did the agent's forecasts come true, free), smoke.py (every API route against the live backend, `--orders SYM` a paper order round trip, `--session-orders SYM` outside RTH a far paper limit through the session's venue, accepted then cancelled; the automated part of docs/full-check.md), sync_wiki.py (repo markdown -> GitHub wiki, run by .github/workflows/wiki.yml), restart_algos.py (`--stale`: restarts the running algos whose code / run_env is stale, one at a time, each checked for current code, its owned symbols and its stops; plan only without `--yes`; paper only). Their output goes through backtest/redact.py: no account numbers, keys, e-mails or home paths
 .mcp.json              # MCP server for Claude Code sessions in this repo
 .env                   # Optional IB_* overrides (copy from .env.example)
 ```
@@ -193,7 +193,8 @@ python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lo
 python -m backtest exits replay --days 2026-12-16 --baseline x5 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.75   # from 12-16 the algo runs X5: judge a challenger against it (default baseline: the pre-ladder exit)
 ```
 
-`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day and one half day (13:00 close) through the simulated backend and checks that it finishes without error, is flat by the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. `tests/test_algo_failures.py` runs them through days on which requests fail and the algo restarts (`sim.fail`, `sim.restarts`): nothing may be left behind. The daily algos have their own tests. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
+`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS's old momentum rule) for one synthetic day and one half day (13:00 close) through the simulated backend and checks that it finishes without error, is flat by the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. `tests/test_algo_failures.py` runs them through days on which requests fail and the algo restarts (`sim.fail`, `sim.restarts`): nothing may be left behind. The daily algos have their own tests; SOXL's overnight rule is
+replayed over 12 days, also with failures and restarts, in `tests/test_soxl_after_fall.py`. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
 news to a closed position, on the simulated market and through the real app over a fake IB.
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -924,7 +925,7 @@ stops at once; SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`, again every 10 s while its own positions are still held,
 up to 2 min, then logs `flatten error: still holding ...` if not flat and puts a protective stop back on
 what is still held through the algo's `restore_stops` (ORB, gap, VWAP, top trade rate, order flow, SOXL/SOXS (a GTC
-stop-limit worked 04:00-20:00, at the disaster stop's level or the -3% software stop's), news (the software stop's
+stop-limit worked 04:00-20:00, at the disaster stop's level or the software stop's), news (the software stop's
 level: -3%, or the trail's floor once $3 is locked): `BackendClient.protect` counts the shares its own stops / trails
 still working have left to fill (a part-filled stop covers only its remainder) and places a stop for the rest, never
 more; nothing on unreadable positions or open orders), naming what has none), `make_logger` (console +
@@ -1046,26 +1047,21 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ask / lowest bid; a close noticed after a restart without fills keeps the excursion tracked
   while it was managed, since its exit time is unknown), including trades that closed while the algo was
   stopped (`closed_while_stopped`).
-- `soxl_soxs_momentum_algo.py` — momentum regime switch on the SOXL/SOXS pair
-  (one side at a time or flat) across RTH, extended, and overnight sessions.
-  Hysteresis (1.5% ROC to enter, 0.2% against to stay) plus a 30-min minimum
-  hold keep it from churning the spread on signal noise (the old 0.6% / 10 min
-  paid more in fees than it made in backtests; the new one still lost out of
-  sample, a quarter as much); the
-  software stop is exempt from both. Optional resting disaster stop
-  (`SOXL_DISASTER_STOP_PCT`; off in the script, 6% in its paper `run_env`): a GTC stop-limit
-  (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00,
-  so a backend / algo outage isn't uncovered; cancelled and confirmed before
-  every software exit, kept by a restart. Missing, too few or old bars (> 5 min) are
-  an unknown regime: no entry and no regime exit, only the stop. The regime reads
-  04:00-20:00 bars only (`SOXL_NIGHT_BARS=1` adds the exchanges' night session, served
-  by IB since 2026-12-06): with the night in its window it traded the night and its day
-  signals changed, which lost more in both halves of a year's replay, so at night the
-  regime is unknown and only the stop acts. Outside RTH it uses
-  session-configured marketable limit orders (overnight routes by `app/core/routing.py`
-  and requires overnight permission). Each exit, a disaster stop's included, logs `pnl=` = IB's
-  realized P&L of its closing fills after both commissions (`fills.exit_realized`, read by
-  `scripts/pnl_check.py`; an `est.` from the position's average cost until IB reports it).
+- `soxl_soxs_momentum_algo.py` — SOXL after a falling day (`SOXL_RULE=after_fall`, default since 2026-12-28; the key and the
+  file keep their old names). The morning after QQQ closed more than 0.6% lower (`FALL_PCT`; IB's daily bars, both sessions must
+  be there) it looks once, 10:00-10:10: SOXL's last price before 10:00 above its own 9:30 open = ~$1,000 bought, held overnight,
+  sold from the next session's 9:30, a day later each time QQQ fell that much again (closes unreadable: sold at 9:45). Never
+  SOXS; one entry a day; the day's own fills say whether it traded or bought today, so a restart keeps no file. Software stop 8%
+  under the entry in every session, resting disaster stop at IB (`SOXL_DISASTER_STOP_PCT`; off in the script, 10% in its paper
+  `run_env`): a GTC stop-limit (limit `SOXL_DISASTER_LIMIT_PCT`, 2%, under it) that IB works 04:00-20:00, cancelled and confirmed
+  before every software exit, kept by a restart. A night gap goes through both. About 30 trades a year. Evidence: +113 bp a trade
+  before costs on 186 unseen trades 2019-24, every year positive (t 2.0); 2026-09..11 lost $207 on 9.
+  `SOXL_RULE=momentum` = the regime switch it replaced (SOXL / SOXS by 9/21 EMA + 6-min ROC, 1.5% to enter, 0.2% against to
+  stay, 30-min minimum hold, stop 3%, all sessions): its regime reads 04:00-20:00 bars only (`SOXL_NIGHT_BARS=1` adds the night
+  session), and missing, too few or old bars (> 5 min) are an unknown regime: no entry, no regime exit, only the stop.
+  Outside RTH it uses session-configured marketable limit orders (overnight routes by `app/core/routing.py`). Each exit, a
+  disaster stop's included, logs `pnl=` = IB's realized P&L of its closing fills after both commissions (`fills.exit_realized`,
+  read by `scripts/pnl_check.py`; an `est.` from the position's average cost until IB reports it).
 - `opening_range_breakout_algo.py` — 9:30–9:45 opening range on liquid
   high-beta names (`ORB_SYMBOLS`, default TSLA/NVDA/AMD/META/QQQ/SPY); buys the
   first volume-confirmed breakout above the range high, sizes off fixed dollar

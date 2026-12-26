@@ -76,7 +76,7 @@ const ORDERS = [
   stop(63, 'HOOD', 'SELL', 19, 114.9, 'algo:gap_continuation'),
   stop(64, 'SNDK', 'BUY', 5, 411.95, 'algo:top_trade_rate'),
   stop(65, 'UUUU', 'BUY', 180, 8.82, 'algo:gap_continuation'),
-  stop(66, 'SOXL', 'SELL', 22, 41.45, 'algo:soxl_soxs', { orderType: 'STP LMT', limitPrice: 40.6, tif: 'GTC' }),
+  stop(66, 'SOXL', 'SELL', 22, 39.69, 'algo:soxl_soxs', { orderType: 'STP LMT', limitPrice: 38.9, tif: 'GTC' }),
   { orderId: 67, symbol: 'KO', secType: 'STK', action: 'BUY', orderType: 'LMT', quantity: 40, filled: 0, remaining: 40, limitPrice: 71.2, tif: 'DAY', status: 'Submitted', orderRef: 'manual:dashboard' },
 ]
 const fill = (minute, symbol, side, shares, at, ref, realized = null) => ({
@@ -87,7 +87,7 @@ const FILLS = [
   fill(3, 'TSLA', 'BOT', 4, 388.4, 'algo:top_trade_rate'), fill(9, 'TSLA', 'SLD', 4, 390.1, 'algo:top_trade_rate', 4.8),
   fill(14, 'COIN', 'SLD', 5, 301.6, 'algo:top_trade_rate'), fill(22, 'COIN', 'BOT', 5, 303.1, 'algo:top_trade_rate', -9.5),
   fill(23, 'NVDA', 'BOT', 13, 228.12, 'algo:orb'), fill(30, 'HOOD', 'BOT', 19, 118.46, 'algo:gap_continuation'), fill(30, 'UUUU', 'SLD', 180, 8.34, 'algo:gap_continuation'),
-  fill(41, 'SOXL', 'BOT', 22, 44.1, 'algo:soxl_soxs'),
+  fill(30, 'SOXL', 'BOT', 22, 44.1, 'algo:soxl_soxs'),
   fill(71, 'SNDK', 'SLD', 5, 412.3, 'algo:top_trade_rate'),
 ].reverse()
 
@@ -158,7 +158,7 @@ const ALGOS = JSON.parse(readFileSync(new URL('./algos.json', import.meta.url), 
   const n = { top_trade_rate: [5, 5, 2], orb: [1, 1, 0], gap_continuation: [2, 2, 0], soxl_soxs: [1, 1, 0] }[a.key] ?? [0, 0, 0]
   const line = {
     top_trade_rate: '[SNDK] entered SHORT 5 @ 412.30 (stop 416.80)', orb: '[NVDA] filled 13 @ 228.12 | stop @ 226.55', gap_continuation: '[UUUU] filled 180 @ 8.34 | stop @ 8.82',
-    vwap_reversion: '[SPY] stop 688.41 -> 689.75 (VWAP)', order_flow_imbalance: '[SPY] imbalance +0.18, microprice inside the spread', news_sentiment: '[NVDA] score +0.10: no trade', soxl_soxs: '[SOXL] 30-min move +1.7%: holding',
+    vwap_reversion: '[SPY] stop 688.41 -> 689.75 (VWAP)', order_flow_imbalance: '[SPY] imbalance +0.18, microprice inside the spread', news_sentiment: '[NVDA] score +0.10: no trade', soxl_soxs: '[SOXL] signal: QQQ -0.84% yesterday, 43.52 -> 44.06 by 10:00',
     etf_dual_momentum: 'holding SCHX; next decision at 15:40', rsi_pullback: 'RSI2 of 34 ETFs between 31 and 88: nothing under 10', month_end_treasury: 'next entry 2026-12-28 in the closing auction', pairs_stat_arb: '[EWA:EWC] z -1.12: waiting for 2',
     option_regime: '[QQQ] uptrend, premium cheap: bull call spread is $41 too dear', book_recorder: 'NVDA, SNDK, COIN: 1 book a second', quote_recorder: '6 symbols every 5 s, 5 held ones every second', tick_recorder: 'SPY, QQQ: 2.1M ticks today',
     scan_recorder: '61 scans saved', memory_recorder: '58% free', discord_notifier: 'posted to fills: SNDK SELL 5 @ 412.30',
@@ -267,7 +267,7 @@ const DECISIONS = {
 
 const SCORES = [
   ['top_trade_rate', 41, -52.18, 612, -884.4, 1180], ['orb', 6, 12.4, 74, -61.9, 148], ['gap_continuation', 5, 88.1, 61, 143.2, 140], ['order_flow_imbalance', 9, -14.6, 131, -212.6, 262],
-  ['soxl_soxs', 2, -21.3, 33, -96.1, 70], ['pairs_stat_arb', 1, 9.8, 39, 118.5, 96], ['vwap_reversion', 0, 0, 12, 6.2, 24], ['news_sentiment', 0, 0, 5, -8.8, 10],
+  ['soxl_soxs', 1, 27.4, 9, 71.3, 18], ['pairs_stat_arb', 1, 9.8, 39, 118.5, 96], ['vwap_reversion', 0, 0, 12, 6.2, 24], ['news_sentiment', 0, 0, 5, -8.8, 10],
 ].map(([algo, count, net, all, allNet, fees]) => ({
   algo, trades: count, net, fees: count * 2, all_trades: all, all_net: allNet, all_fees: fees, by_hand: 0, excluded: 0, dropped: [], open: [], expectation: { net_per_trade: -1.1 },
   checks: [{ status: 'OK', text: 'real net per trade' }, { status: algo === 'order_flow_imbalance' ? 'OUTSIDE' : 'OK', text: 'real trades per day' }],

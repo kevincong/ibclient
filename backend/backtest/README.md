@@ -87,7 +87,7 @@ cannot tell us this. So:
   wide on SPY / QQQ in regular hours, 2-10x too narrow on most stocks outside
   them. Fetch with `--quotes` (`--set sim.real_spreads=0` goes back to the
   model; `sim.spread_bps` adds to the real spread as a stress).
-- One run is one random path. SOXL/SOXS over 20 days came out between -$232 and
+- One run is one random path. SOXL/SOXS (its old momentum rule) over 20 days came out between -$232 and
   -$751 on three `sim.seed` values alone: compare settings over several seeds.
 
 On a recorded day the simulator serves the latest list known at that second;
@@ -199,7 +199,7 @@ availability and borrow fees, margin, IB rejections, regulatory fees, halts.
 | Key | Runs as | Data needed |
 |---|---|---|
 | `top_trade_rate`, `orb`, `vwap_reversion`, `gap_continuation`, `order_flow_imbalance` | one run per day, in parallel | 1-minute RTH bars (`gap_continuation` reads the previous days for its gap and ATR) |
-| `soxl_soxs` | one continuous run | `fetch --ext` (it trades extended hours) and `--hours 04:00-20:00` |
+| `soxl_soxs` | one continuous run | SOXL, SOXS and QQQ 1-minute bars (`fetch --ext`: its stop works in extended hours) with `--hours 04:00-20:00`, plus QQQ `fetch --daily "1 M"` or more for the days before the first; its old rule: `--set env.SOXL_RULE=momentum` |
 | `pairs_stat_arb`, `etf_dual_momentum`, `rsi_pullback`, `month_end_treasury` | one continuous run | 1-minute bars plus `fetch --daily "2 Y"` for their lookbacks |
 
 Daily bars are IB TRADES bars, which leave dividends out (a T-bill ETF such

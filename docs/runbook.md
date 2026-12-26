@@ -59,7 +59,7 @@ start with its sessions, then check it runs current code, still owns its symbols
 its broker stops `ok` again; it stops at the first algo that fails a check. It prints the
 plan only until `--yes`, refuses unless paper (DU) and connected, and during the regular
 session unless `--during-rth`. `--first soxl_soxs,news_sentiment` restarts those first
-(the algos that trade overnight, e.g. before a routing change such as 2026-12-06's).
+(the algos whose software stops trade overnight, e.g. before a routing change such as 2026-12-06's).
 
 `./start.sh stop` stops every algo too (SIGINT, as above) and saves which were
 running, with their sessions, to `logs/stopped_algos.txt`. An algo with an order in
@@ -97,7 +97,7 @@ name top trade rate ranked and its own reconcile row on the books it read (`reco
 recorder's names and the recorded scans, gap continuation's reconcile row on those scans' bars
 (`reconcile_gap.txt`), runs `scripts/pnl_check.py` (the scorecard vs each algo's own logged P&L; `CHECK` lines need a look) and
 `scripts/algo_activity.py` (`activity.txt`: per algo the day's orders / fills / skips / errors, its top skips on a
-day without a fill, and an IDLE line for an algo without a fill in 3 / 10 / 20 / 65 trading days by horizon) and, on a tick day,
+day without a fill, and an IDLE line for an algo without a fill in 3 / 10 / 20 / 45 / 65 trading days by horizon) and, on a tick day,
 `python -m backtest tickcheck <day>` (`tickcheck.txt`, ending with its exit status; a FAIL also
 leaves `TICKCHECK_FAIL.txt`, `scripts/preflight.py` warns about it before the next open, and the
 tick judges leave that day out). From the saved fills it also writes `fees.txt` (`backtest fees`
@@ -105,7 +105,7 @@ on the fixed and the tiered plan) and `execq.txt` (`backtest execq`: each order 
 quote, short sales by SSR state from the bars fetched in the earlier steps). A tick day the after-midnight `tick_close.sh` missed is converted in step 8 with the same
 gzip -6 size report (`ticks_gzip.txt`).
 Output: `backend/backtest/results/after_close/<day>/`. Run the scorecard again
-after 20:00 so after-hours fills (soxl) are saved: a day saved before its
+after 20:00 so after-hours fills (soxl's stop, news) are saved: a day saved before its
 after-hours close is flagged and its open lots are dropped from the trips.
 
 ```bash

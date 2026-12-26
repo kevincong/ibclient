@@ -215,17 +215,16 @@ ALGOS = [
     {
         "key": "soxl_soxs",
         "stage": "paper",
-        "verdict": "Every out-of-sample cell lost money.",
-        "title": "SOXL / SOXS Momentum",
+        "verdict": "Made money in each year of 2019-24, unseen before; lost in autumn 2026.",
+        "title": "SOXL After a Fall",
         "script": "soxl_soxs_momentum_algo.py",
-        "style": "Regime switch",
-        "summary": "Holds the leveraged semiconductor side with momentum (or "
-        "flat), with hysteresis and a minimum hold to avoid churn.",
+        "style": "Mean reversion",
+        "summary": "Buys SOXL at 10:00 the day after QQQ fell more than 0.6%, if SOXL is above its open, "
+        "and sells at the next open. Holds a 3x fund overnight; about 30 trades a year.",
         "sessions": ["RTH", "EXT", "OVERNIGHT"],
-        "horizon": "Intraday",
-        # Resting 6% stop-limit at IB, 04:00-20:00: covers an algo / backend
-        # outage (replay 2026-04..11: fired on 0 of ~900 trades; PR #135).
-        "run_env": {"SOXL_DISASTER_STOP_PCT": "0.06"},
+        "horizon": "Overnight",
+        # Resting stop-limit at IB, 04:00-20:00, 2% beyond the algo's own 8% stop: covers an algo / backend outage.
+        "run_env": {"SOXL_DISASTER_STOP_PCT": "0.10"},
     },
     {
         "key": "etf_dual_momentum",

@@ -1,14 +1,21 @@
-"""SOXL / SOXS momentum algo.
+"""SOXL after a falling day (the default rule), and the SOXL / SOXS momentum switch it replaced.
 
-Trades the leveraged semiconductor pair as a single regime switch driven by
+``SOXL_RULE=after_fall`` (default since 2026-12-28): the morning after QQQ closed more than 0.6% lower,
+SOXL is looked at once, at 10:00. If it stands above its own 9:30 open, ~$1,000 of it is bought and held
+over the night; it is sold at the next session's open, or a day later each time QQQ fell that much again.
+Stop 8% under the entry. Never SOXS. About 30 trades a year, most of them one night long: after a fall
+those who had to sell are done, and whoever carries a 3x fund through the night is paid for it. The night
+is the risk: SOXL opened 17 to 22% lower four times between June and November 2026, far past any stop.
+
+``SOXL_RULE=momentum``: the old rule. It trades the leveraged semiconductor pair as a regime switch driven by
 SOXL momentum (SOXS is its inverse, so one momentum read drives both):
 
     bullish semis  -> hold SOXL
     bearish semis  -> hold SOXS
     neutral        -> flat
 
-Only one side is held at a time. Works across the regular session, extended
-hours, and the overnight session. Outside RTH, IBKR only accepts LIMIT orders
+Only one side is held at a time. The stops of both rules (and all of momentum) work across the regular
+session, extended hours, and the overnight session. Outside RTH, IBKR only accepts LIMIT orders
 flagged for outside-RTH execution (market orders are rejected), so every order
 here is a session-configured marketable limit.
 
@@ -26,20 +33,20 @@ Risk controls:
     close, then to the last good price, so a price-feed outage neither blinds
     the exit logic nor silently disables the software stop.
 
-Profitability controls (from the 2026-06-26 run review):
+Profitability controls (from the 2026-06-26 run review; the last two are momentum's):
   * Limits are priced off the live bid/ask, not a stale "last": buys cross the
     ask, sells cross the bid, with a small buffer. In thin sessions "last" can
     track the wrong side of a wide book, leaving sells resting above the bid
     for many minutes.
   * Spread gate: no NEW entry when the book is wider than MAX_SPREAD_PCT — the
-    round-trip cost would dwarf the momentum edge. Exits are never gated.
+    round-trip cost would dwarf the edge. Exits are never gated.
   * Hysteresis + minimum hold: entering a regime requires a stronger momentum
     reading (ENTER_ROC_THRESHOLD) than staying in it (EXIT_ROC_THRESHOLD), and
     regime-flip exits are deferred for MIN_HOLD_MINUTES. The stop-loss is
     exempt from both. This stops the algo paying the spread to trade noise —
     on 06-26 the one held trade made all the money and every whipsaw lost.
   * Missing data is not a signal: when the bars can't be read, are too few or
-    are old (IB has no overnight 1-minute bars, so that session has no signal),
+    are old (momentum reads 04:00-20:00 bars only, so the night has no signal),
     the regime is unknown, and nothing is opened or flipped. Only the stop acts.
     On 2026-11-24 failed reads counted as NEUTRAL and sent 14 sell orders.
 
@@ -50,7 +57,7 @@ Run (backend must be up):
 import asyncio
 import os
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from utils import (
     BACKEND_URL,
@@ -60,6 +67,7 @@ from utils import (
     clock,
     ema,
     fills,
+    is_trading_day,
     make_logger,
     now_ny,
     order_flags,
@@ -77,7 +85,21 @@ SHORT_SYMBOL = "SOXS"  # 3x semiconductor bear (inverse)
 # Cadence
 CYCLE_SECONDS = 15
 
-# Momentum signal (computed on SOXL). 1-min bars cut indicator lag ~5x vs 5-min.
+# The rule: "after_fall" or "momentum" (see the top of the file)
+RULE = os.environ.get("SOXL_RULE", "after_fall")
+if RULE not in ("after_fall", "momentum"):
+    raise ValueError(f"SOXL_RULE={RULE!r}: after_fall or momentum")
+
+# after_fall. On days nobody had looked at while the rule was found (2019-01..2024-10, 186 trades) it made +113 bp a
+# trade before costs, 88 more than SOXL's usual move over the same hours, and money in each of the six years; in
+# 2026-09..11, when SOXL lost over 60%, its 9 trades lost $207. Falls of 0.4 to 0.8% and looks from 9:45 to 10:15 did about as well.
+MARKET_SYMBOL = "QQQ"  # read only, never traded here
+FALL_PCT = 0.006  # yesterday's close this much under the one before
+LOOK_AT = time(10, 0)
+LOOK_UNTIL = time(10, 10)  # up to here a late look, or an entry that didn't fill, is as good
+SELL_UNKNOWN_AT = time(9, 45)  # QQQ's closes still unreadable: sell, one night is what was planned
+
+# momentum: the signal (computed on SOXL). 1-min bars cut indicator lag ~5x vs 5-min.
 BAR_SIZE = "1 min"
 BAR_DURATION = "1 D"
 EMA_FAST = 9  # ~9 min on 1-min bars
@@ -106,7 +128,7 @@ TARGET_NOTIONAL = 1000.0
 LIMIT_SLIPPAGE_PCT = 0.005  # fallback marketable-limit buffer (no bid/ask available)
 QUOTE_BUFFER_PCT = 0.001  # buffer past the touch when pricing off live bid/ask
 MAX_SPREAD_PCT = 0.003  # skip NEW entries when spread/mid exceeds this (0.3%)
-STOP_LOSS_PCT = 0.03  # software stop (-3%); works in every session
+STOP_LOSS_PCT = 0.08 if RULE == "after_fall" else 0.03  # software stop; works in every session
 COOLDOWN_MINUTES = 3  # block re-entry after a stop fires
 # Optional resting disaster stop at IB (SOXL_DISASTER_STOP_PCT, e.g. 0.06; 0 =
 # off): a GTC stop-limit that much below the entry, working in regular AND
@@ -157,6 +179,9 @@ class SoxlSoxsMomentumAlgo:
         # Last good price per symbol — fail-safe so a transient price-feed
         # outage neither blinds the exit logic nor disables the software stop.
         self._last_price: dict[str, float] = {}
+        self._bought_on: date | None = None  # the day of the last entry, when known
+        self._fell: tuple[date, float] | None = None  # (today, QQQ's change on the session before)
+        self._said: tuple | None = None  # to log a decision once, not every cycle
         # The resting disaster stop: {"id", "symbol", "shares"} or None.
         self._dstop: dict | None = None
 
@@ -283,6 +308,96 @@ class SoxlSoxsMomentumAlgo:
     @staticmethod
     def _target_for(signal: str) -> str | None:
         return {"BULL": LONG_SYMBOL, "BEAR": SHORT_SYMBOL}.get(signal)
+
+    # --- the rule after a falling day ---
+
+    async def _change_yesterday(self) -> float | None:
+        """QQQ's close-to-close change on the session before today; None when IB's daily bars don't
+        have both closes (then nothing is bought)."""
+        today = now_ny().date()
+        if self._fell and self._fell[0] == today:
+            return self._fell[1]
+        sessions: list[date] = []
+        day = today
+        while len(sessions) < 2:
+            day -= timedelta(days=1)
+            if is_trading_day(day):
+                sessions.append(day)
+        bars = await self.backend.history(MARKET_SYMBOL, "1 day", "10 D", use_rth=True)
+        closes = {str(b["date"])[:10]: b["close"] for b in bars if b.get("close")}
+        last, before = (closes.get(d.isoformat()) for d in sessions)
+        if not last or not before:
+            return None
+        self._fell = (today, last / before - 1)
+        return self._fell[1]
+
+    async def _first_half_hour(self) -> tuple[float, float] | None:
+        """SOXL's 9:30 open and its last price before 10:00; None unless both minutes are there."""
+        day = now_ny().date().isoformat()
+        bars = await self.backend.history(LONG_SYMBOL, BAR_SIZE, BAR_DURATION, use_rth=True)
+        at = {str(b["date"])[:16]: b for b in bars}
+        first, last = at.get(f"{day} 09:30"), at.get(f"{day} 09:59")
+        if not first or not last or not first.get("open") or not last.get("close"):
+            return None
+        return float(first["open"]), float(last["close"])
+
+    async def _traded_today(self, side: str | None = None) -> bool | None:
+        """Whether this algo has bought (``side`` "BOT") or traded at all today, from the day's fills, so a
+        restart knows it too; None when they can't be read."""
+        now = now_ny()
+        if self._bought_on == now.date():
+            return True
+        execs = await self.backend.executions()
+        if execs is None:
+            return None
+        return bool(fills.traded_today(execs, ORDER_REF, now, side))
+
+    def _say(self, *what: str) -> None:
+        """Log a decision once a day, not every 15 seconds."""
+        if self._said != (now_ny().date(), what):
+            self._said = (now_ny().date(), what)
+            log(" ".join(what))
+
+    async def _after_fall(self, holding: Holding | None, session: str) -> None:
+        """Sell at the open after a night unless QQQ fell again; buy at 10:00 after a falling day when
+        SOXL is above its open. The stops are looked at before this, in every session."""
+        if session != "RTH":
+            return
+        now = now_ny().time()
+        if holding:
+            if await self._traded_today("BOT") is not False:
+                return  # bought today, or the fills are unreadable: asked again next cycle
+            change = await self._change_yesterday()
+            if change is None and now < SELL_UNKNOWN_AT:
+                return
+            if change is not None and change < -FALL_PCT and holding.symbol == LONG_SYMBOL:
+                self._say(f"[{LONG_SYMBOL}]", f"kept: {MARKET_SYMBOL} fell again ({change:+.2%})")
+                return
+            await self._exit(holding, "next open", session)
+            return
+        if not LOOK_AT <= now < LOOK_UNTIL:
+            return
+        change = await self._change_yesterday()
+        if change is None:
+            self._say(f"[{LONG_SYMBOL}]", f"{MARKET_SYMBOL}'s closes unreadable: no look yet")
+            return
+        if change >= -FALL_PCT:
+            self._say(
+                f"[{LONG_SYMBOL}]", f"no trade today: {MARKET_SYMBOL} {change:+.2%} yesterday"
+            )
+            return
+        prices = await self._first_half_hour()
+        if prices is None:
+            self._say(f"[{LONG_SYMBOL}]", "first half hour's bars not there: no look yet")
+            return
+        move = f"{prices[0]:.2f} -> {prices[1]:.2f} by 10:00"
+        if prices[1] <= prices[0]:
+            self._say(f"[{LONG_SYMBOL}]", f"no trade today: {MARKET_SYMBOL} {change:+.2%}, {move}")
+            return
+        if await self._traded_today() is not False:
+            return  # one trade a day: not again after a stop, nor on top of a fill not shown yet
+        self._say(f"[{LONG_SYMBOL}]", f"signal: {MARKET_SYMBOL} {change:+.2%} yesterday, {move}")
+        await self._enter(LONG_SYMBOL, session)
 
     # --- orders ---
 
@@ -462,7 +577,7 @@ class SoxlSoxsMomentumAlgo:
         if not await self.backend.market_data_live():
             return  # no new positions on delayed/frozen prices
         # Spread gate: a wide book means the round-trip cost dwarfs the
-        # momentum edge — don't open a NEW position into it. Exits never gate.
+        # edge — don't open a NEW position into it. Exits never gate.
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:
@@ -496,6 +611,7 @@ class SoxlSoxsMomentumAlgo:
             return
         fill_price = float(result.get("avgFillPrice") or price)
         self._entry_time = now_ny()
+        self._bought_on = self._entry_time.date()
         log(f"[{symbol}] entered {filled} @ {fill_price:.2f}")
         # From the fill, not a positions read: IB's position list lags a fill
         # by a few seconds (seen 2026-11-25), which would leave it uncovered.
@@ -597,6 +713,10 @@ class SoxlSoxsMomentumAlgo:
             self._start_cooldown()
             return
 
+        if RULE == "after_fall":
+            await self._after_fall(holding, session)
+            return
+
         signal = await self._signal(holding.symbol if holding else None)
         if signal is None:
             self._pending_target, self._pending_count = None, 0  # confirm afresh later
@@ -632,7 +752,7 @@ class SoxlSoxsMomentumAlgo:
 
     async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
         """A flatten that couldn't close: the holding gets a GTC stop-limit that IB works
-        04:00-20:00, at the disaster stop's level, or the software stop's (-3%) when the
+        04:00-20:00, at the disaster stop's level, or the software stop's when the
         disaster stop is off: the process is exiting, so its software stop goes with it."""
         out: dict[str, str | None] = {}
         holding = await self._current_holding()
@@ -665,7 +785,7 @@ class SoxlSoxsMomentumAlgo:
     async def run(self) -> None:
         self._running = True
         log(
-            f"algo running via {BACKEND_URL} | pair={LONG_SYMBOL}/{SHORT_SYMBOL} "
+            f"algo running via {BACKEND_URL} | rule={RULE} pair={LONG_SYMBOL}/{SHORT_SYMBOL} "
             f"notional={TARGET_NOTIONAL} stop={STOP_LOSS_PCT * 100:.1f}% cooldown={COOLDOWN_MINUTES}m "
             f"disaster stop={f'{DISASTER_STOP_PCT * 100:.1f}% (limit -{DISASTER_LIMIT_PCT * 100:.0f}%)' if DISASTER_STOP_PCT > 0 else 'off'}"
         )
