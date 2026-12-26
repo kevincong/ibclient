@@ -413,9 +413,10 @@ EXPECTATIONS = {
     # real 19-34 a day 11-16..12-01. The user expects ttr to trade a lot, more if anything: 10-60 still flags
     # a stuck algo (< 10) or a runaway (> 60, about 2x today's busiest day).
     # run_env 2026-12-22: VGIT, month_end_treasury's, joined the excluded symbols. The band still holds:
-    # a Treasury ETF was in 7 rows of 19 days of recorded scans.
+    # a Treasury ETF was in 7 rows of 19 days of recorded scans. 2026-12-25: rsi_pullback's 28 new ETFs
+    # joined them: 4 of its 811 journaled trades were in one of these.
     "top_trade_rate": Expectation(
-        -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="424dbb43"
+        -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="dff5a9e2"
     ),
     # Re-set 2026-12-25 with the breakout rule at $5,000 a trade: the algo itself in the backtester on
     # IVV / DIA, 506 days 2024-12-18..2026-12-24, at Fixed: 874 trades (1.73 a day), -$1.58 each, sd $19.3,
@@ -433,6 +434,7 @@ EXPECTATIONS = {
     # Re-set 2026-12-25 for shorts only with a 3-ATR stop, before its first day: 6,065 trades of the 5 largest
     # gap-downs on 1,218 days 2022-02..2026-12 (1-minute bars, 0.2% of costs a round trip, $1,500 each): mean
     # $0.01, sd $85, one in 500 lost over $450. Judged from its first possible day on.
+    # run_env: rsi_pullback's new ETFs joined the excluded symbols; only USO was ever on a recorded gap-down list.
     "gap_continuation": Expectation(
         0.0,
         85.0,
@@ -441,7 +443,7 @@ EXPECTATIONS = {
         40,
         source="gap-downs short, 3-ATR stop, 2022-26",
         since="2026-12-28",
-        run_env="75e41fd4",
+        run_env="4bae139f",
     ),
     # Re-set 2026-12-04 for SOXX (#140 moved it off XLF 11-26 without a new expectation, so the
     # check pooled both symbols against XLF's one-day sd: -2.57 over 186 trades, OUTSIDE -2.49..-1.91;
@@ -470,7 +472,18 @@ EXPECTATIONS = {
     "pairs_stat_arb": Expectation(
         -1.5, 30.0, (0, 4), 75.0, 10, source=ALL_PAPER, run_env="651663f7"
     ),
-    "rsi_pullback": Expectation(0.0, 25.0, (0, 2), 150.0, 10, source=ALL_PAPER, run_env="f2b9880a"),
+    # Re-set 2026-12-25 for 34 ETFs with at most 10 held (six before): the rule on adjusted daily closes
+    # 2020-01..2026-11 at Fixed: 1,330 trades (0.77 a day), mean $3.62, sd $43, one in 200 lost over $205.
+    "rsi_pullback": Expectation(
+        3.6,
+        43.0,
+        (0, 3),
+        300.0,
+        40,
+        source="34 ETFs, 10 places, daily closes 2020-26",
+        since="2026-12-28",
+        run_env="bab59fb4",
+    ),
     # Set 2026-12-22, before its first trade: VGIT over the month's last 3 sessions, regular-session daily
     # closes 2019-01..2026-11 (95 months): +14.8 bp over T-bills, sd 45 bp, worst -84; $9,000 at Fixed.
     "month_end_treasury": Expectation(

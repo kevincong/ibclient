@@ -82,7 +82,10 @@ PAPER_SYMBOLS = {
     "news_sentiment": "JPM,LLY,UNH,WMT,XOM,COST,HD,PFE",
     "soxl_soxs": "SOXL,SOXS",  # fixed in the algo
     "etf_dual_momentum": "SCHX,EFA,IEF",  # IEF: its defensive leg
-    "rsi_pullback": "VTI,IJR,XLI,VEA,EWJ,EWG",
+    # 34 ETFs since 2026-12-25 (the first six before): at least $20M a day, a spread of at most 5 bp,
+    # moves of 0.3% a day or more, no two that move alike (> 0.97), none of another algo's.
+    "rsi_pullback": "VTI,IJR,XLI,VEA,EWJ,EWG,DBA,EWL,EZU,FDN,FXI,IAU,IGV,IHF,IHI,IJH,"
+    "ILF,ITA,IWD,IWF,IWN,IWO,IYH,KIE,RSP,SDY,TLH,USO,VDE,VFH,VGT,VIG,VOX,VPL",
     "month_end_treasury": "VGIT",  # not IEF: dual momentum's defensive leg
     # its ETF pairs, then the residual book: 7 sector ETFs and their stocks
     # (pairs_stat_arb_algo.RES_DEFAULT_UNIVERSE, pinned in its run_env)
@@ -247,15 +250,15 @@ ALGOS = [
     {
         "key": "rsi_pullback",
         "stage": "paper",
-        "verdict": "Failed its holdout; no better than holding on unseen symbols.",
+        "verdict": "A small gain over the market's drift in 17 years of daily prices, not proven.",
         "title": "RSI(2) Pullback",
         "script": "rsi_pullback_algo.py",
         "style": "Mean reversion",
         "summary": "Buys sharp 2-day dips (RSI2 < 10) in index ETFs above their "
-        "200-day average near the close; sells into the bounce.",
+        "200-day average near the close, at most 10 at once; sells into the bounce.",
         "sessions": ["RTH"],
         "horizon": "Multi-day",
-        "run_env": {"RSI_SYMBOLS": PAPER_SYMBOLS["rsi_pullback"]},
+        "run_env": {"RSI_SYMBOLS": PAPER_SYMBOLS["rsi_pullback"], "RSI_MAX_POSITIONS": "10"},
     },
     {
         "key": "month_end_treasury",

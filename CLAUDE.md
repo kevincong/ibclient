@@ -1155,9 +1155,10 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`RSI_SYMBOLS`, default SPY/QQQ/IWM/XLK/EFA/EWA/EWC): in 15:50–15:57, buys
   ~$2k of a symbol above its 200-day average whose 2-day RSI (today's price
   last) is under 10; sells in the same window once it is back above its
-  5-day average or after 10 sessions. No stop by design; holds overnight.
-  Backtest: positive in both halves of 2025-11..2026-09 but lost the
-  Oct-Nov holdout and is flat after drift on unseen symbols: paper only.
+  5-day average or after 10 sessions. Sales first, then the lowest RSI first until `RSI_MAX_POSITIONS`
+  (10) are held (`to_buy`). No stop by design; holds overnight. On paper 34 ETFs since 2026-12-25 (six
+  before), at most $20,000 at once: over drift +$0.2 to +$0.3 a day better than the six in 2008-19 and
+  2020-26, far inside luck, for four times the money: paper only.
 - `month_end_treasury_algo.py` — month-end Treasury drift (Hartley & Schwarz 2019): `METR_NOTIONAL`
   ($9,000) of `METR_SYMBOL` (VGIT; IEF is dual momentum's) bought in the closing auction of T-3
   (`METR_HOLD_DAYS`; T = the month's last trading day) and sold in the closing auction of T, MOC orders at

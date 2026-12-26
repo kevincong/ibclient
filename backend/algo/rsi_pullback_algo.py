@@ -64,6 +64,7 @@ MAX_HOLD_DAYS = int(os.environ.get("RSI_MAX_HOLD_DAYS", "10"))  # sessions
 LOOKBACK_DURATION = "1 Y"
 
 NOTIONAL = float(os.environ.get("RSI_NOTIONAL", "2000"))
+MAX_POSITIONS = int(os.environ.get("RSI_MAX_POSITIONS", "10"))  # held at once, at most
 QUOTE_BUFFER_PCT = 0.0005  # cross the touch by 0.05%
 MAX_SPREAD_PCT = 0.0015  # these books are penny-wide; wider means bad data
 
@@ -117,6 +118,18 @@ def signal(closes: list[float]) -> dict | None:
     }
 
 
+def to_buy(reads: dict[str, dict], held: set[str], sold: set[str], places: int) -> list[str]:
+    """The day's purchases: every symbol in an uptrend with RSI(2) under ENTRY_RSI that isn't held
+    and wasn't sold today, the lowest RSI first (then by name), as many as there are free places.
+    On a day when nearly everything signals the limit decides, not the order of the list."""
+    want = sorted(
+        (read["rsi"], symbol)
+        for symbol, read in reads.items()
+        if symbol not in held | sold and read["uptrend"] and read["rsi"] < ENTRY_RSI
+    )
+    return [symbol for _, symbol in want[: max(0, places - len(held))]]
+
+
 def decide_window_label(now=None) -> str:
     """The decide window as it applies today (shifted on an early-close day), for the banner."""
     now = now or now_ny()
@@ -129,6 +142,7 @@ class RsiPullbackAlgo:
         self.backend = BackendClient(log=log, owner="rsi_pullback")
         self.held: dict[str, int] = {}  # symbol -> sessions held (0 on the entry day)
         self._decided_day: date | None = None
+        self._sold: tuple[date | None, set[str]] = (None, set())  # today's sales: not bought again
         self._running = False
 
     async def close(self) -> None:
@@ -208,7 +222,10 @@ class RsiPullbackAlgo:
             return
         if not await self.backend.market_data_live():
             return  # decide on live prices only; the window is retried next cycle
-        done = True
+        if self._sold[0] != now.date():
+            self._sold = (now.date(), set())
+        sold = self._sold[1]
+        done, reads = True, {}
         for symbol in SYMBOLS:
             bars = await self._bars(symbol)
             read = signal([b["close"] for b in bars])
@@ -217,13 +234,20 @@ class RsiPullbackAlgo:
             if read is None or read["rsi"] is None:
                 log(f"[{symbol}] not enough daily history for the signal")
                 continue
-            if symbol in self.held:
-                if read["above_exit_ma"]:
-                    done &= await self._sell(symbol, "back above the 5-day average")
-                elif self.held[symbol] >= MAX_HOLD_DAYS:
-                    done &= await self._sell(symbol, f"held {MAX_HOLD_DAYS} sessions")
-            elif read["uptrend"] and read["rsi"] < ENTRY_RSI:
-                done &= await self._buy(symbol, read)
+            reads[symbol] = read
+        for symbol in [s for s in reads if s in self.held]:  # sales first: they free places
+            if reads[symbol]["above_exit_ma"]:
+                why = "back above the 5-day average"
+            elif self.held[symbol] >= MAX_HOLD_DAYS:
+                why = f"held {MAX_HOLD_DAYS} sessions"
+            else:
+                continue
+            if await self._sell(symbol, why):
+                sold.add(symbol)
+            else:
+                done = False
+        for symbol in to_buy(reads, set(self.held), sold, MAX_POSITIONS):
+            done &= await self._buy(symbol, reads[symbol])
         if done:
             self._decided_day = now.date()
             for symbol in self.held:
@@ -249,7 +273,8 @@ class RsiPullbackAlgo:
         log(
             f"algo running via {BACKEND_URL} | symbols={','.join(SYMBOLS)} "
             f"RSI{RSI_PERIOD}<{ENTRY_RSI:g} above {TREND_DAYS}-day, exit above "
-            f"{EXIT_MA_DAYS}-day or {MAX_HOLD_DAYS} sessions | ${NOTIONAL:.0f} each | "
+            f"{EXIT_MA_DAYS}-day or {MAX_HOLD_DAYS} sessions | ${NOTIONAL:.0f} each, "
+            f"at most {MAX_POSITIONS} at once | "
             f"decide {decide_window_label()} ET"
         )
         while self._running:
