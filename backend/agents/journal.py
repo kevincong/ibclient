@@ -16,7 +16,7 @@ The folder is the real day, also when the clock is simulated: that is the day th
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from app.core.market_calendar import NY
@@ -72,6 +72,15 @@ class Journal:
         """A day's rows."""
         path = self.root / day / name
         return _rows(path.read_text()) if path.exists() else []
+
+    def last_days(self, name: str, days: int) -> list[dict]:
+        """The rows of the last ``days`` days, today included, oldest first."""
+        today = date.fromisoformat(self._today())
+        return [
+            row
+            for n in range(days - 1, -1, -1)
+            for row in self.read(name, (today - timedelta(days=n)).isoformat())
+        ]
 
     def all(self, name: str) -> list[dict]:
         """The rows of every day, oldest first."""

@@ -40,7 +40,7 @@ from agents.inbox import fresh_since
 from agents.journal import Journal
 from agents.llm import Claude
 from agents.loop import Refused, Run
-from agents.release import Jump, NotYet, Reader, jump, sessions_left
+from agents.release import Jump, NotRead, NotYet, Reader, jump, sessions_left
 from agents.sec import EVENT, RESULTS, Edgar, Filing
 from agents.trader import RETRY_S, Trader
 
@@ -95,7 +95,7 @@ class ReleaseReader(Trader):
         super().__init__(KEY, claude or Claude(Journal()), config.RELEASE_LIMITS, EXCLUDE, log)
         contact = os.environ.get("SEC_USER_AGENT", "")
         self.news = news or (Edgar(contact) if contact and not clock.simulated() else None)
-        self.reader = Reader(self.claude, self.backend, log)
+        self.reader = Reader(self.claude, self.backend, log, self.news)
         self._since: datetime | None = None  # what ``_waiting`` and ``_done`` are about
         self._waiting: dict[str, Waiting] = {}  # by symbol
         self._done: set[str] = set()  # symbols
@@ -192,18 +192,20 @@ class ReleaseReader(Trader):
         try:
             found = await jump(self.backend, event.symbol)
         except Exception as e:  # one odd stock must not hold up the others
+            row |= e.seen if isinstance(e, NotRead) else {}
+            if isinstance(e, NotRead) and not isinstance(e, NotYet):
+                self.claude.journal.event(row | {"not_read": str(e)})
+                self._drop(event.symbol)
+                return
             one.look_at = now_ny() + LOOK_AGAIN
             why = str(e) if isinstance(e, NotYet) else f"{type(e).__name__}: {e}"
             if not one.told:
                 self.claude.journal.event(row | {"not_now": why})
             one.told = True
             return
-        if isinstance(found, str):
-            self.claude.journal.event(row | {"not_read": found})
-            self._drop(event.symbol)
-            return
         one.size = found.size
         row |= {"moved": found.size, "gap": found.gap, "price": found.facts.price}
+        row |= {"category": found.category}
         self.claude.journal.event(row)
 
     async def _ask(self, one: Waiting) -> float:
@@ -217,13 +219,15 @@ class ReleaseReader(Trader):
             return 1
         event = await self.news.read(one.filing)
         try:
-            found = await jump(self.backend, symbol) if event.text else "no text in the filing"
+            if not event.text:
+                raise NotRead("no text in the filing")
+            found = await jump(self.backend, symbol)
         except NotYet as e:
             one.size, one.look_at, one.tries = None, now_ny() + LOOK_AGAIN, one.tries - 1
             log(f"[{symbol}] waits: {e}")
             return 1
-        if isinstance(found, str):
-            log(f"[{symbol}] not read: {found}")
+        except NotRead as e:
+            log(f"[{symbol}] not read: {e}")
             self._drop(symbol)
             return 1
         now = now_ny()
