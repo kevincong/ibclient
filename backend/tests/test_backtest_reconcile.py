@@ -107,7 +107,7 @@ def _totals(days, real, real_pnl, sim, sim_pnl):
 
 
 def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
-    exp = reconcile.EXPECTATIONS["orb"]
+    exp = reconcile.Expectation(-2.0, 11.0, (1.0, 4.0), 25.0, 40, source="20 symbols")  # ORB's then
     # The ORB tally after 11-19 and 11-20: too early to judge the mean, gap is noise.
     lines = reconcile.check(_totals(2, 6, -31.89, 5, -69.87), [], exp)
     assert [s for s, _ in lines] == ["WAIT", "WAIT", "OK"]
@@ -123,7 +123,7 @@ def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
     assert lines[2] == ("OUTSIDE", "P&L sim - real +180.00 over 80 trades, "
                         "noise +/-139.14: +0.00 from the number of trades (real 40, sim 40), "
                         "+180.00 from the net per trade: check the fill model")  # fmt: skip
-    assert "orb, 20-symbol backtests" in reconcile.format_check("orb", lines)
+    assert "orb, nine symbols" in reconcile.format_check("orb", lines)
 
 
 def test_check_says_when_the_gap_is_the_number_of_trades_not_the_fills():
@@ -188,11 +188,11 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     from backtest.data import DataStore
 
     store = DataStore(str(tmp_path / "data"))
-    fetch.generate(store, ["AAA"], 1, date(2026, 11, 13), seed=3, say=lambda _: None)
+    fetch.generate(store, ["AAA"], 1, date(2026, 12, 29), seed=3, say=lambda _: None)
     fills = tmp_path / "fills.json"
     fills.write_text(json.dumps([]))  # a day the algo didn't trade
     tally = tmp_path / "tally.csv"
-    cmd = [sys.executable, "-m", "backtest", "reconcile", "orb", "--date", "2026-11-13"]
+    cmd = [sys.executable, "-m", "backtest", "reconcile", "orb", "--date", "2026-12-29"]
     cmd += ["--data", store.root, "--executions", str(fills), "--tally", str(tally)]
     cmd += ["--set", "env.ORB_SYMBOLS=AAA"]
     backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -202,7 +202,7 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
     assert "expectation (orb" in out.stdout  # nothing traded: only the trades-per-day line
     assert "WAIT    real trades per day 0.0 over 1 day(s)" in out.stdout
     (row,) = reconcile.read_tally(str(tally))
-    assert row["day"] == "2026-11-13" and row["overrides"] == "env.ORB_SYMBOLS=AAA"
+    assert row["day"] == "2026-12-29" and row["overrides"] == "env.ORB_SYMBOLS=AAA"
     assert "pinned configuration" not in out.stdout  # --set named it
     assert "entry gap real - sim: no matched trades yet" in out.stdout
     assert "entry gap split: no matched trade has the sim quote" in out.stdout
@@ -210,13 +210,13 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
 
 
 def test_pinned_run_env_becomes_the_default_overrides():
-    """A dashboard-started ORB ran the registry's 20 symbols: reconcile
+    """A dashboard-started ORB ran the registry's symbols: reconcile
     simulates those unless --set names its own."""
     from app.services.algo_service import ORB_FORWARD_TEST_SYMBOLS
 
     added, symbols = reconcile.pinned_overrides("orb", None)
     assert added == [f"env.ORB_SYMBOLS={ORB_FORWARD_TEST_SYMBOLS}"]
-    assert len(symbols) == 20 and symbols[0] == "TSLA"
+    assert len(symbols) == 9 and symbols[0] == "TSLA"
     assert reconcile.pinned_overrides("orb", ["env.ORB_SYMBOLS=AAA", "sim.edge=0"]) == ([], [])
     assert reconcile.pinned_overrides("option_regime", None) == ([], [])  # nothing pinned
     _, pairs = reconcile.pinned_overrides("pairs_stat_arb", None)

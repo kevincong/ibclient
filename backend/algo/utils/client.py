@@ -360,8 +360,10 @@ class BackendClient:
         use_rth: bool,
         adjusted: bool = False,
         quotes: bool = False,
+        index: str | None = None,
     ) -> list[dict]:
         """Bars, oldest first. ``adjusted``: dividend-adjusted (total return).
+        ``index``: the symbol is an index on that exchange (VIX: ``CBOE``).
         ``quotes``: IB BID_ASK bars (open / close = the bar's average bid / ask,
         high = its highest ask, low = its lowest bid)."""
         params = {
@@ -373,6 +375,8 @@ class BackendClient:
             params["adjusted"] = "true"
         if quotes:
             params["quotes"] = "true"
+        if index:
+            params["index"] = index
         data = await self.get(f"/market/history/{symbol}", params=params)
         if not data or not data.get("success"):
             return []

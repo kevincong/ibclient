@@ -8,7 +8,7 @@
 # Algo trading platform for Interactive Brokers
 
 ibclient is open-source software in Python for algorithmic trading with an Interactive Brokers (IBKR) account: a
-trading desk in the browser, twelve algos (trading bots you start and stop one by one), a backtester that runs the
+trading desk in the browser, thirteen algos (trading bots you start and stop one by one), a backtester that runs the
 same algo code on simulated time, and an [MCP server](docs/mcp-server.md) that lets Claude see your account and trade
 it. In development: an AI agent that reads company news and places its own paper orders.
 **Every algo carries the verdict of its own tests, and so far none has a proven edge.**
@@ -134,6 +134,7 @@ dashboard card. None has passed the bar for more than paper trading.
 | `soxl_soxs` | Mean reversion | Overnight | SOXL the morning after a falling day: each year of 2019-24 positive on days not looked at before, lost in autumn 2026 |
 | `etf_dual_momentum` | Trend following | Multi-month | +79% vs +186% for holding SPY (2017-26 replay) |
 | `rsi_pullback` | Mean reversion | Multi-day | A small gain over the market's drift in 17 years of daily prices, not proven |
+| `low_close_rebound` | Mean reversion | Overnight | Made money in each year of 2022-26, on days not looked at before; mostly a bet on the market's rebound |
 | `month_end_treasury` | Calendar | 3 days a month | +0.13% a month after fees on 2019-26 daily closes; its test on a sister ETF narrowly missed significance |
 | `pairs_stat_arb` | Market neutral | Multi-day | Lost on ETF and stock pairs |
 | `option_regime` | Defined-risk options | Multi-week | Untested: the backtester has no option history |

@@ -52,9 +52,8 @@ STAGES = ("idea", "backtest", "paper", "running", "retired", "tool")
 # The ORB paper forward test's universe (expectation band in the research
 # register): pinned so a Start or restart from the dashboard runs the same
 # test, not the script's six defaults.
-ORB_FORWARD_TEST_SYMBOLS = (
-    "TSLA,NVDA,AMD,META,QQQ,SPY,AAPL,MSFT,AMZN,GOOGL,AVGO,MU,NFLX,ORCL,CRM,ADBE,INTC,QCOM,BA,IWM"
-)
+# Nine of the twenty it ran until 2026-12-28: the other eleven went to low_close_rebound.
+ORB_FORWARD_TEST_SYMBOLS = "TSLA,META,QQQ,SPY,AVGO,NFLX,CRM,ADBE,IWM"
 
 # Every algo runs on the one paper account at once (user's decision 2026-11-24)
 # and IB nets an account's shares by symbol: two algos on opposite sides of one
@@ -86,6 +85,9 @@ PAPER_SYMBOLS = {
     # moves of 0.3% a day or more, no two that move alike (> 0.97), none of another algo's.
     "rsi_pullback": "VTI,IJR,XLI,VEA,EWJ,EWG,DBA,EWL,EZU,FDN,FXI,IAU,IGV,IHF,IHI,IJH,"
     "ILF,ITA,IWD,IWF,IWN,IWO,IYH,KIE,RSP,SDY,TLH,USO,VDE,VFH,VGT,VIG,VOX,VPL",
+    # 25 of the 61 large stocks its rule was tested on: those no other algo held, and eleven of ORB's
+    "low_close_rebound": "AAPL,AMAT,AMD,AMZN,BA,CAT,CSCO,DE,DIS,FDX,GE,GOOGL,HON,IBM,INTC,MSFT,MU,"
+    "NVDA,ORCL,QCOM,T,TXN,UNP,UPS,VZ",
     "month_end_treasury": "VGIT",  # not IEF: dual momentum's defensive leg
     # its ETF pairs, then the residual book: 7 sector ETFs and their stocks
     # (pairs_stat_arb_algo.RES_DEFAULT_UNIVERSE, pinned in its run_env)
@@ -257,6 +259,23 @@ ALGOS = [
         "sessions": ["RTH"],
         "horizon": "Multi-day",
         "run_env": {"RSI_SYMBOLS": PAPER_SYMBOLS["rsi_pullback"], "RSI_MAX_POSITIONS": "10"},
+    },
+    {
+        "key": "low_close_rebound",
+        "stage": "paper",
+        "verdict": "Made money in each year of 2022-26, unseen before; a t of 2, and never on paper yet.",
+        "title": "Low-Close Rebound",
+        "script": "low_close_rebound_algo.py",
+        "style": "Mean reversion",
+        "summary": "After a day SPY closed in the low quarter of its range with VIX at 20 or more, buys the 5 "
+        "large stocks that move most with the market at 10:00 and sells at the next open. About 27 such days a year.",
+        "sessions": ["RTH"],
+        "horizon": "Overnight",
+        "run_env": {
+            "LCR_SYMBOLS": PAPER_SYMBOLS["low_close_rebound"],
+            "LCR_PLACES": "5",
+            "LCR_NOTIONAL": "2000",
+        },
     },
     {
         "key": "month_end_treasury",
@@ -478,6 +497,7 @@ _BY_KEY = {a["key"]: a for a in ALGOS}
 # Algos that hold positions without a resting broker stop, by design (daily
 # rebalancers, the hedged pairs book, a software-stop news trader, options).
 NO_BROKER_STOPS = {
+    "low_close_rebound",
     "etf_dual_momentum",
     "rsi_pullback",
     "month_end_treasury",

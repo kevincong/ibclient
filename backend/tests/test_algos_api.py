@@ -243,7 +243,7 @@ def test_start_with_sessions_passes_them_to_the_algo(controls):
 
 def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
     """ORB's forward-test universe is pinned in the registry: a dashboard start
-    runs those 20 symbols even when the backend's env says otherwise."""
+    runs those symbols even when the backend's env says otherwise."""
     from app.services import algo_service as svc
 
     _, marks, algo_dir = controls
@@ -259,7 +259,7 @@ def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
     assert started["data"]["run_env"] == {"ORB_SYMBOLS": svc.ORB_FORWARD_TEST_SYMBOLS}
     assert _wait_for(lambda: f"symbols:{svc.ORB_FORWARD_TEST_SYMBOLS}" in marks())
     api_request("POST", "/algos/orb/stop")
-    assert len(svc.ORB_FORWARD_TEST_SYMBOLS.split(",")) == 20
+    assert len(svc.ORB_FORWARD_TEST_SYMBOLS.split(",")) == 9
     listed = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
     assert listed["orb"]["run_env"]["ORB_SYMBOLS"] == svc.ORB_FORWARD_TEST_SYMBOLS
     assert "run_env" not in listed["option_regime"]

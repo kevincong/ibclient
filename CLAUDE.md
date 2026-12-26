@@ -177,7 +177,7 @@ python -m backtest daily vix_term --data backtest/data/vix --schedule daily --sp
 python -m backtest daily ew:members --data backtest/data/sp500px --universe backtest/data/sp500/components.csv --vs hold:SPY  # point-in-time S&P 500
 python -m backtest scorecard                         # save today's fills (IB keeps today's only) to backtest/data/executions; every algo's real trades after commissions vs its expectation; an algo's lot closed by hand counts, marked so
 python -m backtest scorecard --window 10            # each algo over the last 10 saved days (saved fills only): trades, net as billed, fees, net at Tiered, net per trade, positive days, worst day, open lots
-python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's 20 symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap split into timing = the sim entered at another moment and fill = real fill vs the sim's quote at the same second) and checks the totals against the algo's pre-registered expectation; `--books-dir backtest/data/book_ttr` (also `run` / `sweep`) serves the books the algo really read (<= 2 s old) instead of synthetic ones, and prints the share served
+python -m backtest reconcile orb --data backtest/data/orbtoday --fetch  # the pinned run_env (ORB's nine symbols) is the default --set; today's sim vs real fills; adds the day to backtest/results/reconcile_tally.csv (+ each trade to reconcile_trades.csv, mean entry gap split into timing = the sim entered at another moment and fill = real fill vs the sim's quote at the same second) and checks the totals against the algo's pre-registered expectation; `--books-dir backtest/data/book_ttr` (also `run` / `sweep`) serves the books the algo really read (<= 2 s old) instead of synthetic ones, and prints the share served
 python -m backtest tickcheck 2026-11-30            # data quality of recorded tick days (default: the latest): order, crossed / locked quotes, regular-session coverage and gaps, non-positive values and prints outside the quote in the regular session (outside it: context stats); exit 1 on a FAIL; streams the day (~0.5 GB). Run before a tick judge reads a day; `after_close.sh` runs it on each tick day (preflight warns on a FAIL)
 python -m backtest outages 2026-12-02             # when the backend had no IB connection (down incl. a hung TWS / off / unknown / data lost spans, regular-session minutes), from backtest/data/ib_events (app/core/conn_events.py); a day the algos sat out reads here before a judge reads it; each IB session's ib_async request counts too (answered / timed out / refused / failed, throttling, IB error codes: `/health` `ib_runtime`, saved hourly, on a lost connection and on a stop, since they end with the session)
 python -m backtest fundamentals                  # company figures (revenue, profit, cash, shares by filing day) from the SEC: 1.4 GB loaded and thrown away, ~2 min; nothing when unchanged; the old table stays if the new file is broken
@@ -642,7 +642,7 @@ contents (PR #88 wiped the backtest data this way).
   `GET /algos/{key}/log` tails that log. `POST /algos/{key}/start` (optional
   `{"sessions": [...]}` for algos with configurable sessions) launches it as a
   detached process with the algo's pinned `run_env` from `ALGOS` set (ORB: the
-  forward test's 20 `ORB_SYMBOLS`, shown on its card) (console output in `logs/<key>.console.log`; 400 if already
+  forward test's nine `ORB_SYMBOLS`, shown on its card) (console output in `logs/<key>.console.log`; 400 if already
   running or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT
   (stop, positions keep their broker stops) or, with `?flatten=true`, SIGUSR1
   (the algo closes only its own positions, then exits)
@@ -1169,6 +1169,13 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (10) are held (`to_buy`). No stop by design; holds overnight. On paper 34 ETFs since 2026-12-25 (six
   before), at most $20,000 at once: over drift +$0.2 to +$0.3 a day better than the six in 2008-19 and
   2020-26, far inside luck, for four times the money: paper only.
+- `low_close_rebound_algo.py` — the night after a bad close: when SPY closed in the lowest quarter of its regular-session range
+  and VIX at 20 or more (yesterday's daily bars, both must be there), the `LCR_PLACES` (5) of `LCR_SYMBOLS` (25 large stocks,
+  eleven of them ORB's until 2026-12-28) with the highest 60-session beta to SPY, `LCR_NOTIONAL` ($2,000) each, bought 10:00-10:30
+  and sold from the next session's 9:30, sales first, then a new purchase if the signal holds again. The plan is made from 9:40;
+  every stock's bars must have been read until 10:05, then 80%. No state file (the day's fills say what was bought today), no
+  stop by design. Evidence: its 61-stock form passed on unseen 2022-26 (+$10.30 a day on $20,000, t 2.0, 5 of 5 years); this form
+  +$6.07 on $10,000, about what QQQ at the same beta made, $4.26 of it on days the SOXL algo bought too (46 of 134).
 - `month_end_treasury_algo.py` — month-end Treasury drift (Hartley & Schwarz 2019): `METR_NOTIONAL`
   ($9,000) of `METR_SYMBOL` (VGIT; IEF is dual momentum's) bought in the closing auction of T-3
   (`METR_HOLD_DAYS`; T = the month's last trading day) and sold in the closing auction of T, MOC orders at
@@ -1281,6 +1288,7 @@ python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/rsi_pullback_algo.py
 python backend/algo/month_end_treasury_algo.py
+python backend/algo/low_close_rebound_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/agent_desk_algo.py          # Claude decides; paper only, needs requirements-agents.txt

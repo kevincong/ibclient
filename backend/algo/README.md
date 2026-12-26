@@ -16,6 +16,7 @@ news_sentiment ────────┤HTTP │ backend      │  API   └�
 etf_dual_momentum ─────┤     │ (1 session)  │
 rsi_pullback ──────────┤     └──────────────┘
 month_end_treasury ────┤
+low_close_rebound ─────┤
 pairs_stat_arb ────────┤
 order_flow_imbalance ──┤
 option_regime ─────────┤
@@ -69,6 +70,7 @@ python backend/algo/news_sentiment_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/rsi_pullback_algo.py
 python backend/algo/month_end_treasury_algo.py
+python backend/algo/low_close_rebound_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
@@ -94,7 +96,7 @@ signals (also usable by hand with `kill`; the pid is in `logs/<key>.pid`):
 | Signal | Effect |
 |---|---|
 | `SIGINT` (Ctrl+C) / `SIGTERM` | Stop. Positions **stay open with their broker stops**; the next run adopts them. An order step in progress (an entry waiting for its fill, a stop being replaced) is finished first, at most 25 s; a second signal stops at once. |
-| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...`. The intraday algos and SOXL/SOXS and news then put a protective stop back on what is still held (their own stop level; a stop still working counts for the shares it has left, so a part-filled one gets a stop for the rest only) and log which symbols got one; the other algos (dual momentum, RSI, pairs, options: no stop by design) log that none was put back (check the account). |
+| `SIGUSR1` | **Stop & flatten**: the run loop is cancelled, the algo closes only the positions *it* holds (`flatten_owned()`, never close-all), cancels their exit orders, and closes again every 10 s while a positions read still shows them held, for up to 2 minutes; then exits. The log ends `flatten finished; stopping` once flat, else `flatten error: still holding ...`. The intraday algos and SOXL/SOXS and news then put a protective stop back on what is still held (their own stop level; a stop still working counts for the shares it has left, so a part-filled one gets a stop for the rest only) and log which symbols got one; the other algos (dual momentum, RSI, low-close rebound, pairs, options: no stop by design) log that none was put back (check the account). |
 
 Outside regular hours a flatten's closes are marketable limits that may queue
 until the next session.
@@ -385,7 +387,7 @@ it (without the file, today's ORB buys in the fills stand in); entries end 11:30
 fails puts a stop back at once and is retried next cycle; the algo stops acting
 at 16:00, so a position still held then keeps that stop overnight). Ranges
 outside 0.15%–3% are skipped (too tight = noise stops, too wide = news risk).
-The paper forward test runs 20 symbols; the dashboard's Start sets them
+The paper forward test runs nine symbols (twenty until 2026-12-28; the other eleven went to low-close rebound); the dashboard's Start sets them
 (`run_env` in `algo_service.ALGOS`), the script's own default is still six.
 The $40 daily loss limit reads today's realized P&L from the fills (after
 fees, `utils.fills.realized_today`, so it survives a restart), keeping the
@@ -559,6 +561,41 @@ close.
 A rotation sell logs `realized=`: IB's realized P&L of the sell's fills, after both
 commissions (`net`; an `est.` at the fills' average against IB's average cost until IB
 reports it), which `scripts/pnl_check.py` sums against the paper scorecard.
+
+### `low_close_rebound_algo.py` — the night after a bad close (holds overnight)
+
+After a session in which SPY closed in the lowest quarter of its range and VIX closed at 20 or more, it buys the 5 of 25
+large stocks (`LCR_SYMBOLS`) with the highest 60-session beta at 10:00, $2,000 each, and sells them from the next
+session's 9:30. Signals on days running sell first and buy again at 10:00. About 27 such days a year, in clusters;
+the longest quiet spell of 2022-26 was 195 sessions, so silence isn't a fault.
+
+Why it should pay: funds that must sell push the market into its close; by the next morning that is over, and whoever
+carries the jumpiest stocks through the following night is paid for it. Buying the same afternoon lost money.
+
+| Days | Trades | Before costs, a trade | A day after costs (Tiered, up to $10,000 in use) |
+|---|---|---|---|
+| 2012-2019, where the rule was found | 435 | +0.82% | +$3.15 |
+| 2020-2021 | 435 | +0.30% | +$3.53 (t 0.7) |
+| 2022-01..2026-11 | 670 | +0.65% | +$6.07 (t 2.1), each year positive |
+
+The rule itself passed on 2022-26 before anybody had looked at those days, on 61 stocks and ten places: +$10.30 a day on
+$20,000, t 2.0. This table is the smaller form that fits beside the other algos, chosen afterwards.
+
+What an attempt to break it found (no look-ahead, no impossible fill, but):
+
+- **It is a bet on the market's rebound, not a choice of stocks.** QQQ with the same beta (about $16,700 in one order)
+  made $5.88 a day where the five stocks made $6.07.
+- **It overlaps with the SOXL algo.** In 2022-26 both bought on 46 of its 134 days, and $4.26 of the $6.07 came from
+  those; the other 88 days made $1.81. 84% of its purchases were chip stocks. The daily results move together loosely
+  (correlation 0.35), but a bad night after a bad day hits both.
+- **2020-21 is March 2020:** without that month $0.18 a day.
+- **Expect about $4 a day, not $6:** this list of 25 did better in 2022-26 than most lists one could draw from the 61.
+
+No stop by design: a 3% stop halved the gain, and a night's gap goes through any stop. The worst day of 2022-26 was
+-$753, the worst stretch -$1,623. It keeps no state file: the day's fills say what was bought today, and the plan comes
+from daily bars, so a restart decides the same. Until 10:05 every stock's bars must have been read (the next best
+isn't the best), then 80% of them; a wide book (over 0.3%) waits until 10:30; without yesterday's SPY or VIX bar
+nothing is bought.
 
 ### `month_end_treasury_algo.py` — month-end Treasury drift (3 days a month)
 
@@ -838,8 +875,8 @@ If you start/stop them manually:
   9:30 ET. ORB and VWAP rebuild their session state from historical bars, so a
   late start mid-morning still works (ORB takes no entries after 11:30).
 - **Turn off** after the 15:55 flatten completes and the log confirms flat.
-  SOXL/SOXS (it buys at 10:00 and sells at a later open, so it must run then),
-  dual momentum, RSI pullback and pairs are the exceptions — they hold across
+  SOXL/SOXS and low-close rebound (they buy at 10:00 and sell at a later open, so they must
+  run then), dual momentum, RSI pullback and pairs are the exceptions — they hold across
   sessions by design; killing their process just pauses management until the
   next start re-adopts the positions.
 - **Option regime** also holds for weeks: keep it running through the life of
@@ -906,6 +943,9 @@ If you start/stop them manually:
 | `RSI_NOTIONAL`        | `2000` ($ per position)     | RSI pullback  |
 | `RSI_MAX_HOLD_DAYS`   | `10` (sessions)             | RSI pullback  |
 | `RSI_MAX_POSITIONS`   | `10` (held at once)         | RSI pullback  |
+| `LCR_SYMBOLS`         | 25 large stocks             | low-close rebound |
+| `LCR_PLACES`          | `5` (stocks bought after a signal) | low-close rebound |
+| `LCR_NOTIONAL`        | `2000` ($ per stock)        | low-close rebound |
 | `PAIR_SYMBOLS`        | `XLK:QQQ,EWA:EWC`           | pairs         |
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |
