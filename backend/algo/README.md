@@ -585,8 +585,9 @@ What an attempt to break it found (no look-ahead, no impossible fill, but):
 
 - **It is a bet on the market's rebound, not a choice of stocks.** QQQ with the same beta (about $16,700 in one order)
   made $5.88 a day where the five stocks made $6.07.
-- **It wins and loses with the SOXL algo.** $5.40 of the $6.07 came on days on which a rule that buys chip stocks after a
-  fall was in too. Count the two as one position.
+- **It overlaps with the SOXL algo.** In 2022-26 both bought on 46 of its 134 days, and $4.26 of the $6.07 came from
+  those; the other 88 days made $1.81. 84% of its purchases were chip stocks. The daily results move together loosely
+  (correlation 0.35), but a bad night after a bad day hits both.
 - **2020-21 is March 2020:** without that month $0.18 a day.
 - **Expect about $4 a day, not $6:** this list of 25 did better in 2022-26 than most lists one could draw from the 61.
 

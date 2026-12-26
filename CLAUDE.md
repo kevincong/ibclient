@@ -1175,7 +1175,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   and sold from the next session's 9:30, sales first, then a new purchase if the signal holds again. The plan is made from 9:40;
   every stock's bars must have been read until 10:05, then 80%. No state file (the day's fills say what was bought today), no
   stop by design. Evidence: its 61-stock form passed on unseen 2022-26 (+$10.30 a day on $20,000, t 2.0, 5 of 5 years); this form
-  +$6.07 on $10,000, about what QQQ at the same beta made, and mostly on days the SOXL algo is in too: count both as one bet.
+  +$6.07 on $10,000, about what QQQ at the same beta made, $4.26 of it on days the SOXL algo bought too (46 of 134).
 - `month_end_treasury_algo.py` — month-end Treasury drift (Hartley & Schwarz 2019): `METR_NOTIONAL`
   ($9,000) of `METR_SYMBOL` (VGIT; IEF is dual momentum's) bought in the closing auction of T-3
   (`METR_HOLD_DAYS`; T = the month's last trading day) and sold in the closing auction of T, MOC orders at
