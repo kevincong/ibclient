@@ -263,7 +263,7 @@ def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
     listed = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
     assert listed["orb"]["run_env"]["ORB_SYMBOLS"] == svc.ORB_FORWARD_TEST_SYMBOLS
     assert "run_env" not in listed["option_regime"]
-    assert listed["soxl_soxs"]["run_env"] == {"SOXL_DISASTER_STOP_PCT": "0.06"}
+    assert listed["soxl_soxs"]["run_env"] == {"SOXL_DISASTER_STOP_PCT": "0.10"}
 
 
 def test_soxl_run_env_turns_its_disaster_stop_on():
@@ -280,7 +280,7 @@ def test_soxl_run_env_turns_its_disaster_stop_on():
     out = subprocess.run(
         [sys.executable, "-c", code], cwd=REAL_ALGO_DIR, env=env, capture_output=True, text=True
     )
-    assert out.stdout.split() == ["0.06", "0.02"], out.stderr
+    assert out.stdout.split() == ["0.1", "0.02"], out.stderr
 
 
 def test_active_sessions_come_from_the_run_banner(logs):

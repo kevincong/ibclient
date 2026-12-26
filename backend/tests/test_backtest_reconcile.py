@@ -339,8 +339,8 @@ def test_sim_vs_real_compares_like_with_like_fees(tmp_path):
 
 
 def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_design():
-    """ttr buys 6-29 times a day (its real longs 11-24..12-24) and soxl trades 3-11 times (its backtest
-    halves); the bands still catch an algo that stopped trading or runs away."""
+    """ttr buys 6-29 times a day (its real longs 11-24..12-24) and soxl at most once; the
+    bands still catch an algo that stopped trading or runs away."""
 
     def per_day(key, trades, days=5):
         lines = reconcile.check(
@@ -351,8 +351,8 @@ def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_d
     assert per_day("top_trade_rate", 88) == "OK"  # 17.6 a day, the average of its longs
     assert per_day("top_trade_rate", 35) == "OUTSIDE"  # 7 a day: stuck
     assert per_day("top_trade_rate", 200) == "OUTSIDE"  # 40 a day: runaway
-    assert per_day("soxl_soxs", 43) == "OK"  # 8.6 a day
-    assert per_day("soxl_soxs", 80) == "OUTSIDE"  # 16 a day
+    assert per_day("soxl_soxs", 1) == "OK"  # about one in eight days
+    assert per_day("soxl_soxs", 15) == "OUTSIDE"  # 3 a day: the old rule
 
 
 def test_a_fixed_billed_round_trip_is_also_priced_at_tiered_from_its_liquidity():

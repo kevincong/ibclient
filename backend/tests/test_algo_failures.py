@@ -25,6 +25,8 @@ SETTINGS = {
     "order_flow_imbalance": ({}, 5000),
     "soxl_soxs": (
         {
+            "RULE": "momentum",
+            "STOP_LOSS_PCT": 0.03,
             "ENTER_ROC_THRESHOLD": 0.002,
             "EXIT_ROC_THRESHOLD": 0.0005,
             "MIN_HOLD_MINUTES": 5,

@@ -472,11 +472,18 @@ def test_exit_realized_needs_every_closing_fills_report():
     assert fills.exit_realized(execs, "SOXL", "algo:soxl_soxs", "SLD", 30, since) is None
 
 
+def _old_soxl_rule(sx, monkeypatch):
+    """SOXL_RULE=momentum, the rule until 2026-12-28 (the new one: test_soxl_after_fall.py)."""
+    monkeypatch.setattr(sx, "RULE", "momentum")
+    monkeypatch.setattr(sx, "STOP_LOSS_PCT", 0.03)
+
+
 def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     """Hysteresis (strong ROC to enter, weaker to stay), the entry spread gate,
     ask-priced buys, and the minimum-hold deferral of regime flips."""
     import soxl_soxs_momentum_algo as sx
 
+    _old_soxl_rule(sx, monkeypatch)
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
 
     algo = sx.SoxlSoxsMomentumAlgo()
@@ -560,6 +567,7 @@ def test_soxl_missing_or_old_bars_are_not_a_signal(broker, monkeypatch, bars, ag
     """Unknown holds: no entry, no regime exit. The stop still works."""
     import soxl_soxs_momentum_algo as sx
 
+    _old_soxl_rule(sx, monkeypatch)
     clock = [FAKE_NOW]
     monkeypatch.setattr(sx, "now_ny", lambda: clock[0])
     algo = sx.SoxlSoxsMomentumAlgo()
@@ -593,6 +601,7 @@ def test_soxl_an_unknown_read_restarts_the_confirmation(broker, monkeypatch):
     """One bad read between two good ones: the flip needs two good ones in a row."""
     import soxl_soxs_momentum_algo as sx
 
+    _old_soxl_rule(sx, monkeypatch)
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
     algo = sx.SoxlSoxsMomentumAlgo()
     algo.backend.http = broker.client()

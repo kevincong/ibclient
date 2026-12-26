@@ -323,32 +323,47 @@ distance, capped at $1,500 notional:
 
 Flat by 15:55 ET.
 
-### `soxl_soxs_momentum_algo.py` — leveraged pair regime switch (all sessions)
+### `soxl_soxs_momentum_algo.py` — SOXL after a falling day (holds overnight)
 
-One momentum read on SOXL drives the pair: bullish → hold SOXL, bearish →
-hold SOXS, neutral → flat; one side at a time, ~$1,000 notional. Hysteresis
-(1.5% ROC to enter a regime, only 0.2% against to keep it), a 2-cycle signal
-confirm, and a 30-minute minimum hold stop it from churning the spread on
-noise. Backtests (60 days, RTH bars only): the old 0.6% / 10 min lost
-−$1,745 on 823 trades with $1,646 of fees; 1.5% / 30 min made +$155 on 153
-trades ($306 of fees). Split in halves it is +$15 in sample and −$241 out of
-sample (baseline −$564 / −$1,092): no proven edge, mostly less churn. The −3% software stop is exempt from the hold and works in every
-session. When SOXL's bars can't be read, are too few (04:00–04:27) or are more
-than 5 minutes old, the regime is unknown: nothing is opened or flipped, and a
-position stays until the stop or the next known signal. IB has no overnight
-1-minute bars, so no new trade is opened overnight. Outside RTH orders are session-configured limits (the overnight
-session routes to the `OVERNIGHT` venue and needs overnight trading
-permission).
+Since 2026-12-28 (`SOXL_RULE=after_fall`, the default). The morning after QQQ closed more than 0.6% lower, the
+algo looks at SOXL once, at 10:00. If SOXL stands above its own 9:30 open it buys ~$1,000 of it and keeps it
+overnight. It sells at the next session's open, or a day later each time QQQ fell more than 0.6% again. It never
+buys SOXS. About 30 trades a year, most of them one night long; five quiet weeks happen.
 
-Disaster stop (off in the script; on at 6% in the dashboard's pinned `run_env`, `SOXL_DISASTER_STOP_PCT=0.06`): a
-GTC stop-limit resting at IB 6% under the entry, its limit 2% further down
+Why it should pay: after a falling day funds with a fixed risk and leveraged holders sell because they must. A
+firm first half hour says that they are done, and whoever carries a 3x fund through the night is paid for it.
+
+| Days | Trades | Before costs, a trade | A day after costs (Tiered, $1,000) |
+|---|---|---|---|
+| 2010-10..2018 (SOXX x 3) | 169 | +1.27% | +$0.91 |
+| **2019-01..2024-10, not looked at while the rule was found** | 186 | +1.13% | **+$1.20** (t 2.0), each year positive |
+| 2024-11..2026-08, where it was found | 50 | +3.90% | +$4.20 |
+| 2026-09..2026-11, checked afterwards | 9 | -2.14% | -$3.29 |
+
+The rule was picked from some 6,400 tested lines, so the third row flatters it. The old rule lost $6.31 a day in the
+third row's days and $5.35 in the fourth's.
+
+**The risk is the night.** SOXL opened 17 to 22% lower four times between June and November 2026: $170 to $220 on $1,000,
+far past any stop. The worst stretch of 2019-24 was -$455.
+
+Stops: the algo's own at 8% under the entry, in every session it can trade, and the disaster stop below. A stopped day is
+over; the next look is the next morning's. A restart needs no file: the day's fills say whether it bought today. When
+QQQ's closes or SOXL's bars can't be read nothing is bought, and a position is sold at 9:45 instead of 9:30.
+
+`SOXL_RULE=momentum` runs the rule it replaced: one momentum read on SOXL drives the pair (bullish: SOXL, bearish: SOXS,
+neutral: flat) in all sessions, with 1.5% in 6 minutes to enter, 0.2% against to stay, a 30-minute minimum hold and
+a 3% stop. It lost in every out-of-sample test. When SOXL's bars are missing, too few or more than 5 minutes old, its
+regime is unknown: nothing is opened or flipped.
+
+Disaster stop (off in the script; on at 10% in the dashboard's pinned `run_env`, `SOXL_DISASTER_STOP_PCT=0.10`): a
+GTC stop-limit resting at IB 10% under the entry, its limit 2% further down
 (`SOXL_DISASTER_LIMIT_PCT`). It covers the position while this process or the
 backend is down, 04:00-20:00 (IB ignores `outsideRth` on a plain stop, so it is
 a stop-limit; not the overnight session). It is cancelled, and the cancel
 confirmed, before every software exit; if the cancel doesn't land the algo
 doesn't sell (two sells could go out) and retries. A stop filled at IB starts
 the cooldown. A restart keeps the one still working, or replaces one that no
-longer fits once IB has confirmed its cancel. Evidence (2026-11-25): replayed on
+longer fits once IB has confirmed its cancel. Evidence for the old rule at 6% (2026-11-25): replayed on
 2026-04..11 with real quotes, 6% fired on 0 of ~900 trades; a 5-hour outage's
 1st-percentile loss fell from -13..-20% to about -6%. One paper test: the
 stop-limit triggered 71 s after a trade at its trigger on a thin evening, and
@@ -877,6 +892,7 @@ If you start/stop them manually:
 | `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk |
 | `NEWS_SYMBOLS`        | `AAPL,MSFT,NVDA,AMZN,META,TSLA,GOOGL,AMD` | news sentiment |
 | `NEWS_SESSIONS`       | `RTH,EXT,OVERNIGHT` (sessions it may enter in) | news sentiment |
+| `SOXL_RULE`           | `after_fall` (`momentum`: the regime switch it replaced) | SOXL/SOXS |
 | `SOXL_NIGHT_BARS`     | `0` (`1`: its regime also reads the night session's bars; lost more in a year's replay) | SOXL/SOXS |
 | `DM_RISK_SYMBOLS`     | `SPY,EFA`                   | dual momentum |
 | `DM_DEFENSIVE_SYMBOL` | `IEF`                       | dual momentum |

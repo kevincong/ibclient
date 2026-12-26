@@ -32,7 +32,11 @@ INTRADAY = [
     "vwap_reversion",
 ]
 # VWAP's usual range from the one session there is before the day, instead of 14
-OVERRIDES = {"vwap_reversion": {"NOISE_DAYS": 1}}
+OVERRIDES = {
+    "vwap_reversion": {"NOISE_DAYS": 1},
+    # its old, intraday rule; the one it runs holds overnight: test_soxl_after_fall.py
+    "soxl_soxs": {"RULE": "momentum", "STOP_LOSS_PCT": 0.03},
+}
 # (the day, the seed of its made-up prices) -> the algos that trade on it
 DAYS = {
     (date(2026, 11, 10), 7): {"orb", "order_flow_imbalance", "top_trade_rate", "vwap_reversion"},
