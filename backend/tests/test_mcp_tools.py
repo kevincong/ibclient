@@ -24,6 +24,10 @@ TOOLS = {
     "close_all_positions": ({}, "position_service", "close_all_positions", {}),
     "get_stock_price": ({"symbol": "aapl"}, "market_service", "get_price", {"symbol": "AAPL"}),
     "get_quote": ({"symbol": "aapl"}, "market_service", "get_quote", {"symbol": "AAPL"}),
+    "get_fundamentals": (
+        {"symbol": "aapl", "as_of": "2026-06-30", "quarters": 99}, "fundamentals_service", "get",
+        {"symbol": "AAPL", "as_of": "2026-06-30", "quarters": 40},
+    ),
     "place_market_order": (
         {"symbol": "aapl", "action": "buy", "quantity": 3}, "order_service", "place_market_order",
         {"symbol": "AAPL", "action": "BUY", "quantity": 3},

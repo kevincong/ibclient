@@ -44,6 +44,7 @@ from app.models.order_models import (
 from app.services import data_feed
 from app.services.account_service import account_service
 from app.services.algo_service import algo_service
+from app.services.fundamentals_service import fundamentals_service
 from app.services.market_service import market_service
 from app.services.option_service import option_service
 from app.services.order_service import order_service
@@ -270,6 +271,27 @@ async def get_quote(symbol: str) -> str:
         symbol: Stock ticker symbol (e.g., AAPL, MSFT)
     """
     return await _call(lambda: market_service.get_quote(_symbol.validate_python(symbol)))
+
+
+@_reads("Company figures (revenue, profit, cash, shares)")
+async def get_fundamentals(symbol: str, as_of: str | None = None, quarters: int = 4) -> str:
+    """What a company has reported to the SEC: the latest quarter, the same quarter a year before,
+    the last four quarters together, the balance sheet, growth and the last quarters one by one.
+    Amounts are in ``currency``, whole units. Updated once a day after the close; no analyst
+    estimates. ``null`` = not reported. ``last_filed`` tells how old the news is.
+
+    Args:
+        symbol: Stock ticker symbol (e.g., AAPL, MSFT); funds have no figures
+        as_of: only what was filed before this day (YYYY-MM-DD); default today
+        quarters: how many quarters to list (1-40)
+    """
+
+    async def run():
+        return fundamentals_service.get(
+            _symbol.validate_python(symbol), as_of, max(1, min(quarters, 40))
+        )
+
+    return await _call(run)
 
 
 # --- Order Tools ---

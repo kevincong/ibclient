@@ -39,6 +39,8 @@ READ_BY_OTHERS = {
     "GET /market/price/{symbol}": "SOXL/SOXS, news, the agent",
     "GET /market/rvol/{symbol}": "the agent",
     "GET /market/ssr/{symbol}": "top trade rate, gap continuation, the agent",
+    "GET /fundamentals/{symbol}": "algos, MCP, research",
+    "GET /fundamentals/": "how fresh the table is: smoke.py, by hand",
     "GET /market/ticks/{symbol}": "the Tick Recorder",
     "GET /news/article/{provider_code}/{article_id}": "by hand",
     "GET /news/headlines/{symbol}": "the news algo, python -m backtest fetch --news",

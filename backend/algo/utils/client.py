@@ -335,6 +335,13 @@ class BackendClient:
         value = (data.get("data") or {}).get("restricted") if data and data.get("success") else None
         return bool(value) if value is not None else None
 
+    async def fundamentals(self, symbol: str, quarters: int = 4) -> dict | None:
+        """What ``symbol``'s company had reported before today (revenue, profit, cash, shares ...,
+        ``app/core/fundamentals.py``); None for a fund, a company without reports, or when the
+        backend can't be asked: a caller that filters on a figure treats None as unknown."""
+        data = await self.get(f"/fundamentals/{symbol}", params={"quarters": quarters}, unknown={})
+        return data["data"] if data and data.get("success") else None
+
     async def executions(self) -> list[dict] | None:
         """Today's stock fills with commissions; None (not []) when
         unreachable so callers can tell "no fills" from "couldn't ask".

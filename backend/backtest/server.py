@@ -6,7 +6,8 @@ Request bodies are validated with the backend's own pydantic models and the
 responses have the backend's shapes. News headlines come from the archive
 (``backtest/news.py``: ``fetch --news``), each one ``sim.news_delay`` after its
 stamp. SSR state (``/market/ssr``) is ``execq.SsrBook`` on the simulation's bars at sim time: the
-previous sessions and today's completed minutes; only ``restricted`` (and ``day``) carry values. Not
+previous sessions and today's completed minutes; only ``restricted`` (and ``day``) carry values. Company
+figures (``/fundamentals/{symbol}``) are those filed before the simulated day. Not
 simulated: article bodies, options, order flow and RVOL (404).
 """
 
@@ -18,6 +19,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.core import clock
+from app.core.errors import AppError
 from app.core.market_calendar import NY, session
 from app.core.ticks import round_to_tick
 from app.models.order_models import (
@@ -28,6 +30,7 @@ from app.models.order_models import (
     StopOrderRequest,
     TrailingStopOrderRequest,
 )
+from app.services.fundamentals_service import fundamentals_service
 
 from .broker import Order, SimBroker
 from .news import SimNews
@@ -186,6 +189,8 @@ class SimBackend:
                 if order is None:
                     raise ApiError(404, f"Order {tail[0]} not found")
                 return self.broker.info(order)
+            if head == "fundamentals" and len(tail) == 1:
+                return self._fundamentals(tail[0], params, now)
             if head == "news" and tail[:1] == ["headlines"] and len(tail) == 2:
                 return self.news.headlines(
                     tail[1],
@@ -264,6 +269,15 @@ class SimBackend:
                 now,
             )
         raise ApiError(404, f"/market/{what} is not simulated")
+
+    def _fundamentals(self, symbol: str, params: dict, now: float) -> dict:
+        """What was filed before the simulated day, whatever ``as_of`` asks: never a later one."""
+        day = datetime.fromtimestamp(now, NY).date().isoformat()
+        as_of = min(params.get("as_of") or day, day)
+        try:
+            return fundamentals_service.get(symbol.upper(), as_of, int(params.get("quarters", 4)))
+        except AppError as e:
+            raise ApiError(e.status_code, str(e)) from None
 
     def _ssr(self, symbol: str, now: float) -> dict:
         """The live route's shape (``market_service.get_ssr``); the rest of its fields are null here."""

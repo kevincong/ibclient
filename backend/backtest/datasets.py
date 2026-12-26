@@ -132,6 +132,11 @@ CATALOG: list[Dataset] = [
         "5-s BID_ASK bars around every saved order's fill",
         "python -m backtest markout fetch --days DAY",
     ),
+    _mkt(
+        "fundamentals",
+        "company figures by filing day, from the SEC (app/core/fundamentals.py)",
+        "python -m backtest fundamentals",
+    ),
     _mkt("l2calib", "bars of the recorded book names", "scripts/after_close.sh step 6"),
     _mkt(
         "sp500px",

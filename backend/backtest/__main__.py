@@ -679,6 +679,15 @@ def cmd_outages(args) -> None:
     print(ib_events.report(day_list, root, now=wall.time()))
 
 
+def cmd_fundamentals(args) -> None:
+    from . import fundamentals
+
+    try:
+        fundamentals.update(os.environ.get("SEC_USER_AGENT", ""), force=args.force)
+    except (fundamentals.Refused, fundamentals.httpx.HTTPError) as e:
+        sys.exit(f"company figures: {type(e).__name__}: {e}; the table is as it was")
+
+
 def cmd_memory(args) -> None:
     from pathlib import Path
 
@@ -1123,6 +1132,10 @@ def main() -> None:
     p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
     p.add_argument("--dir", help="events folder (default backtest/data/ib_events)")
     p.set_defaults(func=cmd_outages)
+
+    p = sub.add_parser("fundamentals", help="company figures from the SEC (once a day is enough)")
+    p.add_argument("--force", action="store_true", help="build even if the SEC's file is unchanged")
+    p.set_defaults(func=cmd_fundamentals)
 
     p = sub.add_parser("memory", help="what held the machine's memory (Memory Recorder)")
     p.add_argument("days", nargs="*", help="YYYY-MM-DD ... (default: the latest recorded day)")
