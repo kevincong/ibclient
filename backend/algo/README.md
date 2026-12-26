@@ -152,7 +152,9 @@ Each watched book is read every second:
 
 When the mean of the last 5 reads is at least 0.6 (`TTR_ENTER_IMBALANCE`) and
 the latest is at least 0.45 (`TTR_ENTER_LAST_MIN`) on the same side, it enters
-at once: **long on bid pressure, short on ask pressure**, strongest signal
+at once: **it buys on bid pressure; ask pressure does nothing** (`TTR_SHORTS=1`: sold short, RTH only.
+Off since 2026-12-28: its real shorts of 11-24..12-24 lost $1.79 each at Tiered, 386 trades, t -3.8 by
+day, its buys $0.67, 387 trades; a short still held is managed to its exit), strongest signal
 first. Shorts are RTH only; a short IB can't locate shares for doesn't fill and
 backs off like any unfilled entry. Size and stop are worked out when a symbol's
 turn starts, so the signal only needs a quote and the order. Requires a Level 2
@@ -892,6 +894,7 @@ If you start/stop them manually:
 | `OFI_MAX_BOOK_AGE`    | `10` (seconds: no entry on a book unchanged for longer) | order flow    |
 | `TTR_NATIVE_EXITS`    | `1` (`0`: software ladder)  | top trade rate|
 | `TTR_EXIT_LADDER`     | `1` (X5 exit ladder; `0`: the exits before it) | top trade rate|
+| `TTR_SHORTS`          | `0` (`1`: sell signals open shorts) | top trade rate|
 | `TTR_SHORT_BE_AT_COST`| `1` (`0`: shorts at +0.5×; only without the ladder) | top trade rate|
 | `TTR_SKIP_SSR_SHORTS` | `1` (`0`: shorts on Rule 201 names too) | top trade rate|
 | `TTR_ENTER_IMBALANCE` | `0.6`                       | top trade rate|

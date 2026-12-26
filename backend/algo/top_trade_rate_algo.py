@@ -8,9 +8,9 @@ for its depth-weighted book imbalance (utils.indicators.book_imbalance):
     imbalance = (B - A) / (B + A), level i weighted LEVEL_DECAY ** i
 
 When the mean over the last IMBALANCE_WINDOW polls reaches ENTER_IMBALANCE and
-the latest poll still agrees (ENTER_LAST_MIN), the algo enters right away: long
-on bid pressure, short on ask pressure (shorts in RTH only). There is no trend,
-momentum, relative-volume, tape or index filter: the entry doesn't wait for a
+the latest poll still agrees (ENTER_LAST_MIN), the algo buys right away on bid
+pressure. Ask pressure does nothing unless TTR_SHORTS=1 (then: short, RTH only).
+There is no trend, momentum, relative-volume, tape or index filter: the entry doesn't wait for a
 move that has already happened.
 
 What remains around the signal is risk control, not signal: listed stock/ADR/
@@ -21,7 +21,7 @@ Risk design, from the "stocks in play" research (Zarattini, Barbon & Aziz, SSRN
 4729284): stops are multiples of each symbol's own short-term volatility, and
 shares = dollar risk / stop distance, capped by a notional ceiling.
 
-Longs and shorts run the same exits, mirrored; "+0.5x stop" below means in the
+Longs and shorts (TTR_SHORTS=1, or held from an earlier run) run the same exits, mirrored; "+0.5x stop" below means in the
 position's favor, "high" its best price, "sell" its closing side.
 
 Exits are broker-managed by default (TTR_NATIVE_EXITS=0 falls back to the
@@ -222,6 +222,11 @@ TRAIL_TRIGGER_FRACTION = 1.0  # graduate the runner to a trail at 1.0 x stop wid
 # judged once on the ttr shorts of 12-02..12-08 replayed on 5-s bars: +0.159 R per short vs
 # the +0.5 R arm (t 3.38, n 120; +0.151 R without the largest; tune days 11-24..12-01 +0.190 R).
 SHORT_BE_AT_COST = os.environ.get("TTR_SHORT_BE_AT_COST", "1") != "0"
+# Short entries (TTR_SHORTS=1 turns them on; off since 2026-12-28): a sell signal does nothing.
+# Real trades 11-24..12-24 at Tiered: 386 shorts lost $1.79 each (t -3.8 over 22 days; they lost
+# before fees too), 387 longs $0.67 (t -1.3; +$0.15 before fees). Same order in both parts of the
+# month. A short still held from an earlier run is managed to its exit as before.
+SHORTS = os.environ.get("TTR_SHORTS", "0") == "1"
 # No short entry on a name under SEC Rule 201 (TTR_SKIP_SSR_SHORTS, default on; "0" = off): there a
 # short can't take the bid, so it rests above it and fills when buyers lift it. Unknown state (None)
 # counts as restricted. Real ttr shorts at Tiered: those entered under the restriction netted less
@@ -1378,7 +1383,7 @@ class TopTradeRateAlgo:
         books = await asyncio.gather(
             *(self.backend.depth(w.symbol, DEPTH_ROWS, quiet=True) for w in watches)
         )
-        shorts_ok = market_session(now_ny()) == "RTH"
+        shorts_ok = SHORTS and market_session(now_ny()) == "RTH"
         signals = []
         for watch, book in zip(watches, books, strict=True):
             imbalance = (
@@ -2653,7 +2658,7 @@ class TopTradeRateAlgo:
             f"daily_loss_limit={DAILY_LOSS_LIMIT} risk/trade=${RISK_PER_TRADE} "
             f"max_notional=${MAX_NOTIONAL} stop={STOP_VOL_MULT}x30mVol "
             f"breakeven@{BREAKEVEN_FRACTION}xStop scale-out={SCALE_OUT_FRACTION} | "
-            f"short_time_stop={SHORT_TIME_STOP}s"
+            f"shorts={'on' if SHORTS else 'off'} short_time_stop={SHORT_TIME_STOP}s"
         )
         # These run independently so a slow scan or entry never starves position
         # monitoring.
