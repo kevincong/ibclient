@@ -129,7 +129,7 @@ def test_check_waits_for_enough_trades_and_flags_what_leaves_the_band():
 def test_check_says_when_the_gap_is_the_number_of_trades_not_the_fills():
     """ttr's tally on 2026-12-21: +355 between 534 real and 428 simulated trades that each lost about
     the same. Still OUTSIDE (the rule is pre-registered), but the fills aren't what to look at first."""
-    exp = reconcile.EXPECTATIONS["top_trade_rate"]
+    exp = reconcile.Expectation(-2.5, 8.0, (10, 60), 25.0, 40)  # ttr's then, with shorts
     lines = reconcile.check(_totals(14, 534, -1255.81, 428, -900.58), [], exp)
     status, line = lines[2]
     assert status == "OUTSIDE"
@@ -339,7 +339,7 @@ def test_sim_vs_real_compares_like_with_like_fees(tmp_path):
 
 
 def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_design():
-    """12-01: ttr trades ~20-30 a day by design (simulated 10-38, real 19-34) and soxl 3-11 (its backtest
+    """ttr buys 6-29 times a day (its real longs 11-24..12-24) and soxl trades 3-11 times (its backtest
     halves); the bands still catch an algo that stopped trading or runs away."""
 
     def per_day(key, trades, days=5):
@@ -348,9 +348,9 @@ def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_d
         )
         return next(status for status, line in lines if line.startswith("real trades per day"))
 
-    assert per_day("top_trade_rate", 131) == "OK"  # 26.2 a day, the 11-24..12-01 paper average
-    assert per_day("top_trade_rate", 40) == "OUTSIDE"  # 8 a day: stuck
-    assert per_day("top_trade_rate", 350) == "OUTSIDE"  # 70 a day: runaway
+    assert per_day("top_trade_rate", 88) == "OK"  # 17.6 a day, the average of its longs
+    assert per_day("top_trade_rate", 35) == "OUTSIDE"  # 7 a day: stuck
+    assert per_day("top_trade_rate", 200) == "OUTSIDE"  # 40 a day: runaway
     assert per_day("soxl_soxs", 43) == "OK"  # 8.6 a day
     assert per_day("soxl_soxs", 80) == "OUTSIDE"  # 16 a day
 

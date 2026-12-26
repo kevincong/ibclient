@@ -971,8 +971,9 @@ stop is live the instant the entry fills; the stop is priced off the limit
   rotation. Each is read every second for its depth-weighted imbalance
   (`utils.indicators.book_imbalance`: (B−A)/(B+A) with level i weighted 0.6^i, same
   price merged across exchanges). A 5-read mean ≥ 0.6 with the latest ≥ 0.45
-  (`TTR_ENTER_IMBALANCE`, `TTR_ENTER_LAST_MIN`) enters at once: long on bid
-  pressure, short on ask pressure (shorts RTH only). No trend, momentum, RVOL,
+  (`TTR_ENTER_IMBALANCE`, `TTR_ENTER_LAST_MIN`) enters at once: buys on bid
+  pressure. Ask pressure does nothing since 2026-12-28 (`TTR_SHORTS=1` sells it short, RTH only: its 386 real
+  shorts to 12-24 lost $1.79 each at Tiered, its 387 buys $0.67). No trend, momentum, RVOL,
   tape or index filter. Size and stop are computed when a symbol's turn starts,
   from the "stocks in play" risk design (Zarattini/Barbon/Aziz): vol-scaled stop
   width (1.5×30-min vol, clamped 0.8–2.5%), risk-based sizing ($12/stop distance,

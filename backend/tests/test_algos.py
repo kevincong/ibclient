@@ -3063,6 +3063,7 @@ def test_top_trade_rate_goes_short_on_ask_pressure(broker, monkeypatch):
     """The mirror image: sells at the bid, with the stop above and the broker
     exits below, and the take-profit buys back half."""
     tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "SHORTS", True)
     monkeypatch.setattr(tt, "EXIT_LADDER", False)  # the exits before the X5 ladder (XS1's scope)
     _ttr_market(broker, ["AAA"])
     _ttr_book(broker, "AAA", -0.8)
@@ -3205,9 +3206,38 @@ def test_top_trade_rate_universe_guards(broker, monkeypatch):
     assert set(algo.watching) == {"ETF", "GOOD"}
 
 
+def test_top_trade_rate_ignores_sell_signals_by_default(broker, monkeypatch):
+    """TTR_SHORTS off (the default): ask pressure sends no order, writes no signal and leaves the
+    watch as it was, so the same symbol is still bought when its book turns to the bid."""
+    tt, algo = _ttr_algo(broker, monkeypatch)
+    assert tt.SHORTS is False
+    signals = []
+    monkeypatch.setattr(algo, "_log_turn", lambda *row: signals.append(row))
+    _ttr_market(broker, ["AAA"])
+    _ttr_book(broker, "AAA", -0.8)
+    broker.ssr["AAA"] = False  # Rule 201 isn't what stops it
+
+    async def run():
+        await algo.refresh_watch(["AAA"])
+        algo.watching["AAA"].calm = True
+        for _ in range(2 * tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert not broker.orders and not algo.active_positions
+        assert not [s for s in signals if "signal" in s]
+        assert "AAA" in algo.watching and not algo._in_cooldown("AAA")
+        _ttr_book(broker, "AAA", 0.8)
+        for _ in range(tt.IMBALANCE_WINDOW):
+            await algo.poll_depth()
+        assert algo.active_positions["AAA"].side == 1
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
 def test_top_trade_rate_short_only_in_rth(broker, monkeypatch):
     """Outside RTH a short signal does nothing; a long one still enters there."""
     tt, algo = _ttr_algo(broker, monkeypatch, now=FAKE_NOW.replace(hour=17))
+    monkeypatch.setattr(tt, "SHORTS", True)
     monkeypatch.setattr(tt, "SESSIONS", frozenset({"EXT"}))
     _ttr_market(broker, ["AAA"])
     _ttr_book(broker, "AAA", -0.8)
@@ -3273,6 +3303,7 @@ def test_top_trade_rate_unfilled_or_wide_entry_backs_off(broker, monkeypatch):
     """No chasing: either way the symbol stops being watched for a while, and
     the other watched symbols start a fresh window."""
     tt, algo = _ttr_algo(broker, monkeypatch)
+    monkeypatch.setattr(tt, "SHORTS", True)
     _ttr_market(broker, ["WIDE", "DRY"])
     _ttr_book(broker, "WIDE", 0.9)
     _ttr_book(broker, "DRY", -0.8)

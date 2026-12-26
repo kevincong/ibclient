@@ -415,8 +415,17 @@ EXPECTATIONS = {
     # run_env 2026-12-22: VGIT, month_end_treasury's, joined the excluded symbols. The band still holds:
     # a Treasury ETF was in 7 rows of 19 days of recorded scans. 2026-12-25: rsi_pullback's 28 new ETFs
     # joined them: 4 of its 811 journaled trades were in one of these.
+    # Re-set 2026-12-25, buys only (TTR_SHORTS off): its own 387 long trades of 11-24..12-24, as billed
+    # (Fixed): -$1.86 each, sd $9.3, worst -$25, 6-29 a day (mean 17.6).
     "top_trade_rate": Expectation(
-        -2.5, 8.0, (10, 60), 25.0, 40, source=ALL_PAPER, run_env="dff5a9e2"
+        -1.9,
+        9.3,
+        (8, 35),
+        30.0,
+        40,
+        source="its own long trades, 2026-11-24..12-24",
+        since="2026-12-28",
+        run_env="dff5a9e2",
     ),
     # Re-set 2026-12-25 with the breakout rule at $5,000 a trade: the algo itself in the backtester on
     # IVV / DIA, 506 days 2024-12-18..2026-12-24, at Fixed: 874 trades (1.73 a day), -$1.58 each, sd $19.3,

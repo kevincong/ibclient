@@ -110,10 +110,9 @@ ALGOS = [
         "title": "Top Trade Rate",
         "script": "top_trade_rate_algo.py",
         "style": "Order book",
-        "summary": "Watches the most active stocks' order books and goes long or short "
-        "on a hard imbalance, with a vol-scaled stop; a break-even stop after all costs at "
-        "+0.5x stop turns into a widening trail; a short that hasn't got there in 10 min is "
-        "closed.",
+        "summary": "Watches the most active stocks' order books and buys on a hard bid "
+        "imbalance, with a vol-scaled stop that moves to break-even after all costs, then "
+        "trails. Sell signals do nothing (TTR_SHORTS=1 sells them short).",
         "sessions": ["RTH"],  # default; choose per run (session_env)
         "configurable_sessions": ["RTH", "EXT", "OVERNIGHT"],
         "session_env": "TTR_SESSIONS",
