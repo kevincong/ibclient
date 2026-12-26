@@ -117,6 +117,42 @@ def test_late_bars_are_asked_again_within_the_ten_minutes(broker, algo):
     assert sides(broker) == [("BUY", "SOXL")]
 
 
+def test_an_entry_that_doesnt_fill_is_tried_again_until_ten_past(broker, algo):
+    broker.fill_all = False
+    cycles(algo, 2)
+    assert sides(broker) == [("BUY", "SOXL")] * 2 and "SOXL" not in broker.positions
+    broker.fill_all = True
+    cycles(algo, 2, TUE.replace(minute=9))
+    assert sides(broker) == [("BUY", "SOXL")] * 3  # filled: no fourth
+    broker.positions.clear()
+    cycles(algo, 2, TUE.replace(minute=9, second=50))
+    assert len(sides(broker)) == 3  # a fill the positions don't show yet isn't bought twice
+
+
+@pytest.mark.parametrize("why", ["wide", "delayed"])
+def test_no_entry_into_a_wide_spread_or_on_delayed_prices(broker, algo, why):
+    if why == "wide":
+        broker.quotes["SOXL"] |= {"ask": 30.6, "spread_pct": 0.0065}
+    else:
+        broker.data_live = False
+    cycles(algo, 2)
+    assert sides(broker) == []
+
+
+def test_the_resting_stop_follows_the_position(broker, algo, monkeypatch):
+    """Placed 10% under the entry once bought, cancelled before the sale at the next open."""
+    monkeypatch.setattr(sx, "DISASTER_STOP_PCT", 0.10)
+    monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 1.0)
+    cycles(algo)
+    [stop], resting = broker.orders_of("stop"), algo._dstop["id"]
+    entry = broker.positions["SOXL"]["avgCost"]
+    assert stop["stop_price"] == round(entry * 0.90, 2) and stop["tif"] == "GTC"
+    broker.history["QQQ"] = closes(**FELL, d08=600.0)
+    cycles(algo, 1, NEXT)
+    assert broker.cancelled == [resting]
+    assert sides(broker)[-1] == ("SELL", "SOXL") and "SOXL" not in broker.positions
+
+
 def test_not_a_second_time_on_a_day_it_was_stopped_out(broker, algo):
     """Also after a restart: the day's fills say it."""
     broker.executions = [fill("BOT", TUE), fill("SLD", TUE)]

@@ -5,7 +5,7 @@ SOXL is looked at once, at 10:00. If it stands above its own 9:30 open, ~$1,000 
 over the night; it is sold at the next session's open, or a day later each time QQQ fell that much again.
 Stop 8% under the entry. Never SOXS. About 30 trades a year, most of them one night long: after a fall
 those who had to sell are done, and whoever carries a 3x fund through the night is paid for it. The night
-is the risk: SOXL has opened 15 to 20% lower, far past any stop.
+is the risk: SOXL opened 17 to 22% lower four times between June and November 2026, far past any stop.
 
 ``SOXL_RULE=momentum``: the old rule. It trades the leveraged semiconductor pair as a regime switch driven by
 SOXL momentum (SOXS is its inverse, so one momentum read drives both):
@@ -14,8 +14,8 @@ SOXL momentum (SOXS is its inverse, so one momentum read drives both):
     bearish semis  -> hold SOXS
     neutral        -> flat
 
-Only one side is held at a time. Works across the regular session, extended
-hours, and the overnight session. Outside RTH, IBKR only accepts LIMIT orders
+Only one side is held at a time. The stops of both rules (and all of momentum) work across the regular
+session, extended hours, and the overnight session. Outside RTH, IBKR only accepts LIMIT orders
 flagged for outside-RTH execution (market orders are rejected), so every order
 here is a session-configured marketable limit.
 
@@ -33,20 +33,20 @@ Risk controls:
     close, then to the last good price, so a price-feed outage neither blinds
     the exit logic nor silently disables the software stop.
 
-Profitability controls (from the 2026-06-26 run review):
+Profitability controls (from the 2026-06-26 run review; the last two are momentum's):
   * Limits are priced off the live bid/ask, not a stale "last": buys cross the
     ask, sells cross the bid, with a small buffer. In thin sessions "last" can
     track the wrong side of a wide book, leaving sells resting above the bid
     for many minutes.
   * Spread gate: no NEW entry when the book is wider than MAX_SPREAD_PCT — the
-    round-trip cost would dwarf the momentum edge. Exits are never gated.
+    round-trip cost would dwarf the edge. Exits are never gated.
   * Hysteresis + minimum hold: entering a regime requires a stronger momentum
     reading (ENTER_ROC_THRESHOLD) than staying in it (EXIT_ROC_THRESHOLD), and
     regime-flip exits are deferred for MIN_HOLD_MINUTES. The stop-loss is
     exempt from both. This stops the algo paying the spread to trade noise —
     on 06-26 the one held trade made all the money and every whipsaw lost.
   * Missing data is not a signal: when the bars can't be read, are too few or
-    are old (IB has no overnight 1-minute bars, so that session has no signal),
+    are old (momentum reads 04:00-20:00 bars only, so the night has no signal),
     the regime is unknown, and nothing is opened or flipped. Only the stop acts.
     On 2026-11-24 failed reads counted as NEUTRAL and sent 14 sell orders.
 
@@ -577,7 +577,7 @@ class SoxlSoxsMomentumAlgo:
         if not await self.backend.market_data_live():
             return  # no new positions on delayed/frozen prices
         # Spread gate: a wide book means the round-trip cost dwarfs the
-        # momentum edge — don't open a NEW position into it. Exits never gate.
+        # edge — don't open a NEW position into it. Exits never gate.
         quote = await self.backend.quote(symbol)
         spread = quote.get("spread_pct") if quote else None
         if spread is not None and spread > MAX_SPREAD_PCT:

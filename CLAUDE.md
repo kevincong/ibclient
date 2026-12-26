@@ -193,7 +193,8 @@ python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lo
 python -m backtest exits replay --days 2026-12-16 --baseline x5 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.75   # from 12-16 the algo runs X5: judge a challenger against it (default baseline: the pre-ladder exit)
 ```
 
-`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS) for one synthetic day and one half day (13:00 close) through the simulated backend and checks that it finishes without error, is flat by the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. `tests/test_algo_failures.py` runs them through days on which requests fail and the algo restarts (`sim.fail`, `sim.restarts`): nothing may be left behind. The daily algos have their own tests. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
+`tests/test_algo_replay.py` replays every intraday algo (top trade rate, ORB, VWAP, gap, order flow, SOXL/SOXS's old momentum rule) for one synthetic day and one half day (13:00 close) through the simulated backend and checks that it finishes without error, is flat by the close, tags its orders, books every trade consistently and is reproducible: a change to an algo, the client, the ledger, the broker simulation or the clock can't silently break a whole algo. `tests/test_algo_failures.py` runs them through days on which requests fail and the algo restarts (`sim.fail`, `sim.restarts`): nothing may be left behind. The daily algos have their own tests; SOXL's overnight rule is
+replayed over 12 days, also with failures and restarts, in `tests/test_soxl_after_fall.py`. `tests/test_agents_workflow.py` does the same for the trading agents, from a piece of
 news to a closed position, on the simulated market and through the real app over a fake IB.
 
 Tests write algo ledgers/logs to a temp dir (`conftest.py`): never let a test
@@ -924,7 +925,7 @@ stops at once; SIGUSR1 cancels the
 run loop and calls the algo's `flatten_owned()`, again every 10 s while its own positions are still held,
 up to 2 min, then logs `flatten error: still holding ...` if not flat and puts a protective stop back on
 what is still held through the algo's `restore_stops` (ORB, gap, VWAP, top trade rate, order flow, SOXL/SOXS (a GTC
-stop-limit worked 04:00-20:00, at the disaster stop's level or the -3% software stop's), news (the software stop's
+stop-limit worked 04:00-20:00, at the disaster stop's level or the software stop's), news (the software stop's
 level: -3%, or the trail's floor once $3 is locked): `BackendClient.protect` counts the shares its own stops / trails
 still working have left to fill (a part-filled stop covers only its remainder) and places a stop for the rest, never
 more; nothing on unreadable positions or open orders), naming what has none), `make_logger` (console +

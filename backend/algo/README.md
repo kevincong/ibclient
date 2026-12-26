@@ -838,7 +838,8 @@ If you start/stop them manually:
   9:30 ET. ORB and VWAP rebuild their session state from historical bars, so a
   late start mid-morning still works (ORB takes no entries after 11:30).
 - **Turn off** after the 15:55 flatten completes and the log confirms flat.
-  SOXL/SOXS, dual momentum, RSI pullback and pairs are the exceptions — they hold across
+  SOXL/SOXS (it buys at 10:00 and sells at a later open, so it must run then),
+  dual momentum, RSI pullback and pairs are the exceptions — they hold across
   sessions by design; killing their process just pauses management until the
   next start re-adopts the positions.
 - **Option regime** also holds for weeks: keep it running through the life of
