@@ -238,6 +238,8 @@ class Smoke:
             "/market/history/VIX?bar_size=1%20day&duration=1%20M&index=CBOE",
             "/market/rvol/SPY",
             "/market/ssr/AAPL",
+            "/fundamentals/",
+            "/fundamentals/AAPL?quarters=2",
             "/market/flow/SPY?seconds=60&anchor=last",
         ):
             c("GET", p)

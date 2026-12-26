@@ -13,6 +13,8 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/market/ticks/{symbol}?since=` | Tick-by-tick quotes and trades after sequence `since`; the first call starts the stream (2 symbols at most, 60 s linger) |
 | GET  | `/market/flow/{symbol}` | Buy- vs sell-initiated volume (Lee-Ready) |
 | GET  | `/market/rvol/{symbol}` | Time-of-day relative volume |
+| GET  | `/fundamentals/{symbol}?as_of=&quarters=` | What the company had reported to the SEC before a day (default today): latest quarter, year ago, four quarters, balance sheet, growth |
+| GET  | `/fundamentals/` | How fresh the table of company figures is, and how many companies it holds |
 | GET  | `/market/ssr/{symbol}` | SEC Rule 201 short sale restriction state (today, or the next trading day) |
 | GET  | `/market/contract/{symbol}` | Stock type, industry, listing |
 | POST | `/orders/market`, `/orders/limit`, `/orders/stop`, `/orders/trailing-stop`, `/orders/bracket`, `/orders/quick`, `/orders/on-close` | Place orders (tag with `X-Order-Ref`); on-close = market-on-close, or limit-on-close with `limit_price`, optionally joining a stop's `oca_group` |

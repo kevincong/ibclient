@@ -49,6 +49,7 @@ The project ships on TWS's paper port, 7497. IB Gateway listens on another one: 
 |---|---|
 | **Look at the account** | `get_account_profile`, `get_portfolio`, `get_positions`, `get_pnl`, `get_executions` (today's fills and what they cost) |
 | **See prices** | `get_quote`, `get_stock_price`, `get_top_trade_rate` (the busiest stocks, from IBKR's scanner), `list_watchlists`, `get_watchlist` |
+| **Read a company's figures** | `get_fundamentals` (revenue, profit, cash, debt and shares from its reports to the SEC, updated once a day) |
 | **Trade stocks and ETFs** | `place_bracket_order` (entry, stop and target together), `place_limit_order`, `place_market_order`, `place_stop_order`, `place_trailing_stop_order`, `place_quick_order` |
 | **Watch and undo** | `get_open_orders`, `get_order_status`, `cancel_order`, `cancel_all_orders`, `close_position`, `close_all_positions` |
 | **Find an options trade** | `analyze_option_regime` (trend, volatility and the strategies that fit them), `list_option_strategies`, `get_option_chain`, `get_option_quotes`, `preview_option_strategy`, `preview_option_order` (the legs, the price, the most you can lose, the chance of profit) |

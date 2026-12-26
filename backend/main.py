@@ -13,6 +13,7 @@ from app.api import (
     agents,
     algos,
     backtests,
+    fundamentals,
     health,
     market,
     news,
@@ -162,6 +163,7 @@ app.include_router(positions.router)
 app.include_router(watchlist.router)
 app.include_router(market.router)
 app.include_router(news.router)
+app.include_router(fundamentals.router)
 app.include_router(algos.router)
 app.include_router(agents.router)
 app.include_router(backtests.router)

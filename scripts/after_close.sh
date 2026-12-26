@@ -89,6 +89,9 @@ $PY -m backtest execq $DAY > $OUT/execq.txt 2>&1
 # 8) convert the finished days of tick recordings (a SPY+QQQ day is a few hundred MB of text): Parquet when pyarrow is installed (requirements-research.txt), else gzip; read() opens any form.
 # Normally tick_close.sh did it after midnight; a day it missed is converted here, with the same gzip -6 size report (PR #195 rule)
 $PY -c "from backtest import ticks; s = []; n = ticks.compress(sizes=s); print(n, 'tick files compressed'); print(ticks.size_report(s))" > $OUT/ticks_gzip.txt 2>&1
+# 8a) company figures (revenue, profit, shares ...) from the SEC, whose file is rebuilt every night: ~2 minutes when it changed,
+# seconds when not. No IB. A failure keeps the table as it was and only shows in fundamentals.txt
+[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fundamentals > $OUT/fundamentals.txt 2>&1
 echo "done $(date)" > $OUT/DONE.txt
 # 9) off-site copy to S3 of everything backed up (recordings, sensitive, market, derived, memory), finished days only; after DONE so a slow upload never holds the data steps (skipped until TICK_S3_BUCKET / AWS_PROFILE / AWS_REGION are in .env); never deletes
 $PY -m backtest data --sync > $OUT/s3_sync.txt 2>&1
