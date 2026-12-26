@@ -278,7 +278,7 @@ test('a retired algo warns before it starts', async ({ page }) => {
   const b = await openDesk(page)
   await algoCard(page, 'Old Idea').getByRole('button', { name: 'Start' }).click()
   await expect(dialog(page)).toContainText('Retired: No edge in any period')
-  await expect(dialog(page)).toContainText('It holds positions for days, overnight too. It costs money to run: up to $3 a day.')
+  await expect(dialog(page)).toContainText('It holds positions overnight, some for days. It costs money to run: up to $3 a day.')
   await confirm(page, 'Cancel')
   expect(b.sent).toEqual([])
 })

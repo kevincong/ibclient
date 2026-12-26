@@ -436,6 +436,20 @@ ALGOS = [
         },
     },
     {
+        "key": "agent_releases",
+        "stage": "tool",
+        "verdict": "Test: does reading a results release tell where the stock goes? Places no orders.",
+        "title": "Release Reader",
+        "script": "utils/release_reader.py",
+        "style": "Agent",
+        "summary": "Places no orders. After results, Claude reads the release of each stock that opened far "
+        "from yesterday's close and says which way it goes until today's close. The answers are scored.",
+        "costs": "up to $1 a day for Claude (AGENT_DAILY_USD in .env), 5 to 8 cents a release",
+        "sessions": ["RTH"],
+        "horizon": "Data",
+        "trades": False,
+    },
+    {
         "key": "discord_notifier",
         "stage": "tool",
         "verdict": "Tool: posts fills, hourly highlights and alerts to Discord, places no orders.",

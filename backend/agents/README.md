@@ -56,6 +56,7 @@ instead of the sign-in.
 | `config.py` | models, prices, limits |
 | `journal.py` | what each run did, what it cost, what became of each order |
 | `score.py` | did its forecasts come true? |
+| `release.py` | the Release Reader's question: a results release, up or down until the close? No orders |
 | `prompts/` | the instructions; each run records which version it had |
 
 ## Who decides what
@@ -137,6 +138,26 @@ www.sec.gov only. Without it no news is collected.
 
 Without access to Claude it doesn't start, unless it holds positions: those it still watches. While it is
 stopped its positions keep their stops, but nobody closes them on their last day.
+
+## The Release Reader: results, read and scored, no orders
+
+After a company reports, its stock often opens far from the last close and then moves several percent, but on 2023 to
+2025 neither the gap nor the first two hours told which way. Does the text of the release? A small program of its own,
+[`algo/utils/release_reader.py`](../algo/utils/release_reader.py) ("Release Reader" among the recorders on the
+dashboard), finds out. **It can't place an order.**
+
+- At 9:35 it asks the SEC for the 8-Ks with results since the afternoon before and measures each stock. What trades
+  $20M or more a day and opened 1.5 or more of its average daily ranges away from the last close is read, the largest
+  gap first, until 11:00.
+- The model sees the release (its first 16,000 characters), the gap, the price since the open, the quarters the company had
+  reported to the SEC before, and the market. It takes a side until today's close, or stays out and guesses all the
+  same (`release.py`, `prompts/release.md`).
+- After the close each call is measured next to SPY. `python scripts/agent_scores.py` shows how many came true, beside
+  what simply following the gap would have given. From about 54% on a side would pay for its trading.
+- A release costs 5 to 8 cents. The daily cap (`AGENT_DAILY_USD`, $1) is shared with every other agent; what is left when
+  it is reached stays unread that day.
+
+Only new releases count: the model may know how older ones ended.
 
 ## Keeping a stop in place
 

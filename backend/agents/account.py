@@ -141,6 +141,43 @@ def trading_day_after(day: date, n: int) -> date:
     return day
 
 
+async def facts(backend: BackendClient, symbol: str) -> Facts | None:
+    """None without a current two-sided quote or 15 daily bars."""
+    quote = await backend.quote(symbol) or {}
+    bars = await backend.history(symbol, "1 day", "2 M", use_rth=True)
+    today = now_ny().date().isoformat()
+    past = [b for b in bars if iso_day(b["date"]) < today]
+    day_range = atr(past)
+    if not quote.get("bid") or not quote.get("ask") or not quote.get("live") or not day_range:
+        return None
+    price = (quote["bid"] + quote["ask"]) / 2
+    closes = [float(b["close"]) for b in past]
+    return Facts(
+        price=price,
+        spread=(quote["ask"] - quote["bid"]) / price,
+        day_range=day_range,
+        today=price / closes[-1] - 1,
+        week=closes[-1] / closes[-6] - 1,
+    )
+
+
+async def background(backend: BackendClient, symbol: str) -> list[str]:
+    """What the platform measures about any stock, in words. What isn't known is left out."""
+    said = []
+    volume = await backend.rvol(symbol)
+    if volume is not None:
+        said.append(f"volume so far {volume:.1f} times what is normal by this time of day")
+    regime, _ = await backend.option_regime(symbol)
+    if regime:
+        said.append(f"trend of the last months: {regime['trend'].replace('_', ' ')}")
+        rank = regime["indicators"].get("iv_percentile")
+        if rank is not None:
+            said.append(f"implied volatility higher than on {rank:.0f}% of last year's days")
+    if await backend.ssr(symbol) is not False:  # as the order's own check
+        said.append("it can't be sold short today")
+    return said
+
+
 def _one_at_a_time(change):
     """Changes to one account wait for each other: two pieces of news on one stock would both find it
     free and buy it twice, a stop moved while the position closes would be left without one."""
@@ -177,39 +214,10 @@ class Account:
     # --- what the model is shown ---
 
     async def facts(self, symbol: str) -> Facts | None:
-        """None without a current two-sided quote or 15 daily bars."""
-        quote = await self.backend.quote(symbol) or {}
-        bars = await self.backend.history(symbol, "1 day", "2 M", use_rth=True)
-        today = now_ny().date().isoformat()
-        past = [b for b in bars if iso_day(b["date"]) < today]
-        day_range = atr(past)
-        if not quote.get("bid") or not quote.get("ask") or not quote.get("live") or not day_range:
-            return None
-        price = (quote["bid"] + quote["ask"]) / 2
-        closes = [float(b["close"]) for b in past]
-        return Facts(
-            price=price,
-            spread=(quote["ask"] - quote["bid"]) / price,
-            day_range=day_range,
-            today=price / closes[-1] - 1,
-            week=closes[-1] / closes[-6] - 1,
-        )
+        return await facts(self.backend, symbol)
 
     async def background(self, symbol: str) -> list[str]:
-        """What the platform measures about any stock, in words. What isn't known is left out."""
-        said = []
-        volume = await self.backend.rvol(symbol)
-        if volume is not None:
-            said.append(f"volume so far {volume:.1f} times what is normal by this time of day")
-        regime, _ = await self.backend.option_regime(symbol)
-        if regime:
-            said.append(f"trend of the last months: {regime['trend'].replace('_', ' ')}")
-            rank = regime["indicators"].get("iv_percentile")
-            if rank is not None:
-                said.append(f"implied volatility higher than on {rank:.0f}% of last year's days")
-        if await self.backend.ssr(symbol) is not False:  # as the order's own check
-            said.append("it can't be sold short today")
-        return said
+        return await background(self.backend, symbol)
 
     # --- orders ---
 

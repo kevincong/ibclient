@@ -18,6 +18,7 @@ import asyncio
 import html
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from urllib.parse import quote_plus
@@ -44,6 +45,7 @@ EXCHANGES = {"NYSE", "Nasdaq", "CBOE", "TXSE"}
 EVENT, FOREIGN, STAKE = "8-K", "6-K", "SCHEDULE 13D"  # as the feed names them
 SOURCES = {EVENT: "SEC 8-K", FOREIGN: "SEC 6-K", STAKE: "SEC Schedule 13D"}
 
+RESULTS = "2.02"
 # 8-K items that can move a stock for days. Left out: votes, bylaws, new debt, share sales, exhibits alone.
 ITEMS = {
     "1.01": "a material agreement",
@@ -51,7 +53,7 @@ ITEMS = {
     "1.03": "bankruptcy",
     "1.05": "a cybersecurity incident",
     "2.01": "an acquisition or sale completed",
-    "2.02": "financial results",
+    RESULTS: "financial results",
     "2.04": "a debt that falls due early",
     "2.05": "costs of closing or shrinking a business",
     "2.06": "an impairment",
@@ -83,6 +85,7 @@ class Filing:
     event: Event  # its text still empty
     path: str
     form: str
+    items: tuple[str, ...] = ()  # of an 8-K
 
 
 class Edgar:
@@ -97,11 +100,11 @@ class Edgar:
     async def aclose(self) -> None:
         await self.http.aclose()
 
-    async def filings(self, since: datetime) -> list[Filing]:
+    async def filings(self, since: datetime, forms: Iterable[str] = SOURCES) -> list[Filing]:
         """What was accepted after ``since`` about listed companies, oldest first, without its text."""
         await self._load_symbols()
         found: dict[str, Filing] = {}
-        for form in SOURCES:
+        for form in forms:
             for page in range(PAGES):
                 entries = _entries(await self._get(FEED.format(quote_plus(form), page * 100)))
                 for entry in entries:
@@ -129,7 +132,7 @@ class Edgar:
             e.accession, self._symbols[e.cik], e.accepted, SOURCES.get(e.form, ""), title, ""
         )
         folder = f"/Archives/edgar/data/{e.cik}/{e.accession.replace('-', '')}"
-        return Filing(event, f"{folder}/{e.accession}.txt", e.form)
+        return Filing(event, f"{folder}/{e.accession}.txt", e.form, tuple(e.items))
 
     async def _load_symbols(self) -> None:
         """The company's first symbol on an exchange. The SEC lists the common stock first."""
