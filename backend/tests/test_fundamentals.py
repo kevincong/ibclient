@@ -255,6 +255,8 @@ def test_what_cannot_be_answered(folder, tmp_path):
                                ("AAPL", "2020-01-01", NotFoundError), ("AAPL", "soon", BadRequestError)):  # fmt: skip
         with pytest.raises(error):
             service.get(symbol, day)
+    with pytest.raises(NotFoundError, match="a fund"):  # listed, but nothing in the SEC's file
+        service.get("SPY")
     with pytest.raises(NotFoundError, match="python -m backtest fundamentals"):
         FundamentalsService(str(tmp_path / "empty")).get("AAPL")
 
@@ -317,3 +319,43 @@ def test_the_simulator_never_shows_a_later_report(folder, monkeypatch):
     with pytest.raises(ApiError) as e:
         sim._fundamentals("SPY", {}, now)
     assert e.value.status == 404
+
+
+def test_the_command(tmp_path, monkeypatch, capsys):
+    from backtest import __main__ as cli
+
+    asked = {}
+
+    def update(contact, force=False):
+        asked.update(contact=contact, force=force)
+        raise build.Refused("the SEC answered 503")
+
+    monkeypatch.setenv("SEC_USER_AGENT", "A Name a@b.example")
+    monkeypatch.setattr(build, "update", update)
+    monkeypatch.setattr("sys.argv", ["backtest", "fundamentals", "--force"])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert asked == {"contact": "A Name a@b.example", "force": True}
+    assert "answered 503" in str(stop.value) and "the table is as it was" in str(stop.value)
+    assert "a@b.example" not in str(stop.value)
+    monkeypatch.setattr(build, "update", lambda contact, force=False: True)
+    cli.main()  # a good run ends quietly
+
+
+def test_the_build_writes_in_blocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "BLOCK", 10)  # a company has more rows than this
+    Sec({320: company(), 7: company()}).update(tmp_path)
+    service = FundamentalsService(str(tmp_path))
+    assert [service.get(s, "2026-08-06")["latest"]["revenue"] for s in ("AAPL", "BRK-B")] == [
+        150,
+        150,
+    ]
+
+
+def test_the_list_of_symbols_must_come_too(tmp_path):
+    sec = Sec({320: company()})
+    down = httpx.MockTransport(
+        lambda r: sec(r) if r.url.path == build.FACTS else httpx.Response(500)
+    )
+    with pytest.raises(build.Refused, match="list of symbols"):
+        build.update("A Name a@b.example", str(tmp_path), transport=down)

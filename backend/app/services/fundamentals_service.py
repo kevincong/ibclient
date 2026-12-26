@@ -62,14 +62,13 @@ class FundamentalsService:
         index = _index(*self._path("index.json"))
         plain = symbol.replace(".", "-").replace(" ", "-")  # BRK B (IB), BRK.B -> BRK-B (SEC)
         company = index["symbols"].get(plain)
-        if company is None:
+        rows = _rows(*self._path("facts.parquet"), company["cik"]) if company else ()
+        if not company or not rows:
             raise NotFoundError(
-                f"{symbol}: no company of that symbol reports to the SEC (a fund, or listed abroad)"
+                f"{symbol}: no figures at the SEC (a fund, or a company listed abroad)"
             )
         day = as_of or now_ny().date().isoformat()
-        got = fundamentals.known_on(
-            _rows(*self._path("facts.parquet"), company["cik"]), day, quarters
-        )
+        got = fundamentals.known_on(rows, day, quarters)
         if got is None:
             raise NotFoundError(f"{symbol}: no figures filed before {day}")
         return {"symbol": symbol, "company": company["name"], "cik": company["cik"], **got}
