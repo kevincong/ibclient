@@ -574,7 +574,9 @@ EWA, EWC) trading above its 200-day average whose 2-day RSI (today's price as
 the last close) is under `RSI_ENTRY` (10) is bought for `RSI_NOTIONAL`
 ($2,000) with a marketable limit; a holding is sold in the same window once
 the price is back above its 5-day average, or after `RSI_MAX_HOLD_DAYS` (10)
-sessions. **No stop by design** (entries are already down-moves); holds
+sessions. Sales go first; then the ETF with the lowest RSI is bought first,
+until `RSI_MAX_POSITIONS` (10) are held: on a weak day nearly all signal at once.
+On paper it watches 34 ETFs since 2026-12-25 (six before). **No stop by design** (entries are already down-moves); holds
 overnight, typically 2–4 sessions. Restart adopts its own positions (ledger),
 with the holding period restarted.
 
@@ -881,6 +883,7 @@ If you start/stop them manually:
 | `RSI_ENTRY`           | `10` (RSI2 below this buys) | RSI pullback  |
 | `RSI_NOTIONAL`        | `2000` ($ per position)     | RSI pullback  |
 | `RSI_MAX_HOLD_DAYS`   | `10` (sessions)             | RSI pullback  |
+| `RSI_MAX_POSITIONS`   | `10` (held at once)         | RSI pullback  |
 | `PAIR_SYMBOLS`        | `XLK:QQQ,EWA:EWC`           | pairs         |
 | `PAIR_NOTIONAL`       | `1000` (per leg)            | pairs         |
 | `OFI_SYMBOLS`         | `SPY`                       | order flow    |

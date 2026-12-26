@@ -159,7 +159,7 @@ const ALGOS = JSON.parse(readFileSync(new URL('./algos.json', import.meta.url), 
   const line = {
     top_trade_rate: '[SNDK] entered SHORT 5 @ 412.30 (stop 416.80)', orb: '[NVDA] filled 13 @ 228.12 | stop @ 226.55', gap_continuation: '[UUUU] filled 180 @ 8.34 | stop @ 8.82',
     vwap_reversion: '[SPY] stop 688.41 -> 689.75 (VWAP)', order_flow_imbalance: '[SPY] imbalance +0.18, microprice inside the spread', news_sentiment: '[NVDA] score +0.10: no trade', soxl_soxs: '[SOXL] 30-min move +1.7%: holding',
-    etf_dual_momentum: 'holding SCHX; next decision at 15:40', rsi_pullback: 'RSI2 of 7 ETFs between 31 and 88: nothing under 10', month_end_treasury: 'next entry 2026-12-28 in the closing auction', pairs_stat_arb: '[EWA:EWC] z -1.12: waiting for 2',
+    etf_dual_momentum: 'holding SCHX; next decision at 15:40', rsi_pullback: 'RSI2 of 34 ETFs between 31 and 88: nothing under 10', month_end_treasury: 'next entry 2026-12-28 in the closing auction', pairs_stat_arb: '[EWA:EWC] z -1.12: waiting for 2',
     option_regime: '[QQQ] uptrend, premium cheap: bull call spread is $41 too dear', book_recorder: 'NVDA, SNDK, COIN: 1 book a second', quote_recorder: '6 symbols every 5 s, 5 held ones every second', tick_recorder: 'SPY, QQQ: 2.1M ticks today',
     scan_recorder: '61 scans saved', memory_recorder: '58% free', discord_notifier: 'posted to fills: SNDK SELL 5 @ 412.30',
   }[a.key]
