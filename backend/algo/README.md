@@ -20,7 +20,8 @@ low_close_rebound ─────┤
 pairs_stat_arb ────────┤
 order_flow_imbalance ──┤
 option_regime ─────────┤
-agent_desk ────────────┘
+agent_desk ────────────┤
+agent_releases ────────┘
 ```
 
 Backend positions (`GET /positions/`) are every algo's source of truth for
@@ -75,11 +76,11 @@ python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/order_flow_imbalance_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/agent_desk_algo.py          # paper only; needs requirements-agents.txt and access to Claude
+python backend/algo/release_reader_algo.py      # the same; results releases
 python backend/algo/utils/book_recorder.py      # records Level 2 books; never trades
 python backend/algo/utils/quote_recorder.py     # records bid/ask in every session; never trades
 python backend/algo/utils/memory_recorder.py    # records which processes hold the machine's memory; never trades, no IB
 python backend/algo/utils/scan_recorder.py      # records IB scanner results; never trades
-python backend/algo/utils/release_reader.py     # Claude judges the morning's results releases (up to $1 a day); never trades
 python backend/algo/utils/discord_notifier.py   # fills, hourly highlights, alerts to Discord; never trades
 ```
 
@@ -782,6 +783,15 @@ how to test it: [agents/README.md](../agents/README.md).
   so a restart finds them again.
 - Exit lines log `realized=`, IB's P&L after both commissions.
 
+### `release_reader_algo.py` — Claude reads results releases (pre-market, RTH, after hours)
+
+Claude reads the results release of a stock that jumped and takes a side until the next close, or stays out. A side is
+traded: up to $1,000 a position, any number of them, a stop 3 daily ranges away, closed at 15:50 of the day
+the call was about. A call made in the evening is held overnight, when no stop works. **Paper accounts only.** No
+evidence of an edge yet; every call is scored, traded or not (`scripts/agent_scores.py`). Hours, limits and
+orders outside the regular session: [agents/README.md](../agents/README.md#the-release-reader-results-read-traded-on-paper-and-scored).
+Its positions are in `logs/agent_releases.book.json`. It costs up to $1 a day (`AGENT_DAILY_USD`, shared with the agent desk).
+
 ### `utils/book_recorder.py` — Level 2 recorder (07:00-09:28 and RTH, no trading)
 
 Not a strategy: it places no orders and owns nothing. It saves the live book
@@ -926,9 +936,9 @@ If you start/stop them manually:
 | `GAP_SKIP_SSR_SHORTS` | `0` (`1`: no short under Rule 201) | gap continuation |
 | `GAP_BE_ATR` | `0` (off; `a`: stop to all-cost break-even at +a ATR) | gap continuation |
 | `GAP_BASKET_GIVEBACK` / `GAP_BASKET_ARM` | `0` (off) / `0.5` | gap continuation |
-| `AGENT_EXCLUDE`       | empty (never trade these)   | agent desk    |
-| `AGENT_DAILY_USD`     | `1` ($ of Claude calls a day, all agents) | agent desk |
-| `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk |
+| `AGENT_EXCLUDE`       | empty (never trade these)   | agent desk, release reader |
+| `AGENT_DAILY_USD`     | `1` ($ of Claude calls a day, all agents) | agent desk, release reader |
+| `SEC_USER_AGENT`      | none (no news then): `Your Name you@example.com`, sent to www.sec.gov only | agent desk, release reader |
 | `NEWS_SYMBOLS`        | `AAPL,MSFT,NVDA,AMZN,META,TSLA,GOOGL,AMD` | news sentiment |
 | `NEWS_SESSIONS`       | `RTH,EXT,OVERNIGHT` (sessions it may enter in) | news sentiment |
 | `SOXL_RULE`           | `after_fall` (`momentum`: the regime switch it replaced) | SOXL/SOXS |

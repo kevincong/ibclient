@@ -17,7 +17,7 @@ const SAID = {
 }
 const SHOW = {
   studied: (r) => r.said !== 'routine',
-  trades: (r) => r.said === 'opened' || r.kind === 'review',
+  trades: (r) => r.result?.shares || r.said === 'opened' || r.kind === 'review',
   all: () => true,
 }
 
@@ -51,7 +51,7 @@ function Forecast({ row: { direction, chance, days, ended } }) {
   const way = (ended?.stock - ended?.market) * (direction === 'up' ? 1 : -1)
   return (
     <p className="num text-[11px] whitespace-nowrap text-ink-3">
-      {chance > 0.5 ? `${direction} ${pct(chance, { digits: 0 })}` : 'no view'} · {days === 0 ? 'to the close' : `${days} ${days === 1 ? 'day' : 'days'}`}
+      {chance > 0.5 ? `${direction} ${pct(chance, { digits: 0 })}` : 'no view'} · {days === 0 ? 'to the next close' : `${days} ${days === 1 ? 'day' : 'days'}`}
       {ended && (
         <span
           className={clsx('block', chance > 0.5 && (way > 0 ? 'text-gain' : 'text-loss'))}
@@ -131,7 +131,7 @@ export default function AgentCard({ onSelectSymbol }) {
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-3 py-2 text-[13px] text-ink-2">
             <p>
               Filings looked at: {data.looked_at}, of stocks it may trade: {data.tradable}. Routine {count('routine')}, passed {count('passed')}, opened{' '}
-              {count('opened')}. Claude cost {money(data.cost_usd)}.
+              {data.rows.filter((r) => r.result?.shares).length}. Claude cost {money(data.cost_usd)}.
             </p>
             <Segmented
               value={show}

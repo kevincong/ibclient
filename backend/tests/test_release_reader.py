@@ -1,11 +1,13 @@
 """The Release Reader (algo/utils/release_reader.py, agents/release.py): which results releases Claude gets
-to read, what it is shown, what is written down and what the calls came to. It never places an order."""
+to read, what it is shown, what is written down and what the calls came to.
+The orders are in test_release_orders.py."""
 
 import asyncio
 import json
 from datetime import datetime, timedelta
 
 import pytest
+import release_reader_algo as module
 
 from agents import config, score
 from agents.events import Event
@@ -16,7 +18,6 @@ from agents.sec import EVENT, Edgar, Filing
 from app.core.market_calendar import NY
 from tests.test_agents_core import Api, reply
 from tests.test_agents_sec import CONTACT, SINCE, Sec, entry, feed
-from utils import release_reader as module
 
 TUE = datetime(2026, 12, 8, 9, 35, 5, tzinfo=NY)
 EVENING = TUE.replace(hour=16, minute=5) - timedelta(days=1)
@@ -80,13 +81,13 @@ def world(broker, monkeypatch, tmp_path):
             reader.backend.http = broker.client()
             return reader
 
-        def cycles(self, reader, n=1, at=None):
+        def cycles(self, reader, n=1, at=None, step="read"):
             if at:
                 self.now[0] = at
 
             async def go():
                 for _ in range(n):
-                    await reader._cycle()
+                    await getattr(reader, step)()
 
             asyncio.run(go())
 
@@ -96,8 +97,8 @@ def world(broker, monkeypatch, tmp_path):
     w = World()
     w.logs = []
     monkeypatch.setattr(module, "log", w.logs.append)
-    monkeypatch.setattr(module, "RETRY_S", 0)
-    for name in ("agents.release", "agents.account"):
+    monkeypatch.setattr(module, "COLLECT_S", 0)
+    for name in ("agents.release", "agents.account", "agents.trader"):
         monkeypatch.setattr(f"{name}.now_ny", lambda: w.now[0])
     monkeypatch.setattr(module, "now_ny", lambda: w.now[0])
     monkeypatch.setattr(module.clock, "time", lambda: w.now[0].timestamp())
@@ -120,7 +121,7 @@ def test_the_large_gaps_are_read_the_largest_first(world, broker):
     reader = world.start(news, says(), says("stay_out", "down", 0.5))
     world.cycles(reader, 5)
     assert asked(world.api) == ["BIG", "MID"] == news.read_ones
-    assert len(news.asked) == 1 and news.asked[0][1] == (EVENT,)
+    assert {forms for _, forms in news.asked} == {(EVENT,)}
     assert news.asked[0][0] == EVENING.replace(hour=15, minute=45, second=0)
     told = {r["symbol"]: r for r in world.rows("events.jsonl")}
     assert told["SMALL"]["not_read"].endswith("daily ranges only")
@@ -203,18 +204,19 @@ def test_what_the_model_gets_to_see(world, broker, monkeypatch):
     world.cycles(reader)
     request = world.api.requests[0]
     said = request["messages"][0]["content"]
-    assert "- opened -10.0% from yesterday's close, 5.0 times its average daily range" in said
+    assert "- opened -10.0% from the last close, 5.0 times its average daily range" in said
     assert "- price 90.90, +1.0% since the open" in said
     assert "- the market (SPY): today" in said
     assert "- quarter to 2026-09-30: revenue $1.23bn, net income $-45m" in said
     assert f"(the first {MAX_TEXT} of its {MAX_TEXT + 500} characters)" in said
     assert [t["name"] for t in request["tools"]] == ["take_side", "stay_out"]
     assert (
-        request["model"] == config.TRADER and "Nobody trades on it" in request["system"][0]["text"]
+        request["model"] == config.TRADER
+        and "every answer is measured" in request["system"][0]["text"]
     )
 
 
-def test_the_answer_is_written_down_and_nothing_is_ordered(world, broker):
+def test_the_answer_is_written_down_and_reading_orders_nothing(world, broker):
     world.jump("XYZ", 0.10)
     reader = world.start(News(filing("XYZ")), says(direction="down", chance=0.62))
     world.cycles(reader, 3)
@@ -256,7 +258,7 @@ def test_an_api_that_is_down_is_asked_again_three_times_at_most(world):
     world.jump("ABC", 0.10)
     reader = world.start(News(filing("ABC")), *[529] * 3)
     world.cycles(reader, 6)
-    assert world.api.script == [] and reader._left == []
+    assert world.api.script == [] and reader._waiting == {}
 
 
 def test_a_release_without_text_or_price_is_left_out(world, broker):
@@ -268,10 +270,11 @@ def test_a_release_without_text_or_price_is_left_out(world, broker):
     broker.quotes["HALTED"]["live"] = False
     world.cycles(reader, 4)
     assert asked(world.api) == ["XYZ"]
-    assert [x for x in world.logs if "not read" in x] == [
+    assert [x for x in world.logs if x.startswith(("[BLANK]", "[HALTED]"))] == [
         "[BLANK] not read: no text in the filing",
-        "[HALTED] not read: no current price",
+        "[HALTED] waits: no current price",
     ]
+    assert list(reader._waiting) == ["HALTED"]  # looked at again later
 
 
 # ---- did it come true
@@ -285,13 +288,13 @@ def test_calls_are_measured_to_the_close_of_the_same_day(world, broker):
     world.cycles(reader, 3)
     for symbol, close in (("UPS", 113.0), ("DOWNS", 111.0), ("SPY", 101.101)):
         broker.history[symbol][-1] |= {"close": close, "high": max(close, 115.0), "low": 90.0}
-    world.cycles(reader, 1, TUE.replace(hour=16, minute=14))
+    world.cycles(reader, 1, TUE.replace(hour=16, minute=14), "score")
     assert world.rows("scores.jsonl") == []  # the day's bar isn't final yet
-    world.cycles(reader, 2, TUE.replace(hour=16, minute=16))
+    world.cycles(reader, 2, TUE.replace(hour=16, minute=16), "score")
     rows = {r["symbol"]: r for r in world.rows("scores.jsonl")}
     assert rows["UPS"]["stock"] == pytest.approx(113 / 111.1 - 1)
     assert rows["DOWNS"]["last"] == "2026-12-08" and rows["DOWNS"]["market"] == pytest.approx(0)
-    assert "calls that ended: 2 more. Of 2 with a view so far, 50% came true (it said 62%)" in world.logs[-1]  # fmt: skip
+    assert "forecasts that ended: 2 more. Of 2 with a view so far, 50% came true (it said 62%)" in world.logs[-1]  # fmt: skip
     report = "\n".join(score.releases(reader.claude.journal))
     assert "Results releases read: 2." in report
     assert [line.split()[:5] for line in report.splitlines() if line.startswith("took a side")] == [
@@ -306,40 +309,6 @@ def test_there_is_no_report_without_releases(tmp_path):
 
 
 # ---- the process, the feed, the dashboard
-
-
-@pytest.mark.parametrize("why", ["contact", "claude"])
-def test_it_does_not_start_without_what_it_needs(world, monkeypatch, why):
-    monkeypatch.delenv("SEC_USER_AGENT", raising=False)
-    reader = world.start(None if why == "contact" else News())
-
-    async def problem(models):
-        return "nobody is signed in"
-
-    monkeypatch.setattr(reader.claude, "problem", problem)
-    asyncio.run(asyncio.wait_for(reader.run(), 5))
-    want = "SEC_USER_AGENT isn't set" if why == "contact" else "nobody is signed in"
-    assert world.logs == [f"not started: {want}"]
-
-
-def test_a_failed_cycle_is_logged_and_the_next_one_runs(world, monkeypatch):
-    reader, seen = world.start(News()), []
-
-    async def fine(models):
-        return None
-
-    async def cycle():
-        seen.append(1)
-        if len(seen) == 1:
-            raise RuntimeError("a surprise")
-        reader._running = False
-        return 0
-
-    monkeypatch.setattr(reader.claude, "problem", fine)
-    monkeypatch.setattr(reader, "_cycle", cycle)
-    asyncio.run(asyncio.wait_for(reader.run(), 5))
-    assert len(seen) == 2 and world.logs[-1] == "cycle error: RuntimeError: a surprise"
-    assert "places no orders" in world.logs[0]
 
 
 def test_the_feed_can_be_asked_for_one_form_and_tells_the_items():

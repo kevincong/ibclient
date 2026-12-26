@@ -20,7 +20,7 @@ SAID = {
     "keep_position": "kept",
     "tighten_stop": "tightened",
     "close_position": "closed",
-    "take_side": "called",  # a results release: a direction until the close, no trade
+    "take_side": "called",  # a results release: a direction until the next close
     "stay_out": "passed",
 }
 
@@ -38,12 +38,13 @@ def decisions(day: str | None = None) -> dict:
     for call in _rows(folder / "calls.jsonl"):
         cost[call["run"]] = cost.get(call["run"], 0.0) + float(call.get("cost_usd") or 0)
     ended = {r["run"]: r for path in JOURNAL.glob("*/scores.jsonl") for r in _rows(path)}
+    orders = {o["run"]: o for o in _rows(folder / "orders.jsonl") if "run" in o}
     rows: dict[str, dict] = {}
     for run in _rows(folder / "runs.jsonl"):
         key = run["id"] if run["kind"] == "review" else run["event"]
         # Taken out and put back: the order is that of the last word on it.
         row = rows.pop(key, None) or {"id": key, "first_look": None, "cost_usd": 0.0}
-        rows[key] = row | _row(run, ended.get(run["id"]))
+        rows[key] = row | _row(run, ended.get(run["id"]), orders.get(run["id"]))
         rows[key]["cost_usd"] = row["cost_usd"] + cost.get(run["id"], 0.0)
     looks = _rows(folder / "events.jsonl")
     return {
@@ -56,7 +57,8 @@ def decisions(day: str | None = None) -> dict:
     }
 
 
-def _row(run: dict, ended: dict | None) -> dict:
+def _row(run: dict, ended: dict | None, order: dict | None) -> dict:
+    """``order``: of a results release, sent after its run ended; the others' are the run's result."""
     calls = run["tool_calls"]
     answer = calls[-1]["input"] if run["outcome"] == "decided" else {}
     row = {
@@ -70,8 +72,9 @@ def _row(run: dict, ended: dict | None) -> dict:
         "direction": answer.get("direction"),
         "chance": answer.get("chance"),
         "days": 0 if answer and run["kind"] == "release" else answer.get("hold_days"),
-        "refused": [c["output"] for c in calls if not c["ok"]],
-        "result": run["result"] if isinstance(run["result"], dict) else None,
+        "refused": [c["output"] for c in calls if not c["ok"]]
+        + ([order["why"]] if order and not order["ok"] else []),
+        "result": next((x for x in (run["result"], order) if isinstance(x, dict)), None),
         "ended": ended and {"stock": ended["stock"], "market": ended["market"]},
     }
     return row | ({"first_look": answer["reason"]} if run["reason"] == "worth_reading" else {})

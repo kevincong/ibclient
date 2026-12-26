@@ -56,7 +56,8 @@ instead of the sign-in.
 | `config.py` | models, prices, limits |
 | `journal.py` | what each run did, what it cost, what became of each order |
 | `score.py` | did its forecasts come true? |
-| `release.py` | the Release Reader's question: a results release, up or down until the close? No orders |
+| `release.py` | the Release Reader's question: a results release, up or down until the next close? |
+| `trader.py` | what every trading program does besides thinking: stops, last days, scoring, Stop & flatten |
 | `prompts/` | the instructions; each run records which version it had |
 
 ## Who decides what
@@ -139,25 +140,41 @@ www.sec.gov only. Without it no news is collected.
 Without access to Claude it doesn't start, unless it holds positions: those it still watches. While it is
 stopped its positions keep their stops, but nobody closes them on their last day.
 
-## The Release Reader: results, read and scored, no orders
+## The Release Reader: results, read, traded on paper and scored
 
-After a company reports, its stock often opens far from the last close and then moves several percent, but on 2023 to
-2025 neither the gap nor the first two hours told which way. Does the text of the release? A small program of its own,
-[`algo/utils/release_reader.py`](../algo/utils/release_reader.py) ("Release Reader" among the recorders on the
-dashboard), finds out. **It can't place an order.**
+After a company reports, its stock often jumps and then moves several percent more, but on 2023 to 2025 neither the
+gap nor the first two hours told which way. Does the text of the release? A program of its own,
+[`algo/release_reader_algo.py`](../algo/release_reader_algo.py), finds out. **There is no evidence yet that it does.**
 
-- At 9:35 it asks the SEC for the 8-Ks with results since the afternoon before and measures each stock. What trades
-  $20M or more a day and opened 1.5 or more of its average daily ranges away from the last close is read, the largest
-  gap first, until 11:00.
-- The model sees the release (its first 16,000 characters), the gap, the price since the open, the quarters the company had
-  reported to the SEC before, and the market. It takes a side until today's close, or stays out and guesses all the
-  same (`release.py`, `prompts/release.md`).
-- After the close each call is measured next to SPY. `python scripts/agent_scores.py` shows how many came true, beside
-  what simply following the gap would have given. From about 54% on a side would pay for its trading.
+**Reading** (`release.py`, `prompts/release.md`)
+
+- Every minute it asks the SEC for new 8-Ks with results. It reads about a stock that trades $20M or more a day and
+  stands 1.5 or more of its average daily ranges from the last close, the largest move first: after the close from 16:05
+  to 19:50, before the open from 6:00 to 9:20 (both only with a spread of 0.5% or less, looked at again every ten
+  minutes), and from 9:35 to 11:00 by where it opened.
+- The model sees the release (its first 16,000 characters), the move, the quarters the company had reported to the SEC
+  before, and the market. It takes a side until the next close (in the evening: tomorrow's), or stays out and guesses all
+  the same.
 - A release costs 5 to 8 cents. The daily cap (`AGENT_DAILY_USD`, $1) is shared with every other agent; what is left when
-  it is reached stays unread that day.
+  it is reached stays unread.
 
-Only new releases count: the model may know how older ones ended.
+**Orders** (`account.py`, limits in `config.py` `RELEASE_LIMITS`: paper accounts only)
+
+- A side with a chance of 54% or more is an order: up to $1,000, less in a wild stock, so that the stop loses $100 at most
+  at its level. There is no cap on the number of positions; after $500 of realized losses in a day no new one is opened.
+- The stop is 3 daily ranges away. On 2,116 past releases nearer ones cost money whichever side one took. A position 3
+  ranges ahead gets its stop 1 range behind the price; on the same releases that changed next to nothing.
+- In the regular session the stop is attached to the order. Outside it IB works neither, so a limit order at the quote goes
+  first and a stop-limit right after the fill, which IB works from 4:00 to 20:00. When the price is past a stop
+  for 20 seconds and it hasn't filled, the program closes the position itself.
+- An order that doesn't fill, or meets a wide spread, is tried again for five minutes, then dropped. A stock that fell 10%
+  may not be sold short at the bid (SEC Rule 201): it is offered a cent above it.
+- Everything is closed at 15:50 of the day the call was about. **A position from the evening is held overnight, from
+  Friday over the weekend, and between 20:00 and 4:00 no stop works.**
+
+**Scoring**: after each close every call is measured next to SPY, traded or not. `python scripts/agent_scores.py` shows
+how many came true, beside what simply following the gap would have given. From about 54% on a side would pay for its
+trading. Only new releases count: the model may know how older ones ended.
 
 ## Keeping a stop in place
 

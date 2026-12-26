@@ -22,6 +22,7 @@ MARKET = "SPY"
 SORT_DAYS = 5
 FINAL_AT = time(16, 15)  # the day's bar is complete; moves with an early close
 FITS = 0.03  # how far a price may lie outside its own day's bar; further, and a split came since
+FITS_EXT = 0.35  # a price from before or after the session, which moves on its own
 MIN_DAYS = 10  # days with forecasts before a t is shown
 
 
@@ -59,14 +60,16 @@ class _Prices:
             self.bars[symbol, paid] = {iso_day(row["date"]): row for row in rows}
         return self.bars[symbol, paid]
 
-    async def change(self, symbol: str, price: float | None, first: date, last: date) -> float:
+    async def change(
+        self, symbol: str, price: float | None, first: date, last: date, fits: float = FITS
+    ) -> float:
         """From ``price`` on the first day to the close of the last one, dividends included."""
         plain, paid = await self.daily(symbol, False), await self.daily(symbol, True)
         day = plain.get(first.isoformat())
         start, end = paid.get(first.isoformat()), paid.get(last.isoformat())
         if not price or not day or not start or not end:
             raise _Unknown(symbol)
-        if not day["low"] * (1 - FITS) <= price <= day["high"] * (1 + FITS):
+        if not day["low"] * (1 - fits) <= price <= day["high"] * (1 + fits):
             raise _Unknown(symbol)
         return day["close"] / price * end["close"] / start["close"] - 1
 
@@ -83,7 +86,8 @@ async def catch_up(journal: Journal, backend: BackendClient, over: date) -> list
         first, last = _span(row)
         try:
             market = await prices.change(MARKET, row["market_price"], first, last)
-            stock = await prices.change(row["symbol"], row["price"], first, last)
+            fits = FITS if row.get("session", "RTH") == "RTH" else FITS_EXT
+            stock = await prices.change(row["symbol"], row["price"], first, last, fits)
         except _Unknown:
             continue
         added.append(row | {"last": last.isoformat(), "stock": stock, "market": market})
@@ -165,11 +169,12 @@ def releases(journal: Journal) -> list[str]:
         "  more than 60% sure": [r for r in sides if r["chance"] > 0.6],
         "  up": [r for r in sides if r["side"] > 0],
         "  down": [r for r in sides if r["side"] < 0],
+        "  before / after hours": [r for r in sides if r.get("session") == "EXT"],
         "stayed out, best guess": [r for r in rows if r["said"] == "stay_out"],
         "the gap goes on": gaps,
     }
     return [
-        f"Results releases read: {len(rows)}. Until the close of the same day:",
+        f"Results releases read: {len(rows)}. Until the first close after the release:",
         "",
         TABLE,
         *_lines(groups),

@@ -17,7 +17,7 @@ import httpx
 import pytest
 from backtest import vclock
 
-from agents import config
+from agents import config, trader
 from agents.account import Book, NotNow
 from agents.inbox import Inbox, fresh_since
 from agents.journal import Journal
@@ -566,12 +566,12 @@ def test_stop_and_flatten_closes_at_any_hour(tmp_path, log):
     ],
 )
 def test_it_does_not_start_on_the_wrong_account(tmp_path, log, monkeypatch, health, why):
-    real = module.BackendClient.get
+    real = trader.BackendClient.get
 
     async def get(self, path, *args, **kwargs):
         return health if path == "/health" else await real(self, path, *args, **kwargs)
 
-    monkeypatch.setattr(module.BackendClient, "get", get)
+    monkeypatch.setattr(trader.BackendClient, "get", get)
     r = Run(tmp_path, [day(100)])
     assert r.until(FRIDAY + timedelta(minutes=10)) is True  # it ended by itself
     assert any(f"not started: {why}" in x for x in log) and r.api.requests == []
@@ -662,13 +662,13 @@ def test_a_stock_that_cannot_be_traded_costs_nothing(tmp_path, monkeypatch):
     news = town(tmp_path, PENNY=3, STILL=100)
     still = {"open": 100, "high": 100.2, "low": 99.9, "close": 100}
     r = Run(tmp_path, [day(100)], news=news)
-    real = module.BackendClient.history
+    real = trader.BackendClient.history
 
     async def history(self, symbol, *args, **kwargs):
         bars = await real(self, symbol, *args, **kwargs)
         return [b | still for b in bars] if symbol == "STILL" else bars
 
-    monkeypatch.setattr(module.BackendClient, "history", history)
+    monkeypatch.setattr(trader.BackendClient, "history", history)
     r.until(FRIDAY + timedelta(minutes=30))
     assert r.api.requests == [] and r.waiting == []
     looks = dict(r.looks())
@@ -700,14 +700,14 @@ def test_a_spread_too_wide_at_the_open_is_looked_at_again(tmp_path):
 def test_one_odd_stock_does_not_hold_up_the_others(tmp_path, log, monkeypatch):
     news = town(tmp_path, ODD=100, JUMP=109)
     r = Run(tmp_path, [day(100)], passes(), news=news)
-    real = module.Account.screen
+    real = trader.Account.screen
 
     async def screen(self, symbol):
         if symbol == "ODD":
             raise ZeroDivisionError("no volume")
         return await real(self, symbol)
 
-    monkeypatch.setattr(module.Account, "screen", screen)
+    monkeypatch.setattr(trader.Account, "screen", screen)
     r.until(FRIDAY + timedelta(minutes=30))
     assert len(r.api.requests) == 1 and r.waiting == ["ODD"]
     assert len([x for x in log if "[ODD] look error: ZeroDivisionError" in x]) == 1
@@ -846,7 +846,7 @@ def test_the_alerts_see_every_serious_line_of_its_log():
     from app.services.algo_service import classify
 
     root = Path(module.__file__).parents[1]
-    files = (root / "agents" / "account.py", Path(module.__file__))
+    files = (root / "agents/account.py", root / "agents/trader.py", Path(module.__file__))
     said = re.findall(r'log\(\s*f?"([^"]*error[^"]*)"', "".join(f.read_text() for f in files))
     assert len(said) == 6, "a serious line lost the word error, or there is a new one: count it"
     assert {classify(line) for line in said} == {"error"}
