@@ -156,18 +156,21 @@ ALGOS = [
     {
         "key": "gap_continuation",
         "stage": "paper",
-        "verdict": "No edge in any of 4 universes tested.",
+        "verdict": "Its longs lost in every test; its shorts broke even over 2022-26.",
         "title": "Gap Continuation",
         "script": "gap_continuation_algo.py",
         "style": "Momentum",
-        "summary": "At 10:00 goes long the biggest gap-ups and short the biggest "
-        "gap-downs among the active names, a fixed notional each with a 1-ATR "
-        "disaster stop; flat before the close.",
+        "summary": "At 10:00 sells the 5 biggest gap-downs short, a fixed notional each "
+        "with a disaster stop 3 daily ranges away; out in the closing auction.",
         "sessions": ["RTH"],
         "horizon": "Intraday",
         "run_env": {
             "GAP_EXCLUDE": PAPER_EXCLUDE,
-            "GAP_UNIVERSE_SCANS": "HIGH_OPEN_GAP,LOW_OPEN_GAP",
+            # Shorts only, with the wider stop: better than both sides with a 1-ATR stop in each year
+            # 2022-26 (1,218 days of 1-minute bars). Only the gap-down list is needed then.
+            "GAP_LONGS": "0",
+            "GAP_STOP_ATR": "3",
+            "GAP_UNIVERSE_SCANS": "LOW_OPEN_GAP",
             # exit in the closing auction (2026-12-12): nets more than the 15:55 close in the
             # backtest on the recorded scan days 11-25..12-11 (+$0.075 a trade at Tiered)
             "GAP_EXIT_MOC": "1",

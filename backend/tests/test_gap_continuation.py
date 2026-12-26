@@ -1,6 +1,6 @@
-"""Gap continuation algo: the gap / ATR read, the day's entry pass (long the
-gap-ups, short the gap-downs, ranked by gap size), the disaster stop, the
-end-of-day flatten, restart adoption, and a simulated day end to end."""
+"""Gap continuation algo: the gap / ATR read, the day's entry pass (short the
+gap-downs, with GAP_LONGS also long the gap-ups, ranked by gap size), the disaster
+stop, the end-of-day flatten, restart adoption, and a simulated day end to end."""
 
 import asyncio
 import os
@@ -49,7 +49,10 @@ def test_gap_and_atr():
     assert gap.gap_and_atr(daily(100.0, 103.0)[-3:], "20260702") is None  # too little history
 
 
-def make_algo(broker, monkeypatch, symbols, now=NOW):
+def make_algo(broker, monkeypatch, symbols, now=NOW, longs=True, stop_atr=1.0):
+    """With longs and a 1-ATR stop, its rules until 2026-12: both sides are still in the code."""
+    monkeypatch.setattr(gap, "ALLOW_LONG", longs)
+    monkeypatch.setattr(gap, "STOP_ATR_MULT", stop_atr)
     monkeypatch.setattr(gap, "now_ny", lambda: now)
     monkeypatch.setattr(gap, "SYMBOLS", symbols)
     algo = gap.GapContinuationAlgo()
@@ -103,6 +106,32 @@ def test_enters_the_biggest_gaps_in_their_direction_and_flattens(broker, monkeyp
         # to stamp its arrival quote from (execq measures the exit's crossing cost).
         paths = [r.url.path for r in broker.requests]
         assert "/market/quote/UP" in paths[: paths.index("/positions/close/UP")]
+        await algo.backend.aclose()
+
+    asyncio.run(run())
+
+
+def test_as_shipped_it_only_sells_the_biggest_gap_downs_short(broker, monkeypatch):
+    """No longs since 2026-12, however big the gap-up, and the stop three daily ranges away."""
+    assert (gap.ALLOW_LONG, gap.ALLOW_SHORT, gap.STOP_ATR_MULT) == (False, True, 3.0)
+    monkeypatch.setattr(gap, "TOP_N", 2)
+    for symbol, opened in {"UP": 112.0, "D3": 97.0, "D8": 92.0, "D5": 95.0, "D05": 99.5}.items():
+        broker.history[symbol] = daily(100.0, opened)
+        broker.quotes[symbol] = quote(symbol, opened)
+    algo = make_algo(
+        broker,
+        monkeypatch,
+        ["UP", "D3", "D8", "D5", "D05"],
+        longs=gap.ALLOW_LONG,
+        stop_atr=gap.STOP_ATR_MULT,
+    )
+
+    async def run():
+        await algo._cycle()
+        assert list(algo.active) == ["D8", "D5"]
+        for pos in algo.active.values():
+            assert pos.side == -1 and pos.stop_price == round(pos.entry_price + 6.0, 2)  # 3 x $2
+        assert {o["action"] for o in broker.orders_of("limit")} == {"SELL"}
         await algo.backend.aclose()
 
     asyncio.run(run())

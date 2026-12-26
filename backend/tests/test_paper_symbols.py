@@ -81,7 +81,7 @@ def test_gap_continuation_never_ranks_an_excluded_name(monkeypatch):
     gap = importlib.import_module("gap_continuation_algo")
     monkeypatch.setattr(gap, "EXCLUDE", {"NVDA"})
     monkeypatch.setattr(gap, "SYMBOLS", ["NVDA", "PLTR"])
-    monkeypatch.setattr(gap, "gap_and_atr", lambda daily, today: (0.05, 1.0))
+    monkeypatch.setattr(gap, "gap_and_atr", lambda daily, today: (-0.05, 1.0))
     algo = gap.GapContinuationAlgo()
 
     async def history(symbol, *a, **k):

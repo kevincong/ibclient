@@ -1081,12 +1081,12 @@ stop is live the instant the entry fills; the stop is priced off the limit
   +7.5 against -0.6 bp a trade before costs; on IVV / DIA, 2024-12..2026-12, it about breaks even.
 - `gap_continuation_algo.py` — overnight-gap continuation. At 10:00 it ranks
   the TOP_TRADE_RATE scanner names (or `GAP_SYMBOLS`) by overnight gap (open
-  vs previous close, daily bars) and enters the 5 largest of ≥ 1%
-  (`GAP_TOP_N`) in the gap's direction: long gap-ups, short gap-downs
-  (`GAP_SHORTS=0` = longs only). Fixed $1,500 per position (`GAP_NOTIONAL`;
+  vs previous close, daily bars) and sells the 5 largest gap-downs of ≥ 1%
+  (`GAP_TOP_N`) short. Gap-ups aren't bought since 2026-12-25 (`GAP_LONGS=1` buys them; `GAP_SHORTS=0`
+  = no shorts): over 2022-26 both sides with a 1-ATR stop lost ~$4.60 a trade, this came out even. Fixed $1,500 per position (`GAP_NOTIONAL`;
   risk-based sizing made positions too small for the $1 minimum commission),
-  broker disaster stop one 14-day ATR away (tighter stops and trails lost the
-  edge in backtests), flat 5 min before the close (a quote read before each close
+  broker disaster stop three 14-day ATRs away (`GAP_STOP_ATR`; tighter stops and trails did worse
+  in backtests), flat 5 min before the close (a quote read before each close
   so its arrival quote is stamped for `execq`), one entry pass a day (none
   if started after 10:30; saved in `logs/gap_continuation.day.json`, so a restart in the window runs no
   second one; without the file, one of its own fills since 10:00 today stands in). On restart it adopts its positions with the stop
