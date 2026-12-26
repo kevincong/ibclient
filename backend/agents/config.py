@@ -53,13 +53,15 @@ class TradeLimits:
 
     risk_usd: float  # lost if the stop fills at its level, at high conviction
     position_usd: float
-    positions: int  # open at once
-    entries_per_day: int
+    positions: int | None  # open at once; None: as many as there are ideas
+    entries_per_day: int | None
     day_loss_usd: float  # no new position once today's realized loss reaches it
     min_price: float = 5.0
     max_spread: float = 0.0025  # as a share of the price
     min_range: float = 0.01  # average daily range as a share of the price: a stock being taken over
     max_drift: float = 0.5  # the price since the model was shown it, in average daily ranges
+    extended: bool = False  # may trade before and after the regular session too
+    max_spread_ext: float = 0.005  # there
 
 
 # By the kind of account (/health ``mode``). There are none for "live_trading" on purpose: an agent
@@ -67,5 +69,17 @@ class TradeLimits:
 TRADE_LIMITS = {
     "paper_trading": TradeLimits(
         risk_usd=100, position_usd=2000, positions=5, entries_per_day=3, day_loss_usd=200
+    ),
+}
+# The Release Reader's (algo/release_reader_algo.py). Its number of positions isn't capped (the user,
+# 2026-12-26): what may be spent on models a day allows it 12 to 20 releases.
+RELEASE_LIMITS = {
+    "paper_trading": TradeLimits(
+        risk_usd=100,
+        position_usd=1000,
+        positions=None,
+        entries_per_day=None,
+        day_loss_usd=500,
+        extended=True,
     ),
 }

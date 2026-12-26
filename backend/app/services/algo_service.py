@@ -328,6 +328,20 @@ ALGOS = [
         "run_env": {"AGENT_EXCLUDE": PAPER_EXCLUDE},
     },
     {
+        "key": "agent_releases",
+        "stage": "paper",
+        "verdict": "Test: does reading a results release tell where the stock goes? Paper accounts only.",
+        "title": "Release Reader",
+        "script": "release_reader_algo.py",
+        "style": "Agent",
+        "summary": "Claude reads results releases whose stocks jumped, before the open, at it or after the close, "
+        "and trades the side it takes until the next close.",
+        "costs": "up to $1 a day for Claude (AGENT_DAILY_USD in .env), 5 to 8 cents a release",
+        "sessions": ["RTH", "EXT"],
+        "horizon": "Overnight",
+        "run_env": {"AGENT_EXCLUDE": PAPER_EXCLUDE},
+    },
+    {
         "key": "option_regime",
         "stage": "paper",
         "verdict": "Untested: the backtester has no option history.",
@@ -434,20 +448,6 @@ ALGOS = [
             "stale_seconds": 300,
             "backup": False,
         },
-    },
-    {
-        "key": "agent_releases",
-        "stage": "tool",
-        "verdict": "Test: does reading a results release tell where the stock goes? Places no orders.",
-        "title": "Release Reader",
-        "script": "utils/release_reader.py",
-        "style": "Agent",
-        "summary": "Places no orders. After results, Claude reads the release of each stock that opened far "
-        "from yesterday's close and says which way it goes until today's close. The answers are scored.",
-        "costs": "up to $1 a day for Claude (AGENT_DAILY_USD in .env), 5 to 8 cents a release",
-        "sessions": ["RTH"],
-        "horizon": "Data",
-        "trades": False,
     },
     {
         "key": "discord_notifier",

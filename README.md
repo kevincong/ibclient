@@ -137,16 +137,17 @@ dashboard card. None has passed the bar for more than paper trading.
 | `low_close_rebound` | Mean reversion | Overnight | Made money in each year of 2022-26, on days not looked at before; mostly a bet on the market's rebound |
 | `month_end_treasury` | Calendar | 3 days a month | +0.13% a month after fees on 2019-26 daily closes; its test on a sister ETF narrowly missed significance |
 | `pairs_stat_arb` | Market neutral | Multi-day | Lost on ETF and stock pairs |
+| `agent_releases` | Claude reads results | Overnight | Untested: every call is scored from its first day on |
 | `option_regime` | Defined-risk options | Multi-week | Untested: the backtester has no option history |
 
-Plus seven non-trading tools (Book, Quote, Scan and Tick recorders for research data, a memory
-recorder for this machine, the Discord notifier, and a reader that lets Claude judge results releases). Strategy details, risk rules and when to turn each on or off:
+Plus six non-trading tools (Book, Quote, Scan and Tick recorders for research data, a memory
+recorder for this machine, and the Discord notifier). Strategy details, risk rules and when to turn each on or off:
 [backend/algo/README.md](backend/algo/README.md). You can add your own without publishing
 them: see [Private algos](backend/algo/README.md#private-algos).
 
 ## Trading agents
 
-**In development: no agent runs yet, and there is no evidence that one makes money.** An agent is an
+**In development: there is no evidence that one makes money.** An agent is an
 algo whose decisions Claude makes. It reads the filings companies send to the SEC, decides whether to trade
 one, and looks after the position for up to ten trading days.
 

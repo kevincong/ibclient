@@ -27,28 +27,25 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from datetime import date, datetime, time, timedelta
-from pathlib import Path
+from datetime import datetime, time, timedelta
 
 import httpx
 
 from utils import (
     BACKEND_URL,
-    BackendClient,
     clock,
     close_shifted,
     is_rth,
     make_logger,
     now_ny,
     run_algo,
-    run_logger,
 )
 from utils.day_state import DayState
 
 # isort: split
 # After ``utils``, which puts backend/ on the path.
-from agents import config, journal, score
-from agents.account import FIRST_ENTRY, LAST_ENTRY, Account, Book, NotNow
+from agents import config, journal
+from agents.account import FIRST_ENTRY, LAST_ENTRY, NotNow
 from agents.desk import Desk
 from agents.events import Event
 from agents.inbox import Inbox, fresh_since
@@ -56,15 +53,15 @@ from agents.journal import Journal
 from agents.llm import Claude
 from agents.loop import Refused, Run
 from agents.sec import Edgar
+from agents.trader import RETRY_MAX_S, RETRY_S, Trader
 
 KEY = "agent_desk"
 EXCLUDE = frozenset(
     s.strip().upper() for s in os.environ.get("AGENT_EXCLUDE", "").split(",") if s.strip()
 )
-WATCH_S, GUARD_S, THINK_S, COLLECT_S, SCORE_S = 15, 60, 10, 60, 300
-RETRY_S, RETRY_MAX_S = 60, 900  # after the API didn't answer: 1, 2, 4 ... 15 minutes
+THINK_S, COLLECT_S = 10, 60
+# after the API didn't answer: 1, 2, 4 ... 15 minutes
 REVIEW_AT = time(10, 0)
-CLOSE_AT = time(15, 50)
 TRIES = 3  # how often one question is paid for when its answers fail, and a filing is asked for
 LOOK_AGAIN = timedelta(minutes=15)  # at a stock that can't be traded just now
 RELISTED = timedelta(minutes=30)  # a filing may show in the feed this long after it was accepted
@@ -72,20 +69,16 @@ RELISTED = timedelta(minutes=30)  # a filing may show in the feed this long afte
 log = make_logger(KEY, time_fmt="%m-%d %H:%M:%S")
 
 
-class AgentDeskAlgo:
+class AgentDeskAlgo(Trader):
     def __init__(
         self, claude: Claude | None = None, inbox: Inbox | None = None, news: Edgar | None = None
     ) -> None:
-        self.backend = BackendClient(log, owner=KEY)
-        self.claude = claude or Claude(Journal())
+        super().__init__(KEY, claude or Claude(Journal()), config.TRADE_LIMITS, EXCLUDE, log)
         self.inbox = inbox or Inbox(journal.DIR.with_name("agent_inbox"))
         self.day = DayState(KEY)
         contact = os.environ.get("SEC_USER_AGENT", "")
         self.news = news or (Edgar(contact) if contact and not clock.simulated() else None)
         self._collected = fresh_since(now_ny())  # everything accepted before is in the inbox
-        self._guarded_at = float("-inf")
-        self._scored: date | None = None  # the last trading day whose forecasts were looked at
-        self._said: dict[str, tuple] = {}
         self._tries: dict[str, int] = {}
         self._unanswered = 0  # calls in a row that never got through
         self._moved: dict[str, float] = {}  # by event: how far its stock moved, in daily ranges
@@ -96,24 +89,11 @@ class AgentDeskAlgo:
         if self.news:
             await self.news.aclose()
 
-    async def _setup(self) -> str | None:
-        """Get the account ready. Returns why it can't."""
-        health = await self.backend.get("/health") or {}
-        mode = health.get("mode")
-        if not mode:
-            return "the backend isn't connected to TWS"
-        limits = config.TRADE_LIMITS.get(mode)
-        if limits is None:
-            return f"there are no limits for a {mode} account (agents/config.py)"
-        book = Book(Path(run_logger.LOG_DIR) / f"{KEY}.book.json")
-        self.account = Account(mode, self.backend, mode, limits, book, EXCLUDE, log)
-        self.desk = Desk(self.claude, [self.account], log)
-        return None
-
     async def run(self) -> None:
-        if problem := await self._setup():
+        if problem := await self.set_up():
             log(f"not started: {problem}")
             return
+        self.desk = Desk(self.claude, [self.account], log)
         held = ", ".join(self.account.book.positions)
         if (problem := await self.claude.problem((config.TRIAGE, config.TRADER))) and not held:
             log(f"not started: {problem}")
@@ -125,36 +105,16 @@ class AgentDeskAlgo:
             f"${self.claude.cap_usd:g} a day | holding {held or 'nothing'}"
         )
         async with asyncio.TaskGroup() as loops:
-            loops.create_task(self._forever("watch", self._watch))
-            loops.create_task(self._forever("score", self._score, RETRY_MAX_S))
+            loops.create_task(self.forever("watch", self.watch))
+            loops.create_task(self.forever("score", self.score, RETRY_MAX_S))
             if problem:
                 log(f"think error: {problem}. Only watching {held}")
                 return
-            loops.create_task(self._forever("think", self._think))
+            loops.create_task(self.forever("think", self._think))
             if self.news:
-                loops.create_task(self._forever("collect", self._collect, RETRY_MAX_S))
+                loops.create_task(self.forever("collect", self._collect, RETRY_MAX_S))
             else:
                 log("no news is collected: SEC_USER_AGENT isn't set")
-
-    async def _forever(
-        self, name: str, step: Callable[[], Awaitable[float]], after_error: float = WATCH_S
-    ) -> None:
-        """``step`` returns the seconds until the next one."""
-        while True:
-            try:
-                pause = await step()
-                self._said.pop(name, None)
-            except Exception as e:
-                pause = after_error
-                self._once(name, f"{name} error: {type(e).__name__}: {e}")
-            await asyncio.sleep(pause)
-
-    def _once(self, topic: str, text: str) -> None:
-        """Log it, unless it was the last thing said on this topic today."""
-        said = (now_ny().date(), text)
-        if self._said.get(topic) != said:
-            self._said[topic] = said
-            log(text)
 
     # --- collect ---
 
@@ -186,33 +146,6 @@ class AgentDeskAlgo:
             self._collected = now - RELISTED
         return COLLECT_S
 
-    # --- watch ---
-
-    async def _watch(self) -> float:
-        account, now = self.account, now_ny()
-        await account.sync()
-        bare = any(h.stop_id is None for h in account.book.positions.values())
-        if bare or clock.monotonic() - self._guarded_at >= GUARD_S:
-            await account.guard()
-            self._guarded_at = clock.monotonic()
-        if not is_rth(now):
-            return WATCH_S
-        today, late = now.date().isoformat(), now.time() >= close_shifted(CLOSE_AT, now)
-        for symbol, holding in list(account.book.positions.items()):
-            if holding.close_by < today or (holding.close_by == today and late):
-                await self._close(symbol, "last day")
-                continue
-            price = await self.backend.price(symbol)
-            if price and await self.backend.stop_failed(symbol, holding.side, holding.stop, price):
-                await self._close(symbol, "its stop didn't fire")
-        return WATCH_S
-
-    async def _close(self, symbol: str, why: str) -> None:
-        try:
-            await self.account.close(symbol, why)
-        except Refused as e:
-            log(f"[{symbol}] close ({why}) not done, tried again next time: {e}")
-
     # --- think ---
 
     async def _think(self) -> float:
@@ -242,7 +175,7 @@ class AgentDeskAlgo:
             held = symbol in self.account.book.positions
             self._later[what] = now + (timedelta(seconds=RETRY_S) if held else LOOK_AGAIN)
             self._moved.pop(what, None)
-            self._once(what, f"[{symbol}] waits: {e}")
+            self.once(what, f"[{symbol}] waits: {e}")
             return 1
         if event:
             self.inbox.aside(event)
@@ -285,7 +218,7 @@ class AgentDeskAlgo:
         try:
             await self.account.room()
         except Refused as e:  # no position can be opened, so nothing is worth a study
-            self._once("room", f"news waits ({len(waiting)}): {e}")
+            self.once("room", f"news waits ({len(waiting)}): {e}")
             return None
         new = [event for event in waiting if event.id not in self._moved]
         for event in new:
@@ -312,12 +245,12 @@ class AgentDeskAlgo:
         except Exception as e:  # one odd stock must not hold up the others
             self._later[event.id] = now + LOOK_AGAIN
             row["not_now"] = f"{type(e).__name__}: {e}"
-            self._once("look", f"[{event.symbol}] look error: {row['not_now']}")
+            self.once("look", f"[{event.symbol}] look error: {row['not_now']}")
         self.claude.journal.event(row)
 
     def _capped(self) -> bool:
         if self.claude.capped:
-            self._once("cap", f"paused: ${self.claude.cap_usd:g} spent on models today")
+            self.once("cap", f"paused: ${self.claude.cap_usd:g} spent on models today")
         return self.claude.capped
 
     def _unreviewed(self, now: datetime) -> list[str]:
@@ -335,34 +268,6 @@ class AgentDeskAlgo:
     def _reviewed(self, symbol: str, today) -> None:
         seen = self.day.load(today).get("reviewed", [])
         self.day.save(today, reviewed=[*seen, symbol])
-
-    # --- score ---
-
-    async def _score(self) -> float:
-        """Once after each trading day: which forecasts are over, and did they come true?"""
-        now = now_ny()
-        if is_rth(now) or (over := score.last_day_over(now)) == self._scored:
-            return SCORE_S
-        records = self.claude.journal
-        added = await score.catch_up(records, self.backend, over)
-        if n := sum(row["kind"] == "study" for row in added):
-            log(f"forecasts that ended: {n} more. {score.in_short(records.all('scores.jsonl'))}")
-        self._scored = over
-        return SCORE_S
-
-    # --- stop and flatten (utils.runtime) ---
-
-    async def flatten_owned(self) -> None:
-        if hasattr(self, "account"):
-            await self.account.flatten()
-
-    async def restore_stops(self, held: dict[str, float]) -> dict[str, str | None]:
-        await self.account.guard()
-        book = self.account.book.positions
-        return {
-            s: f"stop at {book[s].stop:.2f}" if s in book and book[s].stop_id else None
-            for s in held
-        }
 
 
 def main() -> None:

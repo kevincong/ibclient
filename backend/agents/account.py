@@ -32,6 +32,13 @@ STOPS = {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"}
 EXCHANGES = {"NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"}  # listed, not OTC
 CROSS = 0.001  # an entry's limit is this far past the quote, so that it fills
 CROSS_OUT = 0.005  # a close's: getting out matters more than the last cents
+STOP_ROOM = (
+    0.02  # outside the regular session a stop is a stop-limit: its limit is this far past it
+)
+EDGE = (
+    timedelta(minutes=-5),
+    timedelta(minutes=10),
+)  # no entry this near an extended session's ends
 KEEP_EVENTS = 500
 SETTLE = timedelta(seconds=60)  # a fresh fill may not show in the positions yet
 
@@ -72,6 +79,9 @@ class Idea:
     facts: Facts  # what the model was shown
     event: str
     wrong_if: str
+    # Sent again by the caller while it doesn't fill, so a short may rest above the bid, which is all
+    # SEC Rule 201 allows in a stock that fell 10%.
+    patient: bool = False
 
 
 @dataclass
@@ -86,6 +96,7 @@ class Holding:
     close_by: str  # ISO date
     event: str
     wrong_if: str
+    day_range: float = 0.0  # its average daily range in $ at the entry
 
     @property
     def exit(self) -> str:
@@ -111,7 +122,8 @@ class Book:
         """An entry is about to go out. The position counts from here on: should the answer get lost
         or this process die, its shares are still known."""
         self._day, self._entries = day.isoformat(), self.entries(day) + 1
-        self.events = [*self.events, holding.event][-KEEP_EVENTS:]
+        if holding.event not in self.events:
+            self.events = [*self.events, holding.event][-KEEP_EVENTS:]
         self.positions[holding.symbol] = holding
         self.save()
 
@@ -133,6 +145,17 @@ class Book:
         write_atomic(str(self.path), json.dumps(state, indent=1))
 
 
+def is_open(now: datetime, extended: bool) -> bool:
+    return is_rth(now) or (extended and session(now) == "EXT")
+
+
+def may_enter(now: datetime, extended: bool) -> bool:
+    """Is it a time for new positions?"""
+    if is_rth(now):
+        return FIRST_ENTRY <= now.time() < close_shifted(LAST_ENTRY, now)
+    return is_open(now, extended) and all(session(now + by) == "EXT" for by in EDGE)
+
+
 def trading_day_after(day: date, n: int) -> date:
     """The ``n``-th trading day after ``day``."""
     while n > 0:
@@ -141,12 +164,18 @@ def trading_day_after(day: date, n: int) -> date:
     return day
 
 
+def sessions_over(bars: list[dict], now: datetime) -> list[dict]:
+    """The daily bars of the regular sessions that are over: after the close today's is one of them."""
+    today = now.date().isoformat()
+    over = is_trading_day(now.date()) and now.time() >= close_shifted(time(16), now)
+    return [b for b in bars if iso_day(b["date"]) < today or (over and iso_day(b["date"]) == today)]
+
+
 async def facts(backend: BackendClient, symbol: str) -> Facts | None:
     """None without a current two-sided quote or 15 daily bars."""
     quote = await backend.quote(symbol) or {}
     bars = await backend.history(symbol, "1 day", "2 M", use_rth=True)
-    today = now_ny().date().isoformat()
-    past = [b for b in bars if iso_day(b["date"]) < today]
+    past = sessions_over(bars, now_ny())
     day_range = atr(past)
     if not quote.get("bid") or not quote.get("ask") or not quote.get("live") or not day_range:
         return None
@@ -173,8 +202,6 @@ async def background(backend: BackendClient, symbol: str) -> list[str]:
         rank = regime["indicators"].get("iv_percentile")
         if rank is not None:
             said.append(f"implied volatility higher than on {rank:.0f}% of last year's days")
-    if await backend.ssr(symbol) is not False:  # as the order's own check
-        said.append("it can't be sold short today")
     return said
 
 
@@ -217,14 +244,19 @@ class Account:
         return await facts(self.backend, symbol)
 
     async def background(self, symbol: str) -> list[str]:
-        return await background(self.backend, symbol)
+        said = await background(self.backend, symbol)
+        if await self.backend.ssr(symbol) is not False:  # as the order's own check
+            said.append("it can't be sold short today")
+        return said
 
     # --- orders ---
 
     @_one_at_a_time
     @order_work
     async def enter(self, idea: Idea) -> dict:
-        """Open a position with its stop attached. One order per event, whatever becomes of it."""
+        """Open a position with its stop: attached to the order in the regular session, right after the
+        fill outside it, where IB works neither brackets nor plain stops. One order per event, whatever
+        becomes of it, unless the idea is a patient one."""
         limit, shares, stop = await self._checked(idea)
         symbol, side, now = idea.symbol, idea.side, now_ny()
         holding = Holding(
@@ -238,25 +270,30 @@ class Account:
             close_by=trading_day_after(now.date(), idea.hold_days).isoformat(),
             event=idea.event,
             wrong_if=idea.wrong_if,
+            day_range=idea.facts.day_range,
         )
         self.book.sent(holding, now.date())
         action = "BUY" if side > 0 else "SELL"
-        got = await self.backend.enter_with_stop(
-            symbol, action, shares, limit, stop, overnight=True
-        )
+        if regular := is_rth(now):
+            got = await self.backend.enter_with_stop(
+                symbol, action, shares, limit, stop, overnight=True
+            )
+        else:
+            flags = order_flags(session(now))
+            got = await self.backend.fill_limit(symbol, action, shares, limit, **flags)
         if got is None:  # ``_sync`` finds out from the account
             raise RuntimeError(f"[{symbol}] the entry failed or its outcome is unknown")
         if not got["filled"]:
             self.book.unfilled(holding)
-            raise Refused(f"The order didn't fill at {limit:.2f}: the price moved away. Pass.")
-        holding.shares, holding.stop_id = got["filled"], got["stopOrderId"]
+            raise NotNow(f"The order didn't fill at {limit:.2f}: the price moved away. Pass.")
+        holding.shares, holding.stop_id = got["filled"], got.get("stopOrderId")
         holding.entry = got["avgFillPrice"] or limit
         self.book.save()
         self.log(
             f"[{symbol}] entered {'LONG' if side > 0 else 'SHORT'} {holding.shares} @ "
             f"{holding.entry:.2f} (stop {stop:.2f}, until {holding.close_by})"
         )
-        if holding.stop_id is None:
+        if holding.stop_id is None and (regular or not await self._restop(holding, stop)):
             await self._bare(holding)
         return {
             "shares": holding.shares * side,
@@ -398,9 +435,14 @@ class Account:
             raise Refused(f"The stop filled just now: {symbol} is closed.")
 
     async def _restop(self, holding: Holding, level: float) -> bool:
-        """A stop for the shares held, once the old one is gone."""
+        """A stop for the shares held, once the old one is gone. Before and after the regular session IB
+        works stop-limits only; past its limit the price is watched (``BackendClient.stop_failed``)."""
+        wide: dict = {}
+        if self.limits.extended and not is_rth(now_ny()):
+            limit = round(level * (1 - holding.side * STOP_ROOM), 2)
+            wide = {"limit_price": limit, "outside_rth": True}
         holding.stop_id = await self.backend.place_stop(
-            holding.symbol, holding.shares, level, holding.exit, "GTC"
+            holding.symbol, holding.shares, level, holding.exit, "GTC", **wide
         )
         if holding.stop_id is not None:
             holding.stop = level
@@ -497,7 +539,7 @@ class Account:
     async def room(self) -> None:
         """``Refused`` while no new position may be opened here, whatever the stock."""
         limits, now = self.limits, now_ny()
-        if not is_rth(now) or not FIRST_ENTRY <= now.time() < close_shifted(LAST_ENTRY, now):
+        if not may_enter(now, limits.extended):
             last = close_shifted(LAST_ENTRY, now)
             raise Refused(
                 f"New positions are opened from {FIRST_ENTRY:%H:%M} to {last:%H:%M} only."
@@ -505,9 +547,10 @@ class Account:
         health = await self._connected()
         if not (health.get("market_data") or {}).get("live"):
             raise Refused("Prices are delayed right now.")
-        if self.book.entries(now.date()) >= limits.entries_per_day:
-            raise Refused(f"Today's {limits.entries_per_day} new positions are used up.")
-        if len(self.book.positions) >= limits.positions:
+        most = limits.entries_per_day
+        if most is not None and self.book.entries(now.date()) >= most:
+            raise Refused(f"Today's {most} new positions are used up.")
+        if limits.positions is not None and len(self.book.positions) >= limits.positions:
             raise Refused(f"{limits.positions} positions are open, the most allowed.")
         fills = await self.backend.executions()
         if fills is None:
@@ -535,7 +578,7 @@ class Account:
             )
         if facts.day_range < limits.min_range * facts.price:
             raise Refused(f"{symbol} moves only {facts.day_range / facts.price:.1%} a day.")
-        if facts.spread > limits.max_spread:
+        if facts.spread > (limits.max_spread if is_rth(now_ny()) else limits.max_spread_ext):
             raise NotNow(f"The spread is {facts.spread:.2%} of the price, too wide.")
         await self._free(symbol)
         return facts
@@ -545,15 +588,17 @@ class Account:
         symbol, side, limits = idea.symbol, idea.side, self.limits
         await self._sync()
         await self.room()
-        if idea.event in self.book.events:
+        if idea.event in self.book.events and not idea.patient:
             raise Refused("There was an order for this news already.")
         facts, shown = await self.screen(symbol), idea.facts.price
         if abs(facts.price - shown) > limits.max_drift * facts.day_range:
             raise Refused(f"The price went from {shown:.2f} to {facts.price:.2f} meanwhile.")
-        if side < 0 and await self.backend.ssr(symbol) is not False:
-            raise Refused(f"{symbol} can't be sold short today.")
         touch = facts.price * (1 + side * facts.spread / 2)
         limit = round(touch * (1 + side * CROSS), 2)
+        if side < 0 and await self.backend.ssr(symbol) is not False:
+            if not idea.patient:
+                raise Refused(f"{symbol} can't be sold short today.")
+            limit = round(touch + 0.01, 2)
         distance = idea.stop_ranges * facts.day_range
         risk = limits.risk_usd * idea.conviction
         shares = int(min(risk / distance, limits.position_usd / limit))
@@ -598,7 +643,7 @@ class Account:
         await self._sync()
         if symbol not in self.book.positions:
             raise Refused(f"There is no position in {symbol} any more.")
-        if not is_rth(now_ny()):
+        if not is_open(now_ny(), self.limits.extended):
             raise Refused("The market is closed.")
         return self.book.positions[symbol]
 

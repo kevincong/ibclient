@@ -122,6 +122,8 @@ test("the agent's decisions: what it read, what it said and why, what it cost", 
   const rows = [
     row('5', { symbol: 'CSCO', kind: 'review', title: null, said: 'kept', reason: 'Nothing changed.', direction: null, chance: null, days: null, first_look: null }),
     row('4', { symbol: 'CSCO', title: 'Cisco raises its outlook', said: 'opened', reason: 'A big raise.', direction: 'up', chance: 0.83, result: { shares: 12, average_price: 130.87, stop: 122.67, close_by: '2026-12-31' } }),
+    row('7', { symbol: 'MU', title: 'Micron: financial results', said: 'called', chance: 0.6, days: 0, result: { ok: true, shares: -3, average_price: 301.5, stop: 330.1, close_by: '2026-12-24' } }),
+    row('8', { symbol: 'NKE', title: 'Nike: financial results', said: 'called', chance: 0.6, days: 0, refused: ['NKE is held already.'], result: { ok: false } }),
     row('3', { ended: { stock: -0.031, market: 0.004 } }),
     row('2', { symbol: 'NRG', title: 'NRG: other events', chance: 0.5, refused: ["NRG can't be sold short today."] }),
     row('6', { symbol: 'VST', title: 'Vistra Corp.: other events', said: 'waiting', reason: 'New auction results.', direction: null, chance: null, days: null }),
@@ -131,17 +133,19 @@ test("the agent's decisions: what it read, what it said and why, what it cost", 
   const b = await openDesk(page, { 'GET /agents/decisions': ok(day) })
   const agent = card(page, 'Agent decisions')
   const line = (symbol, text) => agent.getByRole('listitem').filter({ hasText: symbol }).filter({ hasText: text })
-  await expect(agent).toContainText('Filings looked at: 216, of stocks it may trade: 78. Routine 1, passed 2, opened 1. Claude cost $1.31.')
-  await expect(agent.getByRole('listitem')).toHaveCount(5) // all but the routine one
+  await expect(agent).toContainText('Filings looked at: 216, of stocks it may trade: 78. Routine 1, passed 2, opened 2. Claude cost $1.31.')
+  await expect(agent.getByRole('listitem')).toHaveCount(7) // all but the routine one
   await expect(line('CSCO', 'Cisco raises its outlook')).toContainText('12 bought @ 130.87, stop 122.67, until 2026-12-31')
   await expect(line('CSCO', 'The daily look at the position')).toContainText('Kept')
+  await expect(line('MU', 'Micron')).toContainText(/Takes a side.*down 60% · to the next close.*3 sold short @ 301\.50, stop 330\.10/)
+  await expect(line('NKE', 'Nike')).toContainText(/Takes a side.*Refused: NKE is held already\./)
   await expect(line('KBH', 'KB HOME')).toContainText(/Passed.*down 56% · 3 days.*.3\.50% next to SPY.*Orders fell 24%\..*1\.9¢/)
   await expect(line('NRG', 'other events')).toContainText(/no view · 3 days.*Refused: NRG can't be sold short today\./)
   await expect(agent).not.toContainText('First look:')
   await line('KBH', 'KB HOME').getByRole('button', { name: /Orders fell/ }).click()
   await expect(agent).toContainText('First look: New results.')
   await agent.getByRole('tab', { name: 'Trades' }).click()
-  await expect(agent.getByRole('listitem')).toHaveCount(2)
+  await expect(agent.getByRole('listitem')).toHaveCount(3)
   await agent.getByRole('tab', { name: 'All' }).click()
   await expect(line('GSK', 'Shares for an employee')).toContainText('Routine')
   b.on('GET /agents/decisions', ok({ ...day, day: '2026-12-22', rows: [row('0', { symbol: 'KTOS', said: null, reason: 'failed: Claude API error', chance: null })] }))
