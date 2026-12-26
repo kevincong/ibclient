@@ -392,16 +392,18 @@ def env_fingerprint(run_env: dict | None) -> str:
 ALL_PAPER = "all algos on paper, 2026-11-24"
 
 EXPECTATIONS = {
-    # Set 2026-11-23 from the 20-symbol year backtests: 2.3-2.6 trades a day,
-    # -$2.0 net per trade pooled (-$0.9..-$2.5 by period), sd ~$11, worst ~-$17.
+    # Re-set 2026-12-26 for the nine symbols it keeps (eleven went to low_close_rebound), before their first
+    # day: its rule on their 1-minute bars 2019-21 and 2023-24, 2,217 trades: 1.7 to 2.0 a day, -$1.4 to -$2.0
+    # each at Fixed by period, sd $12-13, worst -$19.
     "orb": Expectation(
-        -2.0,
-        11.0,
-        (1.0, 4.0),
+        -1.8,
+        12.2,
+        (0.5, 4.0),
         25.0,
         40,
-        source="20-symbol backtests, 2026-11-23",
-        run_env="bfcc503b",
+        source="nine symbols, 2019-24",
+        since="2026-12-28",
+        run_env="cd4e09a3",
     ),
     # Set 2026-11-24 08:22, before any of them traded, when all algos went on
     # paper; from their saved backtests, on other symbols than they trade now.
@@ -414,7 +416,8 @@ EXPECTATIONS = {
     # a stuck algo (< 10) or a runaway (> 60, about 2x today's busiest day).
     # run_env 2026-12-22: VGIT, month_end_treasury's, joined the excluded symbols. The band still holds:
     # a Treasury ETF was in 7 rows of 19 days of recorded scans. 2026-12-25: rsi_pullback's 28 new ETFs
-    # joined them: 4 of its 811 journaled trades were in one of these.
+    # joined them: 4 of its 811 journaled trades were in one of these. 2026-12-26: 14 stocks of
+    # low_close_rebound joined: 14 of the 811.
     # Re-set 2026-12-25, buys only (TTR_SHORTS off): its own 387 long trades of 11-24..12-24, as billed
     # (Fixed): -$1.86 each, sd $9.3, worst -$25, 6-29 a day (mean 17.6).
     "top_trade_rate": Expectation(
@@ -425,7 +428,7 @@ EXPECTATIONS = {
         40,
         source="its own long trades, 2026-11-24..12-24",
         since="2026-12-28",
-        run_env="dff5a9e2",
+        run_env="93cce6b3",
     ),
     # Re-set 2026-12-25 with the breakout rule at $5,000 a trade: the algo itself in the backtester on
     # IVV / DIA, 506 days 2024-12-18..2026-12-24, at Fixed: 874 trades (1.73 a day), -$1.58 each, sd $19.3,
@@ -444,6 +447,7 @@ EXPECTATIONS = {
     # gap-downs on 1,218 days 2022-02..2026-12 (1-minute bars, 0.2% of costs a round trip, $1,500 each): mean
     # $0.01, sd $85, one in 500 lost over $450. Judged from its first possible day on.
     # run_env: rsi_pullback's new ETFs joined the excluded symbols; only USO was ever on a recorded gap-down list.
+    # 2026-12-26: 14 stocks of low_close_rebound joined: 6 rows of the 22 recorded lists.
     "gap_continuation": Expectation(
         0.0,
         85.0,
@@ -452,7 +456,7 @@ EXPECTATIONS = {
         40,
         source="gap-downs short, 3-ATR stop, 2022-26",
         since="2026-12-28",
-        run_env="4bae139f",
+        run_env="67fc2150",
     ),
     # Re-set 2026-12-04 for SOXX (#140 moved it off XLF 11-26 without a new expectation, so the
     # check pooled both symbols against XLF's one-day sd: -2.57 over 186 trades, OUTSIDE -2.49..-1.91;
@@ -502,6 +506,18 @@ EXPECTATIONS = {
         source="34 ETFs, 10 places, daily closes 2020-26",
         since="2026-12-28",
         run_env="bab59fb4",
+    ),
+    # Set 2026-12-26, before its first trade: its rule on the 25 stocks' 30-minute bars 2022-01..2026-11 at
+    # Fixed: 670 trades on 134 days (0.54 a day, five at once), mean $9.8, sd $69, worst -$252.
+    "low_close_rebound": Expectation(
+        9.8,
+        69.0,
+        (0, 5),
+        300.0,
+        40,
+        source="25 stocks, 30-minute bars 2022-26",
+        since="2026-12-28",
+        run_env="1d686f34",
     ),
     # Set 2026-12-22, before its first trade: VGIT over the month's last 3 sessions, regular-session daily
     # closes 2019-01..2026-11 (95 months): +14.8 bp over T-bills, sd 45 bp, worst -84; $9,000 at Fixed.

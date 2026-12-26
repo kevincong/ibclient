@@ -55,6 +55,7 @@ ALGOS = {
     "pairs_stat_arb": ("pairs_stat_arb_algo", "PairsStatArbAlgo"),
     "rsi_pullback": ("rsi_pullback_algo", "RsiPullbackAlgo"),
     "month_end_treasury": ("month_end_treasury_algo", "MonthEndTreasuryAlgo"),
+    "low_close_rebound": ("low_close_rebound_algo", "LowCloseReboundAlgo"),
     "news_sentiment": ("news_sentiment_algo", "NewsSentimentAlgo"),
 }
 # Algos that hold positions overnight: one continuous run, not a run per day.
@@ -62,6 +63,7 @@ ALGOS = {
 # would baseline the night's headlines as already seen.
 MULTI_DAY = {
     "etf_dual_momentum",
+    "low_close_rebound",
     "month_end_treasury",
     "news_sentiment",
     "pairs_stat_arb",

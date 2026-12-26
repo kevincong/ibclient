@@ -17,6 +17,7 @@ ONE_LOOP = [
     "pairs_stat_arb_algo.PairsStatArbAlgo",
     "rsi_pullback_algo.RsiPullbackAlgo",
     "month_end_treasury_algo.MonthEndTreasuryAlgo",
+    "low_close_rebound_algo.LowCloseReboundAlgo",
     "order_flow_imbalance_algo.OrderFlowImbalanceAlgo",
     "option_regime_algo.OptionRegimeAlgo",
 ]
