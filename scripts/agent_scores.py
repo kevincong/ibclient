@@ -35,6 +35,8 @@ async def main() -> None:
     finally:
         await client.aclose()
     print("\n".join(score.report(journal, over)))
+    if lines := score.releases(journal):
+        print("\n" + "\n".join(lines))
 
 
 if __name__ == "__main__":

@@ -94,13 +94,16 @@ async def catch_up(journal: Journal, backend: BackendClient, over: date) -> list
 # --- what it says ---
 
 
-def _studies(rows: Sequence[dict]) -> list[dict]:
-    return [row for row in rows if row["kind"] == "study"]
+STUDY, RELEASE = "study", "release"
 
 
-def _view(rows: Sequence[dict]) -> list[dict]:
+def _studies(rows: Sequence[dict], kind: str = STUDY) -> list[dict]:
+    return [row for row in rows if row["kind"] == kind]
+
+
+def _view(rows: Sequence[dict], kind: str = STUDY) -> list[dict]:
     """The forecasts with an opinion: 50% says there is none."""
-    return [row for row in _studies(rows) if row["chance"] > 0.5]
+    return [row for row in _studies(rows, kind) if row["chance"] > 0.5]
 
 
 def _its_way(row: dict) -> float:
@@ -123,15 +126,56 @@ def _numbers(rows: Sequence[dict]) -> dict[str, Any]:
     return {"n": len(rows), "true": true, "said": said, "mean": mean, "t": t}
 
 
-def in_short(rows: Sequence[dict]) -> str:
+def in_short(rows: Sequence[dict], kind: str = STUDY) -> str:
     """One line for the log."""
-    if not (view := _view(rows)):
+    if not (view := _view(rows, kind)):
         return "None had a view so far"
     x = _numbers(view)
     return (
         f"Of {x['n']} with a view so far, {x['true']:.0%} came true (it said {x['said']:.0%}), "
         f"{x['mean']:+.2%} next to the market"
     )
+
+
+TABLE = f"{'':<24}{'number':>8}{'came true':>12}{'it said':>10}{'its way':>10}{'t':>7}"
+
+
+def _lines(groups: dict[str, list[dict]]) -> list[str]:
+    """A line of numbers for each group that has any."""
+    lines = []
+    for name, group in groups.items():
+        if group:
+            x = _numbers(group)
+            t = "" if x["t"] is None else f"{x['t']:.1f}"
+            lines.append(
+                f"{name:<24}{x['n']:>8}{x['true']:>12.0%}{x['said']:>10.0%}{x['mean']:>+10.2%}{t:>7}"
+            )
+    return lines
+
+
+def releases(journal: Journal) -> list[str]:
+    """The calls on results releases (``release.py``): from the moment it read one to that day's close."""
+    rows = _studies(journal.all("scores.jsonl"), RELEASE)
+    if not rows:
+        return []
+    sides = [r for r in rows if r["said"] == "take_side"]
+    gaps = [r | {"side": 1 if r["gap"] > 0 else -1, "chance": 0.5} for r in rows]
+    groups = {
+        "took a side": sides,
+        "  more than 60% sure": [r for r in sides if r["chance"] > 0.6],
+        "  up": [r for r in sides if r["side"] > 0],
+        "  down": [r for r in sides if r["side"] < 0],
+        "stayed out, best guess": [r for r in rows if r["said"] == "stay_out"],
+        "the gap goes on": gaps,
+    }
+    return [
+        f"Results releases read: {len(rows)}. Until the close of the same day:",
+        "",
+        TABLE,
+        *_lines(groups),
+        "",
+        "A side pays for its trading from about 54% on. 'The gap goes on' is what no reading at all gives.",
+    ]
 
 
 def report(journal: Journal, over: date) -> list[str]:
@@ -153,17 +197,7 @@ def report(journal: Journal, over: date) -> list[str]:
         "  more than 60%": [r for r in view if r["chance"] > 0.6],
     }
     if view:
-        lines += [
-            "",
-            f"{'':<24}{'number':>8}{'came true':>12}{'it said':>10}{'its way':>10}{'t':>7}",
-        ]
-        for name, group in groups.items():
-            if group:
-                x = _numbers(group)
-                t = "" if x["t"] is None else f"{x['t']:.1f}"
-                lines.append(
-                    f"{name:<24}{x['n']:>8}{x['true']:>12.0%}{x['said']:>10.0%}{x['mean']:>+10.2%}{t:>7}"
-                )
+        lines += ["", TABLE, *_lines(groups)]
         lines += [
             "",
             f"Its way: how far the stock went next to {MARKET} in the direction it said, before a trade's",

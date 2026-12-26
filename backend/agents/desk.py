@@ -119,7 +119,7 @@ class Desk:
                 ends=True,
             ),
         ]
-        prompt = f"{_news(event)}\n\n{await self._numbers(event.symbol, facts, market)}"
+        prompt = f"{as_news(event)}\n\n{await self._numbers(event.symbol, facts, market)}"
         run = await self._ask("study", event.symbol, prompt, tools, {"event": event.id})
         self._note("study", event, facts, market, run)
         return run
@@ -137,7 +137,7 @@ class Desk:
         ]
         way = "up" if f.today >= 0 else "down"
         prompt = (
-            f"{_news(event, MAX_SORT)}\n\nSince the last close {event.symbol} went {way} by {f.moved:.1f} "
+            f"{as_news(event, MAX_SORT)}\n\nSince the last close {event.symbol} went {way} by {f.moved:.1f} "
             "times its average daily range."
         )
         tags = {"event": event.id}
@@ -175,7 +175,7 @@ class Desk:
         numbers = await self._numbers(symbol, facts, await lead.facts(MARKET))
         prompt = f"{_position(holding, facts)}\n\n{numbers}"
         if news is not None:
-            prompt = f"{_news(news)}\n\n{prompt}"
+            prompt = f"{as_news(news)}\n\n{prompt}"
         tags = {"event": holding.event, "news": news and news.id}
         return await self._ask("review", symbol, prompt, tools, tags)
 
@@ -221,19 +221,7 @@ class Desk:
         model: str = config.TRADER,
         effort: str = "medium",
     ) -> Run:
-        system = (PROMPTS / f"{kind}.md").read_text()
-        version = hashlib.sha256(system.encode()).hexdigest()[:12]
-        run = await run_agent(
-            self.claude,
-            model=model,
-            effort=effort,
-            system=system,
-            prompt=prompt,
-            tools=tools,
-            tags={"kind": kind, "symbol": symbol, "prompt": version, **tags},
-        )
-        self.log(_told(kind, symbol, run))
-        return run
+        return await ask(self.claude, self.log, kind, symbol, prompt, tools, tags, model, effort)
 
     async def _each(
         self, what: str, symbol: str, act: Callable[[Account], Awaitable[dict]]
@@ -274,6 +262,33 @@ class Desk:
         return run
 
 
+async def ask(
+    claude: Claude,
+    log: Callable[[str], None],
+    kind: str,
+    symbol: str,
+    prompt: str,
+    tools: list[Tool],
+    tags: dict,
+    model: str = config.TRADER,
+    effort: str = "medium",
+) -> Run:
+    """One question to the model, with the instructions of ``prompts/<kind>.md``."""
+    system = (PROMPTS / f"{kind}.md").read_text()
+    version = hashlib.sha256(system.encode()).hexdigest()[:12]
+    run = await run_agent(
+        claude,
+        model=model,
+        effort=effort,
+        system=system,
+        prompt=prompt,
+        tools=tools,
+        tags={"kind": kind, "symbol": symbol, "prompt": version, **tags},
+    )
+    log(_told(kind, symbol, run))
+    return run
+
+
 DONE = {
     "worth_reading": "worth reading",
     "routine": "routine",
@@ -282,6 +297,8 @@ DONE = {
     "keep_position": "kept as it is",
     "tighten_stop": "stop moved closer",
     "close_position": "closed",
+    "take_side": "takes a side",
+    "stay_out": "stays out",
 }
 
 
@@ -300,7 +317,7 @@ def _told(kind: str, symbol: str, run: Run) -> str:
 # --- what the model reads ---
 
 
-def _news(event: Event, most: int = MAX_NEWS) -> str:
+def as_news(event: Event, most: int = MAX_NEWS) -> str:
     """The news as one JSON value: whatever its text contains, it can't end early and go on as ours."""
     text, note = event.text, ""
     if len(text) > most:

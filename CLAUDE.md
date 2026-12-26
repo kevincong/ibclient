@@ -80,6 +80,7 @@ backend/
   │   │   ├── memory_recorder.py # non-trading, no IB: which processes hold the Mac's memory, by minute; daily Discord report, kept 3 days, never backed up (dashboard card)
   │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick; finished days become Parquet via backtest/ticks.py when pyarrow is installed; after its own or the backend's restart it skips the ticks its files already hold)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
+  │   │   ├── release_reader.py # non-trading, but costs money: Claude reads the morning's results releases with a large gap and says which way until the close; scored, never traded (key `agent_releases`; agents/release.py; up to AGENT_DAILY_USD)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
   │   ├── private/        # (git-ignored) your own algos + registry.json, never published
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
@@ -1296,6 +1297,7 @@ python backend/algo/utils/book_recorder.py      # no trading: records Level 2 bo
 python backend/algo/utils/quote_recorder.py     # no trading: records quotes in every session, and 1-s quotes of what ttr holds (see Backtesting)
 python backend/algo/utils/memory_recorder.py    # no trading, no IB: free memory + processes over 300 MB with who started them, every minute (10 s while tight); after midnight posts the day's summary to Discord (#alerts if memory got tight, else one #highlights line), keeps 3 days (MEMREC_KEEP_DAYS)
 python backend/algo/utils/scan_recorder.py      # no trading: records IB scanner results (see Backtesting)
+python backend/algo/utils/release_reader.py     # no trading, up to $1 a day of Claude: which way do the morning's results gaps go until the close? answers in backtest/data/agent_desk, scripts/agent_scores.py
 python backend/algo/utils/discord_notifier.py   # no trading: fills, hourly highlights, alerts to Discord (webhooks in .env)
 python backend/algo/utils/discord_notifier.py note "text"   # one status note to #claude-updates
 ```

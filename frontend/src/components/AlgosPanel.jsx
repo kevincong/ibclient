@@ -407,6 +407,16 @@ function StageWarning({ algo }) {
   )
 }
 
+function Costs({ of: { costs } }) {
+  if (!costs) return null
+  return (
+    <>
+      {' '}
+      It costs money to run: <b>{costs}</b>.
+    </>
+  )
+}
+
 const CONFIRM = {
   start: (a, live) => ({
     title: `Start ${a.title}?`,
@@ -415,7 +425,8 @@ const CONFIRM = {
     body: a.trades === false ? (
       <>
         Launches <code className="num">{a.script}</code> as a background process on this machine. It places <b>no orders</b>: it only
-        records market data during {a.sessions.join(' / ')}, and keeps running until you stop it, even if the backend restarts.
+        reads and records during {a.sessions.join(' / ')}, and keeps running until you stop it, even if the backend restarts.
+        <Costs of={a} />
       </>
     ) : (
       <>
@@ -423,15 +434,10 @@ const CONFIRM = {
         <b className={live ? 'text-loss' : undefined}>{live ? 'LIVE' : 'paper'}</b> account
         {a.configurable_sessions ? ' in the sessions picked below' : ` during ${a.sessions.join(' / ')}`} and keeps running until you
         stop it, even if the backend restarts.{' '}
-        {a.horizon?.startsWith('Multi')
-          ? 'It holds positions for days, overnight too.'
+        {/^(Multi|Overnight)/.test(a.horizon)
+          ? 'It holds positions overnight, some for days.'
           : 'Positions are flattened before it would be outside its sessions.'}
-        {a.costs && (
-          <>
-            {' '}
-            It costs money to run: <b>{a.costs}</b>.
-          </>
-        )}
+        <Costs of={a} />
       </>
     ),
   }),

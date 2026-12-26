@@ -79,6 +79,7 @@ python backend/algo/utils/book_recorder.py      # records Level 2 books; never t
 python backend/algo/utils/quote_recorder.py     # records bid/ask in every session; never trades
 python backend/algo/utils/memory_recorder.py    # records which processes hold the machine's memory; never trades, no IB
 python backend/algo/utils/scan_recorder.py      # records IB scanner results; never trades
+python backend/algo/utils/release_reader.py     # Claude judges the morning's results releases (up to $1 a day); never trades
 python backend/algo/utils/discord_notifier.py   # fills, hourly highlights, alerts to Discord; never trades
 ```
 

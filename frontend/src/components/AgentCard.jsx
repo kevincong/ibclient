@@ -10,6 +10,7 @@ const SAID = {
   routine: ['Routine', 'neutral'],
   passed: ['Passed', 'neutral'],
   opened: ['Opened', 'accent'],
+  called: ['Takes a side', 'accent'],
   kept: ['Kept', 'neutral'],
   tightened: ['Stop closer', 'warn'],
   closed: ['Closed', 'warn'],
@@ -50,7 +51,7 @@ function Forecast({ row: { direction, chance, days, ended } }) {
   const way = (ended?.stock - ended?.market) * (direction === 'up' ? 1 : -1)
   return (
     <p className="num text-[11px] whitespace-nowrap text-ink-3">
-      {chance > 0.5 ? `${direction} ${pct(chance, { digits: 0 })}` : 'no view'} · {days} {days === 1 ? 'day' : 'days'}
+      {chance > 0.5 ? `${direction} ${pct(chance, { digits: 0 })}` : 'no view'} · {days === 0 ? 'to the close' : `${days} ${days === 1 ? 'day' : 'days'}`}
       {ended && (
         <span
           className={clsx('block', chance > 0.5 && (way > 0 ? 'text-gain' : 'text-loss'))}

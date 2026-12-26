@@ -20,6 +20,8 @@ SAID = {
     "keep_position": "kept",
     "tighten_stop": "tightened",
     "close_position": "closed",
+    "take_side": "called",  # a results release: a direction until the close, no trade
+    "stay_out": "passed",
 }
 
 
@@ -67,7 +69,7 @@ def _row(run: dict, ended: dict | None) -> dict:
         "reason": answer.get("reason") or f"{run['outcome']}: {run['reason']}",
         "direction": answer.get("direction"),
         "chance": answer.get("chance"),
-        "days": answer.get("hold_days"),
+        "days": 0 if answer and run["kind"] == "release" else answer.get("hold_days"),
         "refused": [c["output"] for c in calls if not c["ok"]],
         "result": run["result"] if isinstance(run["result"], dict) else None,
         "ended": ended and {"stock": ended["stock"], "market": ended["market"]},
@@ -76,7 +78,7 @@ def _row(run: dict, ended: dict | None) -> dict:
 
 
 def _title(run: dict) -> str | None:
-    """The news' title as the model was shown it (``agents/desk.py`` ``_news``: one JSON value)."""
+    """The news' title as the model was shown it (``agents/desk.py`` ``as_news``: one JSON value)."""
     _, _, shown = run["messages"][0]["content"].partition(":\n")
     with contextlib.suppress(ValueError, KeyError, TypeError):
         return json.JSONDecoder().raw_decode(shown)[0]["title"]
