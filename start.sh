@@ -258,7 +258,8 @@ deploy_check() {
         return 1
     fi
     local incoming
-    incoming=$(git diff --name-only HEAD origin/main)
+    # --no-renames: a renamed file counts under its old name too (local edits, frozen.md5)
+    incoming=$(git diff --name-only --no-renames HEAD origin/main)
     if [ -z "$incoming" ]; then
         echo "Already up to date."
         return 2
