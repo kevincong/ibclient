@@ -20,8 +20,8 @@ from typing import NoReturn
 
 from agents.config import TradeLimits
 from agents.loop import Refused
-from app.core.hedge_math import atr
 from app.core.market_calendar import close_shifted, is_rth, is_trading_day, now_ny
+from app.core.orders.hedge_math import atr
 from utils import BackendClient, order_flags, order_work, session
 from utils.fills import exit_realized, read_exit_fill, read_order_realized, realized_today
 from utils.run_logger import write_atomic

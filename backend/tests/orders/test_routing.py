@@ -1,12 +1,13 @@
-"""app/core/routing.py: the overnight venue (IBKR discontinues OVERNIGHT on 2026-12-06, SMART
+"""app/core/orders/routing.py: the overnight venue (IBKR discontinues OVERNIGHT on 2026-12-06, SMART
 from then), the EARLY-session flag, and the algos' order flags that use them."""
 
 from datetime import datetime
 
 import pytest
 
-from app.core import paths, routing
+from app.core import paths
 from app.core.market_calendar import NY
+from app.core.orders import routing
 from utils import market_hours
 
 

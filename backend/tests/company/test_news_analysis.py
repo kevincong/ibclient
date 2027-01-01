@@ -7,9 +7,9 @@ import pytest
 from backtest.sim import server
 
 from app.api import news as api
-from app.core import finbert
+from app.core.company import finbert
 from app.core.errors import ModelUnavailableError
-from app.core.order_tags import ORDER_REF
+from app.core.orders.order_tags import ORDER_REF
 from app.models.news import SecondLookRequest, ToneRequest
 from app.services.company import news_analysis_service as service_module
 from app.services.company.news_analysis_service import NewsAnalysisService

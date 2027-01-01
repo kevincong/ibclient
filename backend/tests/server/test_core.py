@@ -9,8 +9,8 @@ from typing import ClassVar
 import pytest
 from eventkit import Event
 
-from app.core import ib_connection as conn_mod
 from app.core import market_calendar as mc
+from app.core.ib import ib_connection as conn_mod
 from app.services.market.market_service import market_service
 from app.services.market.watchlist_service import watchlist_service
 from app.services.orders.order_service import order_service
@@ -46,7 +46,7 @@ def test_session_calendar():
 
 def test_algo_order_flags(monkeypatch):
     import utils
-    from app.core import routing
+    from app.core.orders import routing
     from utils import market_hours
 
     # before IBKR's 2026-12-06 overnight venue change (after it: test_routing.py)

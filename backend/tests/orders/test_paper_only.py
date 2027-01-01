@@ -7,11 +7,12 @@ import asyncio
 
 import pytest
 
-from app.core import order_tags, paths
-from app.core.contracts import contracts
+from app.core import paths
 from app.core.errors import PaperOnlyError
-from app.core.ib_connection import ib_connection
-from app.core.order_tags import ORDER_REF, paper_only
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
+from app.core.orders import order_tags
+from app.core.orders.order_tags import ORDER_REF, paper_only
 from app.services.algos import algo_service as algo_module
 from app.services.market.option_service import option_service
 from conftest import api_request

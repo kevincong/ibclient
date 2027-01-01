@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 
-from app.core import day_loss
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session
+from app.core.orders import day_loss
 from app.services.company.news_feed_service import news_feed_service
 from app.services.market import data_feed
 from app.services.orders import position_service

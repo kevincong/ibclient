@@ -8,7 +8,7 @@ from ib_async import IB
 
 from app.core import clock
 from app.core.errors import UpstreamTimeoutError
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.services.orders import order_service
 
 

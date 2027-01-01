@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app.core.costs import breakeven_stop, commission, half_spread, order_cost
+from app.core.orders.costs import breakeven_stop, commission, half_spread, order_cost
 
 
 def test_commission_is_ibkr_pro_fixed():
@@ -30,7 +30,7 @@ def test_tiered_commission_plus_pass_through_fees():
 
 
 def test_the_plan_comes_from_ib_pricing(monkeypatch):
-    from app.core import costs
+    from app.core.orders import costs
 
     monkeypatch.setenv("IB_PRICING", "Tiered")
     assert costs._plan() == "tiered"
@@ -40,7 +40,7 @@ def test_the_plan_comes_from_ib_pricing(monkeypatch):
 
 
 def test_breakeven_follows_the_accounts_plan(monkeypatch):
-    from app.core import costs
+    from app.core.orders import costs
 
     fixed = breakeven_stop(50.0, 1, 10)  # 2 x $1 / 10 shares = 0.20 of costs
     monkeypatch.setattr(costs, "PLAN", "tiered")

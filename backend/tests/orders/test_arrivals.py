@@ -18,9 +18,9 @@ from ib_async import (
     StopOrder,
 )
 
-from app.core import arrivals
-from app.core import market_data as md
-from app.core.ib_connection import ib_connection
+from app.core.ib import market_data as md
+from app.core.ib.ib_connection import ib_connection
+from app.core.orders import arrivals
 from app.services.orders.order_service import order_service
 
 

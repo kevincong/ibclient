@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from ib_async import IB
 
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.services import account_service as module
 from app.services.account_service import AccountService
 

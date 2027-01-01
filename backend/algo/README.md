@@ -50,7 +50,7 @@ All algos follow the same execution rules (mechanics in `utils/`):
 - **Valid ticks**: the backend snaps every price to a legal increment ($0.01 at
   or above $1, $0.0001 below), so algos may send raw computed prices.
 - **Daily loss limits** halt new entries for the day; exits always run. Above the algos' own ones stands the
-  account's (`IB_DAY_LOSS_PCT`, 3% of its value, `app/core/day_loss.py`): on a live account the backend then refuses
+  account's (`IB_DAY_LOSS_PCT`, 3% of its value, `app/core/orders/day_loss.py`): on a live account the backend then refuses
   whatever would open or add to a position, from anyone, with a 403; on paper it only warns.
 - **Live data only**: no algo opens a position, and no software stop acts,
   while the backend reports market data isn't live (another session on the
@@ -239,7 +239,7 @@ signal the symbol has to calm down again before the next one.
 
 **Sessions.** Any of RTH, EXT (pre-market 4:00–9:30 and after-hours
 16:00–20:00) and OVERNIGHT (20:00–4:00, routed to IB's `OVERNIGHT` venue until IBKR
-discontinues it on 2026-12-06 and through SMART from then, `app/core/routing.py`; needs
+discontinues it on 2026-12-06 and through SMART from then, `app/core/orders/routing.py`; needs
 overnight permission), chosen per run: `TTR_SESSIONS=RTH,EXT` or the
 checkboxes in the dashboard's Start dialog. Default RTH only. New entries stop
 15 min, and positions are flattened 5 min, before the *enabled block* ends —

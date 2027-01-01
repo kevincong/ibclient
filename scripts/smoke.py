@@ -59,7 +59,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from backtest.redact import mask  # noqa: E402
 from fee_probe import EXCLUDED, add_exclusions, algo_symbols, check_health  # noqa: E402
 
-from app.core.routing import include_early, overnight_venue  # noqa: E402
+from app.core.orders.routing import include_early, overnight_venue  # noqa: E402
 
 ACCEPTED = ("Submitted", "PreSubmitted")
 

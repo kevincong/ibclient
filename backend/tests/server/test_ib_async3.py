@@ -5,9 +5,9 @@ from decimal import Decimal
 
 from ib_async import LimitOrder, MarketOrder, Order
 
-from app.core.ib_numbers import bar_time, has, num, qty
+from app.core.ib.ib_numbers import bar_time, has, num, qty
 from app.core.market_calendar import NY
-from app.core.order_tags import ORDER_REF, tagged
+from app.core.orders.order_tags import ORDER_REF, tagged
 
 
 def test_every_order_goes_out_with_a_time_in_force():

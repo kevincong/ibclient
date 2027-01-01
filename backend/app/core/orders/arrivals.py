@@ -26,8 +26,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.core import paths
+from app.core.ib.market_data import market_data, market_depth
 from app.core.market_calendar import NY
-from app.core.market_data import market_data, market_depth
 
 log = logging.getLogger(__name__)
 

@@ -22,10 +22,10 @@ os.environ.setdefault("IB_CLIENT_ID_POOL", "10")
 # at once, so each keeps 10 (an option chain is read in batches that fit).
 os.environ.setdefault("IB_MAX_MKT_LINES", "10")
 
-from app.core import day_loss
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session
-from app.core.order_tags import ORDER_REF
+from app.core.orders import day_loss
+from app.core.orders.order_tags import ORDER_REF
 from app.models.common import Symbol
 from app.models.option_models import (
     OptionCloseRequest,

@@ -678,7 +678,7 @@ class GapContinuationAlgo:
         await self.backend.cancel(pos.stop_id)
         pos.stop_id = None
         # Read the quote first: the backend stamps an order's arrival quote only from a
-        # line already streaming (app/core/arrivals.py, 30 s linger), and at 15:55 none
+        # line already streaming (app/core/orders/arrivals.py, 30 s linger), and at 15:55 none
         # is, so 16 of the 17 closes of 11-30..12-03 went out unmeasured by `execq`. The
         # read only measures: the close goes out whatever it returns.
         await self.backend.quote(symbol)

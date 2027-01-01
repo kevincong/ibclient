@@ -127,7 +127,7 @@ def test_a_post_that_never_connected_is_sent_again_unmarked(monkeypatch):
 
 
 def test_the_client_waits_longer_than_the_backends_slowest_order():
-    from app.core.ib_connection import REQUEST_TIMEOUT
+    from app.core.ib.ib_connection import REQUEST_TIMEOUT
     from app.services.orders.order_service import WAIT_FILL_TIMEOUT
     from utils import client as client_mod
 

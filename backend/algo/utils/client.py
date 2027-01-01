@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 
 from app.core import clock
-from app.core.order_tags import algo_ref
+from app.core.orders.order_tags import algo_ref
 from utils.ledger import OwnershipLedger
 from utils.market_hours import now_ny
 
@@ -356,7 +356,7 @@ class BackendClient:
 
     async def fundamentals(self, symbol: str, quarters: int = 4) -> dict | None:
         """What ``symbol``'s company had reported before today (revenue, profit, cash, shares ...,
-        ``app/core/fundamentals.py``); None for a fund, a company without reports, or when the
+        ``app/core/company/fundamentals.py``); None for a fund, a company without reports, or when the
         backend can't be asked: a caller that filters on a figure treats None as unknown."""
         data = await self.get(f"/fundamentals/{symbol}", params={"quarters": quarters}, unknown={})
         return data["data"] if data and data.get("success") else None

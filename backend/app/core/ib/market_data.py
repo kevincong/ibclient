@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from ib_async import MarketDataStream, MarketDepthStream
 
 from app.core.errors import MarketDataError
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 
 log = logging.getLogger(__name__)
 

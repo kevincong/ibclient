@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.errors import NotFoundError
-from app.core.order_book import book_imbalance, microprice
-from app.core.order_tags import ORDER_REF
+from app.core.market.order_book import book_imbalance, microprice
+from app.core.orders.order_tags import ORDER_REF
 from conftest import api_request
 
 
@@ -19,7 +19,7 @@ def level(price, size, mm="ARCA"):
 @pytest.fixture
 def depth(monkeypatch):
     """A real depth pool (cap 3, 0.2 s idle rule) on a fake IB whose books are filled."""
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
     from app.services.market import market_service as market_mod
 
     log: list[tuple[str, int]] = []

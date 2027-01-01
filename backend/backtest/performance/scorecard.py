@@ -43,7 +43,7 @@ import os
 import re
 from datetime import date, datetime, time, timedelta
 
-from app.core import algo_versions, stop_fills
+from app.core import algo_versions
 from app.core.market_calendar import (
     EARLY_CLOSES,
     EARLY_EXT_POST_CLOSE,
@@ -51,7 +51,8 @@ from app.core.market_calendar import (
     NY,
     is_trading_day,
 )
-from app.core.order_tags import ALGO_PREFIX
+from app.core.orders import stop_fills
+from app.core.orders.order_tags import ALGO_PREFIX
 from backtest import DATA_DIR
 from backtest.performance.reconcile import EXPECTATIONS, _when, check, round_trips
 

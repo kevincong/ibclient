@@ -99,7 +99,7 @@ def test_sessions_env_is_validated():
 def _ttr(broker, monkeypatch, now, sessions):
     import top_trade_rate_algo as tt
 
-    from app.core import routing
+    from app.core.orders import routing
     from utils import market_hours
 
     clock = {"now": now}

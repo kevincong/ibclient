@@ -17,7 +17,7 @@ from app.core.market_calendar import (
     session_end,
     sessions_before,
 )
-from app.core.routing import overnight_venue
+from app.core.orders.routing import overnight_venue
 
 __all__ = [
     "NY",
@@ -37,7 +37,7 @@ __all__ = [
 def order_flags(session_name: str) -> dict:
     """Limit-order routing fields for a session: RTH plain SMART; extended
     hours SMART with outside_rth; overnight to ``overnight_venue()`` at the moment of the order
-    (OVERNIGHT until IBKR discontinues it on 2026-12-06, SMART from then; app/core/routing.py)."""
+    (OVERNIGHT until IBKR discontinues it on 2026-12-06, SMART from then; app/core/orders/routing.py)."""
     if session_name == "RTH":
         return {"outside_rth": False, "tif": "DAY", "exchange": "SMART"}
     if session_name == "EXT":

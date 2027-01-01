@@ -1,4 +1,4 @@
-"""Outage spans from the backend's IB connection history (``app/core/conn_events.py``).
+"""Outage spans from the backend's IB connection history (``app/core/ib/conn_events.py``).
 
 ``python -m backtest outages [DAY ...]`` lists, per day, the spans the backend
 was not trading-ready and how many regular-session minutes they cover, so a

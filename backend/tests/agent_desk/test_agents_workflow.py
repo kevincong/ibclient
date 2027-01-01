@@ -30,10 +30,10 @@ from agents.events import Event
 from agents.journal import Journal
 from agents.llm import Claude
 from agents.loop import Refused
-from app.core import order_tags
-from app.core.contracts import contracts
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
+from app.core.orders import order_tags
 from app.services.market.market_service import market_service
 from tests.agent_desk.test_agents_core import Api, reply, routine
 from utils import BackendClient
@@ -1317,7 +1317,7 @@ def real_backend(monkeypatch, tmp_path):
 
 
 def ib_connection_mode(accounts):
-    from app.core.ib_connection import account_mode
+    from app.core.ib.ib_connection import account_mode
 
     return account_mode(accounts)
 

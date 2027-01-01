@@ -1,4 +1,4 @@
-"""Stop fills: where a stock stop stood when it filled, and the quote then (app/core/stop_fills.py)."""
+"""Stop fills: where a stock stop stood when it filled, and the quote then (app/core/orders/stop_fills.py)."""
 
 import asyncio
 import json
@@ -20,8 +20,8 @@ from ib_async import (
     StopOrder,
 )
 
-from app.core import arrivals, stop_fills
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
+from app.core.orders import arrivals, stop_fills
 from app.services.orders.order_service import order_service
 
 
@@ -227,7 +227,7 @@ def test_a_later_save_without_stop_fields_keeps_the_saved_ones(tmp_path):
 
 def test_the_connection_routes_live_fills_to_the_recorder(streaming, monkeypatch):
     """ib_connection.connect subscribes the recorder to ib_async's live-fill event."""
-    import app.core.ib_connection as conn_mod
+    import app.core.ib.ib_connection as conn_mod
 
     class FakeIB:
         def __init__(self):

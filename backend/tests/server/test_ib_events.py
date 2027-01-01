@@ -1,12 +1,12 @@
-"""The backend's IB connection history (app/core/conn_events.py) and its outage report (backtest/recordings/ib_events.py)."""
+"""The backend's IB connection history (app/core/ib/conn_events.py) and its outage report (backtest/recordings/ib_events.py)."""
 
 import json
 from datetime import datetime
 
 from backtest.recordings import ib_events
 
-from app.core import conn_events
-from app.core.ib_connection import ERR_SERVER_LOST, ERR_SERVER_RESTORED, IBConnection
+from app.core.ib import conn_events
+from app.core.ib.ib_connection import ERR_SERVER_LOST, ERR_SERVER_RESTORED, IBConnection
 from app.core.market_calendar import NY
 
 
@@ -134,7 +134,7 @@ def test_today_ends_at_now(tmp_path):
 def test_a_hung_tws_is_recorded_from_its_first_unanswered_heartbeat(tmp_path, monkeypatch):
     """2026-12-01 23:29: TWS froze with its socket open, so nothing said "lost" and the
     outage report would have read the night as connected."""
-    from app.core import ib_connection as ib_mod
+    from app.core.ib import ib_connection as ib_mod
 
     now = [100.0]
     monkeypatch.setattr(ib_mod.time, "time", lambda: now[0])  # conn_events reads it too
@@ -212,7 +212,7 @@ def test_a_clean_stop_saves_the_connected_session_counts(tmp_path, monkeypatch):
 def test_the_session_counts_are_saved_hourly_while_connected(tmp_path, monkeypatch):
     import asyncio
 
-    from app.core import ib_connection as ib_mod
+    from app.core.ib import ib_connection as ib_mod
 
     conn_events.enable()
     conn = IBConnection()

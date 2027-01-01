@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.responses import ok
 from app.core.allocator import Settings
-from app.core.order_tags import ORDER_REF
+from app.core.orders.order_tags import ORDER_REF
 from app.services.algos.allocator_service import allocator_service
 
 router = APIRouter(prefix="/allocator", tags=["allocator"])

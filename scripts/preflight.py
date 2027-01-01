@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 from backtest.redact import mask  # noqa: E402
 
-from app.core.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION  # noqa: E402
+from app.core.orders.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION  # noqa: E402
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 
@@ -409,7 +409,7 @@ def tiered_model_check(stock: list[dict]) -> tuple[str, str]:
     """IB's tiered charges per order vs ``costs.order_cost`` from each fill's liquidity: the
     model prices break-even stops and backtests once IB_PRICING=tiered. WARN when the day's
     total is off by more than ``TIERED_MODEL_TOLERANCE``."""
-    from app.core import costs
+    from app.core.orders import costs
 
     orders: dict = {}
     for f in stock:
@@ -432,7 +432,7 @@ def tiered_model_check(stock: list[dict]) -> tuple[str, str]:
         f"${c:.3f} charged, ${m:.3f} modelled"
     )
     if abs(off) > TIERED_MODEL_TOLERANCE:
-        return WARN, text + " (fix app/core/costs.py before setting IB_PRICING=tiered)"
+        return WARN, text + " (fix app/core/orders/costs.py before setting IB_PRICING=tiered)"
     return OK, text
 
 
@@ -565,7 +565,7 @@ def main() -> int:
     except Exception as e:  # Tailscale may answer in another shape one day: the rest goes on
         results.append((WARN, f"dashboard not checked: {type(e).__name__}"))
     results += check_disk(shutil.disk_usage(ROOT).free / 1e9, args.min_free_gb)
-    from app.core import costs
+    from app.core.orders import costs
 
     results += check_pricing(last_saved_fills(os.path.join(ROOT, "backend")), costs.PLAN)
     results += check_stop_quotes(last_saved_days(os.path.join(ROOT, "backend")))

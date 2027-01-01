@@ -7,7 +7,7 @@ from ib_async import ScannerSubscription, TagValue
 
 from app.core.config import load_config
 from app.core.errors import BadRequestError, MarketDataError, UpstreamTimeoutError
-from app.core.ib_connection import ib_connection, ib_request, is_scanner_cancel
+from app.core.ib.ib_connection import ib_connection, ib_request, is_scanner_cancel
 
 # IB's US stock scanner locations (STK.US = every US venue incl. OTC/pink;
 # MAJOR = NYSE/Nasdaq/Arca/...; MINOR = OTC).

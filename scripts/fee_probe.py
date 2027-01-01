@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Paper fee probe: a few tagged round trips whose charged commissions are compared with the
-fee model (app/core/costs.py) at once. PAPER ONLY; it places real (paper) orders.
+fee model (app/core/orders/costs.py) at once. PAPER ONLY; it places real (paper) orders.
 
 Usage (backend up, regular session):
   scripts/fee_probe.py --maker SYM_A --taker SYM_B [--shares 100] [--maker-wait 600] [--dry-run]
@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "backend", "algo"))
 from backtest.redact import mask  # noqa: E402
 
-from app.core import costs  # noqa: E402
+from app.core.orders import costs  # noqa: E402
 
 TAG = "probe:tiered"
 MAKER_BAND = (20.0, 100.0)

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Query
 
 from app.api.responses import ok
-from app.core.news_feed import feed
-from app.core.order_tags import ORDER_REF
+from app.core.company.news_feed import feed
+from app.core.orders.order_tags import ORDER_REF
 from app.models.common import Symbol
 from app.models.news import SecondLookRequest, ToneRequest
 from app.services.company.news_analysis_service import news_analysis_service

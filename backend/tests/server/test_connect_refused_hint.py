@@ -1,7 +1,7 @@
 """A refused connection (TWS not listening: not running, waiting for a login, API off) gets a hint the alert can act
 on, though IB sends no code for it (2026-12-06 23:45: the alert said only "ConnectionRefusedError")."""
 
-from app.core.ib_connection import REFUSED_HINT, IBConnection
+from app.core.ib.ib_connection import REFUSED_HINT, IBConnection
 
 
 def test_a_refused_connection_carries_the_login_hint():

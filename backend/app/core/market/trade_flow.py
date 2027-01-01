@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from app.core.ib_numbers import bar_time, num
+from app.core.ib.ib_numbers import bar_time, num
 
 # A quote older than this doesn't describe the market a trade hit.
 MAX_QUOTE_AGE = timedelta(seconds=2)

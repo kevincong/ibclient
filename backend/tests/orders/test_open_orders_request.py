@@ -11,7 +11,7 @@ import pytest
 from ib_async import IB, Order, OrderState, Stock
 
 from app.core.errors import UpstreamTimeoutError
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.services.orders import order_service as order_mod
 from app.services.orders.order_service import OrderService
 

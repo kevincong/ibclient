@@ -444,7 +444,7 @@ def test_only_an_account_that_may_trades_outside_the_session():
 
 
 def test_the_card_starts_it_on_paper_with_the_other_algos_stocks_excluded():
-    from app.core.order_tags import algo_ref, paper_only
+    from app.core.orders.order_tags import algo_ref, paper_only
     from app.services.algos.algo_service import ALGOS, PAPER_EXCLUDE
 
     entry = next(a for a in ALGOS if a["key"] == module.KEY)

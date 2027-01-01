@@ -8,11 +8,12 @@ from datetime import datetime
 
 import pytest
 
-from app.core import day_loss, paths
-from app.core.contracts import contracts
+from app.core import paths
 from app.core.errors import DayLossError
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY
+from app.core.orders import day_loss
 from app.services.market.option_service import option_service
 from app.services.orders import day_loss_watch
 from conftest import api_request

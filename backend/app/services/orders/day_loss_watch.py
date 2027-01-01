@@ -1,11 +1,11 @@
-"""Reads the account's daily P&L every few seconds for the day loss limit (``app/core/day_loss.py``).
+"""Reads the account's daily P&L every few seconds for the day loss limit (``app/core/orders/day_loss.py``).
 Only the backend runs it; the MCP servers read what it found."""
 
 import asyncio
 import logging
 
-from app.core import day_loss
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
+from app.core.orders import day_loss
 from app.services.account_service import account_service
 
 log = logging.getLogger(__name__)

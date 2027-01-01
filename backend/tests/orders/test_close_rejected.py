@@ -8,8 +8,8 @@ import httpx
 import pytest
 from ib_async import Option, Stock
 
-from app.core.contracts import contracts
 from app.core.errors import BadRequestError
+from app.core.ib.contracts import contracts
 from app.services.market.option_service import option_service
 from app.services.orders import order_verdict
 from app.services.orders.order_service import order_service
@@ -159,7 +159,7 @@ def test_the_reason_that_follows_an_inactive_status_is_kept(status, kept):
     ib_async drops for an order already ended. IB's note on an ordinary cancel is not a rejection."""
     from ib_async import IB, MarketOrder, OrderStatus, Trade
 
-    from app.core.ib_connection import IBConnection
+    from app.core.ib.ib_connection import IBConnection
     from app.services.orders.order_service import trade_info
 
     conn = IBConnection()

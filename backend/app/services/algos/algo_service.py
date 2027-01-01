@@ -28,10 +28,10 @@ from datetime import datetime, timedelta
 
 from app.core import code_age, paths
 from app.core.errors import BadRequestError, NotFoundError, PaperOnlyError
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
-from app.core.order_tags import algo_ref, paper_only
+from app.core.orders.order_tags import algo_ref, paper_only
 
 logger = logging.getLogger(__name__)
 

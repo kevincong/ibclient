@@ -11,10 +11,10 @@ from ib_async import Stock
 
 import main
 from app.core import clock
-from app.core.contracts import contracts
-from app.core.ib_connection import ib_connection
+from app.core.company.news_feed import feed
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.core.news_feed import feed
 from app.services.company import news_feed_service
 from app.services.market import data_feed
 from app.services.market.market_service import market_service

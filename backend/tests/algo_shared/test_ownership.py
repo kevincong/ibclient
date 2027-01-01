@@ -161,7 +161,7 @@ def test_soxl_ignores_a_manual_soxl_position(broker):
 
 
 def test_rest_orders_are_tagged_from_the_header(monkeypatch):
-    from app.core.order_tags import ORDER_REF
+    from app.core.orders.order_tags import ORDER_REF
     from app.services.orders.order_service import order_service
 
     seen = []
@@ -183,7 +183,7 @@ def test_rest_orders_are_tagged_from_the_header(monkeypatch):
 def test_tagged_stamps_the_order_only_when_untagged():
     from ib_async import MarketOrder
 
-    from app.core.order_tags import ORDER_REF, tagged
+    from app.core.orders.order_tags import ORDER_REF, tagged
 
     token = ORDER_REF.set("manual:mcp")
     try:
@@ -233,7 +233,7 @@ class _PoolIB:
 
 
 def test_connect_skips_client_ids_in_use_fast(monkeypatch):
-    from app.core import ib_connection as conn_mod
+    from app.core.ib import ib_connection as conn_mod
 
     _PoolIB.attempts = []
     monkeypatch.setattr(conn_mod, "IB", _PoolIB)
@@ -270,7 +270,7 @@ class _DisclaimerIB(_PoolIB):
 
 
 def test_a_refused_connection_says_why_and_what_to_do(monkeypatch):
-    from app.core import ib_connection as conn_mod
+    from app.core.ib import ib_connection as conn_mod
 
     settings = {
         "mode": "paper_trading",
@@ -370,7 +370,7 @@ def test_mcp_get_status_reports_the_tws_api_version(monkeypatch):
 
 def test_mcp_orders_are_tagged_manual(monkeypatch):
     import mcp_server
-    from app.core.order_tags import ORDER_REF
+    from app.core.orders.order_tags import ORDER_REF
 
     seen = []
 

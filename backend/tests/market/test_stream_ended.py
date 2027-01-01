@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 from ib_async import IB, Option, Stock
 
-from app.core import market_data as md
-from app.core.ib_connection import ib_connection
+from app.core.ib import market_data as md
+from app.core.ib.ib_connection import ib_connection
 
 OPT = Option("QQQ", "20270115", 695.0, "P", "SMART", conId=730433367)
 SPY = Stock("SPY", "SMART", "USD", conId=756733)
@@ -147,7 +147,7 @@ def test_after_1101_each_stream_is_requested_from_ib_again(ib, monkeypatch):
     """IB drops every subscription on notice 1101. Through ib_async's real handling of it,
     each quote, book and tick stream is asked of IB again on its next read, and the Ticker a
     pool hands out is the one ib_async streams: one live stream per symbol, none frozen."""
-    from app.core import tick_stream
+    from app.core.ib import tick_stream
 
     monkeypatch.setattr(tick_stream, "ib_connection", md.ib_connection)
     for name in ("reqTickByTickData", "cancelTickByTickData"):
@@ -194,8 +194,8 @@ def test_after_1101_each_stream_is_requested_from_ib_again(ib, monkeypatch):
 
 
 def test_the_backend_pools_listen_to_ended_streams():
-    from app.core import market_data
-    from app.core.tick_stream import tick_streams
+    from app.core.ib import market_data
+    from app.core.ib.tick_stream import tick_streams
 
     assert {f.__self__ for f in ib_connection.stream_ended_callbacks} >= {
         market_data.market_data,

@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
 
-from app.core.option_strategies import STRATEGIES
+from app.core.market.option_strategies import STRATEGIES
 from app.models.common import Symbol, normalize
 from app.models.order_models import Action
 

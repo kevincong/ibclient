@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 from ib_async import Stock
 
-from app.core import ib_connection as conn_mod
 from app.core.errors import NotConnectedError, UpstreamTimeoutError
-from app.core.ib_connection import ib_connection, ib_request
-from app.core.market_data import market_data
+from app.core.ib import ib_connection as conn_mod
+from app.core.ib.ib_connection import ib_connection, ib_request
+from app.core.ib.market_data import market_data
 from app.services.market.market_service import market_service
 from app.services.orders import position_service as position_mod
 from app.services.orders.order_service import order_service
@@ -427,7 +427,7 @@ def bracket_ib(monkeypatch):
     async def contract(symbol, exchange="SMART"):
         return Stock(symbol, exchange, "USD", conId=1)
 
-    from app.core.contracts import contracts
+    from app.core.ib.contracts import contracts
 
     ib = BracketIB()
     monkeypatch.setattr(contracts, "stock", contract)
@@ -631,7 +631,7 @@ def test_order_rows_show_the_oca_group_tws_renamed():
     ],
 )
 def test_round_to_tick(price, mode, expected):
-    from app.core.ticks import round_to_tick
+    from app.core.orders.price_ticks import round_to_tick
 
     assert round_to_tick(price, mode) == expected
 
@@ -643,7 +643,7 @@ def test_orders_snap_to_valid_ticks(monkeypatch):
     async def contract(symbol, exchange="SMART"):
         return Stock(symbol, exchange, "USD", conId=1)
 
-    from app.core.contracts import contracts
+    from app.core.ib.contracts import contracts
 
     monkeypatch.setattr(contracts, "stock", contract)
 
@@ -660,8 +660,8 @@ def test_line_budget_releases_idle_lines_then_refuses(mkt_ib, monkeypatch):
     """IBKR allows 100 simultaneous lines per account: at the budget the
     longest-idle lingering line is cancelled to make room, and when every line
     is in use the request fails (503) instead of asking IB for one more."""
-    from app.core import market_data as md
     from app.core.errors import MarketDataError
+    from app.core.ib import market_data as md
 
     ib = mkt_ib()
     budget = md._LineBudget(2)
@@ -697,8 +697,8 @@ def test_a_fourth_book_takes_an_abandoned_line_never_one_being_polled(monkeypatc
     lines. Each time one of them moved to a new symbol its old book lingered 10 s,
     so IB rejected the new one (error 309) for 7-10 s. Between polls the books
     still in use are idle too and must not be the ones given up."""
-    from app.core import market_data as md
     from app.core.errors import MarketDataError
+    from app.core.ib import market_data as md
 
     log: list[tuple[str, int]] = []
 
@@ -752,7 +752,7 @@ def test_a_fourth_book_takes_an_abandoned_line_never_one_being_polled(monkeypatc
 
 
 def test_the_depth_pool_is_capped_at_ibs_limit():
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
 
     assert md.market_depth._budget is md.depth_lines
     assert md.depth_lines.limit == 3 and md.market_depth not in md.lines.pools
@@ -778,7 +778,7 @@ def test_a_refused_line_lowers_the_budget_and_frees_the_request(mkt_ib, monkeypa
     backend (70), several MCP servers (25 each) and TWS's own windows could add
     up to more. A refusal must stop this process asking for more, and must not
     leave a request that never fills holding a line for 30 s."""
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
 
     mkt_ib()
     budget = md._LineBudget(50)
@@ -823,7 +823,7 @@ def test_every_share_of_the_lines_fits_the_account_limit():
     import re
     from pathlib import Path
 
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
 
     mcp = Path(__file__).parents[2] / "mcp_server.py"
     share = int(re.search(r'IB_MAX_MKT_LINES", "(\d+)"', mcp.read_text()).group(1))
@@ -834,8 +834,8 @@ def test_a_refused_depth_line_backs_off_instead_of_asking_every_poll(monkeypatch
     """12-09: IB refused every book (error 309) while this backend held 1 of the 3 lines, and
     each poll asked again: 2,860 refused requests in 2.3 h. After a refusal the backend stays at
     the books it holds for DEPTH_BACKOFF (a book it holds keeps working), then asks IB once more."""
-    from app.core import market_data as md
     from app.core.errors import MarketDataError
+    from app.core.ib import market_data as md
 
     asked: list[int] = []
 
@@ -891,7 +891,7 @@ def test_a_refused_depth_line_backs_off_instead_of_asking_every_poll(monkeypatch
 
 
 def test_error_309_reaches_the_depth_budget(monkeypatch):
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
 
     assert md.depth_lines.refused in ib_connection.depth_full_callbacks  # wired at import
     seen = []
@@ -910,14 +910,14 @@ def test_a_lasting_depth_refusal_backs_off_longer_and_warns_once(monkeypatch, ca
     episode, back to the short wait and one warning."""
     import logging
 
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
 
     clock = [1000.0]
     monkeypatch.setattr(md.time, "monotonic", lambda: clock[0])
     budget = md._DepthBudget(3, 0.2, md.DEPTH_FULL)
     c = SimpleNamespace(conId=7, symbol="RKT")
     waits = []
-    with caplog.at_level(logging.DEBUG, logger="app.core.market_data"):
+    with caplog.at_level(logging.DEBUG, logger="app.core.ib.market_data"):
         for _ in range(7):  # refused at every re-probe, right after each wait ends
             budget.refused(c)
             waits.append(budget.backoff)
@@ -952,7 +952,7 @@ def test_a_depth_episode_ends_in_health_once_the_re_probe_is_not_refused(monkeyp
     (refusals 5, backoff_s 900). Once the re-probe after the wait draws no refusal for
     DEPTH_BACKOFF (the window in which a refusal still counts as the same episode) it reads 0 /
     DEPTH_BACKOFF; a refusal inside that window still continues the episode."""
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
 
     clock = [1000.0]
     monkeypatch.setattr(md.time, "monotonic", lambda: clock[0])

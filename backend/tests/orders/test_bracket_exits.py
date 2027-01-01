@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from ib_async import Order, OrderStatus, Stock, Trade
 
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.services.orders import bracket_exits
 from app.services.orders.order_service import order_service
 
@@ -46,7 +46,7 @@ def desk(monkeypatch):
     async def stock(symbol, exchange="SMART"):
         return SNDK
 
-    monkeypatch.setattr("app.core.contracts.contracts.stock", stock)
+    monkeypatch.setattr("app.core.ib.contracts.contracts.stock", stock)
 
     def install():
         tws = TWS()

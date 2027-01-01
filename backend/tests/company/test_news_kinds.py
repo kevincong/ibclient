@@ -1,9 +1,9 @@
-"""What kind of news a headline is (core/news_kinds.py)."""
+"""What kind of news a headline is (core/company/news_kinds.py)."""
 
 import pytest
 
-from app.core import news_feed
-from app.core.news_kinds import classify
+from app.core.company import news_feed
+from app.core.company.news_kinds import classify
 from tests.company.test_news_feed import NOW
 
 

@@ -6,8 +6,8 @@ from ib_async import Contract, Future, Index, Option, Stock
 
 from app.core import market_calendar
 from app.core.errors import NotFoundError
-from app.core.futures import FutureContract, Market
-from app.core.ib_connection import ib_connection, ib_request
+from app.core.ib.ib_connection import ib_connection, ib_request
+from app.core.market.futures import FutureContract, Market
 
 log = logging.getLogger(__name__)
 

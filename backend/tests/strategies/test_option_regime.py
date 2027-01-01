@@ -16,11 +16,11 @@ from ib_async.order import OrderStatus
 
 import main
 from app.core import market_calendar
-from app.core import option_math as om
-from app.core import option_strategies as strategies
-from app.core.contracts import contracts
-from app.core.ib_connection import ib_connection
-from app.core.market_data import option_data
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
+from app.core.ib.market_data import option_data
+from app.core.market import option_math as om
+from app.core.market import option_strategies as strategies
 from app.services.market.market_service import market_service
 from app.services.market.option_service import _years_to, option_service
 

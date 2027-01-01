@@ -3,23 +3,23 @@ import logging
 import time
 from datetime import UTC, datetime
 
-from app.core import ssr as ssr_rule
-from app.core.contracts import contracts
 from app.core.errors import (
     BadRequestError,
     MarketDataError,
     NotFoundError,
     UpstreamTimeoutError,
 )
-from app.core.ib_connection import ib_connection, ib_request
-from app.core.ib_numbers import bar_time, has, num
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection, ib_request
+from app.core.ib.ib_numbers import bar_time, has, num
+from app.core.ib.market_data import market_data, market_depth
+from app.core.ib.polling import poll_until
+from app.core.ib.tick_stream import tick_streams
+from app.core.market import ssr as ssr_rule
+from app.core.market.order_book import book_imbalance, microprice
+from app.core.market.trade_flow import Quote, Trade, flow_stats, relative_volume
 from app.core.market_calendar import NY, RTH_OPEN, now_ny
-from app.core.market_data import market_data, market_depth
-from app.core.order_book import book_imbalance, microprice
-from app.core.order_flow import Quote, Trade, flow_stats, relative_volume
-from app.core.order_tags import ORDER_REF
-from app.core.polling import poll_until
-from app.core.tick_stream import tick_streams
+from app.core.orders.order_tags import ORDER_REF
 
 log = logging.getLogger(__name__)
 
@@ -167,7 +167,7 @@ class MarketService:
         return result
 
     async def get_ssr(self, symbol: str) -> dict:
-        """SEC Rule 201 state of ``symbol`` (``app/core/ssr.py``) for ``day``: today on a trading
+        """SEC Rule 201 state of ``symbol`` (``app/core/market/ssr.py``) for ``day``: today on a trading
         day, else the next trading day (whose restriction can only come from the last session).
         From IB's regular-session daily bars: the previous two sessions, and today's bar so far
         once the regular session has opened (``today_low``). ``restricted`` is None (unknown) when
@@ -298,7 +298,7 @@ class MarketService:
             bid = _first_valid(ticker.bid)
             ask = _first_valid(ticker.ask)
             # the sizes at the touch (shares), only beside a price: the touch's lean predicts
-            # the next tick (L1 imbalance / microprice, `app/core/order_book.py`)
+            # the next tick (L1 imbalance / microprice, `app/core/market/order_book.py`)
             bid_size = num(getattr(ticker, "bidSize", None)) if bid is not None else None
             ask_size = num(getattr(ticker, "askSize", None)) if ask is not None else None
             last = _ticker_price(ticker)

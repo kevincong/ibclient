@@ -3,7 +3,7 @@
 ``python -m backtest execq [DAY ...]`` reads saved days of executions
 (``backtest/data/executions/DAY.json``, stock only) and, for every order whose fills
 carry an arrival quote (``arrivalBid`` / ``arrivalAsk``, the bid / ask streaming when
-the backend sent it: ``app/core/arrivals.py``), measures its cost against the arrival
+the backend sent it: ``app/core/orders/arrivals.py``), measures its cost against the arrival
 mid:
 
 - ``cost_bp`` = signed distance of the order's average fill price from the arrival
@@ -29,7 +29,7 @@ owner's long counts as a close). On 11-30..12-03 gap continuation's 15:55 closes
 Arrivals older than ``STALE_S`` seconds are counted, not measured: the line may have
 moved since.
 
-Stop fills: an order whose fills carry ``stopOrderType`` / ``stopPrice`` (``app/core/stop_fills.py``:
+Stop fills: an order whose fills carry ``stopOrderType`` / ``stopPrice`` (``app/core/orders/stop_fills.py``:
 the stop level TWS last reported before the fill, a trail's ratcheted ``trailStopPrice``) is
 measured against that level: ``stop_bp`` = side x (fill - stop) / stop in bp, positive = filled
 past the stop (paid), and ``stop_usd`` = shares x that distance; grouped by owner and by stop

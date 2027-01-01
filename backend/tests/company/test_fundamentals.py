@@ -10,7 +10,7 @@ import pytest
 from backtest.sources import fundamentals as build
 from fastapi.testclient import TestClient
 
-from app.core import fundamentals as rules
+from app.core.company import fundamentals as rules
 from app.core.errors import BadRequestError, NotFoundError
 from app.services.company import fundamentals_service as service_module
 from app.services.company.fundamentals_service import FundamentalsService

@@ -6,7 +6,7 @@ import pytest
 from eventkit import Event
 from ib_async.objects import ScanDataList
 
-from app.core import ib_connection as ibc
+from app.core.ib import ib_connection as ibc
 from app.services.market import watchlist_service as ws
 from tests.conftest import api_request
 

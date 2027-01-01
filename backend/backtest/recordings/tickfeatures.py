@@ -10,7 +10,7 @@ at or before it (nothing later), plus forward returns kept apart as labels:
   size-weighted microprice minus the mid, in bp of the mid; ``quote_age_s``; ``quote_updates`` in the
   second. A crossed, locked or one-sided quote doesn't replace the last good one;
 - trade flow in the second: ``buy_vol`` / ``sell_vol`` (reported prints classified as
-  ``app.core.order_flow.classify_trades`` does: Lee-Ready against the quote prevailing at the print, at most
+  ``app.core.market.trade_flow.classify_trades`` does: Lee-Ready against the quote prevailing at the print, at most
   2 s old, else the tick test), ``unreported_vol`` (mostly odd lots: IB flags every one), ``prints``;
 - rolling: ``flow_imb_5`` / ``flow_imb_30`` = (buy - sell) / (buy + sell) volume over the last 5 / 30 s
   (empty when nothing traded), ``ret_5`` / ``ret_30`` = the mid's move over the last 5 / 30 s, bp;
@@ -28,8 +28,8 @@ import os
 from bisect import bisect_right
 from datetime import date, datetime
 
+from app.core.market.trade_flow import MAX_QUOTE_AGE
 from app.core.market_calendar import NY, RTH_OPEN, is_trading_day, rth_close
-from app.core.order_flow import MAX_QUOTE_AGE
 from backtest.recordings import ticks as T
 
 QUOTE_AGE_S = MAX_QUOTE_AGE.total_seconds()

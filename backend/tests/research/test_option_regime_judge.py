@@ -11,7 +11,7 @@ pytest.importorskip("numpy")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "research" / "judges"))
 import option_regime_judge as judge
 
-from app.core import option_math as om
+from app.core.market import option_math as om
 
 
 def pricer(**x):

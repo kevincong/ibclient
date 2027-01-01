@@ -10,7 +10,8 @@ import os
 from datetime import date
 from functools import lru_cache
 
-from app.core import fundamentals, paths
+from app.core import paths
+from app.core.company import fundamentals
 from app.core.errors import BadRequestError, NotFoundError
 from app.core.market_calendar import now_ny
 

@@ -41,7 +41,7 @@ from backtest.daily import futures_sim as sim  # noqa: E402
 from backtest.sources import futures_data as fd  # noqa: E402
 from backtest.sources import futures_vendor as fv  # noqa: E402
 
-from app.core import futures as fut  # noqa: E402
+from app.core.market import futures as fut  # noqa: E402
 
 DATA_ROOT = os.environ.get("BACKTEST_DATA") or os.path.join(BACKEND, "backtest", "data")
 DATA = os.path.join(DATA_ROOT, "futures")
@@ -161,7 +161,7 @@ def stats(res, label):
 
 def once():
     paths = [__file__, *(f"{BACKEND}/backtest/{n}.py" for n in ("futures_vendor", "futures_sim", "futures_data"))]
-    paths += [f"{BACKEND}/app/core/futures.py", *sorted(filter(os.path.isfile, glob.glob(f"{VENDOR}/*")))]
+    paths += [f"{BACKEND}/app/core/market/futures.py", *sorted(filter(os.path.isfile, glob.glob(f"{VENDOR}/*")))]
     for p in paths:
         h = hashlib.sha256()
         with open(p, "rb") as f:

@@ -17,7 +17,7 @@ from ib_async import Option, Stock
 import utils
 import utils.client as client
 from app.core.errors import NotFoundError
-from app.core.order_tags import ORDER_REF
+from app.core.orders.order_tags import ORDER_REF
 from app.services.orders import position_service as position_mod
 from app.services.orders.position_service import position_service
 from tests.orders.test_close_safety import broker as ib_broker  # noqa: F401

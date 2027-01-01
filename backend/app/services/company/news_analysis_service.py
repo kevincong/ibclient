@@ -16,7 +16,7 @@ from typing import Any
 
 from app.core import clock, paths
 from app.core.errors import ModelUnavailableError
-from app.core.ib_connection import account_mode, ib_connection
+from app.core.ib.ib_connection import account_mode, ib_connection
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ class NewsAnalysisService:
                 if self._failed_at is not None and time.monotonic() - self._failed_at < RETRY_S:
                     raise ModelUnavailableError("FinBERT unavailable (see backend.log)")
                 try:
-                    from app.core.finbert import FinBert
+                    from app.core.company.finbert import FinBert
 
                     self._finbert = await asyncio.to_thread(FinBert)
                 except Exception as e:

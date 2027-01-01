@@ -7,11 +7,12 @@ from datetime import UTC, datetime
 
 from ib_async import IB, OrderStatus, TradeLogEntry
 
-from app.core import clock, conn_events
+from app.core import clock
 from app.core.config import get_connection_settings
 from app.core.errors import NotConnectedError, PaperOnlyError, UpstreamTimeoutError
+from app.core.ib import conn_events
 from app.core.market_calendar import NY
-from app.core.order_tags import ORDER_REF, paper_only
+from app.core.orders.order_tags import ORDER_REF, paper_only
 
 log = logging.getLogger(__name__)
 
@@ -236,7 +237,7 @@ class IBConnection:
         ib.errorEvent += self._on_error
         ib.streamErrorEvent += self._on_stream_error
         # Imported here, not at the top: stop_fills imports market_data, which imports this module.
-        from app.core import stop_fills
+        from app.core.orders import stop_fills
 
         ib.execDetailsEvent += stop_fills.on_exec  # where each live stop fill stood
         self.ib = ib

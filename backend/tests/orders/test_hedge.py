@@ -1,4 +1,4 @@
-"""Hedge suggestions for the dashboard's Protect card (core/hedge_math.py,
+"""Hedge suggestions for the dashboard's Protect card (core/orders/hedge_math.py,
 services/orders/hedge_service.py, GET /positions/hedge/{symbol})."""
 
 import asyncio
@@ -8,8 +8,8 @@ from datetime import date, timedelta
 
 import pytest
 
-from app.core import hedge_math
 from app.core.errors import BadRequestError
+from app.core.orders import hedge_math
 from app.services.orders import hedge_service as hedge_mod
 from conftest import api_request
 
