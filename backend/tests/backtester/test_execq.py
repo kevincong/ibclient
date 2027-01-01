@@ -172,7 +172,7 @@ def test_short_sales_follow_the_account_position_and_get_their_ssr_line(tmp_path
         fill("e", 5, "SLD", 5, "09:55", symbol="CALM"),  # now flat -> short
     ]
     rows = execq.order_rows(fills)
-    execq.mark_short_sales(rows, fills, prior)
+    execq.mark_short_sales(rows, prior)
     short = {r["order"]: r["short"] for r in rows}
     assert short == {1: False, 2: False, 3: True, 4: False, 5: True}
     text = execq.report(fills, {}, prior, _ssr_book(tmp_path))

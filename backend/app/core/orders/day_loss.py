@@ -82,7 +82,7 @@ def refuse_new(ib, orders: list[tuple]) -> None:
 
 
 class Watch:
-    """Follows IB's daily P&L against the limit; fed every few seconds by ``services/day_loss_watch``."""
+    """Follows IB's daily P&L against the limit; fed every few seconds by ``services/orders/day_loss_watch``."""
 
     def __init__(self) -> None:
         self.now: dict | None = None  # the account nearest its limit, as last read

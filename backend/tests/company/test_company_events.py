@@ -65,14 +65,14 @@ def shorts(tmp_path, monkeypatch):
     files = {"20261030": count(AAPL=(100, 50), GONE=(9, 3)), "20261113": count(AAPL=(150, 50)),
              "20261130": count(AAPL=(120, 60), SPY=(5, 1))}  # fmt: skip
     asked, said = [], []
+    folder = tmp_path / "short_interest"  # its own: ``saved`` writes earnings files beside it
+    folder.mkdir()
 
     def load(today):
-        return short_interest.update(
-            str(tmp_path), today, finra(files, asked), said.append, pause=0
-        )
+        return short_interest.update(str(folder), today, finra(files, asked), said.append, pause=0)
 
     assert load(date(2026, 12, 14)) == 3
-    return si.ShortInterestService(str(tmp_path)), load, asked, said, files
+    return si.ShortInterestService(str(folder)), load, asked, said, files
 
 
 def test_the_load_steps_back_over_a_holiday_and_asks_once(shorts):

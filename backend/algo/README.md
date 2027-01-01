@@ -325,7 +325,7 @@ distance, capped at $1,500 notional:
   from breakeven. By default IB does this itself: the entry bracket's stop is
   an IB *adjustable stop* that IB converts at +0.5× stop into a trailing stop
   starting at break-even **after all costs** (both commissions, half the
-  quoted spread at entry, 2 bp slippage; `app/core/costs.breakeven_stop`) and
+  quoted spread at entry, 2 bp slippage; `app/core/orders/costs.breakeven_stop`) and
   trailing 1× stop width behind the high. When the costs reach past +0.5×
   stop (a 1-share position), IB converts later, just past them. A **short**
   converts as soon as price is a tick past the all-cost line
@@ -447,7 +447,7 @@ TSLA/NVDA/AMD/META/QQQ/SPY), then buys the first close above the range high
 confirmed by volume (≥1.2× the range's average bar volume). Sizing is from
 fixed dollar risk (default $15) with the stop at the range midpoint, capped
 at $1,500 notional. Ladder: break-even at +1R (after all costs: both
-commissions, the exit's half-spread and 2 bp, `app/core/costs.breakeven_stop`;
+commissions, the exit's half-spread and 2 bp, `app/core/orders/costs.breakeven_stop`;
 it waits while the price hasn't cleared them), trailing (one R wide) at +2R.
 One attempt per symbol per day, saved in `logs/orb.day.json` so a restart keeps
 it (without the file, today's ORB buys in the fills stand in); entries end 11:30; flat by 15:55 (a close that

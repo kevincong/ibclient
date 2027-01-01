@@ -444,7 +444,7 @@ class Expectation:
     # First day (YYYY-MM-DD) of the configuration this is written for: trades entered and days
     # before it are left out of the checks, so a changed algo starts a new judge set ("" = all).
     since: str = ""
-    # ``env_fingerprint`` of the algo's pinned ``run_env`` (app/services/algo_service.ALGOS) this was
+    # ``env_fingerprint`` of the algo's pinned ``run_env`` (app/services/algos/algo_service.ALGOS) this was
     # written for. A test fails when the registry's run_env no longer matches: a new configuration
     # (symbols, universe, a rule switched on) needs a re-set expectation with a new ``since``, or a
     # comment here saying why the old one still holds. ("" = not pinned.)

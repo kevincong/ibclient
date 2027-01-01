@@ -69,7 +69,7 @@ def summarize(trades: list[dict], open_rows: list[dict] | None = None) -> dict:
         "gross_bps": round((net + fees) / notional * 1e4, 2) if notional else None,
         "fee_bps": round(fees / notional * 1e4, 2) if notional else None,
         # Symbols bought a few whole shares at a time: sizes, fees and spreads
-        # are distorted (often a split-adjusted price: see data.py).
+        # are distorted (often a split-adjusted price: see bars.py).
         "thin_symbols": thin,
         "avg_trade": round(net / len(trades), 2) if trades else None,
         "avg_win": round(sum(wins) / len(wins), 2) if wins else None,

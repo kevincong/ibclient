@@ -16,6 +16,7 @@ from ib_async import Option, Stock
 
 import utils
 import utils.client as client
+from app.core import clock
 from app.core.errors import NotFoundError
 from app.core.orders.order_tags import ORDER_REF
 from app.services.orders import position_service as position_mod
@@ -86,12 +87,12 @@ def lagging(ib_broker, monkeypatch):  # noqa: F811
 
     def install(shown, held, ago):
         monkeypatch.setattr(position_mod, "POSITIONS_LAG_S", 0.1)
-        ib, filled = ib_broker(shown), datetime.now(UTC) - timedelta(seconds=ago)
+        ib, filled = ib_broker(shown), clock.now(UTC) - timedelta(seconds=ago)
         option = Option("AAPL", "20261218", 200, "C", "SMART", conId=999)
-        fills = [(AAPL, filled), (AAPL, filled - timedelta(hours=1)), (option, datetime.now(UTC))]
+        fills = [(AAPL, filled), (AAPL, filled - timedelta(hours=1)), (option, clock.now(UTC))]
         ib.fills = lambda: [SimpleNamespace(contract=c, time=t) for c, t in fills]
         late = filled + timedelta(seconds=0.1)
-        ib.positions = lambda: held if datetime.now(UTC) >= late else shown
+        ib.positions = lambda: held if clock.now(UTC) >= late else shown
         return ib
 
     return install

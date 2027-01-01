@@ -4,7 +4,7 @@ IB adjusts past bars for every later split: before a 1-for-10 reverse split it m
 divides the volumes by 10. Real volumes are whole shares, so what makes a stretch of volumes whole again is the
 factor: one decimal before a 1-for-10, multiples of ten before a 10-for-1. No outside data needed.
 
-It matters for more than sizes and fees (see data.py). A filter such as "price >= $5" on adjusted prices looks
+It matters for more than sizes and fees (see bars.py). A filter such as "price >= $5" on adjusted prices looks
 into the future: LCID reads $33 in March 2024 and passes, but it traded at $3.30. It reads $33 only because it
 fell far enough to need a reverse split in 2025, so the filter fills a universe with later losers.
 

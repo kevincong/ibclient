@@ -57,13 +57,11 @@ from utils import session as market_session
 # isort: split
 from backtest.performance import scorecard
 
+from app.core import paths
 from app.core.market_calendar import NY, is_trading_day
 from app.core.orders.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION
 
-ENV_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-    ".env",
-)
+ENV_PATH = str(paths.ENV)
 CHANNELS = ("fills", "highlights", "alerts", "claude")
 POLL_SECONDS = float(os.environ.get("DN_POLL_SECONDS", "5"))
 HIGHLIGHT_HOURS = range(*[int(x) for x in os.environ.get("DN_HIGHLIGHT_HOURS", "4,21").split(",")])

@@ -1,11 +1,12 @@
 import json
 import os
-from pathlib import Path
 
 from dotenv import load_dotenv
 
-CONFIG_PATH = Path(__file__).parent.parent.parent / "config.json"
-ENV_PATH = Path(__file__).parent.parent.parent.parent / ".env"
+from app.core import paths
+
+CONFIG_PATH = paths.BACKEND / "config.json"
+ENV_PATH = paths.ENV
 
 # Environment overrides (IB_MODE, IB_HOST, ...) may live in the repo-root .env;
 # real environment variables take precedence over it.

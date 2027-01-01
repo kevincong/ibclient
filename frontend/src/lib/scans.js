@@ -1,6 +1,6 @@
 // Scans the watchlist can show. Except top trade rate (what the old list and the
 // top-trade-rate algo use), each is filtered like the Scan Recorder
-// (backend/backtest/scans.py CORE: price > $5, average volume > 1M, market cap
+// (backend/backtest/recordings/scans.py CORE: price > $5, average volume > 1M, market cap
 // > $1B), so the dashboard shows the lists the algos are tested on.
 const CORE = 'price_above=5&avg_volume_above=1000000&market_cap_above_m=1000'
 

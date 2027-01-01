@@ -79,7 +79,7 @@ CATALOG: list[Dataset] = [
     ),
     _rec(
         "news_escalation",
-        "the news algo's questions to Claude, the answers and what they cost (utils/second_look.py)",
+        "the news algo's questions to Claude, the answers and what they cost (app/services/company/news_analysis_service.py)",
         sensitive=True,
     ),
     _rec("book", "1-s Level 2 books of the scanner names (book_recorder)"),

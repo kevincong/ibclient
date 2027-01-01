@@ -11,7 +11,7 @@ dashboard, both off until the owner turns one on; until then every algo trades i
     a steadier total. More for those that did well lately was tested beside it and lost.
 
 The two are multiplied, kept within the algo's own bounds and under one ceiling. Only purchases ask; no
-exit or stop depends on it. Pure: ``services/allocator_service`` reads the data and keeps the settings.
+exit or stop depends on it. Pure: ``services/algos/allocator_service`` reads the data and keeps the settings.
 """
 
 from collections.abc import Mapping
