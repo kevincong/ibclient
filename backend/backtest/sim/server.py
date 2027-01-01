@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from app.core import allocator, clock
 from app.core.errors import AppError
-from app.core.market import trade_flow as order_flow
+from app.core.market import trade_flow
 from app.core.market_calendar import NY, session, sessions_before
 from app.core.orders.price_ticks import round_to_tick
 from app.models.order_models import (
@@ -328,7 +328,7 @@ class SimBackend:
             SimpleNamespace(date=datetime.fromisoformat(str(b["date"])), volume=b["volume"])
             for b in bars
         ]
-        got = order_flow.relative_volume(seen)
+        got = trade_flow.relative_volume(seen)
         if got is None:
             raise ApiError(503, f"No volume to compare for {symbol}")
         return {"symbol": symbol, **got}

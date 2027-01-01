@@ -30,7 +30,8 @@ timeline
 | Mid to late November 2026 | Options, the backtester, research data recorders, S3 copy, Discord alerts, CI, public repository with a setup guide |
 | Early December 2026 | Research process with rules fixed before looking, Python 3.15, better exits, backtests on recorded order books |
 | 22 to 26 December 2026 | Trading agents (Claude decides, paper only), research team of agents, day loss limit, size allocator, company figures from SEC filings |
-| 27 to 29 December 2026 | Futures market data and a shadow trend rule (no orders), news analysis shared by every algo, performance calendar |
+| 27 to 31 December 2026 | Futures market data and a shadow trend rule (no orders), news analysis shared by every algo, performance calendar, a pullback rule for top trade rate |
+| 1 January 2027 | The code sorted into folders by subject: tests, recorders, backtester, services and core |
 
 ### What comes next
 
@@ -50,7 +51,7 @@ Planned, not promised.
 | **Algos** | Strategies as separate processes, each managing only what it opened | [`backend/algo/`](../backend/algo/README.md) |
 | **Trading agents** | Claude reads filings and results and decides, within limits code checks (in development) | [`backend/agents/`](../backend/agents/README.md) |
 | **Backtester** | Runs the same algo code on a simulated broker and clock | [`backend/backtest/`](../backend/backtest/README.md) |
-| **Data recorders** | Save what the broker can't give back: ticks, order books, scanner lists, quotes | `backend/algo/utils/` ([data](data.md)) |
+| **Data recorders** | Save what the broker can't give back: ticks, order books, scanner lists, quotes | `backend/algo/tools/` ([data](data.md)) |
 | **Safety** | Protective stops at the broker, day loss limit, allocator, paper-only agents, kill switches | `backend/app/core/` |
 | **Research** | Registered tests, judges and the research team's roles | `research/` |
 | **MCP server** | Lets Claude read the account and place orders you confirm | [MCP server](mcp-server.md) |

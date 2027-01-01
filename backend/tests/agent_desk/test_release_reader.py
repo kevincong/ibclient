@@ -1,4 +1,4 @@
-"""The Release Reader (algo/utils/release_reader.py, agents/release.py): which results releases Claude gets
+"""The Release Reader (algo/release_reader_algo.py, agents/release.py): which results releases Claude gets
 to read, what it is shown, what is written down and what the calls came to.
 The orders are in test_release_orders.py."""
 

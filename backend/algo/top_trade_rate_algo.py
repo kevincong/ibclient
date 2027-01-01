@@ -424,7 +424,6 @@ class ActivePosition:
     scale_skipped: bool = False  # too small to scale out of: rides the trail whole
     # Journal bookkeeping
     initial_shares: int = 0
-    entry_order_id: int | None = None
     category: str | None = None
     high_price: float = 0.0  # best/worst price seen while held (MFE/MAE)
     low_price: float = 0.0
@@ -1813,7 +1812,6 @@ class TopTradeRateAlgo:
             stop_pct=stop_pct,
             last_market_price=fill_price,
             hard_stop_id=hard_stop_id,
-            entry_order_id=result.get("orderId"),
             category=category,
             native=native,
             tp_id=tp_id,
@@ -1883,7 +1881,6 @@ class TopTradeRateAlgo:
             entry_time=now_ny(),
             stop_pct=stop_pct,
             last_market_price=fill_price,
-            entry_order_id=result.get("orderId"),
             category=category,
             soft=True,
             soft_stop=soft_stop,

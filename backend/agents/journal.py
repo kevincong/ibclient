@@ -19,11 +19,12 @@ import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from app.core import paths
 from app.core.market_calendar import NY
 
 log = logging.getLogger(__name__)
 
-DIR = Path(__file__).resolve().parents[1] / "backtest" / "data" / "agent_desk"
+DIR = paths.DATA / "agent_desk"
 
 
 class Journal:

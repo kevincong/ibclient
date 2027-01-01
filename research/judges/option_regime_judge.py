@@ -13,7 +13,7 @@ clipped to +-2.5. The index is a variance-swap rate, above the at-the-money vol 
 that smile implies), so there is no free level. b, c: SPY / QQQ 0.18, 0.05; GLD 0, 0.04; TLT 0.05, 0.04. Checked before
 any strategy is run (--stage price) against CBOE's PUT index, which is built from real option prices.
 
-SIMULATION. The algo's own code picks the regime and the structure (app/core/trend_regime, option_strategies); its
+SIMULATION. The algo's own code picks the regime and the structure (app/core/market/trend_regime, option_strategies); its
 gates, narrowing to the $300 budget, caps and exits are re-stated here (a test compares the constants). Each trade is
 priced at TODAY's level of the ETF (a constant factor per trade), because the budget, the $1 strikes and the fees
 are dollars: this asks what today's algo would have met. (So the levels of the last day are in every trade's size, never

@@ -77,7 +77,7 @@ class SimParams:
     # rounded to whole ticks. Fitted to 10,578 real NBBO quotes on 296 symbols
     # (2026-11-17): median 6.6 bps vs 7.2 real (the old 1.5 + 0.05 x range,
     # without the liquidity term, gave 3.9 and half the real width on thin names).
-    # Minutes with real quotes in the data folder (1min_bidask, see data.py) use their
+    # Minutes with real quotes in the data folder (1min_bidask, see bars.py) use their
     # average spread (+ spread_bps) instead. real_spreads=0: the model everywhere.
     real_spreads: bool = True
     spread_bps: float = 0.0

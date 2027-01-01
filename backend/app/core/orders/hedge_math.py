@@ -1,4 +1,4 @@
-"""Pure math behind the dashboard's hedge suggestions (``services/hedge_service``):
+"""Pure math behind the dashboard's hedge suggestions (``services/orders/hedge_service``):
 ATR for a volatility-sized stop, and beta / correlation for a market hedge.
 
 Bars are dicts with ``date`` / ``high`` / ``low`` / ``close`` (the backend's

@@ -255,7 +255,7 @@ class MonthEndTreasuryAlgo:
         else:
             log(f"[{SYMBOL}] exit unfilled ({why}); retrying next cycle")
 
-    async def _book_exit_moc(self, exit_day: date) -> None:
+    async def _book_exit_moc(self) -> None:
         """The exit MOC's fill: log its realized P&L and drop the shares from the ledger."""
         if not self._exit_moc or not self._exit_moc[1]:
             return
@@ -283,7 +283,7 @@ class MonthEndTreasuryAlgo:
             if state and not state.get("done"):
                 await self._settle_entry(day, state, now)
                 return
-        await self._book_exit_moc(exit_day)
+        await self._book_exit_moc()
         held = await self._held()
         if held is None:
             return

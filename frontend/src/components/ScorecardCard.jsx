@@ -8,7 +8,7 @@ import { Badge, Card, Empty, Spinner } from './ui'
 const th = 'px-3 py-2 font-medium whitespace-nowrap'
 const td = 'px-3 py-2 whitespace-nowrap'
 const CHECK = { OK: 'gain', OUTSIDE: 'loss', WAIT: 'neutral' }
-// backtest/reconcile.check's lines, by their start
+// backtest/performance/reconcile.check's lines, by their start
 const CHECK_NAME = [
   ['real net per trade', 'net/trade'],
   ['real trades per day', 'trades/day'],
@@ -28,7 +28,7 @@ const soFar = (r) => ({
 
 /** Net per trade so far vs the expectation written down before the paper run. Both at Fixed
  * fees: the expectations were written under Fixed, so a plan change can't pass for an edge
- * change (backtest/reconcile.round_trips). The tooltip has what IB charged and the net at
+ * change (backtest/performance/reconcile.round_trips). The tooltip has what IB charged and the net at
  * Tiered from each fill's liquidity: the live account's plan, whatever paper bills. */
 function PerTrade({ row }) {
   const exp = row.expectation
@@ -64,7 +64,7 @@ function Checks({ checks }) {
 }
 
 /** TWS shows another figure for the day: in the account's currency, with every trade and the open
- * positions' move. This says how the two fit together (backtest/scorecard.account_today). */
+ * positions' move. This says how the two fit together (backtest/performance/scorecard.account_today). */
 export function TwsFigure({ account: a }) {
   const usd = (v) => money(v, { sign: true })
   return (

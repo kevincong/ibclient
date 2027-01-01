@@ -129,7 +129,7 @@ dashboard card. None has passed the bar for more than paper trading.
 
 | Algo | Style | Horizon | Verdict from its own tests |
 |---|---|---|---|
-| `top_trade_rate` | Order book | Intraday | Entries on Level 2 imbalance; the measured edge (~0.03) is smaller than the spread cost |
+| `top_trade_rate` | Momentum pullback | Intraday | On paper since 31 December 2026 without a backtest; the order book rule it replaced lost |
 | `orb` | Opening-range breakout | Intraday | Kept on paper to compare real fills with the simulator; lost in every backtest period |
 | `vwap_reversion` | VWAP breakout | Intraday | Beat the rule it replaced on unseen days, but only about breaks even after costs |
 | `gap_continuation` | Momentum | Intraday | Buying gap-ups lost in every test; selling gap-downs short broke even over 2022-26 |
@@ -276,13 +276,17 @@ The same pages are mirrored to the repository's **Wiki** tab on every push to `m
 
 ```
 backend/
-  app/                FastAPI app: api/ (thin routes), core/ (IB session, market data, math),
-                      models/ (request models), services/ (business logic)
-  algo/               the trading algos (HTTP clients) + utils/ (client, ledger, runtime,
-                      recorders, Discord notifier); private/ is git-ignored, for your own
+  app/                FastAPI app: api/ (thin routes), models/ (request models), and by subject
+                      core/ (ib, orders, market, company) and services/ (orders, market,
+                      company, algos)
+  algo/               the trading algos (HTTP clients)
+    utils/            what they share: backend client, ownership ledger, runtime, indicators
+    tools/            programs that never trade: the recorders and the Discord notifier
+    private/          git-ignored, for your own algos
   agents/             trading agents that run on Claude (in development, paper only)
-  backtest/           the backtester: simulated backend, clock, broker, data fetch, reports
-  tests/              pytest suite (no IBKR needed)
+  backtest/           the backtester: sim/ (simulated backend, clock, broker), sources/ (data from
+                      outside), recordings/, daily/ (daily-close strategies), performance/ (scorecard)
+  tests/              pytest suite (no IBKR needed), in folders by subject
   main.py             API entry point          mcp_server.py   MCP server for Claude
   config.json         IBKR connection settings
 research/             registered tests, their judges and the research team's roles
@@ -298,8 +302,7 @@ Dockerfile            the backend API only (see docs/setup.md)
 ```bash
 pip install -r requirements-dev.txt
 pytest                              # no IBKR needed
-ruff check backend && ruff format --check backend
-cd frontend && npm run lint && npm run build
+scripts/ci_check.sh --frontend      # everything CI checks: lint, types, tests with coverage, the dashboard
 ```
 
 New algo code must read time through `utils.now_ny()` / `clock.monotonic()` and sleep through
