@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read  # the jobs only read the code
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -21,7 +24,7 @@ jobs:
       - run: ruff check backend scripts research/judges research/agents research/check_registry.py
       - run: ruff format --check backend scripts
       - run: mypy  # the gated modules in mypy.ini; known-error modules are listed there and skipped
-      - run: coverage run -m pytest  # no IBKR needed: mocked backend + in-process ASGI
+      - run: coverage run -m pytest -n 4 --dist worksteal  # the runner's four cores; no IBKR needed: mocked backend + in-process ASGI
       - run: coverage combine -q
       - run: coverage report  # per file; fails under .coveragerc's fail_under
 

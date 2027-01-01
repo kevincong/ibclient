@@ -8,6 +8,9 @@ on:
     - cron: "0 10 * * 1"  # Mondays 10:00 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read  # the jobs only read the code
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -25,6 +28,6 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: pytest
+      - run: pytest -n 4 --dist worksteal
         env:
           TEST_CLOCK_SHIFT_DAYS: ${{ matrix.days }}
