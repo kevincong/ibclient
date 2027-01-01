@@ -73,6 +73,27 @@ def test_the_real_registry_is_valid_and_lists_every_judge():
     assert reg.check() == []
 
 
+def test_a_row_may_list_several_scripts_and_each_must_exist(tmp_path):
+    reg = _registry()
+    judges = tmp_path / "judges"
+    judges.mkdir()
+    for name in ("a_judge.py", "b_judge.py"):
+        (judges / name).write_text("")
+    path = tmp_path / "REGISTRY.md"
+
+    def problems(script: str) -> list[str]:
+        head = "| " + " | ".join(reg.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+        row = f"| R1 | 2026-11-28 | q | d | 1 | yes | FAIL | e | {script} |\n"
+        path.write_text(f"<!-- registry:start -->\n{head}{row}<!-- registry:end -->\n")
+        return [p for p in reg.check(str(path), str(judges)) if "judges/" in p]
+
+    assert problems("judges/a_judge.py, judges/b_judge.py") == []
+    assert problems("judges/a_judge.py") == ["judges/b_judge.py is not listed in any row"]
+    assert problems("judges/a_judge.py, judges/b_judge.py, judges/c.py") == [
+        "R1: script judges/c.py does not exist"
+    ]
+
+
 def test_the_registry_checker_catches_each_kind_of_mistake(tmp_path):
     reg = _registry()
     judges = tmp_path / "judges"
