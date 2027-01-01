@@ -5,7 +5,7 @@ ledger shrank to the 5 left after its close, and its next run adopted, stopped a
 import asyncio
 
 import pytest
-import soxl_soxs_momentum_algo as sx
+import soxl_after_fall_algo as sx
 
 import utils.ledger as ledger
 from tests.algo_shared.test_close_own_shares import CLOSES, STOP_ID, SYM, hold, make  # noqa: F401

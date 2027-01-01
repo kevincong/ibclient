@@ -356,7 +356,7 @@ def test_orb_logs_a_1555_close_at_its_fills_reported_after_the_close(broker, mon
 def test_vwap_reversion_logs_a_stop_exit_at_the_fills(broker, monkeypatch):
     """12-07: DIA's broker stop filled at 506.54 while the last position price seen was 506.91; the exit
     line (read by pnl_check) carries the fill, the estimate only without fills."""
-    import vwap_reversion_algo as vr
+    import vwap_breakout_algo as vr
 
     monkeypatch.setattr(vr, "now_ny", lambda: FAKE_NOW.replace(hour=13, minute=40))
     algo = vr.VwapReversionAlgo()
@@ -392,7 +392,7 @@ def test_soxl_logs_its_exit_net_from_the_fills(broker, monkeypatch):
     """12-07: SOXS bought 18 @ 52.77 (commission 1.00), sold @ 53.11 (1.02): IB's realized P&L on the
     closing fill is +4.10. The old line, from the position's average cost (52.8256: IB books the entry
     commission into it), read +5.12, $1 under gross. A disaster stop's exit is logged too."""
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW.replace(hour=11))
     monkeypatch.setattr(sx, "EXIT_PNL_READS", 1)
@@ -432,7 +432,7 @@ def test_soxl_logs_its_exit_net_from_the_fills(broker, monkeypatch):
 
 
 def test_soxl_waits_briefly_for_a_closing_fills_report(broker, monkeypatch):
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW.replace(hour=11))
     algo = sx.SoxlSoxsMomentumAlgo()
@@ -481,7 +481,7 @@ def _old_soxl_rule(sx, monkeypatch):
 def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
     """Hysteresis (strong ROC to enter, weaker to stay), the entry spread gate,
     ask-priced buys, and the minimum-hold deferral of regime flips."""
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     _old_soxl_rule(sx, monkeypatch)
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
@@ -565,7 +565,7 @@ def test_soxl_hysteresis_gates_and_min_hold(broker, monkeypatch):
 )
 def test_soxl_missing_or_old_bars_are_not_a_signal(broker, monkeypatch, bars, age_min, stale):
     """Unknown holds: no entry, no regime exit. The stop still works."""
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     _old_soxl_rule(sx, monkeypatch)
     clock = [FAKE_NOW]
@@ -599,7 +599,7 @@ def test_soxl_missing_or_old_bars_are_not_a_signal(broker, monkeypatch, bars, ag
 
 def test_soxl_an_unknown_read_restarts_the_confirmation(broker, monkeypatch):
     """One bad read between two good ones: the flip needs two good ones in a row."""
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     _old_soxl_rule(sx, monkeypatch)
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
@@ -1174,7 +1174,7 @@ def test_pairs_stat_arb_divergence_entry_and_convergence_exit(broker, monkeypatc
 def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
     """Persistent buy-side depth imbalance opens a scalp (with a disaster
     stop); the bid reaching the target exits via cancel-then-sell."""
-    import order_flow_imbalance_algo as ofi
+    import turn_day_algo as ofi
 
     monkeypatch.setattr(ofi, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(ofi, "SYMBOLS", ["SPY"])
@@ -1224,7 +1224,7 @@ def test_order_flow_imbalance_scalp_lifecycle(broker, monkeypatch):
 
 def _ofi_scalp(broker, monkeypatch, shares=10, entry=500.0):
     """An order-flow algo holding ``shares`` of SPY behind a resting disaster stop."""
-    import order_flow_imbalance_algo as ofi
+    import turn_day_algo as ofi
 
     monkeypatch.setattr(ofi, "now_ny", lambda: FAKE_NOW)
     algo = ofi.OrderFlowImbalanceAlgo()
@@ -1431,7 +1431,7 @@ def test_top_trade_rate_flatten_closes_only_its_own_symbols(broker, monkeypatch)
 
 
 def test_news_sentiment_scoring():
-    from news_sentiment_algo import score_sentiment
+    from news_algo import score_sentiment
 
     assert score_sentiment("Acme shares jumps on the open") == (2, False)
     # Report wording amplifies the score x1.5 (rounded away from zero).
@@ -1444,7 +1444,7 @@ def test_news_sentiment_lifecycle(broker, monkeypatch):
     """Existing headlines are baselined (never traded) -> fresh bullish news
     opens a long -> +$3/share arms a broker trail floored at entry+$3 ->
     fresh bearish news force-exits, cancels the trail, starts a cooldown."""
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(nsa, "SYMBOLS", ["AAPL"])
@@ -1501,7 +1501,7 @@ def test_news_sentiment_logs_an_outside_close_at_the_fills(broker, monkeypatch):
     """12-04: UNH's broker trail filled at 367.34 on the opening print while the last price
     seen was 369.13; the exit line (read by pnl_check) carries the fill, the estimate only
     without fills, and never another algo's fill."""
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     lines = []
     monkeypatch.setattr(nsa, "log", lines.append)
@@ -1541,7 +1541,7 @@ def test_news_sentiment_logs_an_outside_close_at_the_fills(broker, monkeypatch):
 def test_news_sentiment_reads_headline_times_as_utc(monkeypatch):
     """IB stamps headlines in UTC. Read as New York time, a 4-hour-old
     headline looked 1 hour in the future and passed the age gate."""
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)  # 10:00 New York = 14:00 UTC
     algo = nsa.NewsSentimentAlgo()
@@ -1555,7 +1555,7 @@ def test_news_sentiment_partial_exit_keeps_and_retries_remainder(broker, monkeyp
     """A partially filled exit must keep tracking the unsold shares and keep
     selling them on later ticks — even for a one-shot trigger like bearish news
     — instead of finalizing and abandoning the remainder at the broker."""
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)
     broker.quotes["AAPL"] = {"symbol": "AAPL", "bid": 199.98, "ask": 200.02, "last": 200.0}
@@ -3949,7 +3949,7 @@ def test_top_trade_rate_cooldowns_are_short():
 def test_news_relevance_and_story_dedupe(monkeypatch):
     """The two filters added after the 2026-11-23 backtest: peer stories filed
     under a symbol, and the same story retold with new numbers."""
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     assert nsa.names_company("MSFT", "Microsoft raises guidance")
     assert nsa.names_company("GOOGL", "alphabet beats estimates")
@@ -3973,7 +3973,7 @@ def test_news_relevance_and_story_dedupe(monkeypatch):
 
 
 def test_news_sentiment_enters_only_in_entry_sessions(broker, monkeypatch):
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     monkeypatch.setattr(nsa, "now_ny", lambda: FAKE_NOW)  # 10:00, RTH
     monkeypatch.setattr(nsa, "SYMBOLS", ["AAPL"])
@@ -4005,7 +4005,7 @@ def test_news_sentiment_enters_only_in_entry_sessions(broker, monkeypatch):
 
 
 def _soxl_with_disaster_stop(broker, monkeypatch, pct=0.06):
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     monkeypatch.setattr(sx, "DISASTER_STOP_PCT", pct)
     monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 1.0)
@@ -4017,7 +4017,7 @@ def _soxl_with_disaster_stop(broker, monkeypatch, pct=0.06):
 
 
 def test_soxl_disaster_stop_is_off_by_default(broker, monkeypatch):
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     assert sx.DISASTER_STOP_PCT == 0
     _, algo = _soxl_with_disaster_stop(broker, monkeypatch, pct=0)
@@ -4311,7 +4311,7 @@ def test_a_restart_that_cannot_read_the_orders_places_no_stop_and_stops(
 
 
 def test_soxl_never_reads_an_unreadable_order_list_as_cancels_confirmed(broker, monkeypatch):
-    import soxl_soxs_momentum_algo as soxl
+    import soxl_after_fall_algo as soxl
 
     monkeypatch.setattr(soxl, "CANCEL_CONFIRM_SECONDS", 3.0)
     algo = soxl.SoxlSoxsMomentumAlgo()
@@ -4696,7 +4696,7 @@ def test_top_trade_rate_failed_close_re_places_the_full_stop(broker, monkeypatch
 
 
 def _vwap_pos(broker, monkeypatch, shares=10):
-    import vwap_reversion_algo as vr
+    import vwap_breakout_algo as vr
 
     import utils.client as client_mod
 
@@ -4827,7 +4827,7 @@ def test_vwap_exit_on_a_shared_symbol_never_counts_the_others_shares(broker, mon
 
 
 def _news_pos(broker, monkeypatch, shares=10):
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
 
     import utils.client as client_mod
 

@@ -5,7 +5,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 
-import news_sentiment_algo as ns
+import news_algo as ns
 import pytest
 
 from utils import BackendClient

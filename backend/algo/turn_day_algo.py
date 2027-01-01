@@ -48,7 +48,7 @@ This process does NOT open its own IBKR connection. It drives the always-running
 FastAPI backend (which holds the single IB session) over HTTP.
 
 Run (backend must be up):
-    python backend/algo/order_flow_imbalance_algo.py
+    python backend/algo/turn_day_algo.py
 """
 
 import asyncio

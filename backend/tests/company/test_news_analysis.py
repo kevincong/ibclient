@@ -2,7 +2,7 @@
 
 import asyncio
 
-import news_sentiment_algo as algo
+import news_algo as algo
 import pytest
 from backtest.sim import server
 

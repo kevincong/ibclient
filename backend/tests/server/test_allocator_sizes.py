@@ -7,7 +7,7 @@ rest here, on their own tests' desks."""
 import etf_dual_momentum_algo as dm
 import option_regime_algo as ora
 import pytest
-import soxl_soxs_momentum_algo as sx
+import soxl_after_fall_algo as sx
 
 import tests.strategies.test_month_end_treasury as month_end
 import tests.strategies.test_soxl_after_fall as soxl

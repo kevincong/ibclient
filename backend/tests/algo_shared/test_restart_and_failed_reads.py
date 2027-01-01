@@ -10,15 +10,15 @@ from types import SimpleNamespace
 
 import etf_dual_momentum_algo as dm
 import gap_continuation_algo as gap
-import news_sentiment_algo as news
+import news_algo as news
 import opening_range_breakout_algo as orb
-import order_flow_imbalance_algo as ofi
 import pairs_stat_arb_algo as pairs
 import pytest
 import rsi_pullback_algo as rsi
-import soxl_soxs_momentum_algo as soxl
+import soxl_after_fall_algo as soxl
 import top_trade_rate_algo as ttr
-import vwap_reversion_algo as vwap
+import turn_day_algo as ofi
+import vwap_breakout_algo as vwap
 
 import utils.client as client
 from utils.market_hours import NY

@@ -113,8 +113,8 @@ def test_algo_fills_are_recorded_and_tagged(broker):
     [
         ("top_trade_rate_algo", "TopTradeRateAlgo", "_reconcile_existing_positions"),
         ("opening_range_breakout_algo", "OpeningRangeBreakoutAlgo", "_reconcile"),
-        ("vwap_reversion_algo", "VwapReversionAlgo", "_reconcile"),
-        ("news_sentiment_algo", "NewsSentimentAlgo", "_reconcile"),
+        ("vwap_breakout_algo", "VwapReversionAlgo", "_reconcile"),
+        ("news_algo", "NewsSentimentAlgo", "_reconcile"),
     ],
 )
 def test_restart_never_adopts_a_manual_position(broker, module, cls, key):
@@ -136,7 +136,7 @@ def test_restart_never_adopts_a_manual_position(broker, module, cls, key):
 
 
 def test_soxl_ignores_a_manual_soxl_position(broker):
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     broker.positions["SOXL"] = {
         "symbol": "SOXL",

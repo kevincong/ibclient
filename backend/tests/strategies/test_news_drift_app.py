@@ -5,7 +5,7 @@ import asyncio
 from datetime import datetime, timedelta
 
 import httpx
-import news_sentiment_algo as ns
+import news_algo as ns
 import pytest
 from ib_async import Stock
 

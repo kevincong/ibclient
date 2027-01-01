@@ -6,8 +6,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import order_flow_imbalance_algo as ofi
 import pytest
+import turn_day_algo as ofi
 from backtest import book
 from backtest.sim import runner
 
@@ -77,7 +77,7 @@ def test_a_recording_failure_never_stops_the_read(folders, monkeypatch):
 
 def test_the_dashboard_start_turns_it_on():
     env = next(a for a in ALGOS if a["key"] == "order_flow_imbalance")["run_env"]
-    code = "import order_flow_imbalance_algo as o; print(o.RECORD_BOOKS)"
+    code = "import turn_day_algo as o; print(o.RECORD_BOOKS)"
     root = Path(__file__).resolve().parents[2]
     out = subprocess.run(
         [sys.executable, "-c", code],

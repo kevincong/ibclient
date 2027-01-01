@@ -46,12 +46,12 @@ sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "algo"), str(ROOT 
 
 import gap_continuation_algo as gap  # noqa: E402
 import httpx  # noqa: E402
-import news_sentiment_algo as news  # noqa: E402
+import news_algo as news  # noqa: E402
 import opening_range_breakout_algo as orb  # noqa: E402
-import order_flow_imbalance_algo as ofi  # noqa: E402
-import soxl_soxs_momentum_algo as soxl  # noqa: E402
+import soxl_after_fall_algo as soxl  # noqa: E402
 import top_trade_rate_algo as ttr  # noqa: E402
-import vwap_reversion_algo as vwap  # noqa: E402
+import turn_day_algo as ofi  # noqa: E402
+import vwap_breakout_algo as vwap  # noqa: E402
 from backtest.redact import mask  # noqa: E402
 from fee_probe import EXCLUDED, add_exclusions  # noqa: E402
 from paper_checks import Report, flat, refusal  # noqa: E402

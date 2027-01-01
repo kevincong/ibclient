@@ -47,16 +47,16 @@ from backtest.sources.news import NEWS_DIR, SimNews
 ALGOS = {
     "top_trade_rate": ("top_trade_rate_algo", "make_algo"),
     "orb": ("opening_range_breakout_algo", "OpeningRangeBreakoutAlgo"),
-    "vwap_reversion": ("vwap_reversion_algo", "VwapReversionAlgo"),
+    "vwap_reversion": ("vwap_breakout_algo", "VwapReversionAlgo"),
     "gap_continuation": ("gap_continuation_algo", "GapContinuationAlgo"),
-    "order_flow_imbalance": ("order_flow_imbalance_algo", "make_algo"),
-    "soxl_soxs": ("soxl_soxs_momentum_algo", "SoxlSoxsMomentumAlgo"),
+    "order_flow_imbalance": ("turn_day_algo", "make_algo"),
+    "soxl_soxs": ("soxl_after_fall_algo", "SoxlSoxsMomentumAlgo"),
     "etf_dual_momentum": ("etf_dual_momentum_algo", "EtfDualMomentumAlgo"),
     "pairs_stat_arb": ("pairs_stat_arb_algo", "PairsStatArbAlgo"),
     "rsi_pullback": ("rsi_pullback_algo", "RsiPullbackAlgo"),
     "month_end_treasury": ("month_end_treasury_algo", "MonthEndTreasuryAlgo"),
     "low_close_rebound": ("low_close_rebound_algo", "LowCloseReboundAlgo"),
-    "news_sentiment": ("news_sentiment_algo", "make_algo"),
+    "news_sentiment": ("news_algo", "make_algo"),
 }
 # Algos that hold positions overnight: one continuous run, not a run per day.
 # news_sentiment too: it holds across sessions, and a restart each morning

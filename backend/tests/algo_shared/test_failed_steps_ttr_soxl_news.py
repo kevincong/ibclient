@@ -167,7 +167,7 @@ def test_ttr_opens_nothing_outside_regular_hours_on(broker, ttr, why):
 
 @pytest.fixture
 def soxl(broker, monkeypatch):
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     monkeypatch.setattr(sx, "now_ny", lambda: FAKE_NOW)
     monkeypatch.setattr(sx, "CANCEL_CONFIRM_SECONDS", 1.0)
@@ -220,7 +220,7 @@ def test_soxl_buys_nothing_when(broker, soxl, monkeypatch, why):
 
 @pytest.fixture
 def news(broker, monkeypatch):
-    import news_sentiment_algo as ns
+    import news_algo as ns
 
     monkeypatch.setattr(ns, "now_ny", lambda: FAKE_NOW)
     algo = ns.NewsSentimentAlgo()

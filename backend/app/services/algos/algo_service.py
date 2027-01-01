@@ -166,7 +166,7 @@ ALGOS: list[dict] = [
         "verdict": "Beat the dip-buying rule it replaced on unseen days (2022-24), but only about "
         "breaks even after costs on the ETFs it trades; QQQM on trial.",
         "title": "VWAP Breakout",
-        "script": "vwap_reversion_algo.py",
+        "script": "vwap_breakout_algo.py",
         "style": "Breakout",
         "summary": "Goes with the move, long or short, once an index ETF has left its usual "
         "range for the time of day; the stop follows VWAP, flat before the close.",
@@ -203,7 +203,7 @@ ALGOS: list[dict] = [
         "verdict": "Replaced the order book scalper (about -$26 a day on paper); +$2 a day in the "
         "backtest on 2024-26, but its last year lost and it failed one of five conditions.",
         "title": "Order Flow (Turn Day)",
-        "script": "order_flow_imbalance_algo.py",
+        "script": "turn_day_algo.py",
         "style": "Momentum",
         "summary": "When SOXX makes a large move against yesterday's direction, goes with it "
         "after a short pause, long or short; stop at yesterday's close, flat before the close.",
@@ -220,7 +220,7 @@ ALGOS: list[dict] = [
         "verdict": "No edge: the three-day rule lost $2,438 on 261 trades over an unseen year (2025-07..2026-07, "
         "150 stocks, results filings). On paper to improve on.",
         "title": "News Sentiment",
-        "script": "news_sentiment_algo.py",
+        "script": "news_algo.py",
         "style": "Event-driven",
         "summary": "Buys 15 min after results or guidance that the stock answers with a rise (any company's "
         "results filing, headlines of the watched names); 10% broker stop, sold the third session.",
@@ -243,7 +243,7 @@ ALGOS: list[dict] = [
         "stage": "paper",
         "verdict": "Made money in each year of 2019-24, unseen before; lost in autumn 2026.",
         "title": "SOXL After a Fall",
-        "script": "soxl_soxs_momentum_algo.py",
+        "script": "soxl_after_fall_algo.py",
         "style": "Mean reversion",
         "summary": "Buys SOXL at 10:00 the day after QQQ fell more than 0.6%, if SOXL is above its open, "
         "and sells at the next open. Holds a 3x fund overnight; about 30 trades a year.",

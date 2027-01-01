@@ -23,7 +23,7 @@ FastAPI backend (which holds the single IB session) over HTTP, so it never
 competes with the backend/UI for the market-data session.
 
 Run (backend must be up):
-    python backend/algo/vwap_reversion_algo.py
+    python backend/algo/vwap_breakout_algo.py
 """
 
 import asyncio

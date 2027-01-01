@@ -3,7 +3,7 @@
 
 import asyncio
 
-import order_flow_imbalance_algo as ofi
+import turn_day_algo as ofi
 
 BOOK = {
     "bids": [{"price": 100.0, "size": 900}, {"price": 99.99, "size": 500}],

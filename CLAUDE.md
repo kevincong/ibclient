@@ -1151,7 +1151,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   ask / lowest bid; a close noticed after a restart without fills keeps the excursion tracked
   while it was managed, since its exit time is unknown), including trades that closed while the algo was
   stopped (`closed_while_stopped`).
-- `soxl_soxs_momentum_algo.py` — SOXL after a falling day (`SOXL_RULE=after_fall`, default since 2026-12-28; the key and the
+- `soxl_after_fall_algo.py` — SOXL after a falling day (`SOXL_RULE=after_fall`, default since 2026-12-28; the key and the
   file keep their old names). The morning after QQQ closed more than 0.6% lower (`FALL_PCT`; IB's daily bars, both sessions must
   be there) it looks once, 10:00-10:10: SOXL's last price before 10:00 above its own 9:30 open = ~$1,000 bought, held overnight,
   sold from the next session's 9:30, a day later each time QQQ fell that much again (closes unreadable: sold at 9:45). Never
@@ -1183,7 +1183,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   day's universe is the top `ORB_UNIVERSE_TOP` (20) of an IB scan (e.g.
   `SCAN_stVolumeVsAvg5min_DESC`, stocks in play) at 09:46, filtered like the
   Scan Recorder, so it backtests on the recordings unchanged.
-- `vwap_reversion_algo.py` — VWAP breakout on deep-liquidity index ETFs (`VWAP_SYMBOLS`, default SPY/QQQ; the key
+- `vwap_breakout_algo.py` — VWAP breakout on deep-liquidity index ETFs (`VWAP_SYMBOLS`, default SPY/QQQ; the key
   keeps its old name; until 2026-12-25 it bought dips below VWAP). Every 30 min from 10:00 it looks at the minute that
   has just closed (`look_at`): outside the usual range for that time of day (`usual_moves`: mean |close / open - 1| over
   14 sessions, from 30-min bars, around today's open and yesterday's close) and on the same side of the session VWAP it
@@ -1230,7 +1230,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   2 min after the close. Any position held after the close (a failed 15:55 close
   included) has its close resent every cycle, overnight too, until a positions read
   that answered shows it flat (booked only then); nothing is sent while CLOSED.
-- `news_sentiment_algo.py` — paper runs `NEWS_RULE=drift` (`DriftNewsAlgo`, pinned in `run_env` since 2026-12-29, at the
+- `news_algo.py` — paper runs `NEWS_RULE=drift` (`DriftNewsAlgo`, pinned in `run_env` since 2026-12-29, at the
   user's request although it FAILED its test, research R137: -$9.34 a trade on an unseen year): reads `/news/feed`, so a
   results filing of any listed company counts, plus results / guidance headlines of `NEWS_SYMBOLS`; 15 min after it
   (every session, overnight too; a shut market: 15 min after it opens), if the stock less SPY rose >= 0.25 of its mean daily range since before the news, buys ~$1,000
@@ -1340,7 +1340,7 @@ stop is live the instant the entry fills; the stop is priced off the limit
   (`backtest/results/al1`, 20 y daily, 90 names): the pre-registered tune pick
   (k 1.5, 2007-2016 net Sharpe +0.29, mostly 2008) FAILED its 2017-2025 judge
   (Sharpe -0.37, 4 of 9 years positive); on paper at the user's request.
-- `order_flow_imbalance_algo.py` — `OFI_RULE=turn` (`TurnDayAlgo`, default since 2026-12-28; key and file keep their names): on SOXX, every
+- `turn_day_algo.py` — `OFI_RULE=turn` (`TurnDayAlgo`, default since 2026-12-28; key and file keep their names): on SOXX, every
   5 min from 10:30 to 15:00, goes with today's direction, long or short, once the price is > 0.6 mean daily ranges from yesterday's close, yesterday
   went < 0.3 ranges that way and the last 10 min went against it by > 0.06; $5,000, one trade a day (its own fills say so), stop at yesterday's
   close from the first fill, out 15:55. No Level 2. Evidence: +$1.11 a day on 2023-07..2024-11, +$2.13 on 2024-12..2026-12 (backtester, Tiered), not
@@ -1426,17 +1426,17 @@ dashboard:
 
 ```bash
 python backend/algo/top_trade_rate_algo.py
-python backend/algo/soxl_soxs_momentum_algo.py
+python backend/algo/soxl_after_fall_algo.py
 python backend/algo/opening_range_breakout_algo.py
-python backend/algo/vwap_reversion_algo.py
+python backend/algo/vwap_breakout_algo.py
 python backend/algo/gap_continuation_algo.py
-python backend/algo/news_sentiment_algo.py
+python backend/algo/news_algo.py
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/pairs_stat_arb_algo.py
 python backend/algo/rsi_pullback_algo.py
 python backend/algo/month_end_treasury_algo.py
 python backend/algo/low_close_rebound_algo.py
-python backend/algo/order_flow_imbalance_algo.py
+python backend/algo/turn_day_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/agent_desk_algo.py          # Claude decides; paper only, needs requirements-agents.txt
 python backend/algo/futures_trend_algo.py       # shadow: what the futures trend rule would hold; no orders

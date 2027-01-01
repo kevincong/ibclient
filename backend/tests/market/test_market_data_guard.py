@@ -216,7 +216,7 @@ def test_health_market_data_not_live_without_a_link_to_ib(monkeypatch):
 
 
 def test_algos_pause_entries_and_software_stops_when_data_not_live(broker, monkeypatch):
-    import news_sentiment_algo as nsa
+    import news_algo as nsa
     import top_trade_rate_algo as tt
 
     from tests.algo_shared.test_algos import FAKE_NOW, _ttr_market
@@ -271,7 +271,7 @@ def test_algos_pause_entries_and_software_stops_when_data_not_live(broker, monke
 
 
 def test_soxl_software_stop_holds_on_stale_data(broker, monkeypatch):
-    import soxl_soxs_momentum_algo as sx
+    import soxl_after_fall_algo as sx
 
     algo = sx.SoxlSoxsMomentumAlgo()
     algo.backend.http = broker.client()

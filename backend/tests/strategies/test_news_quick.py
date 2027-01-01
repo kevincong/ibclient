@@ -3,7 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 
-import news_sentiment_algo as ns
+import news_algo as ns
 import pytest
 
 from utils.market_hours import NY
