@@ -5,6 +5,7 @@ per CPU) used to start that many workers whatever they weighed."""
 
 import itertools
 import time
+from pathlib import Path
 
 from backtest.sim import runner
 from backtest.sim.workers import Memory, WorkerCap
@@ -45,14 +46,23 @@ def test_unknown_memory_falls_back_to_jobs():
 
 
 def fake_task(task):
-    """Module-level so spawned workers can import it."""
+    """Module-level so spawned workers can import it. With ``together`` it stays until that many
+    tasks of its ``group`` have begun (a file each in ``dir``; gives up after 30 s), so "these ran
+    at the same time" doesn't depend on how fast a busy machine starts processes."""
     began = time.time()
-    time.sleep(0.3)
+    if together := task.get("together"):
+        (Path(task["dir"]) / f"{task['group']}-{task['label']}").touch()
+        deadline = time.monotonic() + 30
+        while len(list(Path(task["dir"]).glob(f"{task['group']}-*"))) < together:
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.01)
     return {"label": task["label"], "began": began, "ended": time.time()}, 3 * GB
 
 
-def test_run_many_holds_to_one_worker_when_memory_is_short_and_keeps_order():
-    tasks = [{"label": f"d{i}"} for i in range(4)]
+def test_run_many_holds_to_one_worker_when_memory_is_short_and_keeps_order(tmp_path):
+    pair = {"dir": str(tmp_path), "group": "first", "together": 2}
+    tasks = [{"label": f"d{i}", **(pair if i < 2 else {})} for i in range(4)]
     said = []
     # 6 GB available: after the first measurement (3 GB x 1.3), (6 - 4) GB fits none beside it
     out = runner.run_many(tasks, 8, fn=fake_task, meter=lambda: Memory(6 * GB, 50), say=said.append)
@@ -65,11 +75,12 @@ def test_run_many_holds_to_one_worker_when_memory_is_short_and_keeps_order():
     assert any(s.startswith("workers: 1 at once") or "fits 0 more" in s for s in said)
 
 
-def test_run_many_uses_the_room_there_is():
-    tasks = [{"label": f"d{i}"} for i in range(6)]
+def test_run_many_uses_the_room_there_is(tmp_path):
+    rest = {"dir": str(tmp_path), "group": "rest", "together": 4}
+    tasks = [{"label": f"d{i}", **(rest if i >= 2 else {})} for i in range(6)]
     out = runner.run_many(
         tasks, 6, fn=fake_task, meter=lambda: Memory(64 * GB, 90), say=lambda s: None
     )
     spans = sorted((r["began"], r["ended"]) for r in out)
     overlap = max(sum(1 for b, e in spans if b <= t < e) for t, _ in spans)
-    assert overlap >= 4  # after the first measurement, plenty of room: most run together
+    assert overlap >= 4  # after the first measurement, plenty of room: the other four run together
