@@ -14,10 +14,10 @@ from app.core import ib_connection as conn_mod
 from app.core.errors import NotConnectedError, UpstreamTimeoutError
 from app.core.ib_connection import ib_connection, ib_request
 from app.core.market_data import market_data
-from app.services import position_service as position_mod
-from app.services.market_service import market_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
+from app.services.market.market_service import market_service
+from app.services.orders import position_service as position_mod
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import position_service
 from conftest import api_request
 from tests.orders.test_services import FakeIB, FakeTrade, _pos
 
@@ -603,7 +603,7 @@ def test_order_rows_show_the_oca_group_tws_renamed():
     from ib_async import IB, LimitOrder, OrderState, Trade
     from ib_async.order import OrderStatus as Status
 
-    from app.services.order_service import trade_info
+    from app.services.orders.order_service import trade_info
 
     ib = IB()
     ours = LimitOrder("SELL", 2, 195, orderId=7, clientId=1, ocaGroup="bracket-6", ocaType=2)

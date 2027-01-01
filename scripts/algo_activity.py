@@ -31,7 +31,7 @@ from backtest.redact import mask  # noqa: E402
 from pnl_check import day_lines  # noqa: E402
 
 from app.core.market_calendar import is_trading_day  # noqa: E402
-from app.services.algo_service import ALGOS, parse_line  # noqa: E402
+from app.services.algos.algo_service import ALGOS, parse_line  # noqa: E402
 
 SYMBOL = re.compile(r"^\[[A-Z0-9./]+\]\s*")
 NUMBER = re.compile(r"[+-]?\$?\d[\d,]*(?:\.\d+)?%?")

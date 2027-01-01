@@ -13,7 +13,7 @@ from app.core import market_calendar
 from app.core.contracts import ContractCache, contracts
 from app.core.errors import NotConnectedError, NotFoundError
 from app.core.ib_connection import ib_connection
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 from conftest import api_request
 
 

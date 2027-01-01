@@ -2,8 +2,8 @@ from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.common import Symbol
-from app.services.earnings_service import earnings_service
-from app.services.short_interest_service import short_interest_service
+from app.services.company.earnings_service import earnings_service
+from app.services.company.short_interest_service import short_interest_service
 
 router = APIRouter(tags=["fundamentals"])
 

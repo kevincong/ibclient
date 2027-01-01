@@ -12,8 +12,8 @@ from ib_async import IB, Stock
 
 from app.core.errors import UpstreamTimeoutError
 from app.core.ib_connection import ib_connection
-from app.services import market_service as ms
-from app.services.market_service import market_service
+from app.services.market import market_service as ms
+from app.services.market.market_service import market_service
 
 SPY = Stock("SPY", "SMART", "USD", conId=756733)
 

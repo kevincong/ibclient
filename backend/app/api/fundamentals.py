@@ -2,7 +2,7 @@ from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.common import Symbol
-from app.services.fundamentals_service import fundamentals_service
+from app.services.company.fundamentals_service import fundamentals_service
 
 router = APIRouter(prefix="/fundamentals", tags=["fundamentals"])
 

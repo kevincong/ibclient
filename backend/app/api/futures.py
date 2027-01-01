@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Query
 
 from app.api.responses import ok
-from app.services.futures_service import futures_service
+from app.services.market.futures_service import futures_service
 
 router = APIRouter(prefix="/futures", tags=["futures"])
 

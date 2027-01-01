@@ -11,8 +11,8 @@ from app.core import finbert
 from app.core.errors import ModelUnavailableError
 from app.core.order_tags import ORDER_REF
 from app.models.news import SecondLookRequest, ToneRequest
-from app.services import news_analysis_service as service_module
-from app.services.news_analysis_service import NewsAnalysisService
+from app.services.company import news_analysis_service as service_module
+from app.services.company.news_analysis_service import NewsAnalysisService
 
 
 def test_net_goes_by_the_models_label_names():

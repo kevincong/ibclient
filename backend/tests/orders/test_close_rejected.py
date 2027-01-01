@@ -10,10 +10,10 @@ from ib_async import Option, Stock
 
 from app.core.contracts import contracts
 from app.core.errors import BadRequestError
-from app.services import order_verdict
-from app.services.option_service import option_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
+from app.services.market.option_service import option_service
+from app.services.orders import order_verdict
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import position_service
 from conftest import api_request
 from tests.orders.test_close_safety import AAPL, _order, broker  # noqa: F401 (fixture)
 from tests.orders.test_services import FakeTrade, _pos
@@ -160,7 +160,7 @@ def test_the_reason_that_follows_an_inactive_status_is_kept(status, kept):
     from ib_async import IB, MarketOrder, OrderStatus, Trade
 
     from app.core.ib_connection import IBConnection
-    from app.services.order_service import trade_info
+    from app.services.orders.order_service import trade_info
 
     conn = IBConnection()
     conn.ib = ib = IB()

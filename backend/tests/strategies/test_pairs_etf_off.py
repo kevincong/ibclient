@@ -34,7 +34,7 @@ def test_a_pair_held_when_they_go_off_is_adopted_and_closes_by_its_own_rule(
 
 
 def test_the_dashboard_starts_it_with_the_etf_pairs_off():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     env = next(a["run_env"] for a in ALGOS if a["key"] == "pairs_stat_arb")
     assert (

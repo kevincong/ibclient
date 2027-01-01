@@ -7,7 +7,7 @@ from app.core import clock
 from app.core.contracts import contracts
 from app.core.errors import UpstreamTimeoutError
 from app.core.ib_connection import ib_connection, ib_request
-from app.services.news_feed_service import news_feed_service
+from app.services.company.news_feed_service import news_feed_service
 
 # Dow Jones headlines arrive prefixed with IB metadata, e.g. "{A:800015:L:en}".
 _HEADLINE_META = re.compile(r"^\{[^}]*\}\s*")

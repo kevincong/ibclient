@@ -31,9 +31,9 @@ from app.core.errors import AppError
 from app.core.ib_connection import ib_connection
 from app.core.idempotency import IdempotentPosts
 from app.core.order_tags import ORDER_REF, clean
-from app.services import day_loss_watch
-from app.services.news_feed_service import news_feed_service
-from app.services.news_service import news_service
+from app.services.company.news_feed_service import news_feed_service
+from app.services.company.news_service import news_service
+from app.services.orders import day_loss_watch
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ibclient")

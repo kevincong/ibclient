@@ -19,7 +19,7 @@ import preflight
 import main
 from app.core import clock
 from app.core.market_calendar import now_ny
-from app.services import order_service as order_mod
+from app.services.orders import order_service as order_mod
 from tests.scripts.test_algo_smoke_script import MORNING, FakeIB, smoke  # noqa: F401  (the fake's patches)
 from tools import discord_notifier
 

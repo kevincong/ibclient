@@ -92,7 +92,7 @@ def test_backend_reload_ignores_research_output_and_algos(tmp_path):
 
     for rel in (
         "backend/main.py",
-        "backend/app/services/market_service.py",
+        "backend/app/services/market/market_service.py",
         "backend/backtest/sim/runner.py",
     ):
         assert reloads(rel), rel

@@ -21,8 +21,8 @@ from app.core import option_strategies as strategies
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_data import option_data
-from app.services.market_service import market_service
-from app.services.option_service import _years_to, option_service
+from app.services.market.market_service import market_service
+from app.services.market.option_service import _years_to, option_service
 
 
 class Ticker:
@@ -487,7 +487,7 @@ def test_pricing_helpers():
 
 
 def test_algo_is_registered():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "option_regime")
     assert entry["script"] == "option_regime_algo.py"

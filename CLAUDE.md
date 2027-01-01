@@ -273,7 +273,7 @@ contents (PR #88 wiped the backtest data this way).
   hint (IB also sends one ~10 s after some cancels) that triggers an
   immediate fresh-SPY confirmation probe (`data_feed.confirm_suspect`, at
   most one per 15 s); 162/165 with the "different IP address" text flag at
-  once. `services/data_feed.py` also probes it with a fresh SPY quote + small SPY history
+  once. `services/market/data_feed.py` also probes it with a fresh SPY quote + small SPY history
   (startup, then every 15 s while lost / 60 s while live / 5 min while TWS has lost IB's servers, from `/health` and
   MCP `get_status`). A delayed SPY quote only counts if it carries prices
   (between sessions IB labels empty quotes `delayed`). Recovery = a fresh
@@ -331,7 +331,7 @@ contents (PR #88 wiped the backtest data this way).
   `order_flow` (pure Lee-Ready classification and time-of-day RVOL math),
   `order_tags` (per-request IB `orderRef`, see below), `errors` (typed
   errors), `config`
-- `services/`: `market_service` owns all market data (price/quote/depth/
+- `services/`, in `orders/`, `market/`, `company/` and `algos/` (`account_service` at the top): `market_service` owns all market data (price/quote/depth/
   history/shortable/flow/RVOL/contract info); `order_service` only
   places/tracks orders (TWS's open-order list only through `all_open_orders`, one
   request at a time, each sent fresh (an answer lost by TWS, e.g. as its server link drops, is stopped being
@@ -352,7 +352,7 @@ contents (PR #88 wiped the backtest data this way).
   stands now; refused with a 400 while another client's exit-side order works,
   since our cancel can't remove it; then RTH market order, otherwise a marketable limit off bid/ask,
   routed to `OVERNIGHT` in the overnight session; whole shares only; then waits up to 2 s for IB's verdict
-  (`services/order_verdict.py`): an order IB ended without a fill is a 400, not a "sent", so the algo puts its
+  (`services/orders/order_verdict.py`): an order IB ended without a fill is a 400, not a "sent", so the algo puts its
   stop back or retries instead of forgetting a position still held; close-all waits once, after its last close;
   option closes and quick orders against a position do the same);
   `account_service`, `news_service`, `watchlist_service`; `algo_service`
@@ -377,7 +377,7 @@ contents (PR #88 wiped the backtest data this way).
 - Order tags: a middleware puts the request's `X-Order-Ref` header in a
   context variable and the services stamp it on every order they place (MCP
   tools set `manual:mcp`). Open orders and executions return `orderRef`
-- Allocator (`app/core/allocator.py` the rules, `services/allocator_service.py` data + settings, `GET /allocator/`, `POST /allocator/settings`,
+- Allocator (`app/core/allocator.py` the rules, `services/algos/allocator_service.py` data + settings, `GET /allocator/`, `POST /allocator/settings`,
   `GET /allocator/size/{key}`): what every trading algo multiplies its usual size by, `BackendClient.size_today()`, asked once a day at the first
   purchase (no answer = 1 that day; never for an exit or stop; a hard cap never rises with it; the agents in `agents/account.py`). By the market's state (VIX, VIX / VIX3M before
   the open: x 0.5 / 1 / 1.5 / 1.5) and by risk (monthly, one over the sd of 126 sessions), BOTH OFF until the owner switches them on,
@@ -421,7 +421,7 @@ contents (PR #88 wiped the backtest data this way).
   - Bracket orders (`POST /orders/bracket`): limit entry + stop-loss + optional
     take-profit submitted atomically (children go live on entry fill, OCA);
     `wait_fill` blocks on the entry like limit orders. 1 s after the entry fills, an exit TWS left smaller
-    than the fill (a fill in parts: SNDK 12-22, stop 10 of 17) is resized (`services/bracket_exits.py`). The exits end with
+    than the fill (a fill in parts: SNDK 12-22, stop 10 of 17) is resized (`services/orders/bracket_exits.py`). The exits end with
     the day like the entry unless `exit_tif` is `GTC` (`enter_with_stop(..., overnight=True)`): needed for a position held
     overnight, and then to be cancelled by whoever ends it. Optional broker-side
     exit management: `oca_type` (explicit OCA type for the exit legs, e.g. 2 =
@@ -475,7 +475,7 @@ contents (PR #88 wiped the backtest data this way).
   `resyncs`; reading it also starts a due re-request), the Discord notifier alerts after 30 s and
   `scripts/preflight.py` fails while it lasts
 - Hedge suggestions (`GET /positions/hedge/{symbol}?quantity=` signed,
-  `services/hedge_service.py`, math in `core/hedge_math.py`; 1 Y daily bars
+  `services/orders/hedge_service.py`, math in `core/hedge_math.py`; 1 Y daily bars
   cached 10 min): a stop 2 x ATR(14) away with its max loss, the one-day 95%
   loss, and a market hedge in VOO / IYW sized by 1-year beta with the share
   of the variance it removes (correlation squared) and its commissions. VOO /
@@ -539,7 +539,7 @@ contents (PR #88 wiped the backtest data this way).
 - Contract facts: `GET /market/contract/{symbol}` returns `stockType`
   (COMMON / ETF / ADR ...), `industry` / `category` / `subcategory`,
   `primaryExchange` and `longName` (cached per symbol)
-- Company figures (`GET /fundamentals/{symbol}?as_of=&quarters=`, `services/fundamentals_service.py`, rules in
+- Company figures (`GET /fundamentals/{symbol}?as_of=&quarters=`, `services/company/fundamentals_service.py`, rules in
   `core/fundamentals.py`): what a company had reported to the SEC before a day opened (default today): latest quarter,
   the same a year ago, four quarters, balance sheet, growth, the last quarters. The FILING day decides, never the
   quarter's end, so a backtest sees no result early; the simulator serves the figures filed before the simulated day.
@@ -548,16 +548,16 @@ contents (PR #88 wiped the backtest data this way).
   `BackendClient.fundamentals(symbol)`, None = unknown; MCP `get_fundamentals`. Not in it: funds, delisted companies
   (studies of past years see survivors only), estimates, an earnings calendar. Share counts are as reported on their day,
   not adjusted for later splits
-- Short interest (`GET /short-interest/{symbol}`, `services/short_interest_service.py`): FINRA's counts, twice a month
+- Short interest (`GET /short-interest/{symbol}`, `services/company/short_interest_service.py`): FINRA's counts, twice a month
   since 2017-12-29, dead stocks included; `python -m backtest short-interest` loads the missing ones into
   `backtest/data/short_interest/` (a file a count). Known from the tenth weekday after the settlement day (FINRA publishes
-  after about seven); older than 45 days isn't answered; `change` is None across a split (FINRA's marker). Earnings dates (`GET /earnings/{symbol}`, `GET /earnings/?days=7`, `services/earnings_service.py`):
+  after about seven); older than 45 days isn't answered; `change` is None across a split (FINRA's marker). Earnings dates (`GET /earnings/{symbol}`, `GET /earnings/?days=7`, `services/company/earnings_service.py`):
   the scanner's own calendar (Wall Street Horizon; IB refuses the calendar itself), read day by day through its
   `nextEarningsDateTimeAbove / Below` filters by `python -m backtest earnings` into `backtest/data/earnings/<day>.parquet`,
   a recording: IB keeps no history, and dates move. IB allows that scan at some times and not at others ("not allowed"): then nothing is saved, run it
   again later. Both in `after_close.sh` step 8b, `BackendClient.short_interest` /
   `next_earnings`, MCP `get_short_interest` / `get_earnings`, and the simulator, as known before the simulated day
-- Futures, read only (`/futures/*`, `services/futures_service.py`, `core/futures.py`): the markets table
+- Futures, read only (`/futures/*`, `services/market/futures_service.py`, `core/futures.py`): the markets table
   (`/futures/markets`: 13 CME micros, 9 of them the trend plan's core), each market's live contracts from IB's
   contract details (`contracts.future_chain`, once a day; micro silver is IB symbol SI, class SIL), the
   contract to hold today and its roll day (`/futures/active/{root}`: 5 business days before the last trade
@@ -565,7 +565,7 @@ contents (PR #88 wiped the backtest data this way).
   account's futures positions. No futures orders, and close-all / the kill switch know stock only. IB serves
   the live contracts' daily bars, its continuous series ~3-4 years back and no expired 2020 contract (probed
   12-27); quotes need the account's CME real-time data (error 354 without it)
-- Options (`/options/*`, `services/option_service.py`):
+- Options (`/options/*`, `services/market/option_service.py`):
   - Chain (`GET /options/chain/{symbol}`: SMART expirations + strikes of the
     symbol's own trading class, cached 1 h; `?expiry=` = that expiration's own strikes, not the
     union of every expiration's) and quotes (`GET
@@ -662,7 +662,7 @@ contents (PR #88 wiped the backtest data this way).
   news-feed subscriptions. Sentiment scoring lives in the algos
 - News card (dashboard): `/news/feed` rows (the first 20, the rest on a button) with kind, importance and FinBERT tone (SEC filings have none), beside what the news algo's drift rule did
   (`GET /news/decisions`, read from `algo/logs/news_sentiment.decisions.jsonl`, one line a story)
-- News feed (`GET /news/feed`, `core/news_feed.py`, `services/news_feed_service.py`): one stream of new news from
+- News feed (`GET /news/feed`, `core/news_feed.py`, `services/company/news_feed_service.py`): one stream of new news from
   every source, in the order it reached the backend, retellings marked (`same_as`), FinBERT scored, tagged with a
   `kind` and `importance` (`core/news_kinds.py`: earnings / guidance high, management change / share sale medium,
   else low; how far such news usually moves a stock, not which way); recorded in
@@ -671,7 +671,7 @@ contents (PR #88 wiped the backtest data this way).
   `SEC_USER_AGENT`, `NEWS_FEED_SEC=0` = off). The last two days' files are reloaded at a restart; `?symbols=` keeps
   those stocks' IB headlines collected (every 60 s, for 10 min after the last ask); a source failing 5 min is in
   `/health` `news_feed.down` (Discord alert, preflight warns). No algo trades on it yet
-- News analysis (`POST /news/tone`, `POST /news/second-look`, `services/news_analysis_service.py`; algos:
+- News analysis (`POST /news/tone`, `POST /news/second-look`, `services/company/news_analysis_service.py`; algos:
   `BackendClient.news_tones` / `news_second_look`), one for every algo: FinBERT (`app/core/finbert.py`, optional
   `requirements-news.txt`, loaded once on first use, scored in a thread; without it a 503) and Claude's buy / skip
   (through `agents/llm.py`, imported only when asked; asked on a paper account only, whoever asks; capped at
@@ -722,10 +722,10 @@ contents (PR #88 wiped the backtest data this way).
   running or if it exits immediately); `POST /algos/{key}/stop` sends SIGINT
   (stop, positions keep their broker stops) or, with `?flatten=true`, SIGUSR1
   (the algo closes only its own positions, then exits)
-- Agents (`GET /agents/decisions?day=`, `services/agent_service.py`): a row per piece of news the agents read (first look +
+- Agents (`GET /agents/decisions?day=`, `services/algos/agent_service.py`): a row per piece of news the agents read (first look +
   study) and per review of a position: decision, forecast, reason, order or refusal, cost, how the forecast ended; read from
   their journal files (`backtest/data/agent_desk`), never by importing `agents` (its SDK isn't in the Docker image)
-- Backtests (`/backtests/*`, `services/backtest_service.py`; no IB needed):
+- Backtests (`/backtests/*`, `services/algos/backtest_service.py`; no IB needed):
   `GET /backtests/` lists the result folders (`backend/backtest/results/`,
   made here or on the command line; research folders there without a run's
   meta / summary / sweep file and not named `<algo>_run|sweep_<ts>` are left out) with status running / done / failed /

@@ -12,8 +12,8 @@ from fastapi.testclient import TestClient
 
 from app.core import fundamentals as rules
 from app.core.errors import BadRequestError, NotFoundError
-from app.services import fundamentals_service as service_module
-from app.services.fundamentals_service import FundamentalsService
+from app.services.company import fundamentals_service as service_module
+from app.services.company.fundamentals_service import FundamentalsService
 
 REVENUE = "RevenueFromContractWithCustomerExcludingAssessedTax"
 Q = [("2025-01-01", "2025-03-31"), ("2025-04-01", "2025-06-30"), ("2025-07-01", "2025-09-30"),

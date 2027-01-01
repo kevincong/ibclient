@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.algo_service import (
+from app.services.algos.algo_service import (
     ALGO_DIR,
     ALGOS,
     PAPER_EXCLUDE,
@@ -77,7 +77,7 @@ def test_the_scanner_algos_exclude_every_other_algos_symbols():
 
 def test_no_algo_trades_what_the_dashboard_hedges_with():
     """IB nets an account's shares: a manual hedge would offset an algo's own."""
-    from app.services.hedge_service import HEDGE_ETFS
+    from app.services.orders.hedge_service import HEDGE_ETFS
 
     page = (Path(__file__).parents[3] / "frontend/src/lib/insights.js").read_text()
     assert f"HEDGE_ETFS = {list(HEDGE_ETFS)}" in page, "the page and the backend differ"

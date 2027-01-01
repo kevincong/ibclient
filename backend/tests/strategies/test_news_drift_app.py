@@ -15,8 +15,10 @@ from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
 from app.core.news_feed import feed
-from app.services import data_feed, news_feed_service, position_service
-from app.services.market_service import market_service
+from app.services.company import news_feed_service
+from app.services.market import data_feed
+from app.services.market.market_service import market_service
+from app.services.orders import position_service
 from tests.conftest import api_request
 from tests.scripts.test_algo_smoke_script import FakeIB
 from utils import BackendClient, run_logger

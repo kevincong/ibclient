@@ -311,7 +311,7 @@ def test_tail_reads_back_far_enough_to_hold_the_whole_last_second(tmp_path, monk
 
 
 def test_tick_recorder_is_registered_as_a_non_trading_tool():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "tick_recorder")
     assert entry["trades"] is False and entry["stage"] == "tool"
@@ -326,7 +326,7 @@ def test_tick_recorder_is_watched_in_every_session_it_records(tmp_path):
     from datetime import datetime
 
     from app.core.market_calendar import NY
-    from app.services import algo_service as svc
+    from app.services.algos import algo_service as svc
 
     entry = next(a for a in svc.ALGOS if a["key"] == "tick_recorder")
     assert set(entry["records"]["sessions"]) == set(entry["sessions"])

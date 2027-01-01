@@ -10,7 +10,7 @@ from backtest import columnar
 from backtest.bars import DataStore
 from backtest.sources import fetch
 
-from app.services.backtest_service import BacktestService
+from app.services.algos.backtest_service import BacktestService
 from conftest import api_request
 
 DAY = date(2026, 11, 13)
@@ -117,7 +117,7 @@ def test_bars_window_and_merging(service, monkeypatch):
     params = {"start": "2026-11-13T09:30:00", "end": "2026-11-13T10:30:00"}
     data = api_request("GET", "/backtests/bars/aaa", params=params).json()["data"]
     assert data["minutes"] == 1 and len(data["bars"]) == 60
-    monkeypatch.setattr("app.services.backtest_service.MAX_BARS", 20)
+    monkeypatch.setattr("app.services.algos.backtest_service.MAX_BARS", 20)
     merged = api_request("GET", "/backtests/bars/AAA", params=params).json()["data"]
     assert merged["minutes"] == 3 and len(merged["bars"]) == 20
     assert merged["bars"][0][1] == data["bars"][0][1]  # open of the first minute
@@ -235,7 +235,7 @@ def test_calendar_has_the_scorecards_total_for_every_saved_day(service, monkeypa
     """GET /backtests/calendar: a trade counts on the day it closed, a saved day without one is 0."""
     from backtest.performance import scorecard
 
-    from app.services import backtest_service as module
+    from app.services.algos import backtest_service as module
 
     monkeypatch.setattr(module, "now_ny", lambda: datetime(2026, 12, 26, 12, 0))
     empty = api_request("GET", "/backtests/calendar").json()["data"]
@@ -320,7 +320,7 @@ def test_today_is_read_from_the_ib_session(service, monkeypatch):
     import asyncio
 
     from app.core.errors import NotConnectedError
-    from app.services import backtest_service as module
+    from app.services.algos import backtest_service as module
 
     now = [datetime(2026, 12, 29, 11, 0, tzinfo=module.NY)]
     fills = [_fill(1, "orb", "AAA", "BOT", 1, 1.0, "2026-12-29T15:00:00+00:00")]

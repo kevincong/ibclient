@@ -6,7 +6,7 @@ from backtest.performance import scorecard
 
 from app.core import algo_versions
 from app.core.market_calendar import is_trading_day
-from app.services import algo_service
+from app.services.algos import algo_service
 
 
 def test_every_trading_algo_has_a_history_of_trading_days_in_order():

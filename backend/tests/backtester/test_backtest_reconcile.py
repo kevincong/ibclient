@@ -212,7 +212,7 @@ def test_reconcile_command_records_the_day_in_the_tally(tmp_path):
 def test_pinned_run_env_becomes_the_default_overrides():
     """A dashboard-started ORB ran the registry's symbols: reconcile
     simulates those unless --set names its own."""
-    from app.services.algo_service import ORB_FORWARD_TEST_SYMBOLS
+    from app.services.algos.algo_service import ORB_FORWARD_TEST_SYMBOLS
 
     added, symbols = reconcile.pinned_overrides("orb", None)
     assert added == [f"env.ORB_SYMBOLS={ORB_FORWARD_TEST_SYMBOLS}"]
@@ -377,7 +377,7 @@ def test_each_expectation_is_written_for_the_pinned_run_env():
     on 11-26 (#140) and its check pooled both symbols against XLF's band until 12-04. Changing an
     algo's pinned run_env now fails here until its expectation is re-set (new ``since``) or the
     fingerprint is updated with a comment saying why the old one still holds."""
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     by_key = {a["key"]: a for a in ALGOS}
     stale = {

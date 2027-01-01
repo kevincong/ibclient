@@ -6,7 +6,7 @@ import pytest
 from backtest import datasets
 from backtest.datasets import CATALOG, TIERS, backup_plan, classify, report, scan
 
-from app.services.algo_service import ALGOS
+from app.services.algos.algo_service import ALGOS
 
 
 def test_every_entry_has_a_known_tier_and_recordings_have_a_destination():

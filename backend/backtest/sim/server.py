@@ -31,15 +31,15 @@ from app.models.order_models import (
     StopOrderRequest,
     TrailingStopOrderRequest,
 )
-from app.services.earnings_service import earnings_service
-from app.services.fundamentals_service import fundamentals_service
-from app.services.short_interest_service import short_interest_service
+from app.services.company.earnings_service import earnings_service
+from app.services.company.fundamentals_service import fundamentals_service
+from app.services.company.short_interest_service import short_interest_service
 from backtest.recordings.scans import TOP_TRADE_RATE_MAX_AGE, ScanNotRecorded, SimScans
 from backtest.sim.broker import Order, SimBroker
 from backtest.sim.synth import MarketSim
 from backtest.sources.news import SimNews
 
-WAIT_FILL_TIMEOUT = 20.0  # as app.services.order_service
+WAIT_FILL_TIMEOUT = 20.0  # as app.services.orders.order_service
 WAIT_FILL_POLL = 0.25
 EXT_HOURS_SLIPPAGE_PCT = 0.003  # close orders outside RTH: marketable limit past the touch
 
@@ -335,7 +335,9 @@ class SimBackend:
     def _ssr(self, symbol: str, now: float) -> dict:
         """The live route's shape (``market_service.get_ssr``); the rest of its fields are null here."""
         if self._ssr_book is None:
-            from backtest.performance.execq import SsrBook
+            from backtest.performance.execq import (
+                SsrBook,
+            )  # lazy: execq pulls in the scorecard / fee modules
 
             self._ssr_book = SsrBook.of([self.market.store])
         return {

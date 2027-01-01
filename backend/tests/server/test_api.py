@@ -2,7 +2,7 @@
 response contract. Runs against the real FastAPI app over an in-process ASGI
 transport with the service layer stubbed — no IBKR needed."""
 
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 from conftest import api_request
 
 ROUTES = [

@@ -3,7 +3,7 @@
 import pytest
 import rsi_pullback_algo as rsi
 
-from app.services.algo_service import ALGOS
+from app.services.algos.algo_service import ALGOS
 from tests.algo_shared.test_daily_algos_edges import DECIDE, DIP, UP, daily, do, hold, quote, sent
 
 

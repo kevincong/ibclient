@@ -14,7 +14,7 @@ from datetime import date, timedelta
 import httpx
 
 from app.core.market_calendar import now_ny
-from app.services.short_interest_service import FOLDER, known_from
+from app.services.company.short_interest_service import FOLDER, known_from
 
 SITE = "https://cdn.finra.org"
 FILE = "/equity/otcmarket/biweekly/shrt{:%Y%m%d}.csv"

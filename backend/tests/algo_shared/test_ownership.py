@@ -162,7 +162,7 @@ def test_soxl_ignores_a_manual_soxl_position(broker):
 
 def test_rest_orders_are_tagged_from_the_header(monkeypatch):
     from app.core.order_tags import ORDER_REF
-    from app.services.order_service import order_service
+    from app.services.orders.order_service import order_service
 
     seen = []
 
@@ -304,8 +304,8 @@ def test_mcp_get_status_reports_algo_owned_symbols(tmp_path, monkeypatch):
     import json
 
     import mcp_server
-    from app.services import algo_service as algo_mod
-    from app.services.algo_service import AlgoService
+    from app.services.algos import algo_service as algo_mod
+    from app.services.algos.algo_service import AlgoService
 
     (tmp_path / "top_trade_rate.owned.json").write_text(
         json.dumps({"NVDA": {"shares": 9, "updated": 1}})

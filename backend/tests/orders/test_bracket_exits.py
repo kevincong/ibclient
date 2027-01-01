@@ -7,8 +7,8 @@ import pytest
 from ib_async import Order, OrderStatus, Stock, Trade
 
 from app.core.ib_connection import ib_connection
-from app.services import bracket_exits
-from app.services.order_service import order_service
+from app.services.orders import bracket_exits
+from app.services.orders.order_service import order_service
 
 SNDK = Stock("SNDK", "SMART", "USD", conId=5)
 

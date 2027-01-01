@@ -431,7 +431,7 @@ def test_the_journal_gives_the_last_days_only(tmp_path):
 
 
 def test_its_calls_show_on_the_dashboards_card(world, monkeypatch, tmp_path):
-    from app.services import agent_service
+    from app.services.algos import agent_service
 
     world.jump("XYZ", 0.10)
     world.cycles(world.start(News(filing("XYZ")), says()), 2)

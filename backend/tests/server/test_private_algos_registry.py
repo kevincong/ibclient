@@ -2,7 +2,7 @@
 
 import json
 
-from app.services import algo_service as svc
+from app.services.algos import algo_service as svc
 
 
 def _write(tmp_path, entries):

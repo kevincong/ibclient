@@ -9,7 +9,7 @@ from datetime import timedelta
 
 import pytest
 
-from app.services import agent_service
+from app.services.algos import agent_service
 from conftest import api_request
 from tests.agent_desk.test_agents_core import reply, routine, worth
 from tests.agent_desk.test_agents_workflow import (

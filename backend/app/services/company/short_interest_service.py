@@ -11,7 +11,7 @@ from functools import lru_cache
 from app.core import paths
 from app.core.errors import NotFoundError
 from app.core.market_calendar import now_ny
-from app.services.fundamentals_service import a_day
+from app.services.company.fundamentals_service import a_day
 
 FOLDER = str(paths.DATA / "short_interest")
 KNOWN_AFTER = 9  # weekdays after the settlement day; a holiday makes it one trading day fewer

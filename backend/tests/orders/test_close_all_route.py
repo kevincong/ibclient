@@ -54,7 +54,7 @@ def test_a_refused_close_is_named(broker):  # noqa: F811
 @pytest.mark.parametrize("passes", [1, 2])
 def test_a_position_opened_too_late_to_close_is_not_a_success(broker, monkeypatch, passes):  # noqa: F811
     """It answered success true: only Error and Refused rows counted as left open."""
-    monkeypatch.setattr("app.services.position_service.CLOSE_ALL_PASSES", passes)
+    monkeypatch.setattr("app.services.orders.position_service.CLOSE_ALL_PASSES", passes)
     positions = [_pos(AAPL, 10)]
     ib = broker(positions)
     late = iter([_pos(MSFT, 4), _pos(NVDA, 3)])

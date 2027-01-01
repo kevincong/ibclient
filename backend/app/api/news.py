@@ -5,9 +5,9 @@ from app.core.news_feed import feed
 from app.core.order_tags import ORDER_REF
 from app.models.common import Symbol
 from app.models.news import SecondLookRequest, ToneRequest
-from app.services.news_analysis_service import news_analysis_service
-from app.services.news_feed_service import news_feed_service
-from app.services.news_service import news_service
+from app.services.company.news_analysis_service import news_analysis_service
+from app.services.company.news_feed_service import news_feed_service
+from app.services.company.news_service import news_service
 
 router = APIRouter(prefix="/news", tags=["news"])
 

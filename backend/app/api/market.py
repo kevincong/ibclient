@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.models.common import Symbol
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 
 router = APIRouter(prefix="/market", tags=["market"])
 

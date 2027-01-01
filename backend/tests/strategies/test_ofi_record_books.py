@@ -12,7 +12,7 @@ from backtest import book
 from backtest.sim import runner
 
 from app.core.market_calendar import NY
-from app.services.algo_service import ALGOS
+from app.services.algos.algo_service import ALGOS
 
 NOW = datetime(2026, 11, 30, 10, 0, 1, tzinfo=NY)
 BOOK = {

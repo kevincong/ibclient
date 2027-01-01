@@ -32,9 +32,9 @@ from backtest.sim.runner import ALGOS, MULTI_DAY
 from app.core.errors import AppError, BadRequestError, NotFoundError
 from app.core.market_calendar import NY, is_trading_day, now_ny
 from app.services.account_service import account_service
-from app.services.algo_service import _pid_alive
-from app.services.order_service import order_service
-from app.services.position_service import settled_portfolio_items
+from app.services.algos.algo_service import _pid_alive
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import settled_portfolio_items
 
 log = logging.getLogger(__name__)
 

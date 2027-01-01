@@ -9,7 +9,7 @@ from ib_async import IB
 from app.core import clock
 from app.core.errors import UpstreamTimeoutError
 from app.core.ib_connection import ib_connection
-from app.services import order_service
+from app.services.orders import order_service
 
 
 def lossy_tws(monkeypatch) -> IB:

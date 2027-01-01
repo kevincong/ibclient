@@ -5,8 +5,8 @@ import os
 
 import pytest
 
-from app.services import algo_service as algo_module
-from app.services.algo_service import AlgoService, classify
+from app.services.algos import algo_service as algo_module
+from app.services.algos.algo_service import AlgoService, classify
 from conftest import api_request
 
 RUN_LOG = """\
@@ -248,7 +248,7 @@ def test_start_with_sessions_passes_them_to_the_algo(controls, monkeypatch):
 def test_start_sets_the_algos_pinned_run_env(controls, monkeypatch):
     """ORB's forward-test universe is pinned in the registry: a dashboard start
     runs those symbols even when the backend's env says otherwise."""
-    from app.services import algo_service as svc
+    from app.services.algos import algo_service as svc
 
     _, marks, algo_dir = controls
     monkeypatch.setenv("ORB_SYMBOLS", "AAA")
@@ -310,7 +310,7 @@ def test_algo_folder_holds_only_real_algos():
 
 
 def test_every_algo_carries_its_lifecycle_stage(logs):
-    from app.services.algo_service import STAGES
+    from app.services.algos.algo_service import STAGES
 
     algos = {a["key"]: a for a in api_request("GET", "/algos/").json()["data"]}
     for key, algo in algos.items():
@@ -362,7 +362,7 @@ def test_a_running_algo_with_an_outdated_run_env_is_flagged(controls, monkeypatc
     """An algo reads its env once: after a registry change (e.g. a new
     PAPER_SYMBOLS split) the running process keeps the old values until it is
     restarted, and /algos/ says so (11-27: ttr kept excluding XLF, not SOXX)."""
-    from app.services import algo_service as svc
+    from app.services.algos import algo_service as svc
 
     service, marks, _ = controls
     started = api_request("POST", "/algos/orb/start").json()

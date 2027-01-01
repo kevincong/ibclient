@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query
 
 from app.api.responses import ok
 from app.core.errors import BadRequestError, NotFoundError
-from app.services.watchlist_service import watchlist_service
+from app.services.market.watchlist_service import watchlist_service
 
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 

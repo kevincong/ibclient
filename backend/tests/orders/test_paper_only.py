@@ -4,17 +4,16 @@ prompt or setting of the agent can get around it. Fake IB: nothing is sent anywh
 
 import ast
 import asyncio
-from pathlib import Path
 
 import pytest
 
-from app.core import order_tags
+from app.core import order_tags, paths
 from app.core.contracts import contracts
 from app.core.errors import PaperOnlyError
 from app.core.ib_connection import ib_connection
 from app.core.order_tags import ORDER_REF, paper_only
-from app.services import algo_service as algo_module
-from app.services.option_service import option_service
+from app.services.algos import algo_service as algo_module
+from app.services.market.option_service import option_service
 from conftest import api_request
 from tests.market.test_options import opt_ib  # noqa: F401 (fixture)
 from tests.orders.test_close_safety import AAPL, _order, broker  # noqa: F401 (fixture)
@@ -159,7 +158,7 @@ def test_every_state_changing_route_is_sorted_into_order_or_no_order():
 def test_every_function_that_sends_an_order_asks_order_ib_first():
     """The lock covers what passes ``order_ib``. A function that is handed ``ib`` got it from a
     caller that did (``_send_quick``); ``arrivals.place`` is the wrapper around ``placeOrder``."""
-    app = Path(algo_module.__file__).parents[1]
+    app = paths.BACKEND / "app"
     senders = {}
     for file in app.rglob("*.py"):
         for fn in ast.walk(ast.parse(file.read_text())):

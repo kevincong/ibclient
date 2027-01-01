@@ -631,7 +631,7 @@ def test_report_statistics():
 
 def test_history_end_is_converted_for_ib():
     from app.core.errors import BadRequestError
-    from app.services.market_service import _ib_end
+    from app.services.market.market_service import _ib_end
 
     assert _ib_end(None) == ""
     assert _ib_end("2026-11-13") == "20261114-04:59:59"  # end of the New York day, in UTC
@@ -642,7 +642,7 @@ def test_history_end_is_converted_for_ib():
 
 
 def test_history_route_passes_end_through(monkeypatch):
-    from app.services.market_service import market_service
+    from app.services.market.market_service import market_service
     from tests.conftest import api_request
 
     seen = {}

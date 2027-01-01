@@ -34,7 +34,7 @@ from app.core import order_tags
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 from tests.agent_desk.test_agents_core import Api, reply, routine
 from utils import BackendClient
 
@@ -1261,15 +1261,16 @@ class Broker:
 def real_backend(monkeypatch, tmp_path):
     """``install(accounts)``: the real app and services over ``Broker``, 10:30 on a trading day."""
     import main
-    from app.services import data_feed, position_service
+    from app.services.market import data_feed
+    from app.services.orders import position_service
 
     monday = datetime(2026, 12, 21, 10, 30, tzinfo=NY)
     for module in (account_module, position_service, data_feed):
         if hasattr(module, "now_ny"):
             monkeypatch.setattr(module, "now_ny", lambda: monday)
     monkeypatch.setattr("agents.desk.now_ny", lambda: monday)
-    monkeypatch.setattr("app.services.order_service._current_session", lambda: "RTH")
-    monkeypatch.setattr("app.services.position_service._current_session", lambda: "RTH")
+    monkeypatch.setattr("app.services.orders.order_service._current_session", lambda: "RTH")
+    monkeypatch.setattr("app.services.orders.position_service._current_session", lambda: "RTH")
 
     async def stock(symbol, exchange="SMART"):
         return Stock(symbol, exchange, "USD", conId=7)

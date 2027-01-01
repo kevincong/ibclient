@@ -10,7 +10,7 @@ from ib_async import LimitOrder, MarketOrder
 from app.core import routing
 from app.core.errors import MarketDataError
 from app.core.ticks import round_to_tick
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 
 # How far through the touch a marketable limit outside RTH is priced.
 EXT_HOURS_SLIPPAGE_PCT = 0.005

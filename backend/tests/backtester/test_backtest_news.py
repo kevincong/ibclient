@@ -8,7 +8,7 @@ from datetime import UTC, datetime, time, timedelta
 import httpx
 from backtest.sources import news
 
-from app.services.news_service import _utc
+from app.services.company.news_service import _utc
 
 T0 = datetime(2026, 6, 1, 13, 30, tzinfo=UTC)
 

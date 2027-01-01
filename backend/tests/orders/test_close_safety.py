@@ -26,12 +26,12 @@ from app.core.errors import (
 )
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.services import order_service as order_mod
-from app.services import position_service as position_mod
-from app.services.market_service import market_service
-from app.services.option_service import option_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
+from app.services.market.market_service import market_service
+from app.services.market.option_service import option_service
+from app.services.orders import order_service as order_mod
+from app.services.orders import position_service as position_mod
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import position_service
 from tests.orders.test_services import FakeIB, FakeTrade, _pos
 
 AAPL = Stock("AAPL", "", "USD", conId=1)

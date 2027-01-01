@@ -272,7 +272,7 @@ def test_news_seen_too_late_is_not_bought_and_nothing_twice(desk):
 
 
 def test_the_switch_and_the_paper_settings(monkeypatch):
-    from app.services import algo_service
+    from app.services.algos import algo_service
 
     monkeypatch.setattr(ns, "RULE", "drift")
     assert isinstance(ns.make_algo(), ns.DriftNewsAlgo)

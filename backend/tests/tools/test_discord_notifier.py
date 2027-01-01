@@ -202,7 +202,7 @@ def test_chunks_stay_under_discords_limit():
 
 
 def test_registered_as_a_non_trading_tool():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "discord_notifier")
     assert entry["trades"] is False and entry["script"] == "tools/discord_notifier.py"

@@ -8,7 +8,7 @@ import pytest
 from ib_async import IB, Stock
 
 from app.core.ib_connection import ib_connection
-from app.services import data_feed
+from app.services.market import data_feed
 from conftest import api_request
 
 SPY = Stock("SPY", "SMART", "USD", conId=756733)

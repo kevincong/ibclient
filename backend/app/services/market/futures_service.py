@@ -13,7 +13,7 @@ from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num
-from app.services.market_service import _ib_end, market_service
+from app.services.market.market_service import _ib_end, market_service
 
 BAR_SIZES = ("1 day", "1 hour", "30 mins", "5 mins", "1 min")
 

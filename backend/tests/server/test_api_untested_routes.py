@@ -6,12 +6,12 @@ import pytest
 
 from app.core.errors import BadRequestError, NotConnectedError, NotFoundError
 from app.services.account_service import account_service
-from app.services.market_service import market_service
-from app.services.news_service import news_service
-from app.services.option_service import option_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
-from app.services.watchlist_service import watchlist_service
+from app.services.company.news_service import news_service
+from app.services.market.market_service import market_service
+from app.services.market.option_service import option_service
+from app.services.market.watchlist_service import watchlist_service
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import position_service
 from conftest import api_request
 
 

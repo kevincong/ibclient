@@ -20,7 +20,7 @@ def level(price, size, mm="ARCA"):
 def depth(monkeypatch):
     """A real depth pool (cap 3, 0.2 s idle rule) on a fake IB whose books are filled."""
     from app.core import market_data as md
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     log: list[tuple[str, int]] = []
 
@@ -128,7 +128,7 @@ def test_peeks_never_hold_a_book_its_reader_left(depth):
 
 
 def test_routes(monkeypatch):
-    from app.services.market_service import market_service
+    from app.services.market.market_service import market_service
 
     monkeypatch.setattr(market_service, "depth_streaming", lambda: [{"symbol": "SOXX"}])
 
