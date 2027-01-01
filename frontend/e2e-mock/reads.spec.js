@@ -323,3 +323,15 @@ test('the news card draws the first 20 stories and the rest when asked', async (
   await news.getByRole('button', { name: 'Show fewer' }).click()
   await expect(news.getByRole('listitem')).toHaveCount(20)
 })
+
+test('on a phone every chart button is on the screen, a position selected', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openDesk(page)
+  const chart = page.locator('section').filter({ has: page.getByRole('group', { name: 'Interval' }) })
+  await expect(chart).toContainText('LONG 250')
+  for (const name of ['1m', '1D', 'TradingView']) {
+    const box = await chart.getByRole('button', { name, exact: true }).boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(374) // the card's right edge
+  }
+})

@@ -228,6 +228,7 @@ export default function App() {
             title={selected}
             icon={CandlestickChart}
             className="h-[420px] overflow-hidden lg:h-full"
+            headerClassName="max-sm:flex-wrap max-sm:[&>div]:flex-wrap" // a phone has no room for the position and the buttons in one row
             bodyClassName="relative"
             actions={
               <>

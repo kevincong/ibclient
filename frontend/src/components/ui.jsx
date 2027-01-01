@@ -2,11 +2,11 @@ import { useEffect, useRef } from 'react'
 import clsx from 'clsx'
 import { Loader2 } from 'lucide-react'
 
-export function Card({ title, icon: Icon, actions, children, className, bodyClassName }) {
+export function Card({ title, icon: Icon, actions, children, className, headerClassName, bodyClassName }) {
   return (
     <section className={clsx('flex min-w-0 flex-col rounded-xl border border-line bg-surface', className)}>
       {(title || actions) && (
-        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+        <header className={clsx('flex items-center justify-between gap-3 border-b border-line px-4 py-2.5', headerClassName)}>
           <h2 className="flex items-center gap-2 text-[13px] font-semibold tracking-wide text-ink-2 uppercase">
             {Icon && <Icon size={15} className="text-ink-3" />}
             {title}
