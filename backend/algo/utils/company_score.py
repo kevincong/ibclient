@@ -15,7 +15,7 @@ from functools import lru_cache
 from itertools import groupby
 from statistics import median
 
-from app.core import fundamentals
+from app.core.company import fundamentals
 
 FOLDER = os.path.join(os.path.dirname(__file__), "..", "..", "backtest", "data", "fundamentals")
 COLUMNS = ("item", "tag", "unit", "start", "end", "value", "filed", "form")

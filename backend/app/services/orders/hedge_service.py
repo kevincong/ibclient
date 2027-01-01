@@ -21,9 +21,9 @@ import itertools
 import math
 import time
 
-from app.core import hedge_math
 from app.core.errors import BadRequestError
-from app.core.ticks import round_to_tick
+from app.core.orders import hedge_math
+from app.core.orders.price_ticks import round_to_tick
 from app.services.market.market_service import market_service
 
 HEDGE_ETFS = ("VOO", "IYW")

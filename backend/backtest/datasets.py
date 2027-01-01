@@ -95,14 +95,18 @@ CATALOG: list[Dataset] = [
     ),
     _rec("scanner", "each day's scanner universe"),
     _rec("executions", "today's fills, saved nightly: IB keeps one day", sensitive=True),
-    _rec("arrivals", "the quote each stock order was sent into (app/core/arrivals.py)"),
-    _rec("stopfills", "each stock stop fill's stop level and quote (app/core/stop_fills.py)"),
+    _rec("arrivals", "the quote each stock order was sent into (app/core/orders/arrivals.py)"),
+    _rec(
+        "stopfills", "each stock stop fill's stop level and quote (app/core/orders/stop_fills.py)"
+    ),
     _rec(
         "allocator",
         "the allocator's settings, every change of them, and by day the size each algo was given and would have been",
     ),
-    _rec("ib_events", "the backend's IB connection changes (app/core/conn_events.py)"),
-    _rec("news_feed", "new news as it reached the backend, by source (app/core/news_feed.py)"),
+    _rec("ib_events", "the backend's IB connection changes (app/core/ib/conn_events.py)"),
+    _rec(
+        "news_feed", "new news as it reached the backend, by source (app/core/company/news_feed.py)"
+    ),
     _rec("news", "headline archive (IB keeps about 6 months)"),
     _rec("news8", "headline archive, 8 symbols (IB keeps about 6 months)"),
     _rec(
@@ -162,7 +166,7 @@ CATALOG: list[Dataset] = [
     ),
     _mkt(
         "fundamentals",
-        "company figures by filing day, from the SEC (app/core/fundamentals.py)",
+        "company figures by filing day, from the SEC (app/core/company/fundamentals.py)",
         "python -m backtest fundamentals",
     ),
     _mkt("l2calib", "bars of the recorded book names", "scripts/after_close.sh step 6"),

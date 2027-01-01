@@ -357,7 +357,7 @@ def test_ttr_and_soxl_trade_count_bands_flag_a_stuck_or_runaway_algo_not_their_d
 def test_a_fixed_billed_round_trip_is_also_priced_at_tiered_from_its_liquidity():
     """The paper account may bill Fixed while the live one is on Tiered: each order is
     re-priced at Tiered from its fills' liquidity flags (an add earns the rebate)."""
-    from app.core import costs
+    from app.core.orders import costs
 
     sec = round(20.6e-6 * 200 * 30.10, 4)
     buy = [

@@ -7,8 +7,8 @@ from copy import copy
 
 from ib_async import OrderStatus
 
-from app.core.ib_connection import ib_connection
-from app.core.ib_numbers import qty
+from app.core.ib.ib_connection import ib_connection
+from app.core.ib.ib_numbers import qty
 
 log = logging.getLogger(__name__)
 

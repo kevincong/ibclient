@@ -10,14 +10,15 @@ from types import SimpleNamespace
 import pytest
 from ib_async import Option, Stock
 
-from app.core import market_calendar, trend_regime
-from app.core import option_math as om
-from app.core import option_strategies as strategies
-from app.core.contracts import contracts
+from app.core import market_calendar
 from app.core.errors import BadRequestError
-from app.core.ib_connection import ib_connection
-from app.core.market_data import option_data
-from app.core.ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
+from app.core.ib.market_data import option_data
+from app.core.market import option_math as om
+from app.core.market import option_strategies as strategies
+from app.core.market import trend_regime
+from app.core.orders.price_ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
 from app.services.market.market_service import market_service
 from app.services.market.option_service import _years_to, option_service
 from conftest import api_request
@@ -728,7 +729,7 @@ def test_strategy_strikes_come_from_the_expirations_own_grid(opt_ib, monkeypatch
 
 
 def test_expiry_strikes_asks_ib_once_and_seeds_the_contract_cache(monkeypatch):
-    from app.core.contracts import ContractCache
+    from app.core.ib.contracts import ContractCache
 
     calls = []
 
@@ -762,7 +763,7 @@ def test_expiry_strikes_asks_ib_once_and_seeds_the_contract_cache(monkeypatch):
 
 def test_option_orders_and_closes_are_refused_while_ib_servers_are_unreachable(opt_ib, monkeypatch):
     from app.core.errors import NotConnectedError
-    from app.core.ib_connection import ib_connection
+    from app.core.ib.ib_connection import ib_connection
 
     e = opt_ib.chain["expirations"][1]
     call = asyncio.run(contracts.options("XYZ", [(e, 100.0, "C")]))[0]

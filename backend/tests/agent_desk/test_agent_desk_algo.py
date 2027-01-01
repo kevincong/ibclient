@@ -890,7 +890,7 @@ def test_it_can_be_started_as_a_program(tmp_path):
 
 
 def test_the_card_starts_it_with_the_other_algos_stocks_excluded():
-    from app.core.order_tags import algo_ref, paper_only
+    from app.core.orders.order_tags import algo_ref, paper_only
     from app.services.algos.algo_service import ALGOS, PAPER_EXCLUDE
 
     entry = next(a for a in ALGOS if a["key"] == module.KEY)

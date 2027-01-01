@@ -12,9 +12,9 @@ import pytest
 from backtest import columnar, datasets
 from backtest.sources import futures_data as fd
 
-from app.core import futures as fut
-from app.core.contracts import ContractCache
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import ContractCache
+from app.core.ib.ib_connection import ib_connection
+from app.core.market import futures as fut
 
 MES = fut.MARKETS["MES"]
 
@@ -277,7 +277,7 @@ def test_the_expired_chain_asks_ib_with_include_expired_and_is_cached_apart(monk
 
 
 def test_the_history_route_passes_its_end_to_ib(monkeypatch):
-    from app.core.contracts import contracts
+    from app.core.ib.contracts import contracts
     from app.services.market.market_service import market_service
     from conftest import api_request
 

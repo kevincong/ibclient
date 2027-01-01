@@ -327,7 +327,7 @@ def test_preflight_reports_the_maker_taker_mix_once_fills_carry_it():
 
 
 def test_preflight_checks_tiered_charges_against_the_fee_model():
-    from app.core import costs
+    from app.core.orders import costs
 
     fills = [
         {

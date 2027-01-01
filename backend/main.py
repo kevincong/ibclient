@@ -26,11 +26,12 @@ from app.api import (
     positions,
     watchlist,
 )
-from app.core import conn_events, request_guard
+from app.core import request_guard
 from app.core.errors import AppError
-from app.core.ib_connection import ib_connection
+from app.core.ib import conn_events
+from app.core.ib.ib_connection import ib_connection
 from app.core.idempotency import IdempotentPosts
-from app.core.order_tags import ORDER_REF, clean
+from app.core.orders.order_tags import ORDER_REF, clean
 from app.services.company.news_feed_service import news_feed_service
 from app.services.company.news_service import news_service
 from app.services.orders import day_loss_watch

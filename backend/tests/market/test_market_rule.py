@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 from ib_async import IB, Option, PriceIncrement
 
-from app.core import contracts as contracts_mod
-from app.core.ib_connection import ib_connection
-from app.core.ticks import OPTION_FALLBACK_INCREMENTS
+from app.core.ib import contracts as contracts_mod
+from app.core.ib.ib_connection import ib_connection
+from app.core.orders.price_ticks import OPTION_FALLBACK_INCREMENTS
 from app.services.market.option_service import option_service
 
 OPT = Option("SPY", "20270115", 600.0, "C", "SMART", conId=901)

@@ -21,8 +21,8 @@ import paper_checks
 import main
 import utils.client as client_module
 from app.core import clock
-from app.core.contracts import contracts
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY
 from app.services.market import data_feed
 from app.services.market.market_service import market_service

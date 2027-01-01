@@ -10,7 +10,7 @@ same, so a daily loss limit read from fills is the same number in both.
 import asyncio
 from datetime import datetime
 
-from app.core.order_tags import algo_key
+from app.core.orders.order_tags import algo_key
 
 
 def _closing(execs, symbol, order_ref, exit_side, since):

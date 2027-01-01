@@ -17,7 +17,7 @@ OK_STOP = {"status": "ok", "expected": True}
 def algo(
     key,
     running=True,
-    stale=("backend/app/core/routing.py",),
+    stale=("backend/app/core/orders/routing.py",),
     owned=None,
     protection=None,
     sessions=None,

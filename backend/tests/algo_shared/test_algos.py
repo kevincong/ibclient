@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.core.costs import commission
+from app.core.orders.costs import commission
 from conftest import bars_for
 
 

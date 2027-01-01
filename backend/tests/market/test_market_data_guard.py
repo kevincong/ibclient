@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.ib_connection import IBConnection
+from app.core.ib.ib_connection import IBConnection
 from app.services.market import market_service as market_mod
 from app.services.market.market_service import market_service
 from conftest import api_request
@@ -318,7 +318,7 @@ def test_warning_165_counts_as_competing():
 
 
 def _fresh_pool(monkeypatch):
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
     from tests.server.test_robustness import FakeMktIB
 
     ib = FakeMktIB()
@@ -624,8 +624,8 @@ def test_index_history_has_no_adjusted_bars():
 
 
 def test_index_contract_is_qualified_on_its_exchange_and_cached(monkeypatch):
-    from app.core import contracts as contracts_mod
     from app.core.errors import NotFoundError
+    from app.core.ib import contracts as contracts_mod
 
     asked = []
 
@@ -649,8 +649,8 @@ def test_contract_lookups_fail_at_once_while_tws_has_lost_ibs_servers(monkeypatc
     """12-12: TWS lost IB's servers for hours (Saturday); every quote poll of a symbol not yet cached
     sent a contract lookup that waited its 15 s and was abandoned (~4,900 in 2.5 h). Without the
     servers a lookup can't be answered: a 503 at once, no request. A cached contract needs none."""
-    from app.core import contracts as contracts_mod
     from app.core.errors import NotConnectedError
+    from app.core.ib import contracts as contracts_mod
 
     asked = []
 
@@ -720,7 +720,7 @@ class _FakeIB:
 
 
 def _hung_conn(monkeypatch):
-    from app.core import ib_connection as icm
+    from app.core.ib import ib_connection as icm
     from app.services.market import data_feed
 
     monkeypatch.setattr(icm, "HEARTBEAT_TIMEOUT", 0.01)

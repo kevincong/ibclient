@@ -83,7 +83,10 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "backend", "backtest", "data", "optregime")
 sys.path.insert(0, os.path.join(ROOT, "backend"))
-from app.core import option_strategies, trend_regime  # noqa: E402
+from app.core.market import (  # noqa: E402
+    option_strategies,
+    trend_regime,
+)
 
 TUNE, JUDGE = ("2009-07-01", "2016-12-31"), ("2017-01-01", "2026-12-24")
 SERIES = ["SPY", "QQQ", "GLD", "TLT", "^VIX", "^VXN", "^GVZ", "^VXTLT", "^VIX9D", "^VIX3M", "^IRX", "^PUT", "^GSPC"]

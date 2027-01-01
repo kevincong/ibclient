@@ -312,7 +312,7 @@ class MockBroker:
 @pytest.fixture(autouse=True)
 def fixed_pricing(monkeypatch):
     """Tests assume IBKR Pro Fixed unless they name a plan, whatever IB_PRICING the machine has."""
-    from app.core import costs
+    from app.core.orders import costs
 
     monkeypatch.setattr(costs, "PLAN", "fixed")
     monkeypatch.setenv("IB_PRICING", "fixed")  # backtest worker processes import costs afresh
@@ -331,7 +331,7 @@ def no_run_log_files(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_news_feed(tmp_path, monkeypatch):
     """The news feed records to a per-test folder, and starts empty."""
-    from app.core import news_feed
+    from app.core.company import news_feed
     from app.services.company.news_feed_service import news_feed_service
 
     monkeypatch.setattr(news_feed, "DIR", tmp_path / "news_feed")
@@ -342,7 +342,7 @@ def isolated_news_feed(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_arrivals(tmp_path, monkeypatch):
     """Arrival quotes go to a per-test folder, never backend/backtest/data/arrivals."""
-    from app.core import arrivals
+    from app.core.orders import arrivals
 
     monkeypatch.setattr(arrivals, "DIR", tmp_path / "arrivals")
     arrivals.clear()
@@ -353,7 +353,7 @@ def isolated_arrivals(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_stop_fills(tmp_path, monkeypatch):
     """Stop fills go to a per-test folder, never backend/backtest/data/stopfills."""
-    from app.core import stop_fills
+    from app.core.orders import stop_fills
 
     monkeypatch.setattr(stop_fills, "DIR", tmp_path / "stopfills")
     stop_fills.clear()
@@ -364,7 +364,7 @@ def isolated_stop_fills(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_conn_events(tmp_path, monkeypatch):
     """The IB connection history goes to a per-test folder, never backend/backtest/data/ib_events."""
-    from app.core import conn_events
+    from app.core.ib import conn_events
 
     monkeypatch.setattr(conn_events, "DIR", tmp_path / "ib_events")
     yield
@@ -385,7 +385,7 @@ def isolated_allocator(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_day_loss(tmp_path, monkeypatch):
     """The day the account passed its loss limit is kept in a per-test folder, never logs/."""
-    from app.core import day_loss
+    from app.core.orders import day_loss
 
     monkeypatch.setattr(day_loss, "PATH", tmp_path / "day_loss.json")
 
@@ -473,7 +473,7 @@ def api_request(method: str, path: str, **kwargs) -> httpx.Response:
 def ib_servers_up(monkeypatch):
     """Fake IB sessions are linked to IB's servers unless a test says otherwise
     (new orders are refused while they aren't)."""
-    from app.core.ib_connection import ib_connection
+    from app.core.ib.ib_connection import ib_connection
 
     monkeypatch.setattr(ib_connection, "server_connected", True)
 

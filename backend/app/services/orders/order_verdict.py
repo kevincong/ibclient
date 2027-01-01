@@ -6,8 +6,8 @@ books the exit and stops watching the position, which IB still holds, with no st
 from ib_async import OrderStatus
 
 from app.core.errors import BadRequestError
-from app.core.ib_numbers import num
-from app.core.polling import poll_until
+from app.core.ib.ib_numbers import num
+from app.core.ib.polling import poll_until
 
 # Paper, 2026-12-21..22, after placeOrder: market orders filled in 0.06 s (median) .. 1.7 s, 117 of 123
 # limits within 2 s. An order still working after this is reported with its status, as before.

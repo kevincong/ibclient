@@ -6,8 +6,8 @@ shared by every algo that reads news; the models (FinBERT, Claude) are the backe
 import re
 
 # shared with the backend's news feed
-from app.core.news_feed import jaccard as jaccard
-from app.core.news_feed import word_set as word_set
+from app.core.company.news_feed import jaccard as jaccard
+from app.core.company.news_feed import word_set as word_set
 
 ALIASES = {
     "AAPL": ("Apple",),

@@ -1,7 +1,7 @@
 """Builds the table of company figures: ``python -m backtest fundamentals``.
 
 One file from the SEC holds the reported figures of every company (1.4 GB, rebuilt every night). It is
-loaded, the figures ``app/core/fundamentals.py`` names are kept for companies that have a symbol today,
+loaded, the figures ``app/core/company/fundamentals.py`` names are kept for companies that have a symbol today,
 and the big file is deleted. Nothing is loaded while the SEC's file is still the one of the last build.
 
 The SEC asks programs to say who they are: ``SEC_USER_AGENT`` (.env.example), sent to www.sec.gov only
@@ -21,7 +21,7 @@ from datetime import datetime
 
 import httpx
 
-from app.core import fundamentals
+from app.core.company import fundamentals
 from app.core.market_calendar import NY
 from app.services.company.fundamentals_service import COLUMNS, FOLDER
 

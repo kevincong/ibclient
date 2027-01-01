@@ -17,15 +17,15 @@ from types import SimpleNamespace
 import pytest
 from ib_async import ComboLeg, Contract, Option, Stock
 
-from app.core import routing
-from app.core.contracts import contracts
 from app.core.errors import (
     BadRequestError,
     NotConnectedError,
     UpstreamTimeoutError,
 )
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY
+from app.core.orders import routing
 from app.services.market.market_service import market_service
 from app.services.market.option_service import option_service
 from app.services.orders import order_service as order_mod

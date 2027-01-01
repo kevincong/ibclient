@@ -18,8 +18,8 @@ from datetime import date, datetime, timedelta
 
 from app.core import clock, paths
 from app.core.errors import DayLossError
-from app.core.ib_connection import account_mode
-from app.core.ib_numbers import num
+from app.core.ib.ib_connection import account_mode
+from app.core.ib.ib_numbers import num
 from app.core.market_calendar import is_trading_day, now_ny
 
 log = logging.getLogger(__name__)

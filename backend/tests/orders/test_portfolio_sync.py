@@ -9,7 +9,7 @@ import pytest
 from ib_async import Stock
 
 from app.core import clock
-from app.core.ib_connection import IBConnection, ib_connection
+from app.core.ib.ib_connection import IBConnection, ib_connection
 from app.services.orders import position_service as ps
 from conftest import api_request
 

@@ -1,8 +1,8 @@
 """Indicator math shared by the algos: EMA, Wilder's RSI and the
-depth-weighted Level 2 book imbalance (defined in ``app.core.order_book``, which the
+depth-weighted Level 2 book imbalance (defined in ``app.core.market.order_book``, which the
 backend's order-book view uses too)."""
 
-from app.core.order_book import _price_levels, book_imbalance  # noqa: F401  (one definition)
+from app.core.market.order_book import _price_levels, book_imbalance  # noqa: F401  (one definition)
 
 
 def ema(values: list[float], period: int) -> float:

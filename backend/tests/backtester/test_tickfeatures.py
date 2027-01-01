@@ -1,5 +1,5 @@
 """backtest.recordings.tickfeatures: per-second features see only the past; labels are the future; the trade
-classification matches app.core.order_flow."""
+classification matches app.core.market.trade_flow."""
 
 import csv
 import os
@@ -8,8 +8,8 @@ from datetime import datetime
 from backtest.recordings import tickfeatures as TF
 from backtest.recordings.ticks import QUOTE_FIELDS, TRADE_FIELDS
 
+from app.core.market.trade_flow import Quote, Trade, classify_trades
 from app.core.market_calendar import NY
-from app.core.order_flow import Quote, Trade, classify_trades
 
 DAY = "2026-11-09"  # a Monday, a full trading day
 OPEN = datetime.fromisoformat(f"{DAY}T09:30:00").replace(tzinfo=NY).timestamp()

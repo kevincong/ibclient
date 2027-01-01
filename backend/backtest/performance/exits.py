@@ -24,7 +24,7 @@ fills at the touch.
 
 ``Ladder`` is the exit family: the stop starts at the real stop; once the best
 price is ``be_at`` R past the *cost line* (entry + both commissions + the half
-spread + 2 bp: ``app.core.costs.breakeven_stop``'s costs) it moves to the cost
+spread + 2 bp: ``app.core.orders.costs.breakeven_stop``'s costs) it moves to the cost
 line; each ``(at, lock)`` locks entry + lock R once the best is ``at`` R past
 entry; from ``trail_at`` R it also trails the best by a width in R that widens
 with the gain (``tiers``). A stop only ever tightens. ``exact=True`` is the
@@ -50,8 +50,8 @@ import statistics as st
 import time
 from dataclasses import dataclass, field, replace
 
-from app.core.costs import BREAKEVEN_SLIPPAGE_BPS, commission
 from app.core.market_calendar import close_shifted
+from app.core.orders.costs import BREAKEVEN_SLIPPAGE_BPS, commission
 from backtest import BACKEND_DIR, DATA_DIR, columnar
 
 LOGS_DIR = os.path.join(BACKEND_DIR, "algo", "logs")  # read only

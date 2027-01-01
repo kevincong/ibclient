@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from ib_async.ticker import TickerUpdateEvent
 
-from app.core import market_data as md
+from app.core.ib import market_data as md
 
 
 def _ticker():

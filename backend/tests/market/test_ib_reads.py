@@ -11,9 +11,9 @@ import pytest
 from ib_async import Option, Stock
 
 from app.core import market_calendar
-from app.core.contracts import _market_rule, contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError, UpstreamTimeoutError
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import _market_rule, contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY
 from app.services.algos.algo_service import AlgoService
 from app.services.company import news_service as news_service_module

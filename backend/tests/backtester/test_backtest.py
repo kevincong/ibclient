@@ -1145,9 +1145,9 @@ def test_fetch_days_zero_means_daily_bars_only(monkeypatch, tmp_path):
 
 
 def test_env_ib_pricing_reaches_the_algos_cost_logic_and_is_restored(generated, monkeypatch):
-    """costs.PLAN is read when app.core.costs is first imported, before a run's env is set:
+    """costs.PLAN is read when app.core.orders.costs is first imported, before a run's env is set:
     the runner sets it for the run (12-03: env.IB_PRICING=tiered left the algo on Fixed)."""
-    from app.core import costs
+    from app.core.orders import costs
 
     seen = []
     real = costs.commission

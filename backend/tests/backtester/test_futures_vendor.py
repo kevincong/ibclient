@@ -12,7 +12,7 @@ from backtest import columnar
 from backtest.daily import futures_sim as sim
 from backtest.sources import futures_vendor as fv
 
-from app.core import futures as fut
+from app.core.market import futures as fut
 
 ES = fut.Market("MES", "ES", "CME", "ES", "equity", "cash", "HMUZ", 5, "expiry", "ES", True)
 

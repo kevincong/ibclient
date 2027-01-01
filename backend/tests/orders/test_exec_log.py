@@ -6,7 +6,7 @@ import logging
 
 from ib_async import IB, CommissionReport, Execution, LimitOrder, OrderState, Stock
 
-import app.core.ib_connection  # noqa: F401  (installs the filter)
+import app.core.ib.ib_connection  # noqa: F401  (installs the filter)
 
 F = Stock("F", "SMART", "USD", conId=9599491)
 

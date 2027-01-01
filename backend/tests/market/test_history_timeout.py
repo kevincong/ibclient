@@ -11,7 +11,7 @@ import pytest
 from ib_async import IB, Stock
 
 from app.core.errors import UpstreamTimeoutError
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 from app.services.market import market_service as ms
 from app.services.market.market_service import market_service
 

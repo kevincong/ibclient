@@ -4,9 +4,9 @@ import re
 from datetime import UTC, datetime
 
 from app.core import clock
-from app.core.contracts import contracts
 from app.core.errors import UpstreamTimeoutError
-from app.core.ib_connection import ib_connection, ib_request
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection, ib_request
 from app.services.company.news_feed_service import news_feed_service
 
 # Dow Jones headlines arrive prefixed with IB metadata, e.g. "{A:800015:L:en}".

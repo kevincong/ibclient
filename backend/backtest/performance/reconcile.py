@@ -24,8 +24,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.core import costs
 from app.core.market_calendar import NY
+from app.core.orders import costs
 
 MATCH_SECONDS = 300  # a simulated entry this close to a real one is the same trade
 

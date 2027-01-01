@@ -4,9 +4,8 @@ import logging
 from ib_async import LimitOrder, MarketOrder, Order, StopLimitOrder, StopOrder
 from ib_async._requests import SingletonKey  # no public way to drop a lost answer
 
-from app.core import arrivals, clock, day_loss, market_calendar, routing, stop_fills
+from app.core import clock, market_calendar
 from app.core.config import get_quick_order_amount
-from app.core.contracts import contracts
 from app.core.errors import (
     AppError,
     BadRequestError,
@@ -14,11 +13,13 @@ from app.core.errors import (
     NotFoundError,
     UpstreamTimeoutError,
 )
-from app.core.ib_connection import ib_connection, ib_request
-from app.core.ib_numbers import num, qty
-from app.core.order_tags import tagged
-from app.core.polling import poll_until
-from app.core.ticks import round_to_tick
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection, ib_request
+from app.core.ib.ib_numbers import num, qty
+from app.core.ib.polling import poll_until
+from app.core.orders import arrivals, day_loss, routing, stop_fills
+from app.core.orders.order_tags import tagged
+from app.core.orders.price_ticks import round_to_tick
 from app.services.market.market_service import market_service
 from app.services.orders import bracket_exits, order_verdict, session_orders
 
@@ -236,7 +237,7 @@ class OrderService:
         order = LimitOrder(action, quantity, limit_price)
         order.outsideRth = outside_rth
         order.tif = tif
-        # 20:00-21:00 from 2026-12-06: only IBKR's EARLY session trades (app/core/routing.py)
+        # 20:00-21:00 from 2026-12-06: only IBKR's EARLY session trades (app/core/orders/routing.py)
         order.includeEarly = routing.include_early(exchange, outside_rth)
         if oca_group:
             order.ocaGroup = oca_group

@@ -381,7 +381,7 @@ quarterly strategy vs SPLV: 0.993, 1.7%/y, +0.5%/y.
 ## Futures daily history (`sources/futures_data.py`)
 
 `python -m backtest fetch --futures MES,MGC,10Y` asks the running backend for every contract of the
-months each market holds (`app/core/futures.py`), the expired ones IB still lists included (about two
+months each market holds (`app/core/market/futures.py`), the expired ones IB still lists included (about two
 years back), and writes `backtest/data/futures/<ROOT>/`: `contracts.json` (every contract seen, also
 after IB stops listing it), `<LOCAL>.parquet` per contract (daily bars with volume: IB pads the days
 before a contract traded with flat zero-volume bars) and `continuous.parquet`. A contract is
@@ -856,7 +856,7 @@ manual / outage exits are not modelled (`stop`, `trail`, `eod`, `time` only).
 ## IB connection outages (`ib_events.py`)
 
 The backend appends each change of its IB connection to `backtest/data/ib_events/<day>.jsonl`
-(`app/core/conn_events.py`, a recording): its own start and clean stop, the API session to TWS
+(`app/core/ib/conn_events.py`, a recording): its own start and clean stop, the API session to TWS
 connected / lost, failed connection attempts (one line per new error message, not per retry),
 TWS's link to IB's servers lost / restored, the live feed lost to a competing login / restored, and
 TWS connected but not answering its API (two missed heartbeats; dated from the first) / answering again.
@@ -900,7 +900,7 @@ closed (`after_close/<day>/tickcheck_full.txt`).
 `python -m backtest tickfeatures [DAY] --out DIR [--dir DIR] [--symbols SPY,QQQ]` writes one row per second of
 the regular session to `DIR/<DAY>_<SYMBOL>.csv`: the quote at the end of the second (mid, spread, top-of-book
 sizes, their imbalance, the size-weighted microprice vs the mid, quote age and updates), the second's
-buy / sell volume (reported prints, Lee-Ready as `app/core/order_flow.py`), unreported volume (mostly odd lots)
+buy / sell volume (reported prints, Lee-Ready as `app/core/market/trade_flow.py`), unreported volume (mostly odd lots)
 and prints, 5 / 30 s flow imbalance and mid returns, and the labels `fwd_1` / `fwd_5` / `fwd_30` / `fwd_60`
 (the mid's move h seconds ahead, bp). Every feature uses rows stamped at or before the end of its second; only
 the `fwd_*` columns look ahead. It also prints each feature's correlation with `fwd_5` and `fwd_30`, as a
@@ -915,7 +915,7 @@ rows out of time order.
 ## Charged commissions vs the fee model (`fees.py`)
 
 `python -m backtest fees [DAY] [--plan fixed|tiered] [--dir DIR]` compares each stock order of a
-saved day (`data/executions/DAY.json`, default the latest) with `app.core.costs.order_cost` under
+saved day (`data/executions/DAY.json`, default the latest) with `app.core.orders.costs.order_cost` under
 the plan (default `IB_PRICING`). It prints:
 
 - the totals, the median error and the orders within 1 cent;
@@ -937,7 +937,7 @@ setting `IB_PRICING=tiered`, and whenever a day's fees look off.
 
 `python -m backtest execq [DAY ...] [--dir DIR] [--bars DIR,...]` measures each stock order of the saved day(s)
 (default the latest) against the quote it was sent into: the `arrivalBid` / `arrivalAsk` the
-backend saved on its fills (`app/core/arrivals.py`). Per order, from the average fill price:
+backend saved on its fills (`app/core/orders/arrivals.py`). Per order, from the average fill price:
 
 - `bp`: signed distance from the arrival mid in basis points (positive = paid: bought above or
   sold below the mid);
@@ -981,7 +981,7 @@ better than the stop. Beside it, the fill against the mid of the quote already s
 stop filled (`stopBid` / `stopAsk`), in half-spreads; a quote older than 5 s, or whose mid is more
 than 0.5% from the fill (a line that stopped updating can carry a young age), is counted, not used.
 On 12-08..12-10 (55 stop orders): median +2.2 bp, mean +3.6 bp past the stop (the break-even stop's
-model assumes 2 bp slippage, `app/core/costs.py`).
+model assumes 2 bp slippage, `app/core/orders/costs.py`).
 
 ## Markouts after the fill (`markout.py`)
 

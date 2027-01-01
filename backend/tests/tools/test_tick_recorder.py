@@ -12,8 +12,8 @@ from backtest.recordings import ticks
 from ib_async import Contract, TickByTickAllLast, TickByTickBidAsk, Ticker
 from ib_async.objects import TickAttribBidAsk, TickAttribLast
 
-from app.core import tick_stream
 from app.core.errors import MarketDataError
+from app.core.ib import tick_stream
 from app.core.market_calendar import NY
 
 T0 = datetime(2026, 11, 10, 10, 0, 0, tzinfo=NY)

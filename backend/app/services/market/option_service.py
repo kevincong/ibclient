@@ -34,17 +34,19 @@ from datetime import datetime
 
 from ib_async import ComboLeg, Contract, LimitOrder
 
-from app.core import day_loss, market_calendar, trend_regime
-from app.core import option_math as om
-from app.core import option_strategies as strategies
-from app.core.contracts import contracts
+from app.core import market_calendar
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
-from app.core.ib_connection import ib_connection, ib_request
-from app.core.ib_numbers import has, num
-from app.core.market_data import lines, option_data
-from app.core.order_tags import tagged
-from app.core.polling import poll_until
-from app.core.ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection, ib_request
+from app.core.ib.ib_numbers import has, num
+from app.core.ib.market_data import lines, option_data
+from app.core.ib.polling import poll_until
+from app.core.market import option_math as om
+from app.core.market import option_strategies as strategies
+from app.core.market import trend_regime
+from app.core.orders import day_loss
+from app.core.orders.order_tags import tagged
+from app.core.orders.price_ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
 from app.services.market.market_service import DATA_TYPES, market_service, valid_price
 from app.services.orders import order_verdict
 from app.services.orders.order_service import WAIT_FILL_POLL, WAIT_FILL_TIMEOUT, order_service

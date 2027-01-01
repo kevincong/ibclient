@@ -12,11 +12,11 @@ from eventkit import Event
 from ib_async import Option, Stock
 from ib_async.order import OrderStatus
 
-from app.core import routing
-from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
-from app.core.ib_connection import ib_connection
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY
+from app.core.orders import routing
 from app.services.market.market_service import market_service
 from app.services.orders import order_service as order_mod
 from app.services.orders import position_service as position_mod
@@ -174,7 +174,7 @@ def test_close_overnight_routes_to_overnight_venue(fake_ib, monkeypatch):
 
 
 def test_close_overnight_follows_the_venue_setting(fake_ib, monkeypatch):
-    """IB_OVERNIGHT_VENUE=SMART (app/core/routing.py) sends the overnight close through SMART."""
+    """IB_OVERNIGHT_VENUE=SMART (app/core/orders/routing.py) sends the overnight close through SMART."""
     stock = Stock("TSLA", "", "USD", conId=7)
     ib = fake_ib([_pos(stock, 4)], session="OVERNIGHT")
 
@@ -568,7 +568,7 @@ def test_depth_snapshot_still_errors_on_an_empty_book(monkeypatch):
 
 
 def test_depth_pool_tracks_subscription_age():
-    from app.core.market_data import _DepthPool
+    from app.core.ib.market_data import _DepthPool
 
     pool = _DepthPool()
     contract = SimpleNamespace(conId=1)
@@ -583,7 +583,7 @@ def test_depth_pool_tracks_subscription_age():
 def test_depth_rejected_subscription_is_requested_again(monkeypatch):
     """IB rejects a depth request while all its lines are in use (error 309). The
     poll after a line frees up must ask again, not keep polling the dead one."""
-    from app.core import market_data as md
+    from app.core.ib import market_data as md
     from app.services.market import market_service as market_mod
 
     contract = SimpleNamespace(conId=1, symbol="AAA", exchange="SMART")
@@ -849,7 +849,7 @@ def test_on_close_orders_are_moc_or_loc_and_may_join_the_stops_oca_group(fake_ib
     """The closing auction pays no spread (gap_continuation's 15:55 closes paid +22.5 bp vs their
     arrival quote on 12-01..07); joined to the protective stop's OCA group, the first of the two
     to fill cancels the other, so the position is never sold twice nor left unprotected."""
-    from app.core.order_tags import ORDER_REF
+    from app.core.orders.order_tags import ORDER_REF
 
     ib = fake_ib([])
     token = ORDER_REF.set("algo:gap_continuation")

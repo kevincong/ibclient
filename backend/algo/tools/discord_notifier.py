@@ -58,7 +58,7 @@ from utils import session as market_session
 from backtest.performance import scorecard
 
 from app.core.market_calendar import NY, is_trading_day
-from app.core.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION
+from app.core.orders.routing import EARLY_ENABLED, EARLY_SESSION_SERVER_VERSION
 
 ENV_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),

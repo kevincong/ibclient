@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core import ssr
+from app.core.market import ssr
 from app.core.market_calendar import NY
 from app.services.market import market_service as market_mod
 from app.services.market.market_service import market_service

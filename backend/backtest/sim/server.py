@@ -19,10 +19,11 @@ from types import SimpleNamespace
 import httpx
 from pydantic import ValidationError
 
-from app.core import allocator, clock, order_flow
+from app.core import allocator, clock
 from app.core.errors import AppError
+from app.core.market import trade_flow as order_flow
 from app.core.market_calendar import NY, session, sessions_before
-from app.core.ticks import round_to_tick
+from app.core.orders.price_ticks import round_to_tick
 from app.models.order_models import (
     BracketOrderRequest,
     LimitOrderRequest,
@@ -143,7 +144,7 @@ class SimBackend:
         """FinBERT as the backend serves it, in this process (and blocking: simulated time stands still)."""
         if self.finbert is None:
             try:
-                from app.core.finbert import FinBert
+                from app.core.company.finbert import FinBert
 
                 self.finbert = FinBert()
             except Exception as e:

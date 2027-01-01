@@ -28,7 +28,7 @@ from typing import Any
 from ib_async import TickByTickAllLast, TickByTickBidAsk
 
 from app.core.errors import MarketDataError
-from app.core.ib_connection import ib_connection
+from app.core.ib.ib_connection import ib_connection
 
 log = logging.getLogger(__name__)
 

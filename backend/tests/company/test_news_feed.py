@@ -1,11 +1,11 @@
-"""One stream of new news from every source (core/news_feed.py, services/company/news_feed_service.py)."""
+"""One stream of new news from every source (core/company/news_feed.py, services/company/news_feed_service.py)."""
 
 import asyncio
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 
-from app.core import news_feed
+from app.core.company import news_feed
 from app.core.market_calendar import NY
 from app.services.company import news_feed_service as module
 from tests.conftest import api_request

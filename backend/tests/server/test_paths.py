@@ -21,11 +21,11 @@ def test_the_folders():
 @pytest.mark.parametrize(
     ("module", "name", "expected"),
     [
-        ("app.core.arrivals", "DIR", DATA / "arrivals"),
-        ("app.core.conn_events", "DIR", DATA / "ib_events"),
-        ("app.core.day_loss", "PATH", REPO / "logs" / "day_loss.json"),
-        ("app.core.news_feed", "DIR", DATA / "news_feed"),
-        ("app.core.stop_fills", "DIR", DATA / "stopfills"),
+        ("app.core.orders.arrivals", "DIR", DATA / "arrivals"),
+        ("app.core.ib.conn_events", "DIR", DATA / "ib_events"),
+        ("app.core.orders.day_loss", "PATH", REPO / "logs" / "day_loss.json"),
+        ("app.core.company.news_feed", "DIR", DATA / "news_feed"),
+        ("app.core.orders.stop_fills", "DIR", DATA / "stopfills"),
         ("app.services.algos.agent_service", "JOURNAL", DATA / "agent_desk"),
         ("app.services.algos.algo_service", "ALGO_DIR", BACKEND / "algo"),
         ("app.services.algos.algo_service", "LOG_DIR", BACKEND / "algo" / "logs"),

@@ -17,7 +17,7 @@ class PaperOnlyError(AppError):
 
 
 class DayLossError(AppError):
-    """The account has lost its most for the day (``app/core/day_loss.py``): nothing new is opened."""
+    """The account has lost its most for the day (``app/core/orders/day_loss.py``): nothing new is opened."""
 
     status_code = 403
 

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from app.core.order_flow import Quote, Trade, classify_trades, flow_stats, relative_volume
+from app.core.market.trade_flow import Quote, Trade, classify_trades, flow_stats, relative_volume
 
 T0 = datetime(2026, 10, 30, 14, 0, 0, tzinfo=UTC)
 

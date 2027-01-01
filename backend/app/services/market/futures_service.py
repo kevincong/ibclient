@@ -7,12 +7,12 @@ Quotes need the account's real-time CME data (IB error 354 without it): the quot
 ``data_type`` none / delayed and ``live`` false, as a stock's would.
 """
 
-from app.core import futures as fut
 from app.core import market_calendar
-from app.core.contracts import contracts
 from app.core.errors import BadRequestError, NotFoundError
-from app.core.ib_connection import ib_connection
-from app.core.ib_numbers import num
+from app.core.ib.contracts import contracts
+from app.core.ib.ib_connection import ib_connection
+from app.core.ib.ib_numbers import num
+from app.core.market import futures as fut
 from app.services.market.market_service import _ib_end, market_service
 
 BAR_SIZES = ("1 day", "1 hour", "30 mins", "5 mins", "1 min")

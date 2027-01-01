@@ -30,8 +30,9 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import asdict
 from datetime import date, datetime, time
 
-from app.core import clock, costs
+from app.core import clock
 from app.core.market_calendar import NY, is_trading_day
+from app.core.orders import costs
 from backtest.bars import DataStore
 from backtest.book import RecordedBooks
 from backtest.recordings.scans import SCAN_DIR, SimScans
@@ -177,7 +178,7 @@ def run_window(task: dict) -> dict:
     try:
         os.environ.update(env)
         if "IB_PRICING" in env:
-            # costs.PLAN is read once, when app.core.costs is first imported (by the simulator,
+            # costs.PLAN is read once, when app.core.orders.costs is first imported (by the simulator,
             # before this run's env is set): set it here, or env.IB_PRICING never reaches the
             # algo's fee gate and break-even stops (nor the simulated bill without sim.fee_plan).
             costs.PLAN = costs._plan()

@@ -1,15 +1,15 @@
 """The order that trades now, whatever the session: a market order in RTH, otherwise a
 marketable limit off the touch with ``outsideRth`` (IB rejects market orders outside RTH,
 and a market order sent then rests until the open), routed to the overnight venue in the
-overnight session (``app/core/routing.py``). Used by position closes and quick orders."""
+overnight session (``app/core/orders/routing.py``). Used by position closes and quick orders."""
 
 from copy import copy
 
 from ib_async import LimitOrder, MarketOrder
 
-from app.core import routing
 from app.core.errors import MarketDataError
-from app.core.ticks import round_to_tick
+from app.core.orders import routing
+from app.core.orders.price_ticks import round_to_tick
 from app.services.market.market_service import market_service
 
 # How far through the touch a marketable limit outside RTH is priced.

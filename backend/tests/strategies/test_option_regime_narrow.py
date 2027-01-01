@@ -3,7 +3,7 @@
 import option_regime_algo as ora
 import pytest
 
-from app.core import option_strategies as strategies
+from app.core.market import option_strategies as strategies
 from tests.strategies.test_option_regime import desk, run  # noqa: F401 - desk is the fixture
 
 # ruff: noqa: F811 - and the tests below take it as an argument

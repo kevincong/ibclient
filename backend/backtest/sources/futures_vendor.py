@@ -36,7 +36,7 @@ from datetime import date, timedelta
 
 import httpx
 
-from app.core import futures as fut
+from app.core.market import futures as fut
 from backtest import columnar
 from backtest.sources.futures_data import Stitched, stitch
 

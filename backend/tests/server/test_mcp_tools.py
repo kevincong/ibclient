@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import mcp_server as server
-from app.core.order_tags import ORDER_REF
+from app.core.orders.order_tags import ORDER_REF
 
 LEG = {"expiry": "20270115", "strike": 200.0, "right": "C", "action": "BUY", "ratio": 1}
 # tool: (what the app sends, service, method, what must arrive)

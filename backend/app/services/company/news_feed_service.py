@@ -1,4 +1,4 @@
-"""Fills the news feed (``core/news_feed.py``) from every source.
+"""Fills the news feed (``core/company/news_feed.py``) from every source.
 
 - **IB** (Dow Jones, Briefing.com): every headline read this backend makes joins (the news algo's cost nothing
   more). A stock a reader of the feed asks about is watched: read here every ``IB_EVERY_S`` unless someone else just
@@ -21,9 +21,9 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
 from app.core import clock, paths
+from app.core.company.news_feed import feed
 from app.core.errors import ModelUnavailableError, NotFoundError
 from app.core.market_calendar import now_ny
-from app.core.news_feed import feed
 from app.services.company.news_analysis_service import news_analysis_service
 
 log = logging.getLogger(__name__)

@@ -1,4 +1,4 @@
-"""IB's charged commissions vs the fee model (``app.core.costs``), order by order.
+"""IB's charged commissions vs the fee model (``app.core.orders.costs``), order by order.
 
 ``python -m backtest fees [DAY] [--plan tiered]`` reads a saved day of executions
 (``backtest/data/executions/DAY.json``, stock only) and compares each order's charged
@@ -24,8 +24,8 @@ import json
 import os
 import statistics
 
-from app.core import costs
 from app.core.market_calendar import NY, session
+from app.core.orders import costs
 from backtest.performance.reconcile import _when
 from backtest.performance.scorecard import EXECUTIONS_DIR, load_excluded
 

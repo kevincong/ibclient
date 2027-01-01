@@ -31,8 +31,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 # isort: split
-from app.core.costs import breakeven_stop, commission, half_spread
-from app.core.order_tags import algo_key, algo_ref
+from app.core.orders.costs import breakeven_stop, commission, half_spread
+from app.core.orders.order_tags import algo_key, algo_ref
 from utils.client import BACKEND_URL, DEAD_ORDER_STATES, BackendClient, is_trail, order_work
 from utils.indicators import book_imbalance, ema, rsi
 from utils.ledger import OwnershipLedger
