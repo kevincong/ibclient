@@ -83,7 +83,7 @@ export function algoAttribution(algos = []) {
 }
 
 /** Rows without a secType (older backends) are stock. */
-export const isStock = (row) => (row.secType ?? 'STK') === 'STK'
+const isStock = (row) => (row.secType ?? 'STK') === 'STK'
 
 /**
  * Stock positions only. An option on the same underlying shares its symbol

@@ -154,7 +154,7 @@ def _first_time(fs: list[dict]) -> float | None:
     return min(times) if times else None
 
 
-def mark_short_sales(rows: list[dict], fills: list[dict], prior: list[dict]) -> None:
+def mark_short_sales(rows: list[dict], prior: list[dict]) -> None:
     """Set each row's ``short``: a sell from a flat or short account position (see the
     module notes). ``prior`` = the saved fills of the days before."""
     position: dict[str, float] = {}
@@ -333,7 +333,7 @@ def report(
 ) -> str:
     excluded = excluded or {}
     rows = order_rows(fills)
-    mark_short_sales(rows, fills, prior or [])
+    mark_short_sales(rows, prior or [])
     for r in rows:
         if r["short"] and ssr is not None and r["t"] is not None:
             r["ssr"] = ssr.restricted(r["symbol"], r["t"])

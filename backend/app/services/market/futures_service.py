@@ -1,5 +1,5 @@
 """Futures, read only: the markets the platform knows, each one's live contracts, which contract
-is held today (``app/core/futures.active_contract``), a contract's bars and quote, and the
+is held today (``app/core/market/futures.active_contract``), a contract's bars and quote, and the
 account's futures positions. No orders: those come with their own service, through
 ``order_ib()`` and ``day_loss.refuse_new``, once a strategy has earned them.
 

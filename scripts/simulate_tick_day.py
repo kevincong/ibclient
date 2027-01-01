@@ -43,7 +43,6 @@ from tools import tick_recorder as rec  # noqa: E402
 
 DAY = date(2019, 3, 4)  # a Monday long ago: never collides with real data or real keys
 NEXT = DAY + timedelta(days=1)
-BUCKET_PLACEHOLDER = "<bucket>"
 OWN_KEYS = re.compile(
     r"^(recordings/data/ticks/2019-03-0[45]/|recordings/data/scans/2019-03-04/"
     r"|sensitive/data/executions/2019-03-04\.json$|sensitive/memory/_selftest\.md$"

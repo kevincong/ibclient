@@ -239,7 +239,7 @@ outside the session (every earlier `soxl_soxs` run on RTH bars traded only
 
 ## Daily strategies
 
-`python -m backtest daily` (`daily/engine.py`, strategies in `daily_strategies.py`)
+`python -m backtest daily` (`daily/engine.py`, strategies in `daily/strategies.py`)
 tests strategies that hold for days to months on daily closes only, years
 in under a second. A strategy is a function of a `Context` (closes, returns
 and volatility up to today, never later) that returns target weights. The
@@ -272,7 +272,7 @@ indexes (`/market/history?index=CBOE`; `--index-exchange` for others) next
 to the ETFs, so a strategy can read them like any symbol and never trade
 them. IB serves VIX from 2006, VIX3M from 2009-08, VIX9D from 2018. Index
 closes print at 16:15, after the close a strategy trades at, so read them
-lagged one session (`daily_strategies._before_today`). VIX can double in a
+lagged one session (`strategies._before_today`). VIX can double in a
 day (2018-02-05 x2.16), which the suspect-move check flags as a "move":
 don't `--drop-suspect` a VIX run, it would blank the signal on its biggest days.
 
@@ -600,9 +600,9 @@ after 20:00 (the 20:07 evening save) so no day is incomplete.
   4 GB reserve, `BACKTEST_MEM_RESERVE_GB`) fits one more; nothing new below 25% free.
   The algo's ledger / journal / open-trade files go to a temp folder per run,
   never `backend/algo/logs/`.
-- `report.py` — statistics. `book.py` / `edge.py` / `calibrate.py` —
+- `sim/report.py` — statistics. `book.py` / `performance/edge.py` / `sim/calibrate.py` —
   recorded books, the edge measurement and the simulated-vs-recorded comparison.
-  `daily/engine.py` / `daily_strategies.py` — the daily-close portfolio backtester.
+  `daily/engine.py` / `daily/strategies.py` — the daily-close portfolio backtester.
   `performance/reconcile.py` — today's simulated trades vs the algo's real fills.
   Tests: `tests/backtester/test_backtest.py`, `tests/tools/test_book_recorder.py`,
   `tests/backtester/test_backtest_daily.py`, `tests/backtester/test_backtest_reconcile.py`.

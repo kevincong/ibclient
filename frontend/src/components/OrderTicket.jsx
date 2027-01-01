@@ -20,7 +20,7 @@ const TYPES = [
 const TIFS = ['DAY', 'GTC']
 // Pre/after-hours and overnight need outside-RTH. Overnight goes to SMART like the rest: IBKR
 // discontinued its OVERNIGHT venue on 2026-12-06 and rejects orders sent there (backend
-// app/core/routing.py, which also flags the 20:00-21:00 hour on such an order).
+// app/core/orders/routing.py, which also flags the 20:00-21:00 hour on such an order).
 const autoOutsideRth = (session) => session === 'EXT' || session === 'OVERNIGHT'
 // Outside regular hours a market order would rest until the open: it goes as a limit this far past the touch.
 const MARKET_ROOM = 0.001

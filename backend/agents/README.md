@@ -285,7 +285,7 @@ on this machine and in your own backup.
 
 ```bash
 cd backend
-pytest tests/test_agent*.py
+pytest tests/agent_desk
 ```
 
 They take seconds, with no network and no cost: scripted answers stand in for Claude's.

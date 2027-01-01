@@ -13,7 +13,7 @@ until one fetch after its expiry (then marked ``final`` there), and new bars are
 saved ones: IB drops expired contracts after about two years, so the folder is backed up (market
 tier).
 
-``stitch`` holds on each day the contract ``app/core/futures.active_contract`` names, the same
+``stitch`` holds on each day the contract ``app/core/market/futures.active_contract`` names, the same
 call the algo will make, and back-adjusts by difference: at each roll, the new contract's close
 minus the old one's on the last day before it (both trade then) is added to every earlier price.
 Signals read the adjusted columns (in price points: difference-adjusted prices can sit near zero

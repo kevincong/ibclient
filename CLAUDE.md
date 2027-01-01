@@ -318,7 +318,7 @@ contents (PR #88 wiped the backtest data this way).
   a book nobody has read for 3 s (`DEPTH_MIN_IDLE`, above the algos' 1-2 s
   polls) is given up for the new one, else the request waits up to 5 s and fails
   with a 503 —, and `get_depth` drops a subscription with an empty book so the
-  next poll asks again), `polling` (`poll_until`), `ticks` (`round_to_tick`:
+  next poll asks again), `polling` (`poll_until`), `price_ticks` (`round_to_tick`:
   every order price is snapped to $0.01 at or above $1 and $0.0001 below),
   `contracts` (qualified stock + option contract cache, with each option's
   IB market rule; futures chains by market, once a day, and futures by conId), `futures` (pure: the
@@ -329,7 +329,7 @@ contents (PR #88 wiped the backtest data this way).
   (RTH/EXT/OVERNIGHT/CLOSED with NYSE holidays and early closes,
   `session_end`, and `close_shifted` so close-anchored times like a 15:55
   flatten become 12:55 on a 13:00 early close; shared with the algos),
-  `order_flow` (pure Lee-Ready classification and time-of-day RVOL math),
+  `trade_flow` (pure Lee-Ready classification and time-of-day RVOL math),
   `order_tags` (per-request IB `orderRef`, see below), `errors` (typed
   errors), `config`
 - `services/`, in `orders/`, `market/`, `company/` and `algos/` (`account_service` at the top): `market_service` owns all market data (price/quote/depth/
@@ -388,7 +388,7 @@ contents (PR #88 wiped the backtest data this way).
   (`settings.json`, every change with who and why in `changes.jsonl`, the sizes given by day and under `would` those both parts on would give, the paper record while off; backed up). More for recent winners was
   tested and lost. The simulator answers with the settings as shipped
 - Day loss limit of the whole account (`app/core/orders/day_loss.py`, `IB_DAY_LOSS_PCT`, 3% of what the day began with, 0 = off): IB's daily P&L,
-  open positions included, read every 10 s by the backend (`services/day_loss_watch`), past the limit for 60 s (IB's figure dips
+  open positions included, read every 10 s by the backend (`services/orders/day_loss_watch`), past the limit for 60 s (IB's figure dips
   at fills). Then on a live account `day_loss.refuse_new` answers 403 to market, limit, on-close, bracket, quick and option orders that
   do more than reduce what is held, until the next trading day (from 20:30, when IB's figure has turned); closes, stops and
   trails never ask it. Paper: a warning only (`/health` `day_loss`, banner, Discord) unless `IB_DAY_LOSS_BLOCK_PAPER=1`. Kept in `logs/day_loss.json`, which the MCP servers
@@ -597,7 +597,7 @@ contents (PR #88 wiped the backtest data this way).
     Black-Scholes delta at current IV (screened again at the quoted options' median IV when
     that is more than 50% off), then strikes by quoted delta; returns
     signed `net_mid` / `net_natural` (+ debit, - credit), position greeks and
-    `risk` (`core/option_math.risk_profile`: P/L at the earliest expiry, later
+    `risk` (`core/market/option_math.risk_profile`: P/L at the earliest expiry, later
     legs valued with Black-Scholes, stock legs at spot; max profit/loss,
     None = unbounded or not defined by the earliest expiry, e.g. a reverse
     calendar; breakevens; lognormal probability of profit; `curve` of
