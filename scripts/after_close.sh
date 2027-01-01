@@ -59,7 +59,7 @@ if [ -d backtest/data/book/$DAY ] && [ "${SKIP_FETCH:-0}" != 1 ]; then
   BOOKNAMES=$(ls backtest/data/book/$DAY | sed -n 's/\.csv$//p' | paste -sd, -)
   [ -n "$BOOKNAMES" ] && $PY -m backtest fetch --data backtest/data/l2calib --symbols "$BOOKNAMES" --days 1 --quotes > $OUT/fetch_l2calib.txt 2>&1
 fi
-[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
+[ "${SKIP_FETCH:-0}" = 1 ] || $PY -m backtest fetch --scans $DAY --update --ext --quotes --daily "1 Y" --data backtest/data/scans_bars > $OUT/fetch_scans.txt 2>&1
 # 6a) gap_continuation's reconcile row: today's sim vs real fills on the recorded scans' bars above (its pinned universe
 # is the recorded gap scans, GAP_UNIVERSE_SCANS; the daily bars give the previous close). Its expectation check and a tally
 # row per day, as ORB's and ttr's: tells the market from the simulator or a bug when it leaves its band (12-07)

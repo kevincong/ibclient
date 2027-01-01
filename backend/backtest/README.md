@@ -770,7 +770,8 @@ pieces turn a recorded day into a backtestable one:
   bars for every name recorded on each of those days, ending that day (one
   5-day request per name and day unless `--days` says otherwise; add `--ext`
   for extended hours and `--daily "1 Y"` for daily bars, fetched once per
-  name). Run it the same evening or any time within the months IB keeps
+  name; `--update` asks only from the last day already held, the same bars
+  for less loading, as the nightly routine does). Run it the same evening or any time within the months IB keeps
   1-minute bars. `--scans-dir` reads recordings from elsewhere.
 - The simulator answers `/watchlist/scan/{code}` from the recordings
   (`scans.SimScans`; `run` / `sweep --scans-dir`): at sim time it returns

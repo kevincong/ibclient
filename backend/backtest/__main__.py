@@ -291,6 +291,7 @@ def cmd_fetch(args) -> None:
         indexes=indexes,
         index_exchange=args.index_exchange,
         end=end,
+        update=args.update,
     )
     if incomplete:
         print("INCOMPLETE:\n  " + "\n  ".join(incomplete))
@@ -327,6 +328,7 @@ def fetch_scans(args, days: list[str], transport=None) -> None:
                     quotes=args.quotes,
                     daily=daily_bars,
                     adjusted=args.adjusted,
+                    update=args.update,
                     end=day,
                     transport=transport,
                 )
@@ -875,6 +877,11 @@ def main() -> None:
         "--quotes",
         action="store_true",
         help="also fetch the minutes' real bid/ask bars: the simulator then quotes their spread",
+    )
+    p.add_argument(
+        "--update",
+        action="store_true",
+        help="up to 5 days: ask IB only from the last day already held (same bars as without it, less to load)",
     )
     p.add_argument("--daily", metavar="DURATION", help='also fetch daily bars, e.g. "2 Y"')
     p.add_argument(
