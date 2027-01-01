@@ -120,7 +120,7 @@ def test_orb_puts_a_break_even_stop_back_when_the_trail_is_refused(broker, orb_l
 
 
 def vwap_long(broker, monkeypatch):
-    import vwap_reversion_algo as vwap
+    import vwap_breakout_algo as vwap
 
     monkeypatch.setattr(vwap, "now_ny", lambda: FAKE_NOW.replace(hour=11))
     algo = vwap.VwapReversionAlgo()
@@ -151,7 +151,7 @@ def test_vwap_sells_nothing_while_its_stop_may_still_work(broker, monkeypatch):
 
 @pytest.fixture
 def news_long(broker, monkeypatch):
-    import news_sentiment_algo as news
+    import news_algo as news
 
     hours = {"now": FAKE_NOW.replace(hour=11)}
     monkeypatch.setattr(news, "now_ny", lambda: hours["now"])
@@ -232,7 +232,7 @@ def test_news_sells_the_rest_of_an_exit_and_waits_for_a_price(broker, news_long)
 @pytest.mark.parametrize("why", ["time-stop", "eod-flatten", "flatten"])
 def test_order_flow_gets_out(broker, monkeypatch, why):
     """An old scalp, the end of the day, Stop & flatten: also while the book can't be read."""
-    import order_flow_imbalance_algo as ofi
+    import turn_day_algo as ofi
 
     said = []
     now = {"at": FAKE_NOW.replace(hour=11)}

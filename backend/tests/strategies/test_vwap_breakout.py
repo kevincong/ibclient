@@ -7,7 +7,7 @@ import asyncio
 from datetime import date, datetime, time, timedelta
 
 import pytest
-import vwap_reversion_algo as vwap
+import vwap_breakout_algo as vwap
 
 import utils.client as client
 from utils.market_hours import NY

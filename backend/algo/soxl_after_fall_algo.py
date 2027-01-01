@@ -51,7 +51,7 @@ Profitability controls (from the 2026-06-26 run review; the last two are momentu
     On 2026-11-24 failed reads counted as NEUTRAL and sent 14 sell orders.
 
 Run (backend must be up):
-    python backend/algo/soxl_soxs_momentum_algo.py
+    python backend/algo/soxl_after_fall_algo.py
 """
 
 import asyncio

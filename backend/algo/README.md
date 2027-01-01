@@ -101,17 +101,17 @@ The backend must be up first (`./start.sh start` or `fastapi dev backend/main.py
 
 ```bash
 python backend/algo/top_trade_rate_algo.py
-python backend/algo/soxl_soxs_momentum_algo.py
+python backend/algo/soxl_after_fall_algo.py
 python backend/algo/opening_range_breakout_algo.py
-python backend/algo/vwap_reversion_algo.py
+python backend/algo/vwap_breakout_algo.py
 python backend/algo/gap_continuation_algo.py
-python backend/algo/news_sentiment_algo.py   # NEWS_RULE=quick (the script's default) | drift (paper) | trail
+python backend/algo/news_algo.py   # NEWS_RULE=quick (the script's default) | drift (paper) | trail
 python backend/algo/etf_dual_momentum_algo.py
 python backend/algo/rsi_pullback_algo.py
 python backend/algo/month_end_treasury_algo.py
 python backend/algo/low_close_rebound_algo.py
 python backend/algo/pairs_stat_arb_algo.py
-python backend/algo/order_flow_imbalance_algo.py
+python backend/algo/turn_day_algo.py
 python backend/algo/option_regime_algo.py
 python backend/algo/agent_desk_algo.py          # paper only; needs requirements-agents.txt and access to Claude
 python backend/algo/release_reader_algo.py      # the same; results releases
@@ -392,7 +392,7 @@ distance, capped at $1,500 notional:
 
 Flat by 15:55 ET.
 
-### `soxl_soxs_momentum_algo.py` — SOXL after a falling day (holds overnight)
+### `soxl_after_fall_algo.py` — SOXL after a falling day (holds overnight)
 
 Since 2026-12-28 (`SOXL_RULE=after_fall`, the default). The morning after QQQ closed more than 0.6% lower, the
 algo looks at SOXL once, at 10:00. If SOXL stands above its own 9:30 open it buys ~$1,000 of it and keeps it
@@ -484,7 +484,7 @@ Backtest it on recorded days (`--set UNIVERSE_SCAN=...`, bars from `fetch
 --scans`); its test is pre-registered in the research log and needs about 15
 recorded days.
 
-### `vwap_reversion_algo.py` — index-ETF breakout with a VWAP stop (RTH)
+### `vwap_breakout_algo.py` — index-ETF breakout with a VWAP stop (RTH)
 
 The name is history: until 2026-12-25 it bought dips below VWAP, which earned
 nothing before costs. Now it goes **with** the move. Every 30 minutes from
@@ -811,7 +811,7 @@ made $24 in those ten years (Tiered; -$312 at Fixed), and none of four other rul
 the dashboard starts the algo with `PAIR_ETF=0`: no new ETF pair opens, and one still held is managed
 to its own exit, also after a restart.
 
-### `order_flow_imbalance_algo.py` — with a day that turns against yesterday (RTH)
+### `turn_day_algo.py` — with a day that turns against yesterday (RTH)
 
 `OFI_RULE=turn`, the default since 2026-12-28, on `OFI_SYMBOLS` (SOXX). Every 5 minutes from 10:30 to 15:00 (moved with an early close)
 it looks at 1-minute bars and goes with today's direction, long or short, when
@@ -947,7 +947,7 @@ how to test it: [agents/README.md](../agents/README.md).
   so a restart finds them again.
 - Exit lines log `realized=`, IB's P&L after both commissions.
 
-### `news_sentiment_algo.py` — results or guidance the market likes (every session, held three sessions)
+### `news_algo.py` — results or guidance the market likes (every session, held three sessions)
 
 What paper runs (`NEWS_RULE=drift`, pinned in its `run_env`). It reads the backend's news feed: a results filing
 (SEC 8-K) of **any** listed company, or a results / guidance headline of a watched name. 15 minutes later, overnight included (news on a shut market: 15 minutes after it opens), if the stock has risen against SPY by a quarter of its usual daily range since before the

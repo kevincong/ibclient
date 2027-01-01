@@ -21,10 +21,10 @@ from app.services.algos.algo_service import (
 # key -> (module, expression for the stocks it can trade)
 TRADED = {
     "orb": ("opening_range_breakout_algo", "m.SYMBOLS"),
-    "vwap_reversion": ("vwap_reversion_algo", "m.SYMBOLS"),
-    "order_flow_imbalance": ("order_flow_imbalance_algo", "m.SYMBOLS"),
-    "news_sentiment": ("news_sentiment_algo", "m.SYMBOLS"),
-    "soxl_soxs": ("soxl_soxs_momentum_algo", "[m.LONG_SYMBOL, m.SHORT_SYMBOL]"),
+    "vwap_reversion": ("vwap_breakout_algo", "m.SYMBOLS"),
+    "order_flow_imbalance": ("turn_day_algo", "m.SYMBOLS"),
+    "news_sentiment": ("news_algo", "m.SYMBOLS"),
+    "soxl_soxs": ("soxl_after_fall_algo", "[m.LONG_SYMBOL, m.SHORT_SYMBOL]"),
     "etf_dual_momentum": ("etf_dual_momentum_algo", "[*m.RISK_SYMBOLS, m.DEFENSIVE_SYMBOL]"),
     "rsi_pullback": ("rsi_pullback_algo", "m.SYMBOLS"),
     "month_end_treasury": ("month_end_treasury_algo", "[m.SYMBOL]"),

@@ -42,7 +42,7 @@ GIVE_UP = 3  # failures in a row that end a round: TWS isn't answering, don't wa
 SYMBOL = re.compile(r"[A-Z][A-Z0-9. ]{0,11}")
 
 
-# written by algo/news_sentiment_algo.py, one line a story
+# written by algo/news_algo.py, one line a story
 DECISIONS = paths.ALGO_LOGS / "news_sentiment.decisions.jsonl"
 
 

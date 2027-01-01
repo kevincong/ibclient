@@ -8,17 +8,17 @@ import importlib
 import pytest
 
 ONE_LOOP = [
-    "soxl_soxs_momentum_algo.SoxlSoxsMomentumAlgo",
+    "soxl_after_fall_algo.SoxlSoxsMomentumAlgo",
     "opening_range_breakout_algo.OpeningRangeBreakoutAlgo",
-    "vwap_reversion_algo.VwapReversionAlgo",
+    "vwap_breakout_algo.VwapReversionAlgo",
     "gap_continuation_algo.GapContinuationAlgo",
-    "news_sentiment_algo.NewsSentimentAlgo",
+    "news_algo.NewsSentimentAlgo",
     "etf_dual_momentum_algo.EtfDualMomentumAlgo",
     "pairs_stat_arb_algo.PairsStatArbAlgo",
     "rsi_pullback_algo.RsiPullbackAlgo",
     "month_end_treasury_algo.MonthEndTreasuryAlgo",
     "low_close_rebound_algo.LowCloseReboundAlgo",
-    "order_flow_imbalance_algo.OrderFlowImbalanceAlgo",
+    "turn_day_algo.OrderFlowImbalanceAlgo",
     "option_regime_algo.OptionRegimeAlgo",
 ]
 

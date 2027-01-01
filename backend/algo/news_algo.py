@@ -34,7 +34,7 @@ NEWS_RULE picks the rule: this one (``trail``), ``quick`` (QuickNewsAlgo, the sc
 (DriftNewsAlgo, what paper runs: buy after results or guidance the market likes, hold three days).
 
 Run (backend must be up):
-    python backend/algo/news_sentiment_algo.py
+    python backend/algo/news_algo.py
 """
 
 import asyncio

@@ -9,8 +9,8 @@ import subprocess
 import sys
 from datetime import date, datetime, time, timedelta
 
-import order_flow_imbalance_algo as ofi
 import pytest
+import turn_day_algo as ofi
 from backtest.bars import DataStore
 from backtest.sim import runner
 from backtest.sources import fetch
@@ -608,7 +608,7 @@ def test_a_flatten_with_unreadable_positions_sends_nothing(desk, long):
 def test_the_switch(rule, out):
     env = {k: v for k, v in os.environ.items() if not k.startswith("OFI_")}
     env |= {"OFI_RULE": rule} if rule else {}
-    code = "import order_flow_imbalance_algo as m; print(type(m.make_algo()).__name__, m.SYMBOLS)"
+    code = "import turn_day_algo as m; print(type(m.make_algo()).__name__, m.SYMBOLS)"
     folder = os.path.dirname(ofi.__file__)
     r = subprocess.run([sys.executable, "-c", code], cwd=folder, env=env, capture_output=True, text=True, check=False)  # fmt: skip
     assert r.stdout.strip() == out if out else "turn or book" in r.stderr

@@ -5,7 +5,7 @@ import asyncio
 from datetime import date, datetime, time, timedelta
 
 import pytest
-import soxl_soxs_momentum_algo as sx
+import soxl_after_fall_algo as sx
 from backtest.bars import DataStore, ny_date
 from backtest.sim import runner
 from backtest.sources import fetch
@@ -234,7 +234,7 @@ def test_an_unknown_rule_is_refused():
 
     env = os.environ | {"SOXL_RULE": "both"}
     folder = os.path.dirname(sx.__file__)
-    out = subprocess.run([sys.executable, "-c", "import soxl_soxs_momentum_algo"], cwd=folder, env=env, capture_output=True, text=True, check=False)  # fmt: skip
+    out = subprocess.run([sys.executable, "-c", "import soxl_after_fall_algo"], cwd=folder, env=env, capture_output=True, text=True, check=False)  # fmt: skip
     assert out.returncode and "after_fall or momentum" in out.stderr
 
 

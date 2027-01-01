@@ -27,7 +27,7 @@ def orb(monkeypatch):
 
 
 def vwap(monkeypatch):
-    import vwap_reversion_algo as m
+    import vwap_breakout_algo as m
 
     algo = m.VwapReversionAlgo()
     algo.look = m.Look(close=100.5, vwap=99.0, up=100.0, down=97.0)
@@ -48,7 +48,7 @@ def gap(monkeypatch):
 
 
 def flow(monkeypatch):
-    import order_flow_imbalance_algo as m
+    import turn_day_algo as m
 
     algo = m.OrderFlowImbalanceAlgo()
     algo.windows[SYMBOL] = deque([0.7] * 3)

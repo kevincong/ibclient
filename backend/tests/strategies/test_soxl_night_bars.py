@@ -5,7 +5,7 @@ bend the day's EMAs. SOXL_NIGHT_BARS=1 keeps the night bars (the behaviour of 12
 import asyncio
 from datetime import datetime, timedelta
 
-import soxl_soxs_momentum_algo as sx
+import soxl_after_fall_algo as sx
 
 from app.core.market_calendar import NY
 

@@ -119,7 +119,7 @@ def test_gap_restores_a_shorts_stop_as_a_buy(broker, monkeypatch):
 
 
 def test_vwap_keeps_the_stop_its_failed_exit_re_armed(broker, monkeypatch):
-    import vwap_reversion_algo as vwap
+    import vwap_breakout_algo as vwap
 
     monkeypatch.setattr(vwap, "now_ny", lambda: NOW)
     algo = vwap.VwapReversionAlgo()
@@ -206,7 +206,7 @@ def test_ttr_restores_the_vol_scaled_stop_before_break_even(broker, monkeypatch)
 
 
 def test_ofi_restores_its_disaster_stop(broker, monkeypatch):
-    import order_flow_imbalance_algo as ofi
+    import turn_day_algo as ofi
 
     monkeypatch.setattr(ofi, "now_ny", lambda: NOW)
     algo = ofi.OrderFlowImbalanceAlgo()
@@ -225,7 +225,7 @@ def test_ofi_restores_its_disaster_stop(broker, monkeypatch):
 def test_soxl_restores_a_gtc_stop_limit_at_the_software_stop_when_the_disaster_stop_is_off(
     broker, monkeypatch
 ):
-    import soxl_soxs_momentum_algo as soxl
+    import soxl_after_fall_algo as soxl
 
     monkeypatch.setattr(soxl, "DISASTER_STOP_PCT", 0.0)
     algo = soxl.SoxlSoxsMomentumAlgo()
@@ -249,7 +249,7 @@ def test_soxl_restores_a_gtc_stop_limit_at_the_software_stop_when_the_disaster_s
 
 
 def test_news_restores_the_locked_floor_once_profit_is_locked(broker, monkeypatch):
-    import news_sentiment_algo as news
+    import news_algo as news
 
     monkeypatch.setattr(news, "now_ny", lambda: NOW)
     algo = news.NewsSentimentAlgo()

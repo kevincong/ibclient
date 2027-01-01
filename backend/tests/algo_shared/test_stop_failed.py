@@ -8,7 +8,7 @@ import gap_continuation_algo as gap
 import opening_range_breakout_algo as orb
 import pytest
 import top_trade_rate_algo as ttr
-import vwap_reversion_algo as vwap
+import vwap_breakout_algo as vwap
 
 import utils.client as client
 from utils.market_hours import NY
