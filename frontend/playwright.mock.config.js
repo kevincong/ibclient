@@ -10,7 +10,6 @@ const URL = 'http://127.0.0.1:5198'
 export default defineConfig({
   testDir: './e2e-mock',
   fullyParallel: true,
-  workers: process.env.CI ? 4 : undefined, // the runner's four cores; Playwright takes half by default
   forbidOnly: !!process.env.CI,
   retries: 0,
   timeout: 30_000,
