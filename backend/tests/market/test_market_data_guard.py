@@ -356,7 +356,7 @@ def test_restored_feed_resubscribes_everything(monkeypatch):
 def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
     """While the feed is lost each probe re-requests SPY instead of re-reading
     a lingering subscription IB already rejected."""
-    from app.services.market import data_feed as main
+    from app.services.market import data_feed as main  # the probe lives here now
 
     md, ib = _fresh_pool(monkeypatch)
     from tests.server.test_robustness import SPY

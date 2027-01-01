@@ -705,7 +705,7 @@ class OrderService:
             sent, _ = await self._send_quick(ib, contract, action, order_qty, order_kind, report)
             return sent
 
-        from app.services.orders.position_service import position_service
+        from app.services.orders.position_service import position_service  # it imports this module
 
         async with position_service.close_lock(position.contract.conId):
             await self.refresh_open_orders(strict=True)

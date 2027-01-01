@@ -335,7 +335,9 @@ class SimBackend:
     def _ssr(self, symbol: str, now: float) -> dict:
         """The live route's shape (``market_service.get_ssr``); the rest of its fields are null here."""
         if self._ssr_book is None:
-            from backtest.performance.execq import SsrBook
+            from backtest.performance.execq import (
+                SsrBook,
+            )  # lazy: execq pulls in the scorecard / fee modules
 
             self._ssr_book = SsrBook.of([self.market.store])
         return {
