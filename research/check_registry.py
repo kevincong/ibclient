@@ -141,9 +141,10 @@ def check(path: str = REGISTRY, judges_dir: str | None = None, data_dir: str = D
         if not var or not evidence:
             problems.append(f"{rid}: variants and evidence must not be empty")
         if script.startswith("judges/"):
-            used.add(os.path.basename(script))
-            if not os.path.exists(os.path.join(judges_dir, os.path.basename(script))):
-                problems.append(f"{rid}: script {script} does not exist")
+            for name in (s.strip() for s in script.split(",")):  # a test may have several
+                used.add(os.path.basename(name))
+                if not os.path.exists(os.path.join(judges_dir, os.path.basename(name))):
+                    problems.append(f"{rid}: script {name} does not exist")
         elif not (script.startswith(("CLI: ", "local: ")) or script == "none"):
             problems.append(
                 f"{rid}: script must be judges/<file>, 'CLI: ...', 'local: <path>' or 'none'"
