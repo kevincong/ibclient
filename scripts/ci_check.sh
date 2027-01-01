@@ -58,7 +58,7 @@ step() {  # step NAME COMMAND...
 step "ruff check" "${BIN}ruff" check backend scripts research/judges research/agents research/check_registry.py
 step "ruff format" "${BIN}ruff" format --check backend scripts
 step "mypy" "${BIN}mypy"
-step "pytest" "${BIN}coverage" run -m pytest
+step "pytest" "${BIN}coverage" run -m pytest -n 4 --dist worksteal
 step "coverage data" "${BIN}coverage" combine -q
 step "coverage" "${BIN}coverage" report
 step "private algos" "$ROOT/scripts/private_check.sh"

@@ -142,11 +142,11 @@ scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps 
 # stops at the first failure with its exit code; use it rather than chaining the commands through `| tail`
 scripts/ci_check.sh
 
-# Run the test suite (no IBKR needed: mocked backend + in-process ASGI)
-pytest
+# Run the test suite (no IBKR needed: mocked backend + in-process ASGI); -n 4 = four tests at a time, as CI does
+pytest -n 4
 
 # What the tests don't run (CI fails under 90%, .coveragerc; lines and both ways of each branch count)
-coverage run -m pytest && coverage combine -q && coverage report --show-missing
+coverage run -m pytest -n 4 && coverage combine -q && coverage report --show-missing
 
 # Type check (mypy.ini: the app, algo/utils, algo/tools and the data modules; the modules with known errors are listed
 # there with ignore_errors and skipped; fix one and delete its section, never add one for new code)

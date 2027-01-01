@@ -5,6 +5,8 @@ branch = True
 core = sysmon
 parallel = True
 patch = subprocess
+# pytest -n: the tests run in worker processes, the one that starts them has nothing to report
+disable_warnings = no-data-collected
 source =
     backend
     scripts
