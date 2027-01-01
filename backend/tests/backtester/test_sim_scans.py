@@ -95,6 +95,7 @@ def test_fetch_scans_pulls_each_days_names_ending_that_day(tmp_path):
         daily="1 Y",
         adjusted=False,
         quotes=False,
+        update=False,
         scan_codes=None,
     )
     fetch_scans(args, ["2026-11-20", "2026-11-24", "2026-11-23"], httpx.MockTransport(handler))

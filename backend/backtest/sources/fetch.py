@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from app.core.market_calendar import NY, RTH_OPEN, is_trading_day, rth_close
-from backtest.bars import DataStore
+from backtest.bars import DataStore, parse_bars
 from backtest.daily.engine import classify_move
 
 CHUNK_DAYS = 5  # trading days of 1-minute bars per IB request
@@ -39,6 +39,43 @@ def _span_days(duration: str) -> int | None:
     return int(count) * _SPAN_DAYS[unit] if count.isdigit() and unit in _SPAN_DAYS else None
 
 
+def _sessions_to_ask(store: DataStore, symbol: str, end: date, quotes: bool) -> int:
+    """How many trading days up to ``end`` an update has to ask for (at most CHUNK_DAYS).
+
+    From the last day every kind has, that day included: the evening fetch runs while the
+    after-hours session still trades, so the last stored day is an unfinished one. All of
+    CHUNK_DAYS when one of the days before it is missing in a kind."""
+    window, day = [], end
+    while len(window) < CHUNK_DAYS:
+        if is_trading_day(day):
+            window.append(day)
+        day -= timedelta(days=1)
+    since = datetime.combine(window[-1], datetime.min.time(), NY).timestamp()
+    held = None
+    for kind in ("1min", "1min_bidask") if quotes else ("1min",):
+        stamps = (
+            datetime.fromtimestamp(b.ts, NY) for b in store.raw(symbol, kind) if b.ts >= since
+        )
+        # a bar after 20:00 belongs to the next day's session: it doesn't make its own day a held one
+        days = {t.date() for t in stamps if 4 <= t.hour < 20}
+        held = days if held is None else held & days
+    have = [d in (held or ()) for d in window]  # newest day first
+    if True not in have:
+        return CHUNK_DAYS
+    last = have.index(True)
+    return last + 1 if all(have[last:]) else CHUNK_DAYS
+
+
+def _rescaled(store: DataStore, symbol: str, rows: list[dict]) -> bool:
+    """Do the minutes stored already come back at another price (IB adjusts a stock's past bars
+    after a split)? Then a short update would leave two price scales in the days before it."""
+    held = {b.ts: b.close for b in store.raw(symbol)}
+    ratios = sorted(
+        b.close / held[b.ts] for b in parse_bars(rows) if held.get(b.ts) and b.close > 0
+    )
+    return bool(ratios) and abs(ratios[len(ratios) // 2] - 1) > 0.05
+
+
 def fetch(
     store: DataStore,
     backend_url: str,
@@ -52,6 +89,7 @@ def fetch(
     index_exchange: str = "CBOE",
     end: date | None = None,
     quotes: bool = False,
+    update: bool = False,
     say=print,
     transport: httpx.BaseTransport | None = None,
 ) -> list[str]:
@@ -66,6 +104,9 @@ def fetch(
     only, over ``daily``, saved like a stock's, for strategies that read an
     index as a signal. Index closes aren't adjusted (there is nothing to
     adjust) and carry no volume.
+
+    ``update`` (for one page, ``days`` <= CHUNK_DAYS): ask only from the last day the store holds
+    (``_sessions_to_ask``); the store ends up with the same bars as after the whole page.
 
     Returns what is incomplete: one line per symbol whose 1-minute walk stopped on a backend
     error (with the arguments that resume it) or whose daily bars failed; empty = all done."""
@@ -122,10 +163,13 @@ def fetch(
         for symbol in symbols:
             end, got, pages, misses = last, 0, 0, 0
             pending: dict[str, list[dict]] = {"1min": [], "1min_bidask": []}
+            span = CHUNK_DAYS
+            if update and days <= CHUNK_DAYS:
+                span = _sessions_to_ask(store, symbol, end or datetime.now(NY).date(), quotes)
             while pages < math.ceil(days / CHUNK_DAYS):
                 params = {
                     "bar_size": "1 min",
-                    "duration": f"{CHUNK_DAYS} D",
+                    "duration": f"{span} D",
                     "use_rth": "false" if ext_hours else "true",
                 }
                 if end:
@@ -152,8 +196,13 @@ def fetch(
                     if misses > EMPTY_STEPS:
                         say(f"{symbol}: {error or 'no more bars'}")
                         break
+                    span = CHUNK_DAYS
                     end = (end or datetime.now(NY).date()) - timedelta(days=7)
                     say(f"{symbol}: nothing up to {params.get('end', 'now')}; trying up to {end}")
+                    continue
+                if span < CHUNK_DAYS and _rescaled(store, symbol, rows):
+                    say(f"{symbol}: stored minutes have another price now (a split?): whole page")
+                    span = CHUNK_DAYS
                     continue
                 misses = 0
                 pages += 1

@@ -206,7 +206,7 @@ python -m backtest reconcile orb --data backtest/data/orbtoday --fetch   # today
 python -m backtest exits fetch --days 2026-11-27                          # 5-s bars of top trade rate's trade windows
 python -m backtest markout --days 2026-12-01,2026-12-02                   # each order vs the mid 5 s .. 15 min after its fill (after_close.sh fetches the quotes daily)
 python -m backtest exits replay --days 2026-11-24,2026-11-25 --ladder be=0.05,lock=0.5:0.25,trail=1.5,w=0.5
-python -m backtest fetch --scans 2026-11-27 --ext --quotes --data backtest/data/scans_bars
+python -m backtest fetch --scans 2026-11-27 --update --ext --quotes --data backtest/data/scans_bars   # --update: only from the last day already held
 python -m backtest fetch --news AAPL,NVDA,TSLA     # IB keeps ~6 months of headlines: run at least monthly
 python -m backtest edge                            # the book's measured edge, from the recordings
 python -m backtest calibrate                       # simulated vs recorded books
