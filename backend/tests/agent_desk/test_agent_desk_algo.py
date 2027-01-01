@@ -852,7 +852,7 @@ def test_the_inbox_puts_old_and_unreadable_news_aside(tmp_path):
 
 def test_the_alerts_see_every_serious_line_of_its_log():
     """The Discord notifier posts an algo's lines that read as errors. A reworded one would go unseen."""
-    from app.services.algo_service import classify
+    from app.services.algos.algo_service import classify
 
     root = Path(module.__file__).parents[1]
     files = (root / "agents/account.py", root / "agents/trader.py", Path(module.__file__))
@@ -865,7 +865,7 @@ def test_the_alerts_see_every_serious_line_of_its_log():
 
 def test_the_log_says_what_it_decided_and_why(tmp_path, log):
     """In the model's words, which may hold any of the words the alerts look for."""
-    from app.services.algo_service import classify
+    from app.services.algos.algo_service import classify
 
     grim = "Two trials failed; the stop\n is closed, an error."
     r = Run(tmp_path, [day(100)], passes(direction="down", chance=0.62, reason=grim), 400)
@@ -891,7 +891,7 @@ def test_it_can_be_started_as_a_program(tmp_path):
 
 def test_the_card_starts_it_with_the_other_algos_stocks_excluded():
     from app.core.order_tags import algo_ref, paper_only
-    from app.services.algo_service import ALGOS, PAPER_EXCLUDE
+    from app.services.algos.algo_service import ALGOS, PAPER_EXCLUDE
 
     entry = next(a for a in ALGOS if a["key"] == module.KEY)
     assert paper_only(algo_ref(entry["key"])) and entry["stage"] == "idea"

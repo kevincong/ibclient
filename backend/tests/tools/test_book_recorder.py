@@ -275,7 +275,7 @@ def test_recorder_skips_an_unusable_book(recorder, broker):
 
 
 def test_book_recorder_is_registered_as_a_non_trading_algo():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "book_recorder")
     assert entry["trades"] is False and entry["script"] == "tools/book_recorder.py"

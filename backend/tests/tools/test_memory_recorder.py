@@ -120,7 +120,7 @@ def test_swap_parse():
 
 
 def test_registered_as_a_recorder_around_the_clock():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "memory_recorder")
     assert entry["trades"] is False and entry["script"] == "tools/memory_recorder.py"

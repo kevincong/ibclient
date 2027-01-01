@@ -17,11 +17,11 @@ from app.core.contracts import contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.services import order_service as order_mod
-from app.services import position_service as position_mod
-from app.services.market_service import market_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
+from app.services.market.market_service import market_service
+from app.services.orders import order_service as order_mod
+from app.services.orders import position_service as position_mod
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import position_service
 
 
 class FakeTrade:
@@ -472,7 +472,7 @@ def test_executions_say_whether_a_fill_added_or_removed_liquidity(monkeypatch):
 
 def _depth_book(monkeypatch, bids=0, asks=0, age=0.0):
     """get_depth over a fake book; returns the ticker for the test to fill."""
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     ticker = SimpleNamespace(
         domBids=[SimpleNamespace(price=100.0 - i, size=10.0) for i in range(bids)],
@@ -510,7 +510,7 @@ def _add_depth_rows(ticker, start, stop):
 def test_depth_snapshot_waits_out_the_gap_in_a_new_book(monkeypatch):
     """A new book lands in bursts with a pause between them: rows after the
     pause must not be missed."""
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 5.0)
     ticker = _depth_book(monkeypatch, bids=10, asks=10)
@@ -530,7 +530,7 @@ def test_depth_snapshot_waits_out_the_gap_in_a_new_book(monkeypatch):
 
 
 def test_depth_snapshot_returns_a_full_book_at_once(monkeypatch):
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 60.0)
     _depth_book(monkeypatch, bids=5, asks=5)
@@ -541,7 +541,7 @@ def test_depth_snapshot_returns_a_full_book_at_once(monkeypatch):
 def test_depth_snapshot_polling_a_thin_book_stays_instant(monkeypatch):
     """Once a subscription has had time to fill, fewer rows than asked for is
     simply what the book has."""
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 60.0)
     _depth_book(monkeypatch, bids=3, asks=2, age=61.0)
@@ -550,7 +550,7 @@ def test_depth_snapshot_polling_a_thin_book_stays_instant(monkeypatch):
 
 
 def test_depth_snapshot_gives_up_on_filling_a_new_thin_book(monkeypatch):
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     monkeypatch.setattr(market_mod, "DEPTH_FILL_SECONDS", 0.05)
     _depth_book(monkeypatch, bids=3, asks=2)
@@ -559,7 +559,7 @@ def test_depth_snapshot_gives_up_on_filling_a_new_thin_book(monkeypatch):
 
 
 def test_depth_snapshot_still_errors_on_an_empty_book(monkeypatch):
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     monkeypatch.setattr(market_mod, "SNAPSHOT_TIMEOUT", 0.05)
     _depth_book(monkeypatch)
@@ -584,7 +584,7 @@ def test_depth_rejected_subscription_is_requested_again(monkeypatch):
     """IB rejects a depth request while all its lines are in use (error 309). The
     poll after a line frees up must ask again, not keep polling the dead one."""
     from app.core import market_data as md
-    from app.services import market_service as market_mod
+    from app.services.market import market_service as market_mod
 
     contract = SimpleNamespace(conId=1, symbol="AAA", exchange="SMART")
     requested = []

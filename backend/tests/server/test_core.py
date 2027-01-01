@@ -11,9 +11,9 @@ from eventkit import Event
 
 from app.core import ib_connection as conn_mod
 from app.core import market_calendar as mc
-from app.services.market_service import market_service
-from app.services.order_service import order_service
-from app.services.watchlist_service import watchlist_service
+from app.services.market.market_service import market_service
+from app.services.market.watchlist_service import watchlist_service
+from app.services.orders.order_service import order_service
 from conftest import api_request
 
 

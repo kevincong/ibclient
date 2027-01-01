@@ -42,17 +42,17 @@ from app.models.order_models import (
     StopOrderRequest,
     TrailingStopOrderRequest,
 )
-from app.services import data_feed
 from app.services.account_service import account_service
-from app.services.algo_service import algo_service
-from app.services.earnings_service import earnings_service
-from app.services.fundamentals_service import fundamentals_service
-from app.services.market_service import market_service
-from app.services.option_service import option_service
-from app.services.order_service import order_service
-from app.services.position_service import position_service
-from app.services.short_interest_service import short_interest_service
-from app.services.watchlist_service import watchlist_service
+from app.services.algos.algo_service import algo_service
+from app.services.company.earnings_service import earnings_service
+from app.services.company.fundamentals_service import fundamentals_service
+from app.services.company.short_interest_service import short_interest_service
+from app.services.market import data_feed
+from app.services.market.market_service import market_service
+from app.services.market.option_service import option_service
+from app.services.market.watchlist_service import watchlist_service
+from app.services.orders.order_service import order_service
+from app.services.orders.position_service import position_service
 
 _symbol = TypeAdapter(Symbol)
 MCP_ORDER_REF = "manual:mcp"

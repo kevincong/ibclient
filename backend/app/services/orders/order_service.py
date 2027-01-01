@@ -19,8 +19,8 @@ from app.core.ib_numbers import num, qty
 from app.core.order_tags import tagged
 from app.core.polling import poll_until
 from app.core.ticks import round_to_tick
-from app.services import bracket_exits, order_verdict, session_orders
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
+from app.services.orders import bracket_exits, order_verdict, session_orders
 
 log = logging.getLogger(__name__)
 
@@ -705,7 +705,7 @@ class OrderService:
             sent, _ = await self._send_quick(ib, contract, action, order_qty, order_kind, report)
             return sent
 
-        from app.services.position_service import position_service  # it imports this module
+        from app.services.orders.position_service import position_service
 
         async with position_service.close_lock(position.contract.conId):
             await self.refresh_open_orders(strict=True)

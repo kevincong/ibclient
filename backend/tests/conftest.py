@@ -332,7 +332,7 @@ def no_run_log_files(monkeypatch):
 def isolated_news_feed(tmp_path, monkeypatch):
     """The news feed records to a per-test folder, and starts empty."""
     from app.core import news_feed
-    from app.services.news_feed_service import news_feed_service
+    from app.services.company.news_feed_service import news_feed_service
 
     monkeypatch.setattr(news_feed, "DIR", tmp_path / "news_feed")
     news_feed.feed.clear()
@@ -374,7 +374,7 @@ def isolated_conn_events(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_allocator(tmp_path, monkeypatch):
     """The allocator's settings and recorded sizes are kept in a per-test folder."""
-    from app.services.allocator_service import allocator_service
+    from app.services.algos.allocator_service import allocator_service
 
     monkeypatch.setattr(allocator_service, "folder", tmp_path / "allocator")
     monkeypatch.setattr(allocator_service, "executions", str(tmp_path / "executions"))
@@ -408,7 +408,7 @@ def no_fill_wait(monkeypatch):
     from utils import fills
 
     monkeypatch.setattr(fills, "EXIT_FILL_PAUSE", 0.0)  # the reads still happen, without the sleep
-    from app.services import order_verdict
+    from app.services.orders import order_verdict
 
     monkeypatch.setattr(order_verdict, "VERDICT_TIMEOUT", 0.0)  # fake orders stay "Submitted"
 

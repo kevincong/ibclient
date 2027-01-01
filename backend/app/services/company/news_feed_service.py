@@ -24,7 +24,7 @@ from app.core import clock, paths
 from app.core.errors import ModelUnavailableError, NotFoundError
 from app.core.market_calendar import now_ny
 from app.core.news_feed import feed
-from app.services.news_analysis_service import news_analysis_service
+from app.services.company.news_analysis_service import news_analysis_service
 
 log = logging.getLogger(__name__)
 

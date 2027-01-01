@@ -34,7 +34,7 @@ from backtest.redact import mask  # noqa: E402
 from backtest.sources import fetch  # noqa: E402
 from pnl_check import day_lines  # noqa: E402
 
-from app.services.algo_service import ALGOS, parse_line  # noqa: E402
+from app.services.algos.algo_service import ALGOS, parse_line  # noqa: E402
 
 BACKEND = os.path.join(HERE, "..", "backend")
 MARKET = "SPY"

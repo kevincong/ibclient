@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.ib_connection import IBConnection
-from app.services import market_service as market_mod
-from app.services.market_service import market_service
+from app.services.market import market_service as market_mod
+from app.services.market.market_service import market_service
 from conftest import api_request
 
 # 10197 counts only for a request ib_async still tracks (it has a contract).
@@ -59,7 +59,7 @@ def test_10197_off_the_reference_request_is_only_a_hint():
 
 def _confirm_with(monkeypatch, quote, competing_on_spy=False):
     """A live feed gets a hint; the confirmation probe re-requests SPY."""
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     conn = IBConnection()
     monkeypatch.setattr(data_feed, "ib_connection", conn)
@@ -160,7 +160,7 @@ def test_quote_reports_whether_data_is_live(monkeypatch):
 
 def test_health_reports_market_data_and_probes_for_recovery(monkeypatch):
     from app.api import health
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     conn = IBConnection()
     conn.server_connected = True  # TWS linked to IB's servers (a fresh object starts unlinked)
@@ -189,7 +189,7 @@ def test_health_market_data_not_live_without_a_link_to_ib(monkeypatch):
     """TWS down, or TWS cut off from IB's servers (1100): nothing is live,
     even though no competing session was ever seen."""
     from app.api import health
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     conn = IBConnection()
     assert conn.market_data_live  # the competing-session flag alone says live
@@ -356,7 +356,7 @@ def test_restored_feed_resubscribes_everything(monkeypatch):
 def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
     """While the feed is lost each probe re-requests SPY instead of re-reading
     a lingering subscription IB already rejected."""
-    from app.services import data_feed as main
+    from app.services.market import data_feed as main
 
     md, ib = _fresh_pool(monkeypatch)
     from tests.server.test_robustness import SPY
@@ -392,7 +392,7 @@ def test_probe_uses_a_fresh_subscription_while_lost(monkeypatch):
 
 
 def _probe_with(monkeypatch, quote, competing_during_probe=False, history_blocked=False):
-    from app.services import data_feed as main  # the probe lives here now
+    from app.services.market import data_feed as main
 
     conn = IBConnection()
     conn._on_error(1, 10197, "No market data during competing live session", SPY_CONTRACT)
@@ -721,7 +721,7 @@ class _FakeIB:
 
 def _hung_conn(monkeypatch):
     from app.core import ib_connection as icm
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     monkeypatch.setattr(icm, "HEARTBEAT_TIMEOUT", 0.01)
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
@@ -734,7 +734,7 @@ def _hung_conn(monkeypatch):
 
 def test_a_hung_tws_is_not_live_until_it_answers_again(monkeypatch):
     from app.api import health
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     conn = _hung_conn(monkeypatch)
     monkeypatch.setattr(health, "ib_connection", conn)
@@ -754,7 +754,7 @@ def test_a_hung_tws_is_not_live_until_it_answers_again(monkeypatch):
 
 
 def test_the_probe_skips_its_requests_and_comes_back_sooner_while_tws_does_not_answer(monkeypatch):
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     conn = _hung_conn(monkeypatch)
     asked = []
@@ -782,7 +782,7 @@ def test_the_probe_slows_down_while_tws_has_lost_ibs_servers(monkeypatch):
     """12-10 00:15-07:35 TWS was cut off from IB's servers: the 15 s probe's SPY history timed out each
     time and its cancel drew error 366 (~500 an hour). While that link is down it probes every 5 min;
     back to 15 s / 60 s once it returns."""
-    from app.services import data_feed
+    from app.services.market import data_feed
 
     monkeypatch.setattr(IBConnection, "connected", property(lambda self: True))
     conn = IBConnection()

@@ -3,9 +3,10 @@ from fastapi import APIRouter
 from app.core import day_loss
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import now_ny, session
-from app.services import data_feed, position_service
-from app.services.news_feed_service import news_feed_service
-from app.services.order_service import order_service
+from app.services.company.news_feed_service import news_feed_service
+from app.services.market import data_feed
+from app.services.orders import position_service
+from app.services.orders.order_service import order_service
 
 router = APIRouter(tags=["health"])
 

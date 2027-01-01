@@ -13,7 +13,7 @@ from app.models.option_models import (
     OptionStrategyOrderRequest,
     OptionStrategyPreviewRequest,
 )
-from app.services.option_service import option_service
+from app.services.market.option_service import option_service
 
 router = APIRouter(prefix="/options", tags=["options"])
 

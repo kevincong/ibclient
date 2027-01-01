@@ -364,7 +364,7 @@ def test_stop_and_flatten_before_the_open(tmp_path):
 
 @pytest.mark.parametrize("traded", [True, False])
 def test_the_dashboards_card_says_what_became_of_the_order(tmp_path, monkeypatch, traded):
-    from app.services import agent_service
+    from app.services.algos import agent_service
 
     monkeypatch.setattr(module, "EXCLUDE", frozenset() if traded else frozenset({"XYZ"}))
     d = Desk(tmp_path, whole_day(110, 110), says())
@@ -445,7 +445,7 @@ def test_only_an_account_that_may_trades_outside_the_session():
 
 def test_the_card_starts_it_on_paper_with_the_other_algos_stocks_excluded():
     from app.core.order_tags import algo_ref, paper_only
-    from app.services.algo_service import ALGOS, PAPER_EXCLUDE
+    from app.services.algos.algo_service import ALGOS, PAPER_EXCLUDE
 
     entry = next(a for a in ALGOS if a["key"] == module.KEY)
     assert paper_only(algo_ref(entry["key"])) and entry.get("trades", True)

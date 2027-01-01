@@ -14,7 +14,7 @@ from time import sleep
 import httpx
 
 from app.core.market_calendar import NY, now_ny
-from app.services.earnings_service import FOLDER
+from app.services.company.earnings_service import FOLDER
 
 SCAN = "/watchlist/scan/SCAN_nextEarningsDateTime_ASC"
 ASK = 50  # names a scan returns at most

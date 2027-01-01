@@ -10,7 +10,7 @@ from app.models.order_models import (
     StopOrderRequest,
     TrailingStopOrderRequest,
 )
-from app.services.order_service import order_service
+from app.services.orders.order_service import order_service
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 

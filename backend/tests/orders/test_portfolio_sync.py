@@ -10,7 +10,7 @@ from ib_async import Stock
 
 from app.core import clock
 from app.core.ib_connection import IBConnection, ib_connection
-from app.services import position_service as ps
+from app.services.orders import position_service as ps
 from conftest import api_request
 
 EFA = Stock("EFA", "SMART", "USD", conId=13002510)

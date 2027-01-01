@@ -23,8 +23,8 @@ from backtest.performance import scorecard
 from app.core import allocator as rules
 from app.core.errors import AppError, BadRequestError, NotFoundError
 from app.core.market_calendar import is_trading_day, now_ny, sessions_before
-from app.services.algo_service import ALGOS as REGISTRY
-from app.services.market_service import market_service
+from app.services.algos.algo_service import ALGOS as REGISTRY
+from app.services.market.market_service import market_service
 
 log = logging.getLogger(__name__)
 TITLES = {a["key"]: a["title"] for a in REGISTRY if a.get("trades", True)}  # every trading algo

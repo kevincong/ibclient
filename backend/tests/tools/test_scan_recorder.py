@@ -184,7 +184,7 @@ def test_empty_and_failed_scans(tmp_path, monkeypatch):
 
 
 def test_scan_recorder_is_registered_as_a_non_trading_tool():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "scan_recorder")
     assert entry["script"] == "tools/scan_recorder.py"
@@ -192,7 +192,7 @@ def test_scan_recorder_is_registered_as_a_non_trading_tool():
 
 
 def test_status_line_is_an_error_on_the_card_only_when_scans_failed():
-    from app.services.algo_service import classify
+    from app.services.algos.algo_service import classify
 
     assert classify(sr.status_line(12, 0)) == "info"
     assert classify(sr.status_line(12, 2)) == "error"
@@ -231,7 +231,7 @@ def test_a_failed_request_retried_within_its_slot_is_no_error(tmp_path, monkeypa
 
 
 def test_a_slot_that_ends_unrecorded_is_reported_once(tmp_path, monkeypatch):
-    from app.services.algo_service import classify
+    from app.services.algos.algo_service import classify
 
     rec, t, lines = _clocked(tmp_path, monkeypatch, "15:25")
     asyncio.run(rec.check())  # 15:25 recorded

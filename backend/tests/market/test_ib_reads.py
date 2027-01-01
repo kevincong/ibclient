@@ -15,15 +15,15 @@ from app.core.contracts import _market_rule, contracts
 from app.core.errors import BadRequestError, MarketDataError, NotFoundError, UpstreamTimeoutError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.services import market_service as market_module
-from app.services import news_service as news_service_module
-from app.services import option_service as option_module
-from app.services.algo_service import AlgoService
-from app.services.hedge_service import hedge_service
-from app.services.market_service import MarketService
-from app.services.news_service import NewsService
-from app.services.option_service import OptionService
-from app.services.watchlist_service import watchlist_service
+from app.services.algos.algo_service import AlgoService
+from app.services.company import news_service as news_service_module
+from app.services.company.news_service import NewsService
+from app.services.market import market_service as market_module
+from app.services.market import option_service as option_module
+from app.services.market.market_service import MarketService
+from app.services.market.option_service import OptionService
+from app.services.market.watchlist_service import watchlist_service
+from app.services.orders.hedge_service import hedge_service
 
 NOW = datetime(2026, 12, 23, 11, 0, tzinfo=NY)
 UTC_NOW = NOW.astimezone(UTC)

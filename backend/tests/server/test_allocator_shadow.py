@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.allocator_service import allocator_service as service
+from app.services.algos.allocator_service import allocator_service as service
 from tests.server.test_allocator import STATE, ask, market  # noqa: F401  (VIX 14, CALM, before Wednesday 12-23)
 
 

@@ -12,7 +12,7 @@ from backtest.bars import DataStore
 from agents import score
 from agents.journal import Journal
 from app.core.market_calendar import NY, now_ny
-from app.services.algo_service import classify
+from app.services.algos.algo_service import classify
 from tests.agent_desk.test_agent_desk_algo import EARLY, TUESDAY, Run
 from tests.agent_desk.test_agent_desk_algo import log as log
 from tests.agent_desk.test_agents_core import reply, routine

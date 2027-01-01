@@ -278,7 +278,7 @@ def test_the_expired_chain_asks_ib_with_include_expired_and_is_cached_apart(monk
 
 def test_the_history_route_passes_its_end_to_ib(monkeypatch):
     from app.core.contracts import contracts
-    from app.services.market_service import market_service
+    from app.services.market.market_service import market_service
     from conftest import api_request
 
     seen = []

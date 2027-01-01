@@ -23,7 +23,7 @@ import httpx
 
 from app.core import fundamentals
 from app.core.market_calendar import NY
-from app.services.fundamentals_service import COLUMNS, FOLDER
+from app.services.company.fundamentals_service import COLUMNS, FOLDER
 
 SITE = "https://www.sec.gov"
 SYMBOLS = "/files/company_tickers_exchange.json"

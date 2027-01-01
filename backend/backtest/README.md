@@ -55,7 +55,7 @@ The dashboard's **Backtests** panel shows these folders (stats, equity curve,
 daily P&L, breakdowns, each trade on its bars; sweeps as a ranked table) and
 can start a run or a sweep itself: it launches this same command with
 `--out`, and adds `meta.json` (what was asked) and `console.log` to the
-folder. API: `/backtests/*` (`app/services/backtest_service.py`).
+folder. API: `/backtests/*` (`app/services/algos/backtest_service.py`).
 
 ## Where the code is
 

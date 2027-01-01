@@ -716,7 +716,7 @@ def pinned_overrides(algo: str, given: list[str] | None) -> tuple[list[str], lis
     ``algo_service.ALGOS``) as ``env.NAME=value`` overrides, for the ones
     ``given`` doesn't set already. Returns (overrides to add, symbols they
     name): a dashboard-started run is re-simulated with what it really ran."""
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     run_env = next((a.get("run_env", {}) for a in ALGOS if a["key"] == algo), {})
     named = {item.split("=", 1)[0].strip() for item in given or []}

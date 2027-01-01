@@ -156,7 +156,7 @@ def test_recorder_writes_a_row_per_symbol_and_never_trades(recorder, broker):
 
 
 def test_quote_recorder_is_registered_as_a_non_trading_tool():
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     entry = next(a for a in ALGOS if a["key"] == "quote_recorder")
     assert entry["trades"] is False and entry["stage"] == "tool"

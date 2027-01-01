@@ -24,8 +24,9 @@ from app.core import clock
 from app.core.contracts import contracts
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.services import data_feed, order_service, position_service
-from app.services.market_service import market_service
+from app.services.market import data_feed
+from app.services.market.market_service import market_service
+from app.services.orders import order_service, position_service
 from tests.agent_desk.test_agents_workflow import Broker
 from utils import BackendClient, OwnershipLedger, run_logger
 

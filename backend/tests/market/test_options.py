@@ -18,8 +18,8 @@ from app.core.errors import BadRequestError
 from app.core.ib_connection import ib_connection
 from app.core.market_data import option_data
 from app.core.ticks import OPTION_FALLBACK_INCREMENTS, round_to_increments
-from app.services.market_service import market_service
-from app.services.option_service import _years_to, option_service
+from app.services.market.market_service import market_service
+from app.services.market.option_service import _years_to, option_service
 from conftest import api_request
 from tests.orders.test_services import FakeTrade
 

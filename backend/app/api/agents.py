@@ -4,7 +4,7 @@ from datetime import date
 from fastapi import APIRouter
 
 from app.api.responses import ok
-from app.services import agent_service
+from app.services.algos import agent_service
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 

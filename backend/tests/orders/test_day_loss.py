@@ -5,17 +5,16 @@ import ast
 import asyncio
 import json
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 
-from app.core import day_loss
+from app.core import day_loss, paths
 from app.core.contracts import contracts
 from app.core.errors import DayLossError
 from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
-from app.services import day_loss_watch, order_service
-from app.services.option_service import option_service
+from app.services.market.option_service import option_service
+from app.services.orders import day_loss_watch
 from conftest import api_request
 from tests.market.test_options import opt_ib  # noqa: F401 (fixture)
 from tests.orders.test_close_safety import AAPL, broker  # noqa: F401 (fixture)
@@ -275,7 +274,7 @@ def test_every_function_that_sends_an_order_asks_or_only_ends_a_position():
         "arrivals.place",
     }
     asks, silent = set(), set()
-    for file in Path(order_service.__file__).parents[1].rglob("*.py"):
+    for file in (paths.BACKEND / "app").rglob("*.py"):
         for fn in ast.walk(ast.parse(file.read_text())):
             if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
                 calls = {ast.unparse(c.func) for c in ast.walk(fn) if isinstance(c, ast.Call)}

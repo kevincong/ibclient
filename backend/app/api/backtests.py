@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from app.api.responses import ok
-from app.services.backtest_service import backtest_service
+from app.services.algos.backtest_service import backtest_service
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 

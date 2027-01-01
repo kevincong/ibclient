@@ -54,7 +54,7 @@ def test_allowed_hosts_from_the_environment(monkeypatch):
 def test_the_app_refuses_a_cross_site_cancel_all_before_it_runs(monkeypatch):
     """A page on another site can send `fetch("http://localhost:8000/orders/cancel-all",
     {method: "POST", mode: "no-cors"})`: no body, no preflight. It must not reach the route."""
-    from app.services.order_service import order_service
+    from app.services.orders.order_service import order_service
 
     ran = []
 

@@ -18,8 +18,8 @@ import utils
 import utils.client as client
 from app.core.errors import NotFoundError
 from app.core.order_tags import ORDER_REF
-from app.services import position_service as position_mod
-from app.services.position_service import position_service
+from app.services.orders import position_service as position_mod
+from app.services.orders.position_service import position_service
 from tests.orders.test_close_safety import broker as ib_broker  # noqa: F401
 from tests.orders.test_services import FakeTrade, _pos
 from utils.market_hours import NY

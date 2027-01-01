@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 
 from app.core.errors import NotFoundError
 from app.core.market_calendar import NY
-from app.services import earnings_service as es
-from app.services import short_interest_service as si
+from app.services.company import earnings_service as es
+from app.services.company import short_interest_service as si
 
 HEAD = "|".join(f'"{c}"' for c in (
     "accountingYearMonthNumber", "symbolCode", "issueName", "currentShortPositionQuantity", "averageDailyVolumeQuantity", "stockSplitFlag"))  # fmt: skip

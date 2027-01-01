@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 
 from app.core.market_calendar import NY
-from app.services import algo_service as svc
+from app.services.algos import algo_service as svc
 
 SCANS = {"dir": "scans", "sessions": ["RTH"], "stale_seconds": 600}
 

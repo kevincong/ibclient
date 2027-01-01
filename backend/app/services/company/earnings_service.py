@@ -12,7 +12,7 @@ from functools import lru_cache
 from app.core import paths
 from app.core.errors import NotFoundError
 from app.core.market_calendar import now_ny
-from app.services.fundamentals_service import a_day
+from app.services.company.fundamentals_service import a_day
 
 FOLDER = str(paths.DATA / "earnings")
 HOW = "no earnings calendar yet: run `python -m backtest earnings` in backend/ (the backend must be up)"

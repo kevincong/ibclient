@@ -3,7 +3,7 @@
 It reads the words only: not whether the news surprises, how big it is or what the price has already done. As an
 entry signal it did not make money (tested 2026-12-29: buying 15 minutes after a headline scoring 0.9, out the same day,
 about broke even before fees), so nothing trades on it. Runs on the CPU, about 20 ms a headline.
-Served to every algo by the backend (services/news_analysis_service.py). Needs requirements-news.txt; the model is pinned and loaded from safetensors only.
+Served to every algo by the backend (services/company/news_analysis_service.py). Needs requirements-news.txt; the model is pinned and loaded from safetensors only.
 """
 
 import html

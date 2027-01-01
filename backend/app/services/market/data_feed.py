@@ -18,7 +18,7 @@ from app.core.ib_connection import ib_connection
 from app.core.market_calendar import NY
 from app.core.market_data import depth_lines, market_data
 from app.core.market_data import lines as market_data_lines
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 
 log = logging.getLogger(__name__)
 

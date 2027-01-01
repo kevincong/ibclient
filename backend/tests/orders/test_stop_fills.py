@@ -22,7 +22,7 @@ from ib_async import (
 
 from app.core import arrivals, stop_fills
 from app.core.ib_connection import ib_connection
-from app.services.order_service import order_service
+from app.services.orders.order_service import order_service
 
 
 @pytest.fixture

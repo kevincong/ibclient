@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.services.market_service import market_service
+from app.services.market.market_service import market_service
 from conftest import api_request
 
 

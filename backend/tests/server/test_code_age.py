@@ -3,7 +3,7 @@
 import os
 
 from app.core import code_age
-from app.services import algo_service as svc
+from app.services.algos import algo_service as svc
 
 
 def _write(path, text=""):

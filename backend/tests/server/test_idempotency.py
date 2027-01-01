@@ -134,7 +134,7 @@ def test_old_answers_are_forgotten_but_a_running_one_is_kept(monkeypatch):
 
 @pytest.mark.parametrize("retry", [False, True])
 def test_the_app_runs_a_resent_cancel_all_once(monkeypatch, retry):
-    from app.services.order_service import order_service
+    from app.services.orders.order_service import order_service
 
     ran = []
 

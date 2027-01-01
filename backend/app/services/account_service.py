@@ -3,7 +3,7 @@ import time
 from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num
 from app.core.polling import poll_until
-from app.services.position_service import settled_portfolio_items
+from app.services.orders.position_service import settled_portfolio_items
 
 SUMMARY_TAGS = (
     "NetLiquidation",

@@ -21,7 +21,7 @@ from ib_async import (
 from app.core import arrivals
 from app.core import market_data as md
 from app.core.ib_connection import ib_connection
-from app.services.order_service import order_service
+from app.services.orders.order_service import order_service
 
 
 class FakeIB:
@@ -152,7 +152,7 @@ def test_order_status_shows_its_arrival(streaming, monkeypatch):
     trade.order.clientId = 1  # ib_async stamps its own client id on a placed order
     monkeypatch.setattr(ib_connection, "get_ib", lambda: SimpleNamespace(trades=lambda: [trade]))
     monkeypatch.setattr(
-        "app.services.order_service.trade_info", lambda t: {"orderId": t.order.orderId}
+        "app.services.orders.order_service.trade_info", lambda t: {"orderId": t.order.orderId}
     )
     row = asyncio.run(order_service.get_order(trade.order.orderId))
     assert (row["arrivalBid"], row["arrivalAsk"]) == (500.0, 500.02)

@@ -18,8 +18,8 @@ from app.core.ib_connection import ib_connection
 from app.core.ib_numbers import num, qty
 from app.core.order_tags import ORDER_REF, tagged
 from app.core.polling import poll_until
-from app.services import order_verdict, session_orders
-from app.services.order_service import foreign_order_text, is_foreign, order_service
+from app.services.orders import order_verdict, session_orders
+from app.services.orders.order_service import foreign_order_text, is_foreign, order_service
 
 # Marketable-limit buffer past the touch (bid for sells, ask for buys) used to
 # cross the spread when closing outside RTH, where market orders are rejected.

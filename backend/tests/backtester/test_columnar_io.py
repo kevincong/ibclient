@@ -222,7 +222,7 @@ def test_saving_bars_never_replaces_an_unconverted_csv(tmp_path):
 
 
 def test_backtest_service_reads_the_span_of_a_parquet_bar_file(tmp_path):
-    from app.services.backtest_service import _first_last_day
+    from app.services.algos.backtest_service import _first_last_day
 
     p = _write(
         str(tmp_path / "AAA.csv"),

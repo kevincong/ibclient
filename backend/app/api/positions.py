@@ -3,8 +3,8 @@ from fastapi import APIRouter, Query
 from app.api.responses import ok
 from app.models.common import Symbol
 from app.models.order_models import ClosePositionRequest
-from app.services.hedge_service import hedge_service
-from app.services.position_service import NOT_CLOSED, position_service
+from app.services.orders.hedge_service import hedge_service
+from app.services.orders.position_service import NOT_CLOSED, position_service
 
 router = APIRouter(prefix="/positions", tags=["positions"])
 

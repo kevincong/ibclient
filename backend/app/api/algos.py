@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.api.responses import ok
-from app.services.algo_service import algo_service
+from app.services.algos.algo_service import algo_service
 
 router = APIRouter(prefix="/algos", tags=["algos"])
 

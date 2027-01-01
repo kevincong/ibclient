@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from ib_async import IB, Contract, Execution, Order, OrderState, OrderStatus, Stock, Trade
 
-from app.services.order_service import trade_info
+from app.services.orders.order_service import trade_info
 
 
 def _trade(order: Order) -> Trade:

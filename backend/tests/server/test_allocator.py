@@ -14,8 +14,8 @@ import tests.strategies.test_low_close_rebound as low
 from app.core import allocator as rules
 from app.core.errors import MarketDataError
 from app.core.market_calendar import NY, is_trading_day, sessions_before
-from app.services import allocator_service as module
-from app.services.allocator_service import allocator_service as service
+from app.services.algos import allocator_service as module
+from app.services.algos.allocator_service import allocator_service as service
 from conftest import api_request
 from tests.algo_shared.test_daily_algos_edges import DECIDE, DIP, UP, daily, do, hold, quote, sent
 from tests.strategies.test_low_close_rebound import algo  # noqa: F401  (its algo with five stocks and a signal)
@@ -428,7 +428,7 @@ def test_every_trading_algo_asks_for_its_size():
     """A new algo that forgets to is found here. The agents ask in ``agents/account.py``."""
     from pathlib import Path
 
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     folder = Path(rsi.__file__).parent
     asks = "self.backend.size_today()"
@@ -444,7 +444,7 @@ def test_every_trading_algo_asks_for_its_size():
 
 def test_somebody_has_decided_about_every_algo():
     """Yes, or the reason why not, for each part: a new algo needs its line in ``DECIDED``."""
-    from app.services.algo_service import ALGOS
+    from app.services.algos.algo_service import ALGOS
 
     public = {a["key"] for a in ALGOS if a.get("trades", True) and "private" not in a["script"]}
     assert set(rules.DECIDED) == public
@@ -484,6 +484,6 @@ def test_a_day_that_cant_be_saved_still_gives_the_algo_its_size(
     def full(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr("app.services.allocator_service._write", full)
+    monkeypatch.setattr("app.services.algos.allocator_service._write", full)
     assert ask("rsi_pullback") == {"size": 0.5, "why": "market CALM"}
     assert "sizes can't be saved" in caplog.text

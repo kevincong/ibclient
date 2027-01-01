@@ -132,7 +132,7 @@ QUICK_TOO_OLD_MINUTES = (
 QUICK_LAST_ENTRY = time(15, 30)  # no purchase from here, and
 QUICK_EXIT = time(15, 55)  # out from here (both move with an early close)
 QUICK_DEDUPE = 0.6
-# The backend's models (app/services/news_analysis_service.py). NEWS_FINBERT: FinBERT's score of every fresh headline
+# The backend's models (app/services/company/news_analysis_service.py). NEWS_FINBERT: FinBERT's score of every fresh headline
 # goes to the log. NEWS_REQUIRE_FINBERT (quick rule): a headline the word list calls bullish is bought only if FinBERT
 # agrees; bearish news stays the word list's. NEWS_SECOND_LOOK (with the latter): one FinBERT doubts is put to Claude
 # when its purchase falls due (paper accounts only, the backend's rule).
