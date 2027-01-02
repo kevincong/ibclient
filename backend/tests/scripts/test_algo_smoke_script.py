@@ -129,7 +129,7 @@ def smoke(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(run_logger, "LOG_DIR", str(tmp_path))
     monkeypatch.setattr(algo_smoke, "EXCLUDED", str(tmp_path / "excluded.json"))
     for module in algo_smoke.CLASSES:  # the script sets these for its own process
-        for name in ("log", "ORDER_REF", "SYMBOLS", "LONG_SYMBOL", "DISASTER_STOP_PCT"):
+        for name in ("log", "ORDER_REF", "SYMBOLS", "LONG_SYMBOL", "SYMBOL", "DISASTER_STOP_PCT"):
             if hasattr(module, name):
                 monkeypatch.setattr(module, name, getattr(module, name))
 
