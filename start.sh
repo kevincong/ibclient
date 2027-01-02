@@ -13,6 +13,8 @@ LOG_DIR="$PROJECT_DIR/logs"
 # because `start` / `restart` / `deploy` don't start algos (by design: a stop
 # can be deliberate) and nothing said so.
 STOPPED_ALGOS="$LOG_DIR/stopped_algos.txt"
+# The private algos: a git repository of their own, deployed together with this one
+PRIVATE_DIR="$PROJECT_DIR/backend/algo/private"
 BACKEND_URL="${BACKEND_URL:-http://localhost:8000}"
 
 python_bin() {
@@ -235,17 +237,37 @@ stop() {
 }
 
 deploy_check() {
+    # What a deploy would change, in this repository and in the private algos' own one
+    # (backend/algo/private, when it is a clone). Exit 0 = safe to fast-forward, 1 = refused,
+    # 2 = nothing incoming in either.
+    check_pull "$PROJECT_DIR"
+    local public=$?
+    [ "$public" -eq 1 ] && return 1
+    has_private || return "$public"
+    echo "Private algos:"
+    check_pull "$PRIVATE_DIR"
+    local private=$?
+    [ "$private" -eq 1 ] && return 1
+    [ "$public" -eq 2 ] && [ "$private" -eq 2 ] && return 2
+    return 0
+}
+
+has_private() {
+    [ -e "$PRIVATE_DIR/.git" ] && git -C "$PRIVATE_DIR" remote get-url origin >/dev/null 2>&1
+}
+
+check_pull() {
     # Refuse a pull that could delete local, git-ignored state. Git treats
     # ignored files as expendable: if an incoming commit puts a tracked file
     # or symlink at a path that is an ignored folder here (backtest data,
     # results, algo logs), the checkout deletes that folder's contents. That
-    # is how backend/backtest/data was lost on 2026-11-23. Exit 0 = safe to
-    # fast-forward; prints what would change.
-    cd "$PROJECT_DIR" || return 1
+    # is how backend/backtest/data was lost on 2026-11-23. $1 = the repository.
+    # Exit 0 = safe to fast-forward, 1 = refused, 2 = up to date; prints what would change.
+    cd "$1" || return 1
     local branch
     branch=$(git rev-parse --abbrev-ref HEAD)
     if [ "$branch" != "main" ]; then
-        echo "Not on main (on $branch): the backend runs from main's checkout."
+        echo "Not on main (on $branch): the platform runs from main's checkout."
         return 1
     fi
     if ! git diff --cached --quiet; then
@@ -291,7 +313,7 @@ deploy_check() {
             bad=1
         fi
     done <<< "$incoming"
-    frozen_notice "$incoming"
+    [ "$1" = "$PROJECT_DIR" ] && frozen_notice "$incoming"
     [ "$bad" -eq 0 ] || return 1
     return 0
 }
@@ -333,16 +355,41 @@ print("health: mode=%s ib_connected=%s session=%s market_data.live=%s" % (
 sys.exit(0 if d.get("ib_connected") else 3)'
 }
 
+test_together() (
+    # The private algos' checks against the public code, both as the deploy would leave them,
+    # in temporary worktrees, one inside the other as here: nothing the platform runs is touched until they pass.
+    tmp="$(mktemp -d)" && [ -n "$tmp" ] || { echo "No temporary folder."; exit 1; }
+    trap 'git -C "$PRIVATE_DIR" worktree remove --force "$tmp/public/backend/algo/private" 2>/dev/null
+          git -C "$PROJECT_DIR" worktree remove --force "$tmp/public" 2>/dev/null
+          rm -f "$tmp/out"; rmdir "$tmp"' EXIT  # nothing recursive: only what was made here
+    git -C "$PROJECT_DIR" worktree add -q --detach "$tmp/public" origin/main &&
+        git -C "$PRIVATE_DIR" worktree add -q --detach "$tmp/public/backend/algo/private" origin/main || exit 1
+    echo "Testing the private algos with the new code (about a minute)..."
+    if ! PRIVATE_ALGOS="$tmp/public/backend/algo/private" bash "$tmp/public/scripts/private_check.sh" > "$tmp/out" 2>&1; then
+        tail -n 40 "$tmp/out"
+        echo "REFUSED: the private algos' checks fail with the new code."
+        exit 1
+    fi
+    tail -n 1 "$tmp/out"
+)
+
 deploy() {
-    # Pick up merged PRs: check the pull is safe, fast-forward main, restart
-    # backend + frontend (running algos keep running and reconnect), and
-    # check /health.
+    # Pick up merged PRs, public and private: check the pulls are safe and that the two fit
+    # together, fast-forward both, restart backend + frontend (running algos keep running and
+    # reconnect), and check /health.
     deploy_check
     case $? in
         0) ;;
         2) return 0 ;;
         *) echo "Not deployed."; return 1 ;;
     esac
+    if has_private; then
+        test_together || { echo "Not deployed."; return 1; }
+        git -C "$PRIVATE_DIR" merge -q --ff-only origin/main ||
+            { echo "Fast-forward of the private algos failed; not deployed."; return 1; }
+        echo "Private algos now at $(git -C "$PRIVATE_DIR" log --oneline -1)"
+    fi
+    cd "$PROJECT_DIR" || return 1
     local before
     before=$(git rev-parse HEAD)
     git merge -q --ff-only origin/main || { echo "Fast-forward failed; not deployed."; return 1; }

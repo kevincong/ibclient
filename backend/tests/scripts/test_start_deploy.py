@@ -1,8 +1,8 @@
 """``./start.sh deploy-check``: refuses a pull that could delete git-ignored state.
 
 Runs the real script against throwaway repositories (an origin, the checkout
-the backend would run from, and a second clone that pushes). Only the check
-is exercised; ``deploy`` itself also restarts the services.
+the backend would run from, and a second clone that pushes). A whole ``deploy`` runs with
+a ``start.sh`` whose restart is cut out: the real one stops what listens on the ports.
 """
 
 import os
@@ -60,7 +60,7 @@ def check(here):
 
 def test_up_to_date_and_safe_changes(repos):
     here, other = repos
-    assert check(here) == (2, "Already up to date.\n")
+    assert check(here) == (2, "Already up to date.\n")  # no private clone: not a word about one
     (other / "app.py").write_text("x = 2\n")
     git(other, "commit", "-qam", "change")
     git(other, "push", "-q", "origin", "main")
@@ -154,3 +154,105 @@ def test_refuses_off_main_or_diverged(repos):
     git(here, "checkout", "-q", "-b", "feature")
     code, out = check(here)
     assert code == 1 and "Not on main (on feature)" in out
+
+
+@pytest.fixture
+def both(repos, tmp_path):
+    """The same with private algos in a repository of their own, whose check passes while the public
+    ``app.py`` and the private ``edge.py`` hold the same line."""
+    here, other = repos
+    script = (other / "start.sh").read_text()
+    assert script.count("deploy_restart() {\n") == 1
+    (other / "start.sh").write_text(
+        script.replace("deploy_restart() {\n", "deploy_restart() {\n    echo RESTARTED; return\n")
+    )
+    (other / ".gitignore").write_text("data\nbackend/algo/private\n")
+    (other / "scripts").mkdir()
+    (other / "scripts" / "private_check.sh").write_text(
+        'cmp "$(dirname "$0")/../app.py" "$PRIVATE_ALGOS/edge.py" && echo "tests passed"\n'
+    )
+    git(other, "add", "-A")
+    git(other, "commit", "-qm", "a check, no restart")
+    git(other, "push", "-q", "origin", "main")
+    git(here, "pull", "-q")
+    origin, theirs = tmp_path / "private.git", tmp_path / "private"
+    mine = here / "backend" / "algo" / "private"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(theirs))
+    change(theirs, "edge.py", "x = 1\n")
+    git(tmp_path, "clone", "-q", str(origin), str(mine))
+    return here, other, mine, theirs
+
+
+def change(repo, name, text):
+    (repo / name).write_text(text)
+    git(repo, "add", name)
+    git(repo, "commit", "-qm", f"{name}: {text.strip()}")
+    git(repo, "push", "-q", "origin", "main")
+
+
+def deploy(here):
+    out = subprocess.run(
+        ["bash", str(here / "start.sh"), "deploy"],
+        cwd=here,
+        env=ENV,
+        capture_output=True,
+        text=True,
+    )
+    for repo in (here, here / "backend" / "algo" / "private"):
+        assert len(git(repo, "worktree", "list").splitlines()) == 1, "a worktree left behind"
+    return out.returncode, out.stdout + out.stderr
+
+
+def test_deploy_brings_both_repositories(both):
+    here, other, mine, theirs = both
+    assert deploy(here)[0] == 0 and "RESTARTED" not in deploy(here)[1], "nothing incoming"
+    change(other, "app.py", "x = 2\n")
+    change(theirs, "edge.py", "x = 2\n")
+    code, out = deploy(here)
+    assert code == 0 and "tests passed" in out and "RESTARTED" in out, out
+    assert (here / "app.py").read_text() == (mine / "edge.py").read_text() == "x = 2\n"
+
+
+def test_deploy_brings_a_private_change_alone(both):
+    here, _, mine, theirs = both
+    change(theirs, "notes.py", "y = 1\n")
+    code, out = deploy(here)
+    assert code == 0 and "RESTARTED" in out and (mine / "notes.py").exists(), out
+
+
+@pytest.mark.parametrize("side", ["public", "private"])
+def test_deploy_moves_neither_when_the_two_dont_fit(both, side):
+    here, other, mine, theirs = both
+    change(*((other, "app.py") if side == "public" else (theirs, "edge.py")), "x = 3\n")
+    code, out = deploy(here)
+    assert code == 1 and "REFUSED: the private algos' checks fail" in out, out
+    assert "Not deployed." in out and "RESTARTED" not in out
+    assert (here / "app.py").read_text() == (mine / "edge.py").read_text() == "x = 1\n"
+
+
+def test_deploy_without_a_temporary_folder_touches_nothing(both, tmp_path, monkeypatch):
+    here, _, mine, theirs = both
+    change(theirs, "notes.py", "y = 1\n")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "mktemp").write_text("#!/bin/sh\nexit 1\n")
+    (tmp_path / "bin" / "mktemp").chmod(0o755)
+    monkeypatch.setitem(ENV, "PATH", f"{tmp_path / 'bin'}{os.pathsep}{ENV['PATH']}")
+    code, out = deploy(here)
+    assert code == 1 and "No temporary folder." in out and "RESTARTED" not in out, out
+    assert (here / "app.py").exists() and (here / "data" / "bars.csv").exists()
+    assert (mine / "edge.py").exists() and not (mine / "notes.py").exists()
+
+
+def test_deploy_refuses_an_unsafe_private_pull(both):
+    here, other, mine, theirs = both
+    change(other, "app.py", "x = 2\n")
+    change(theirs, "edge.py", "x = 2\n")
+    (mine / "edge.py").write_text("x = 1  # tried by hand\n")
+    code, out = deploy(here)
+    assert code == 1 and "REFUSED: edge.py has uncommitted changes" in out, out
+    git(mine, "checkout", "-q", "edge.py")
+    git(mine, "checkout", "-q", "-b", "feature")
+    code, out = deploy(here)
+    assert code == 1 and "Private algos:\nNot on main (on feature)" in out, out
+    assert (here / "app.py").read_text() == "x = 1\n", "the public one stays too"
