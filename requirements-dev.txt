@@ -4,6 +4,6 @@
 -r requirements-agents.txt
 pytest>=9.2.0
 pytest-xdist>=3.8.0  # pytest -n 4: CI and scripts/ci_check.sh run the tests four at a time
-coverage>=7.18.0  # .coveragerc: CI fails when the tests run less of the code than its fail_under
+coverage>=7.18.1  # .coveragerc: CI fails when the tests run less of the code than its fail_under
 ruff>=0.17.8
 mypy==2.5.0  # pinned: a new release can flag unchanged code; Dependabot proposes upgrades
