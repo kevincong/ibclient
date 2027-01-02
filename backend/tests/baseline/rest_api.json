@@ -251,6 +251,13 @@
   "body": {},
   "params": {}
  },
+ "GET /news/share-sales/{symbol}": {
+  "body": {},
+  "params": {
+   "since": true,
+   "symbol": true
+  }
+ },
  "GET /options/chain/{symbol}": {
   "body": {},
   "params": {

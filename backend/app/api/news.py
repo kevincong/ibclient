@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Query
 
 from app.api.responses import ok
@@ -8,6 +10,7 @@ from app.models.news import SecondLookRequest, ToneRequest
 from app.services.company.news_analysis_service import news_analysis_service
 from app.services.company.news_feed_service import news_feed_service
 from app.services.company.news_service import news_service
+from app.services.company.share_sales_service import share_sales_service
 
 router = APIRouter(prefix="/news", tags=["news"])
 
@@ -58,6 +61,12 @@ async def second_look(req: SecondLookRequest):
 def get_decisions(limit: int = Query(500, ge=1, le=5000)):
     """What the news algo did about each results story: bought, skipped and why, too late; newest last."""
     return ok(news_feed_service.decisions(limit))
+
+
+@router.get("/share-sales/{symbol}")
+async def get_share_sales(symbol: Symbol, since: datetime):
+    """The company's SEC filings after ``since`` by which it sells shares or registers them for sale."""
+    return ok(await share_sales_service.get(symbol, since))
 
 
 @router.get("/feed")

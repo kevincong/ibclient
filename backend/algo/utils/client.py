@@ -9,7 +9,7 @@ import functools
 import os
 import uuid
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import httpx
@@ -542,6 +542,12 @@ class BackendClient:
             params={"since": since, "symbols": ",".join(symbols or []), "limit": limit},
         )
         return data.get("data") if data and data.get("success") else None
+
+    async def share_sales(self, symbol: str, since: datetime) -> list[dict] | None:
+        """The company's SEC filings after ``since`` by which it sells shares or registers them for sale
+        (``form``, ``time`` in New York), newest first. None = not known, which is not the same as none."""
+        data = await self.get(f"/news/share-sales/{symbol}", params={"since": since.isoformat()})
+        return data["data"]["filings"] if data and data.get("success") else None
 
     async def news_headlines(
         self, symbol: str, provider_codes: str = "", total_results: int = 20

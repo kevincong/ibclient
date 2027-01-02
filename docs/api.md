@@ -38,6 +38,7 @@ Every response is `{"success": true, "data": ...}`; errors are `{"success": fals
 | GET  | `/news/providers`, `/news/headlines/{symbol}`, `/news/article/{provider}/{id}` | News |
 | GET  | `/news/decisions?limit=` | What the news algo did about each results story (`bought` / `skipped` / `missed` / `old` / `unfilled`, with why); `news` is the story's `time` in the feed |
 | GET  | `/news/feed?since=&symbols=&limit=` | New news from every source (IB's headlines, SEC filings) in the order it arrived, with FinBERT's score, `kind` and `importance` (`high` / `medium` / `low`); asking for `symbols` keeps their headlines collected. A headline is held up to 10 s for its score; pass the returned `seq` as the next `since`; `dropped` = older items `limit` cut. Sources' state: `/health` `news_feed` |
+| GET  | `/news/share-sales/{symbol}?since=` | The company's SEC filings accepted after `since` (ISO, New York time) by which it sells shares or registers them for sale: `filings` of `form` (424B1/4/5/7, S-1, S-3, F-1, F-3 and amendments; an 8-K about an unregistered sale) and `time`, newest first. 404 = not on the SEC's list or too many filings to read back; 503 without `SEC_USER_AGENT` |
 | POST | `/news/tone` | FinBERT's score of up to 64 headlines, -1 bad .. +1 good (503 without `requirements-news.txt`) |
 | POST | `/news/second-look` | Claude's buy / skip on a headline FinBERT doubts (paper accounts only; `NEWS_CLAUDE_USD` a day) |
 | GET  | `/watchlist/`, `/watchlist/{name}`, `/watchlist/most-active`, `/watchlist/top-trade-rate` | Watchlists and scanners |

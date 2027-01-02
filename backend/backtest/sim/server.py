@@ -7,13 +7,17 @@ responses have the backend's shapes. News headlines come from the archive
 (``backtest/sources/news.py``: ``fetch --news``), each one ``sim.news_delay`` after its
 stamp. SSR state (``/market/ssr``) is ``execq.SsrBook`` on the simulation's bars at sim time: the
 previous sessions and today's completed minutes; only ``restricted`` (and ``day``) carry values. Company
-figures, short interest and earnings dates are those known before the simulated day. Not
+figures, short interest and earnings dates are those known before the simulated day. Share-sale filings
+(``/news/share-sales``) come from ``share_sales.json`` in the data folder, ``{symbol: [[time, form], ...]}`` with
+times that carry an offset; without the file nothing is known (404). Not
 simulated: article bodies, options, order flow and RVOL (404).
 """
 
 import asyncio
+import json
 import random
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -119,6 +123,7 @@ class SimBackend:
         self._trouble = random.Random(f"{market.params.seed}:trouble")
         self._burst: dict[str, int] = {}  # kind of request -> how many more of it fail
         self._ssr_book = None
+        self._sales: dict[str, list] | None = None
         # Top-trade-rate lists served: from the recording (of which empty for a
         # gap in it, and names listed / with bars), or the day's fixed names.
         self.screener = {"recorded": 0, "gaps": 0, "listed": 0, "priced": 0, "fixed": 0}
@@ -214,6 +219,8 @@ class SimBackend:
                 return self._company(short_interest_service.get, tail[0], params, now, "periods")
             if head == "earnings" and len(tail) == 1:
                 return self._company(earnings_service.next, tail[0], params, now)
+            if head == "news" and tail[:1] == ["share-sales"] and len(tail) == 2:
+                return self._share_sales(tail[1].upper(), params["since"], now)
             if head == "news" and tail[:1] == ["headlines"] and len(tail) == 2:
                 return self.news.headlines(
                     tail[1],
@@ -308,6 +315,24 @@ class SimBackend:
             return ask(symbol.upper(), min(params.get("as_of") or day, day), **more)
         except AppError as e:
             raise ApiError(e.status_code, str(e)) from None
+
+    def _share_sales(self, symbol: str, since: str, now: float) -> dict:
+        if self._sales is None:
+            file = Path(self.market.store.root) / "share_sales.json"
+            self._sales = json.loads(file.read_text()) if file.exists() else {}
+        if symbol not in self._sales:
+            raise ApiError(404, f"{symbol}: no share-sale filings in this data folder")
+        after = datetime.fromisoformat(since)
+        after = after if after.tzinfo else after.replace(tzinfo=NY)
+        filed = sorted(
+            ((datetime.fromisoformat(t), f) for t, f in self._sales[symbol]), reverse=True
+        )
+        known = [
+            {"form": form, "time": when.astimezone(NY).isoformat()}
+            for when, form in filed
+            if when > after and when.timestamp() <= now
+        ]
+        return {"symbol": symbol, "since": after.isoformat(), "filings": known}
 
     def _size(self, key: str, now: float) -> dict:
         """The allocator as shipped (``sizing``): its state from the data folder's VIX and VIX3M days, where it
