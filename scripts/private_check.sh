@@ -65,7 +65,7 @@ TESTED="no tests of their own"
 if [ -d "$DIR/tests" ]; then
     # The public fixtures (tests.conftest) keep logs and ledgers out of the real folders: a test
     # that wrote a ledger there would have a real algo adopt made-up positions
-    "${BIN}python" -m pytest -p no:cacheprovider -p tests.conftest --rootdir "$ROOT" -c "$ROOT/pytest.ini" "$DIR/tests" || exit 1
+    "${BIN}python" -m pytest -n "${PYTEST_JOBS:-4}" -p no:cacheprovider -p tests.conftest --rootdir "$ROOT" -c "$ROOT/pytest.ini" "$DIR/tests" || exit 1
     TESTED="tests passed"
 fi
 echo "private algos $PRIVATE_AT with public $(version "$ROOT"): $TESTED"

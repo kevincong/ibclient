@@ -37,6 +37,7 @@ def test_the_ledger_is_not_the_real_one():
 
 def check(folder) -> subprocess.CompletedProcess:
     env = {**os.environ, "PRIVATE_ALGOS": str(folder)}
+    env["PYTEST_JOBS"] = "0"  # two tiny tests: no workers of their own
     env["REAL_LOGS"] = str(ROOT / "backend" / "algo" / "logs") + os.sep
     env.pop("COVERAGE_PROCESS_START", None)
     return subprocess.run(

@@ -136,7 +136,7 @@ fastapi dev backend/main.py
 ./start.sh remote          # Claude Code Remote Control session for the phone
 ./start.sh deploy-check    # what a pull of origin/main would change; refuses ignored paths, symlinks, local edits to incoming files; names (FROZEN) incoming files listed in the local results/after_close/frozen.md5
 scripts/after_close.sh     # after the close, once a day: saves fills (IB keeps today's only), reconcile, bars, P&L check (docs/runbook.md)
-./start.sh deploy          # pick up merged PRs: deploy-check, fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
+./start.sh deploy          # pick up merged PRs, also of the private algos' repository (backend/algo/private): deploy-check, the private checks with both new versions in temporary worktrees (a failure = neither moves), fast-forward main, restart (by the pulled start.sh if the pull changed it), check /health; lists running algos whose pinned run_env changed (restart them)
 
 # CI's gates in one go (ruff check, format check, mypy, pytest, its coverage; --frontend adds npm ci, lint, build):
 # stops at the first failure with its exit code; use it rather than chaining the commands through `| tail`

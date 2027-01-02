@@ -1328,5 +1328,6 @@ public `algo/utils/`.
   scorecard judges the current one only, as for public algos. The app leaves a malformed history out,
   so the local check fails on one (not a list of date and text, a date not `YYYY-MM-DD`, not oldest first).
 - **A change to both:** a branch in each. Run `PRIVATE_ALGOS=<private branch folder>
-  scripts/ci_check.sh` in the public branch's worktree. Merge the public one first, then the private
-  one, and pull both: `./start.sh deploy` pulls only the public repository.
+  scripts/ci_check.sh` in the public branch's worktree. Merge the public one first, then the private one.
+- **Deploying:** `./start.sh deploy` brings both repositories up to date, or neither: it first runs the
+  private checks with the new code of both, in temporary worktrees.

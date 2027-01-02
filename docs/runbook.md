@@ -84,7 +84,7 @@ ones that failed in the file.
 
 ```bash
 ./start.sh deploy-check   # what a pull would change; refuses ignored paths, symlinks, local edits to incoming files; FROZEN lines = incoming files a frozen judge lists (results/after_close/frozen.md5): refreeze with evidence now
-./start.sh deploy         # fast-forward main, restart backend + frontend (with the pulled start.sh if it changed), /health; prints RESTART TO APPLY lines
+./start.sh deploy         # with private algos (a clone in backend/algo/private): their checks run with the new code of both first, and a failure leaves both as they are; fast-forward main (both), restart backend + frontend (with the pulled start.sh if it changed), /health; prints RESTART TO APPLY lines
 git log --oneline origin/main..origin/<branch>   # before deploying: commits of the merged branch left behind (should be empty)
 ```
 
