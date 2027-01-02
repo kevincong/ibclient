@@ -120,7 +120,7 @@ from app.services.algos.algo_service import ALGOS
 
 def test_everything_that_knows_the_algos_knows_only_this_one():
     assert [a["key"] for a in ALGOS if a.get("trades", True)] == ["orb"]
-    assert ALGOS[0]["script"].endswith("my_edge_algo.py")
+    assert ALGOS[0]["script"].endswith("algo/my_edge_algo.py")
     assert any(a["key"] == "book_recorder" for a in ALGOS)
     assert runner.ALGOS == {"orb": ("my_edge_algo", "Edge")} and not runner.MULTI_DAY
     assert VERSIONS["orb"] == [("2027-01-05", "mine")]
@@ -154,7 +154,9 @@ def test_the_backtester_refuses_a_shipped_algos_switch(tmp_path):
 def test_a_registry_of_only_private_algos_is_what_everything_sees(tmp_path):
     private(tmp_path, ALGO + "\n\nclass Edge:\n    pass\n")
     (tmp_path / "tests" / "test_sees.py").write_text(SEES)
-    entry = {"key": "orb", "script": "my_edge_algo.py", "class": "Edge"}
+    (tmp_path / "algo").mkdir()  # a script may be in a subfolder
+    (tmp_path / "my_edge_algo.py").rename(tmp_path / "algo" / "my_edge_algo.py")
+    entry = {"key": "orb", "script": "algo/my_edge_algo.py", "class": "Edge"}
     entry |= {"backtest": {"multi_day": False}, "versions": [["2027-01-05", "mine"]]}
     entry["expectation"] = {
         "net_per_trade": 1.0,

@@ -1270,7 +1270,7 @@ are chunked under Discord's 2000 characters and 429 answers wait `retry_after`.
 Algos you don't want published live in `backend/algo/private/`, which is
 git-ignored (it never reaches a commit or a clone). Put the scripts there plus
 a `registry.json` with entries shaped like the ones in `algo_service.ALGOS`,
-where `script` is a file name inside that folder:
+where `script` is a file inside that folder (`my_edge.py`, `algo/my_edge.py`):
 
 ```json
 {"only": true,
@@ -1306,7 +1306,9 @@ A script needs the shared helpers on its path: start it with
 ```python
 import os, sys
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)  # one more dirname in a subfolder
 from utils import BackendClient, run_algo  # noqa: E402
 ```
 
@@ -1316,7 +1318,7 @@ module another name than the public ones, which come first.)
 ### Their own repository
 
 Make the folder a private git repository of its own; the public one never sees it. Keep in it the
-strategy scripts, their `tests/` and `registry.json`; anything that gives no edge away belongs in the
+strategy scripts (e.g. in `algo/`), their `tests/` and `registry.json`; anything that gives no edge away belongs in the
 public `algo/utils/`.
 
 - **Checks:** `scripts/private_check.sh` (also a step of `scripts/ci_check.sh`) lints them and runs

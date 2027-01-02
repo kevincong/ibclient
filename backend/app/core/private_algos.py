@@ -27,6 +27,14 @@ class Registry:
         ]
         return [*self.entries, *kept] if self.only else [*kept, *self.entries]
 
+    def folders(self, root: Path | None = paths.PRIVATE_ALGOS) -> list[str]:
+        """Where the scripts are (a "script" may name a subfolder): what the path needs to import them."""
+        return (
+            list(dict.fromkeys(str((root / e["script"]).parent) for e in self.entries))
+            if root
+            else []
+        )
+
 
 def read(folder: Path | None = paths.PRIVATE_ALGOS) -> Registry:
     """The registry's usable entries. A file that can't be read hides the shipped trading algos: started

@@ -52,14 +52,13 @@ from backtest.redact import mask  # noqa: E402
 from fee_probe import EXCLUDED, add_exclusions  # noqa: E402
 from paper_checks import Report, flat, refusal  # noqa: E402
 
-from app.core.paths import PRIVATE_ALGOS  # noqa: E402
 from app.core.private_algos import REGISTRY  # noqa: E402
 from utils import BackendClient, now_ny, run_logger, runtime  # noqa: E402
 
 # With only private algos running, those are tested, not the shipped ones
 PRIVATE = REGISTRY.only
 if PRIVATE:
-    sys.path.append(str(PRIVATE_ALGOS))
+    sys.path += REGISTRY.folders()
     entries = {e["key"]: e for e in REGISTRY.entries}
     gap, news, orb, soxl, ttr, ofi, vwap = (
         importlib.import_module(Path(entries[key]["script"]).stem)

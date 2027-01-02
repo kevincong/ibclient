@@ -31,7 +31,7 @@ from dataclasses import asdict
 from datetime import date, datetime, time
 from pathlib import Path
 
-from app.core import clock, paths
+from app.core import clock
 from app.core.market_calendar import NY, is_trading_day
 from app.core.orders import costs
 from app.core.private_algos import REGISTRY as PRIVATE
@@ -94,8 +94,7 @@ def _with_private(private: Registry) -> tuple[dict, set[str]]:
 
 
 ALGOS, MULTI_DAY = _with_private(PRIVATE)
-if paths.PRIVATE_ALGOS and PRIVATE.entries:
-    sys.path.append(str(paths.PRIVATE_ALGOS))
+sys.path += PRIVATE.folders()
 
 
 def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:

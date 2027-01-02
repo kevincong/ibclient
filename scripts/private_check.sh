@@ -36,9 +36,11 @@ PRIVATE_AT="not in git"
 cd "$ROOT" || exit 1
 # This checkout's code comes first, whatever the private scripts append to the path themselves
 # (backend/tests: some public test helpers say `from conftest import ...`)
-export PYTHONPATH="$ROOT/backend:$ROOT/backend/algo:$ROOT/backend/tests:$DIR${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 export PRIVATE_ALGOS="$DIR" TEST_PRIVATE_ALGOS="$DIR"
+SCRIPTS="$(PYTHONPATH="$ROOT/backend" "${BIN}python" -c \
+    'from app.core.private_algos import REGISTRY; print(":".join(REGISTRY.folders()))')" || exit 1
+export PYTHONPATH="$ROOT/backend:$ROOT/backend/algo:$ROOT/backend/tests${SCRIPTS:+:$SCRIPTS}${PYTHONPATH:+:$PYTHONPATH}"
 
 "${BIN}ruff" check --no-cache --no-respect-gitignore --config "$ROOT/ruff.toml" "$DIR" || exit 1
 "${BIN}ruff" format --no-cache --check --no-respect-gitignore --config "$ROOT/ruff.toml" "$DIR" || exit 1
