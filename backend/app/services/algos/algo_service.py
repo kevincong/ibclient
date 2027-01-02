@@ -32,6 +32,8 @@ from app.core.ib.ib_connection import ib_connection
 from app.core.market_calendar import NY, now_ny
 from app.core.market_calendar import session as market_session
 from app.core.orders.order_tags import algo_ref, paper_only
+from app.core.private_algos import REGISTRY as PRIVATE
+from app.core.private_algos import Registry
 
 logger = logging.getLogger(__name__)
 
@@ -504,46 +506,34 @@ ALGOS: list[dict] = [
 ]
 
 
-# Private algos: scripts and a registry.json in backend/algo/private/ (git-ignored,
-# never published). registry.json is a list of entries shaped like the ones above; a
-# "script" is a file name inside that folder, and a key that already exists is skipped.
-PRIVATE_DIR = os.path.join(ALGO_DIR, "private")
+PRIVATE_DEFAULTS = {
+    "stage": "idea",
+    "verdict": "Private algo.",
+    "style": "Private",
+    "summary": "",
+    "sessions": ["RTH"],
+    "horizon": "",
+}
 
 
-def load_private(directory: str = PRIVATE_DIR) -> list[dict]:
-    """The private registry's valid entries (an unreadable file or entry is skipped)."""
-    path = os.path.join(directory, "registry.json")
-    try:
-        with open(path) as f:
-            entries = json.load(f)
-        assert isinstance(entries, list)
-    except FileNotFoundError:
-        return []
-    except OSError, ValueError, AssertionError:
-        logger.warning("private/registry.json is unreadable: ignored")
-        return []
-    found, taken = [], {a["key"] for a in ALGOS}
-    for e in entries:
-        if not isinstance(e, dict) or not e.get("key") or not e.get("script") or e["key"] in taken:
-            continue
-        taken.add(e["key"])
-        found.append(
-            {
-                "stage": "idea",
-                "verdict": "Private algo.",
-                "title": e["key"].replace("_", " ").title(),
-                "style": "Private",
-                "summary": "",
-                "sessions": ["RTH"],
-                "horizon": "",
-                **e,
-                "script": os.path.join("private", e["script"]),
-            }
-        )
-    return found
+def with_private(shipped: list[dict], private: Registry) -> list[dict]:
+    """The algos there are: the shipped ones and the private ones (app/core/private_algos.py), with the
+    fields an entry may leave out and the script as seen from ``ALGO_DIR``."""
+    folder = paths.PRIVATE_ALGOS or paths.ALGO / "private"
+    entries = [
+        PRIVATE_DEFAULTS
+        | {"title": e["key"].replace("_", " ").title()}
+        | e
+        | {"script": os.path.relpath(folder / e["script"], ALGO_DIR)}
+        for e in private.entries
+    ]
+    return Registry(entries, private.only).merge(shipped)
 
 
-ALGOS += load_private()
+for _problem in PRIVATE.problems:
+    logger.error("private algos: %s", _problem)
+SHIPPED = ALGOS
+ALGOS = with_private(SHIPPED, PRIVATE)
 _BY_KEY = {a["key"]: a for a in ALGOS}
 
 # Algos that hold positions without a resting broker stop, by design (daily

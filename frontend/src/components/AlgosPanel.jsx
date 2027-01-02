@@ -69,6 +69,12 @@ function AlgoCard({ algo, session, onOpen, onAction, onBacktest, pending, busy }
         {algo.summary}
       </p>
 
+      {algo.symbols?.length > 0 && (
+        <p className="truncate font-mono text-[11px] text-ink-3" title={algo.symbols.join(', ')}>
+          Symbols: {algo.symbols.length > 9 ? algo.symbols.length : algo.symbols.join(', ')}
+        </p>
+      )}
+
       {Object.entries(algo.run_env ?? {}).map(([name, value]) => (
         <p
           key={name}

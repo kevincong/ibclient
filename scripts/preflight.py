@@ -219,6 +219,11 @@ def check_algos(rows: list[dict]) -> list[tuple[str, str]]:
     return out
 
 
+def check_private(problems: list[str]) -> list[tuple[str, str]]:
+    """What the backend left out of the private algos' registry, without stopping for it."""
+    return [(FAIL, f"private algos: {p}") for p in problems]
+
+
 def check_disk(free_gb: float, min_free: float) -> list[tuple[str, str]]:
     level = OK if free_gb >= min_free else (FAIL if free_gb < min_free / 3 else WARN)
     return [(level, f"{free_gb:.1f} GB free on the repo disk (warn below {min_free:g})")]
@@ -560,6 +565,9 @@ def main() -> int:
         results += check_algos(get_json(args.backend + "/algos/")["data"])
     except Exception as e:  # unreachable backend is the first thing to know
         results.append((FAIL, f"backend {args.backend} not answering: {type(e).__name__}: {e}"))
+    from app.core.private_algos import REGISTRY
+
+    results += check_private(REGISTRY.problems)
     try:
         results += check_dashboard()
     except Exception as e:  # Tailscale may answer in another shape one day: the rest goes on

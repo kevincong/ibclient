@@ -268,7 +268,7 @@ test('a card says when stops cover more or less than is held, and what needs a r
     SOXS: { status: 'none', shares: 5, covered: 0, expected: false, orders: [] },
     SPY: { status: 'over', shares: 3, covered: 6, expected: false, orders: [stop(4), stop(5)] },
   }
-  const algo = { ...ALGOS[1], protection, run_env: { ORB_SYMBOLS: 'A,B,C,D', X: '1' }, run_env_stale: { X: { running: null, current: '1' } }, code_stale: ['backend/algo/a.py'] }
+  const algo = { ...ALGOS[1], protection, symbols: ['KO', 'PEP'], run_env: { ORB_SYMBOLS: 'A,B,C,D', X: '1' }, run_env_stale: { X: { running: null, current: '1' } }, code_stale: ['backend/algo/a.py'] }
   await openDesk(page, { 'GET /algos/': ok([algo]) })
   const box = card(page, 'Algos')
   await expect(box).toContainText('GME 40 sh: stops cover more than held (80 in 2 orders)')
@@ -278,6 +278,7 @@ test('a card says when stops cover more or less than is held, and what needs a r
   await expect(box).toContainText('SPY 3 sh: stops cover more than held') // two are one too many, whatever the design
   await expect(box).not.toContainText('F 5 sh') // just filled
   await expect(box).toContainText('ORB_SYMBOLS: 4 symbols')
+  await expect(box).toContainText('Symbols: KO, PEP')
   await expect(box.getByText('restart to apply')).toHaveAttribute('title', /X: running \(unset\) → 1[\s\S]*backend\/algo\/a\.py/)
 })
 

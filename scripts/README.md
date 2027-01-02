@@ -26,7 +26,7 @@ from the repo root; the Python ones use the project venv (`.venv/bin/python scri
 | [`trade_review.py`](trade_review.py) | Every closed trade of every algo (best and worst open gain, profit given back, what SPY did, the move before and after) and every signal the logs say was passed over (where the stock went), with a summary of the last 20 reviewed days; leads to test, not findings (`review.txt`) | by `after_close.sh` | no |
 | [`algo_activity.py`](algo_activity.py) | Each trading algo's day from its run logs: orders, fills, skips and errors with their most frequent reasons; IDLE = no fill in 3 / 10 / 20 / 45 / 65 trading days by horizon (intraday / multi-day / multi-week / multi-month), with what it waited for; a day without a fill also lists its top skips (step 7a of `after_close.sh`, `activity.txt`) | by `after_close.sh` | no |
 | [`ci_check.sh`](ci_check.sh) | CI's gates locally, in CI's order: `ruff check`, `ruff format --check`, `mypy`, `pytest` with its coverage (at least 90%, `.coveragerc`) (`--frontend`: + `npm ci`, lint, build); stops at the first failing step with its output and exit code; a test keeps its commands equal to `ci.yml`'s backend job. Uses the checkout's `.venv`, in a worktree the main checkout's | before every commit / PR | no |
-| `private_check.sh` | The private algos (their own repository) linted and tested against this checkout; part of `ci_check.sh`, silent without them |
+| `private_check.sh` | The private algos (their own repository) linted, their registry checked and their tests run against this checkout; part of `ci_check.sh`, silent without them |
 | [`sync_wiki.py`](sync_wiki.py) | Mirrors the repo's markdown to the GitHub wiki | by CI on every push to `main` | the wiki |
 
 ## Safe by design

@@ -16,6 +16,9 @@ from types import SimpleNamespace
 
 # The in-process API tests call the app as http://test (main.ALLOWED_HOSTS is read at import).
 os.environ.setdefault("API_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],.ts.net,test")
+# The shipped algos are tested as shipped, whatever private ones this checkout has; scripts/private_check.sh,
+# which borrows these fixtures for the private tests, names their folder.
+os.environ["PRIVATE_ALGOS"] = os.environ.get("TEST_PRIVATE_ALGOS", "")
 os.environ["NEWS_FEED"] = "0"  # no test asks the real SEC, or loads FinBERT, in the background
 
 import httpx

@@ -29,10 +29,13 @@ import tempfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import asdict
 from datetime import date, datetime, time
+from pathlib import Path
 
 from app.core import clock
 from app.core.market_calendar import NY, is_trading_day
 from app.core.orders import costs
+from app.core.private_algos import REGISTRY as PRIVATE
+from app.core.private_algos import Registry
 from backtest.bars import DataStore
 from backtest.book import RecordedBooks
 from backtest.recordings.scans import SCAN_DIR, SimScans
@@ -70,6 +73,28 @@ MULTI_DAY = {
     "rsi_pullback",
     "soxl_soxs",
 }
+
+
+def _with_private(private: Registry) -> tuple[dict, set[str]]:
+    """``ALGOS`` and ``MULTI_DAY`` with the private algos' own classes: an entry with a ``"class"`` and a
+    ``"backtest": {"multi_day": true | false}``."""
+    shipped = [{"key": k, "runs": v, "multi_day": k in MULTI_DAY} for k, v in ALGOS.items()]
+    entries = [
+        {
+            "key": e["key"],
+            "runs": (Path(e["script"]).stem, e["class"])
+            if "backtest" in e and e.get("class")
+            else None,
+            "multi_day": e.get("backtest", {}).get("multi_day", False),
+        }
+        for e in private.entries
+    ]
+    merged = [a for a in Registry(entries, private.only).merge(shipped) if a["runs"]]
+    return {a["key"]: a["runs"] for a in merged}, {a["key"] for a in merged if a["multi_day"]}
+
+
+ALGOS, MULTI_DAY = _with_private(PRIVATE)
+sys.path += PRIVATE.folders()
 
 
 def split_overrides(overrides: dict) -> tuple[dict, dict, dict]:
@@ -186,6 +211,13 @@ def run_window(task: dict) -> dict:
         module = importlib.import_module(module_name)
         if reload:
             module = importlib.reload(module)
+        if task["algo"] in {e["key"] for e in PRIVATE.entries}:
+            source = Path(module.__file__).read_text()
+            if unread := [n for n in env if n != "IB_PRICING" and n not in source]:
+                raise ValueError(
+                    f"{module_name} doesn't read {', '.join(unread)}: a private algo's settings are its "
+                    "constants (NAME=value); PRIVATE_ALGOS= runs the shipped algo"
+                )
         for name in constants:
             if not hasattr(module, name):
                 close = difflib.get_close_matches(name, [n for n in dir(module) if n.isupper()], 3)

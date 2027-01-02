@@ -9,13 +9,9 @@ A private algo lists its own in its registry entry (backend/algo/private/registr
 ``"versions": [["2027-01-05", "what changed"], ...]``, oldest first.
 """
 
-import json
-import os
 from datetime import date
 
-PRIVATE_REGISTRY = os.path.join(
-    os.path.dirname(__file__), "..", "..", "algo", "private", "registry.json"
-)
+from app.core.private_algos import REGISTRY
 
 VERSIONS: dict[str, list[tuple[str, str]]] = {
     "top_trade_rate": [
@@ -101,23 +97,18 @@ def history_problem(history) -> str | None:
     return None
 
 
-def private_versions(path: str) -> dict[str, list[tuple[str, str]]]:
-    """The private registry's histories; an unreadable file or a malformed history is left out."""
-    try:
-        with open(path) as f:
-            entries = json.load(f)
-        found = {}
-        for e in entries:
-            history = e.get("versions") if isinstance(e, dict) else None
-            if history and not history_problem(history):
-                found[str(e.get("key"))] = [(since, what) for since, what in history]
-        return found
-    except OSError, ValueError, TypeError:
-        return {}
+def private_versions(entries: list[dict]) -> dict[str, list[tuple[str, str]]]:
+    """The private entries' histories; a malformed one is left out."""
+    return {
+        e["key"]: [(since, what) for since, what in e["versions"]]
+        for e in entries
+        if e.get("versions") and not history_problem(e["versions"])
+    }
 
 
-for _key, _history in private_versions(PRIVATE_REGISTRY).items():
-    VERSIONS.setdefault(_key, _history)  # a shipped algo's key keeps its own
+VERSIONS |= private_versions(
+    REGISTRY.entries
+)  # a private algo's own history replaces the shipped one
 
 
 def current(algo: str) -> tuple[int, str, str]:
