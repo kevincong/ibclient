@@ -181,6 +181,10 @@ async def all_of_them(self, pos):
     return pos.shares
 
 
+def class_of(module):
+    return getattr(module, algo_smoke.CLASSES[module])
+
+
 def whole_position(close):
     async def everything(self, symbol, shares=None):
         return await close(self, symbol)
@@ -194,8 +198,8 @@ def whole_position(close):
         (BackendClient, "adopt_exit_order", nothing, "vwap: started in an outage"),
         (BackendClient, "close_symbol", whole_position(BackendClient.close_symbol), "its close"),
         (OwnershipLedger, "cap", lambda *args: None, "it owns nothing then"),
-        (algo_smoke.ofi.TurnDayAlgo, "_held", all_of_them, "isn't sold again"),
-        (algo_smoke.vwap.VwapReversionAlgo, "_release_stop", yes, "one working at a time"),
+        (class_of(algo_smoke.ofi), "_held", all_of_them, "isn't sold again"),
+        (class_of(algo_smoke.vwap), "_release_stop", yes, "one working at a time"),
     ],
     ids=["second-stop", "whole-position", "ledger", "sold-again", "stop-beside-a-stop"],
 )

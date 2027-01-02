@@ -26,6 +26,7 @@ from datetime import datetime
 
 from app.core.market_calendar import NY
 from app.core.orders import costs
+from app.core.private_algos import REGISTRY as PRIVATE
 
 MATCH_SECONDS = 300  # a simulated entry this close to a real one is the same trade
 
@@ -607,6 +608,16 @@ EXPECTATIONS = {
 }
 
 
+# A private algo's own, once its rules leave the shipped ones (its entry's ``"expectation": {...}``)
+EXPECTATIONS |= {
+    e["key"]: Expectation(
+        **e["expectation"] | {"trades_per_day": tuple(e["expectation"]["trades_per_day"])}
+    )
+    for e in PRIVATE.entries
+    if e.get("expectation")
+}
+
+
 def _since(exp: Expectation) -> str:
     return f" since {exp.since}" if exp.since else ""
 
@@ -718,9 +729,10 @@ def pinned_overrides(algo: str, given: list[str] | None) -> tuple[list[str], lis
     name): a dashboard-started run is re-simulated with what it really ran."""
     from app.services.algos.algo_service import ALGOS
 
-    run_env = next((a.get("run_env", {}) for a in ALGOS if a["key"] == algo), {})
+    entry = next((a for a in ALGOS if a["key"] == algo), {})
+    run_env = entry.get("run_env", {})
     named = {item.split("=", 1)[0].strip() for item in given or []}
-    added, symbols = [], []
+    added, symbols = [], list(entry.get("symbols", []))
     for name, value in run_env.items():
         if f"env.{name}" in named:
             continue

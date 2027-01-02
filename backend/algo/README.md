@@ -1269,20 +1269,39 @@ are chunked under Discord's 2000 characters and 429 answers wait `retry_after`.
 
 Algos you don't want published live in `backend/algo/private/`, which is
 git-ignored (it never reaches a commit or a clone). Put the scripts there plus
-a `registry.json`: a list of entries shaped like the ones in
-`algo_service.ALGOS`, where `script` is a file name inside that folder:
+a `registry.json` with entries shaped like the ones in `algo_service.ALGOS`,
+where `script` is a file name inside that folder:
 
 ```json
-[{"key": "my_edge", "title": "My Edge", "script": "my_edge_algo.py",
-  "stage": "paper", "style": "Intraday", "summary": "...", "sessions": ["RTH"],
-  "run_env": {"MY_SYMBOLS": "XYZ"}}]
+{"only": true,
+ "algos": [{"key": "my_edge", "title": "My Edge", "script": "my_edge.py", "class": "MyEdgeAlgo",
+            "stage": "paper", "style": "Intraday", "summary": "...", "sessions": ["RTH"],
+            "symbols": ["XYZ"], "backtest": {"multi_day": false},
+            "versions": [["2027-01-05", "first"]]}]}
 ```
 
 They then appear on the dashboard like any algo (Start / Stop / Stop &
-flatten, logs, ownership ledger). The backend reads the registry at start-up,
-so restart it after editing; a key that a shipped algo already uses, or an
-unreadable file, is skipped. A script needs the shared helpers on its path:
-start it with
+flatten, logs, ownership ledger, scorecard, allocator). The backend reads the
+registry at start-up, so restart it after editing.
+
+- **Which algos there are:** a plain list adds the entries to the shipped algos.
+  An entry with a shipped algo's key takes its place: same order tag, ledger,
+  positions and results. With `"only": true` the shipped algos that trade
+  disappear everywhere (cards, scorecard, calendar, allocator, backtests) and
+  only the recorders and other tools stay. Saved results under any other key are left out too.
+- **Optional fields:** `symbols` (the stocks it trades: shown on the card, kept out
+  of test orders, fetched by `reconcile --fetch`), `class` with `backtest`
+  (`python -m backtest run my_edge` works; `multi_day`: it holds overnight),
+  `expectation` (the fields of `reconcile.Expectation`), `run_env` and the
+  other fields of a shipped entry.
+- **Something wrong in the file:** an entry without a key or script, or a key listed twice,
+  is left out; an unreadable file also hides the shipped algos, since one
+  started under the same key would take over your positions. `scripts/preflight.py` fails on either.
+- **The shipped algos again:** `PRIVATE_ALGOS=` (empty) in front of a command
+  runs it without the private folder, e.g. `PRIVATE_ALGOS= python -m backtest run orb`;
+  a path names another folder.
+
+A script needs the shared helpers on its path: start it with
 
 ```python
 import os, sys
@@ -1291,7 +1310,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils import BackendClient, run_algo  # noqa: E402
 ```
 
-(`append`, not `insert`: the checks then test a script against the public code they mean to.)
+(`append`, not `insert`: the checks then test a script against the public code they mean to. Give a
+module another name than the public ones, which come first.)
 
 ### Their own repository
 

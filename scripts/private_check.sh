@@ -35,28 +35,28 @@ PRIVATE_AT="not in git"
 
 cd "$ROOT" || exit 1
 # This checkout's code comes first, whatever the private scripts append to the path themselves
-export PYTHONPATH="$ROOT/backend:$ROOT/backend/algo:$DIR${PYTHONPATH:+:$PYTHONPATH}"
+# (backend/tests: some public test helpers say `from conftest import ...`)
+export PYTHONPATH="$ROOT/backend:$ROOT/backend/algo:$ROOT/backend/tests:$DIR${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
+export PRIVATE_ALGOS="$DIR" TEST_PRIVATE_ALGOS="$DIR"
 
 "${BIN}ruff" check --no-cache --no-respect-gitignore --config "$ROOT/ruff.toml" "$DIR" || exit 1
 "${BIN}ruff" format --no-cache --check --no-respect-gitignore --config "$ROOT/ruff.toml" "$DIR" || exit 1
 "${BIN}python" - "$DIR" <<'PY' || exit 1
-import json, os, sys
+import os, sys
+
+from app.core.algo_versions import history_problem
+from app.core.private_algos import REGISTRY
 
 folder = sys.argv[1]
-path = os.path.join(folder, "registry.json")
-if os.path.exists(path):
-    with open(path) as f:
-        entries = json.load(f)
-    missing = [e.get("key") for e in entries if not os.path.isfile(os.path.join(folder, e.get("script") or "?"))]
-    if missing:
-        sys.exit(f"registry.json: no script for {missing}")
-    # The app leaves a malformed history out without a word, and the scorecard then mixes versions
-    from app.core.algo_versions import history_problem
-
-    for e in entries:
-        if "versions" in e and (problem := history_problem(e["versions"])):
-            sys.exit(f"registry.json: versions of {e.get('key')}: {problem}")
+if REGISTRY.problems:
+    sys.exit("; ".join(REGISTRY.problems))
+if missing := [e["key"] for e in REGISTRY.entries if not os.path.isfile(os.path.join(folder, e["script"]))]:
+    sys.exit(f"registry.json: no script for {missing}")
+# The app leaves a malformed history out without a word, and the scorecard then mixes versions
+for e in REGISTRY.entries:
+    if "versions" in e and (problem := history_problem(e["versions"])):
+        sys.exit(f"registry.json: versions of {e['key']}: {problem}")
 PY
 
 TESTED="no tests of their own"

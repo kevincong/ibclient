@@ -86,10 +86,10 @@ def check_symbol(
 
 
 def algo_symbols(algos: list[dict]) -> set[str]:
-    """Symbols an algo owns or is pinned to (its run_env *_SYMBOLS lists)."""
+    """Symbols an algo owns or is pinned to (its entry's ``symbols``, its run_env *_SYMBOLS lists)."""
     out: set[str] = set()
     for a in algos:
-        out |= set((a.get("owned") or {}).keys())
+        out |= set((a.get("owned") or {}).keys()) | set(a.get("symbols") or [])
         for k, v in (a.get("run_env") or {}).items():
             if k.endswith(("SYMBOLS", "EXCLUDE", "UNIVERSE")) and isinstance(v, str):
                 for part in v.replace("|", ",").replace(":", ",").split(","):

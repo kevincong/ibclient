@@ -53,6 +53,7 @@ from app.core.market_calendar import (
 )
 from app.core.orders import stop_fills
 from app.core.orders.order_tags import ALGO_PREFIX
+from app.core.private_algos import REGISTRY
 from backtest import DATA_DIR
 from backtest.performance.reconcile import EXPECTATIONS, _when, check, round_trips
 
@@ -403,6 +404,8 @@ def _trades(folder: str, day: str, live: list[dict] | None = None):
         dropped += lots
     refs = {e.get("orderRef") or "" for e in fills + left_out}
     algos = sorted({r[len(PREFIX) :] for r in refs if r.startswith(PREFIX)} | set(EXPECTATIONS))
+    if REGISTRY.only:  # no shipped algo's results beside the private ones, nor a test script's
+        algos = [a for a in algos if a in {e["key"] for e in REGISTRY.entries}]
     trades = {algo: round_trips(fills, PREFIX + algo) for algo in algos}
     return days, fills, left_out, gaps, dropped, trades
 

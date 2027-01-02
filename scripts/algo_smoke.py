@@ -26,6 +26,8 @@ What it checks:
 - Order flow: a restart cancels its stop and sells the leftover; what was closed by hand isn't sold again.
 - SOXL/SOXS: a start cancels its own old order, not one placed by hand, and keeps its working stop.
 - Close on the dashboard (no share count) still closes everything.
+With private algos in place of the shipped ones it tests those, without the two rules they dropped (gap
+continuation's longs, the news trail).
 
 Exit status 1 on any FAIL. The output is masked. ``tests/scripts/test_algo_smoke_script.py`` runs all of it on a
 fake IB behind the real backend.
@@ -33,6 +35,7 @@ fake IB behind the real backend.
 
 import argparse
 import asyncio
+import importlib
 import os
 import sys
 import tempfile
@@ -44,19 +47,40 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "algo"), str(ROOT / "scripts")]
 
-import gap_continuation_algo as gap  # noqa: E402
 import httpx  # noqa: E402
-import news_algo as news  # noqa: E402
-import opening_range_breakout_algo as orb  # noqa: E402
-import soxl_after_fall_algo as soxl  # noqa: E402
-import top_trade_rate_algo as ttr  # noqa: E402
-import turn_day_algo as ofi  # noqa: E402
-import vwap_breakout_algo as vwap  # noqa: E402
 from backtest.redact import mask  # noqa: E402
 from fee_probe import EXCLUDED, add_exclusions  # noqa: E402
 from paper_checks import Report, flat, refusal  # noqa: E402
 
+from app.core.paths import PRIVATE_ALGOS  # noqa: E402
+from app.core.private_algos import REGISTRY  # noqa: E402
 from utils import BackendClient, now_ny, run_logger, runtime  # noqa: E402
+
+# With only private algos running, those are tested, not the shipped ones
+PRIVATE = REGISTRY.only
+if PRIVATE:
+    sys.path.append(str(PRIVATE_ALGOS))
+    entries = {e["key"]: e for e in REGISTRY.entries}
+    gap, news, orb, soxl, ttr, ofi, vwap = (
+        importlib.import_module(Path(entries[key]["script"]).stem)
+        for key in (
+            "gap_continuation",
+            "news_sentiment",
+            "orb",
+            "soxl_soxs",
+            "top_trade_rate",
+            "order_flow_imbalance",
+            "vwap_reversion",
+        )
+    )
+else:
+    import gap_continuation_algo as gap
+    import news_algo as news
+    import opening_range_breakout_algo as orb
+    import soxl_after_fall_algo as soxl
+    import top_trade_rate_algo as ttr
+    import turn_day_algo as ofi
+    import vwap_breakout_algo as vwap
 
 MINE, BY_HAND = 3, 2
 MANUAL = "manual:smoke"
@@ -70,6 +94,12 @@ CLASSES = {
     ofi: "TurnDayAlgo",
     soxl: "SoxlSoxsMomentumAlgo",
 }
+if PRIVATE:
+    CLASSES = {
+        sys.modules[Path(e["script"]).stem]: e["class"]
+        for e in entries.values()
+        if Path(e["script"]).stem in {m.__name__ for m in CLASSES}
+    }
 
 
 def say(line: str) -> None:
@@ -109,7 +139,8 @@ class Smoke:
         self.meanwhile = meanwhile
         self.hand = connect(None)
         self.hand.headers = {"X-Order-Ref": MANUAL}
-        soxl.LONG_SYMBOL, soxl.DISASTER_STOP_PCT = symbol, 0.06
+        soxl.DISASTER_STOP_PCT = 0.06
+        setattr(soxl, "SYMBOL" if PRIVATE else "LONG_SYMBOL", symbol)
         for module in CLASSES:
             module.log = say
             if hasattr(module, "SYMBOLS"):
@@ -324,7 +355,7 @@ class Smoke:
         news.ORDER_REF = "algo:smoke-drift"
 
         def start() -> Any:
-            algo = news.DriftNewsAlgo()
+            algo = getattr(news, CLASSES[news] if PRIVATE else "DriftNewsAlgo")()
             algo.backend = self.connect("smoke-drift")
             algo.path = os.path.join(run_logger.LOG_DIR, "smoke-drift.open.json")
             return algo
@@ -412,7 +443,8 @@ class Smoke:
         for client in (self.hand, algo.backend):
             body = {"symbol": self.symbol, "action": "BUY", "quantity": 1, "limit_price": far}
             placed.append((await client.post("/orders/limit", body))["data"]["orderId"])
-        await algo._cancel_working_orders(self.symbol)
+        named = () if PRIVATE else (self.symbol,)  # the private one trades SOXL only
+        await algo._cancel_working_orders(*named)
         orders = await self.orders()
         self.report(
             orders == placed[:1],
@@ -425,9 +457,10 @@ class Smoke:
         limit = round(quote["ask"] * 1.002, 2)
         await algo.backend.fill_limit(self.symbol, "BUY", MINE, limit)
         await self.held(MINE)
-        await algo._ensure_disaster_stop(soxl.Holding(self.symbol, MINE, quote["ask"]))
+        await algo._ensure_disaster_stop(soxl.Holding(*named, MINE, quote["ask"]))
         stop, again = algo._dstop, self.new(soxl, "smoke-soxl")
-        await again._take_over_orders(await again.backend.owned_positions_answered())
+        owned = await again.backend.owned_positions_answered()
+        await again._take_over_orders(*(() if PRIVATE else (owned,)))
         await again._ensure_disaster_stop(await again._current_holding())
         own = await self.orders("algo:smoke-soxl")
         self.report(
@@ -441,14 +474,16 @@ class Smoke:
     async def run(self) -> None:
         stop = await self.buy_by_hand(1)
         for module, key in ((orb, "smoke-orb"), (gap, "smoke-gap"), (ttr, "smoke-ttr")):
-            await self.restart_and_close(module, key, 1, stop)
+            if not (PRIVATE and module is gap):  # the private one only sells short
+                await self.restart_and_close(module, key, 1, stop)
         await self.outage(stop)
         await self.close_by_hand("a long")
         stop = await self.buy_by_hand(-1)
         await self.restart_and_close(gap, "smoke-gap2", -1, stop)
         await self.close_by_hand("a short")
         await self.vwap_short()
-        await self.news_trail()
+        if not PRIVATE:  # a rule the private news algo doesn't have
+            await self.news_trail()
         await self.news_drift()
         await self.order_flow()
         await self.soxl_start()

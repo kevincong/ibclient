@@ -82,7 +82,7 @@ backend/
   │   │   ├── tick_recorder.py # non-trading: records every quote change and trade of SPY/QQQ (tick-by-tick; finished days become Parquet via backtest/recordings/ticks.py when pyarrow is installed; after its own or the backend's restart it skips the ticks its files already hold)
   │   │   ├── scan_recorder.py # non-trading: records IB scanner results on trading days (dashboard card)
   │   │   └── discord_notifier.py # non-trading: fills / hourly highlights / alerts to Discord (dashboard card)
-  │   ├── private/        # (git-ignored) your own algos + registry.json, never published
+  │   ├── private/        # (git-ignored) your own algos + registry.json (`app/core/private_algos.py`; `"only": true` = the shipped trading algos disappear everywhere, an entry with a shipped key takes its place), never published; `PRIVATE_ALGOS=` in front of a command = without them
   │   ├── logs/           # (git-ignored) <key>_<ts>.log, <key>.pid, <key>.owned.json,
   │   │                   #   orb.day.json / gap_continuation.day.json (the day's one-shots),
   │   │                   #   <key>.console.log, top_trade_rate_journal.csv,
