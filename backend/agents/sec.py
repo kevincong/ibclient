@@ -34,7 +34,9 @@ SITE = "https://www.sec.gov"
 FEED = (
     "/cgi-bin/browse-edgar?action=getcurrent&type={}&owner=include&output=atom&count=100&start={}"
 )
-COMPANY = "/cgi-bin/browse-edgar?action=getcompany&CIK={:010}&type=8-K&output=atom&count=100"
+COMPANY = (
+    "/cgi-bin/browse-edgar?action=getcompany&CIK={:010}&type={}&output=atom&count=100&start={}"
+)
 SYMBOLS = "/files/company_tickers_exchange.json"
 PAUSE_S = 0.25
 PAGES = 12  # of 100 filings: more than the busiest evening
@@ -48,6 +50,7 @@ SOURCES = {EVENT: "SEC 8-K", FOREIGN: "SEC 6-K", STAKE: "SEC Schedule 13D"}
 
 ITEM = re.compile(r"Item (\d\.\d\d)")
 RESULTS = "2.02"
+UNREGISTERED_SALE = "3.02"
 RESULTS_ALONE = {
     RESULTS,
     "7.01",
@@ -72,6 +75,28 @@ ITEMS = {
     "7.01": "information for investors",
     "8.01": "other events",
 }
+
+# Forms by which a company sells shares or registers them for sale. Left out: 424B2 (a bank's notes, hundreds a
+# day) and 424B3 (an update of an earlier prospectus).
+SHARE_SALES = frozenset(
+    [
+        "424B1",
+        "424B4",
+        "424B5",
+        "424B7",
+        "S-1",
+        "S-1/A",
+        "F-1",
+        "F-1/A",
+        "S-3",
+        "S-3/A",
+        "S-3ASR",
+        "F-3",
+        "F-3/A",
+        "F-3ASR",
+    ]
+)
+COMPANY_PAGES = 5  # of 100 filings of one company
 
 
 @dataclass(frozen=True)
@@ -132,18 +157,35 @@ class Edgar:
 
     async def past_results(self, symbol: str) -> list[datetime]:
         """When the company filed its earlier results, the latest first: among its last 100 8-Ks."""
-        await self._load_symbols()
-        cik = next((c for c, s in self._symbols.items() if s == symbol), None)
+        cik = await self._cik(symbol)
         if cik is None:
             return []
-        atom, found = "{http://www.w3.org/2005/Atom}", []
-        for entry in ElementTree.fromstring(await self._get(COMPANY.format(cik))).iter(
-            f"{atom}entry"
-        ):
-            if RESULTS in ITEM.findall(entry.findtext(f"{atom}summary", "")):
-                when = datetime.fromisoformat(entry.findtext(f"{atom}updated", ""))
-                found.append(when.astimezone(NY))
-        return sorted(found, reverse=True)
+        filed = _company_entries(await self._get(COMPANY.format(cik, EVENT, 0)))
+        return sorted((when for _, when, items in filed if RESULTS in items), reverse=True)
+
+    async def share_sales(self, symbol: str, since: datetime) -> list[tuple[str, datetime]] | None:
+        """(form, when accepted) of the company's filings after ``since`` that sell shares or register them for
+        sale, newest first: a prospectus, a registration, or an 8-K about an unregistered sale. None when
+        the company isn't known or files too much to read back that far."""
+        cik = await self._cik(symbol)
+        if cik is None:
+            return None
+        found = []
+        for page in range(COMPANY_PAGES):
+            filed = _company_entries(await self._get(COMPANY.format(cik, "", page * 100)))
+            found += [
+                (form, when)
+                for form, when, items in filed
+                if when > since
+                and (form in SHARE_SALES or (form == EVENT and UNREGISTERED_SALE in items))
+            ]
+            if len(filed) < 100 or min(when for _, when, _ in filed) <= since:
+                return sorted(set(found), key=lambda f: f[1], reverse=True)
+        return None
+
+    async def _cik(self, symbol: str) -> int | None:
+        await self._load_symbols()
+        return next((c for c, s in self._symbols.items() if s == symbol), None)
 
     def _filing(self, e: Entry) -> Filing | None:
         """None when it isn't about a listed company or holds nothing that moves a stock. A stake is
@@ -195,6 +237,17 @@ def _entries(feed: bytes) -> list[Entry]:
         when = datetime.fromisoformat(accepted).astimezone(NY)
         items = ITEM.findall(entry.findtext(f"{atom}summary", ""))
         found.append(Entry(form, company.strip(), int(cik), role, accession, when, items))
+    return found
+
+
+def _company_entries(feed: bytes) -> list[tuple[str, datetime, list[str]]]:
+    """(form, when accepted, an 8-K's items) of each filing on a company's own list."""
+    atom, found = "{http://www.w3.org/2005/Atom}", []
+    for entry in ElementTree.fromstring(feed).iter(f"{atom}entry"):
+        kind = entry.find(f"{atom}category")
+        when = datetime.fromisoformat(entry.findtext(f"{atom}updated", "")).astimezone(NY)
+        items = ITEM.findall(entry.findtext(f"{atom}summary", ""))
+        found.append((kind.get("term", "") if kind is not None else "", when, items))
     return found
 
 

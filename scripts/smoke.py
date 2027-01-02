@@ -291,6 +291,7 @@ class Smoke:
         c("GET", "/news/providers")
         c("GET", "/news/feed?limit=5")
         c("GET", "/news/decisions?limit=5")
+        c("GET", "/news/share-sales/AAPL?since=2026-12-01T16:00")
         h = c("GET", "/news/headlines/AAPL?total_results=5")
         if h and h["data"]:
             a = h["data"][0]

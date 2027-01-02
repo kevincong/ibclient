@@ -672,6 +672,9 @@ contents (PR #88 wiped the backtest data this way).
   `SEC_USER_AGENT`, `NEWS_FEED_SEC=0` = off). The last two days' files are reloaded at a restart; `?symbols=` keeps
   those stocks' IB headlines collected (every 60 s, for 10 min after the last ask); a source failing 5 min is in
   `/health` `news_feed.down` (Discord alert, preflight warns). No algo trades on it yet
+- Share sales (`GET /news/share-sales/{symbol}?since=`, `services/company/share_sales_service.py`): the company's SEC filings since then
+  by which it sells shares or registers them (424B1/4/5/7, S-1, S-3, F-1, F-3, an 8-K item 3.02), asked of the SEC per company, so a
+  restart misses none; not in the news feed. `BackendClient.share_sales`, None = unknown. The simulator reads `share_sales.json` in the data folder
 - News analysis (`POST /news/tone`, `POST /news/second-look`, `services/company/news_analysis_service.py`; algos:
   `BackendClient.news_tones` / `news_second_look`), one for every algo: FinBERT (`app/core/company/finbert.py`, optional
   `requirements-news.txt`, loaded once on first use, scored in a thread; without it a 503) and Claude's buy / skip

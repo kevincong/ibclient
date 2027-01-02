@@ -51,6 +51,7 @@ READ_BY_OTHERS = {
     "GET /news/article/{provider_code}/{article_id}": "by hand",
     "GET /news/headlines/{symbol}": "the news algo, python -m backtest fetch --news",
     "GET /news/providers": "by hand",
+    "GET /news/share-sales/{symbol}": "algos",
     "GET /options/positions": "the options algo",
     "GET /futures/markets": "by hand (read-only futures support, no algo yet)",
     "GET /futures/positions": "by hand",
