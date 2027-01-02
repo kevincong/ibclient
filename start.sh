@@ -357,15 +357,15 @@ sys.exit(0 if d.get("ib_connected") else 3)'
 
 test_together() (
     # The private algos' checks against the public code, both as the deploy would leave them,
-    # in temporary worktrees: nothing the platform runs is touched until they pass.
+    # in temporary worktrees, one inside the other as here: nothing the platform runs is touched until they pass.
     tmp="$(mktemp -d)" && [ -n "$tmp" ] || { echo "No temporary folder."; exit 1; }
-    trap 'git -C "$PRIVATE_DIR" worktree remove --force "$tmp/private" 2>/dev/null
+    trap 'git -C "$PRIVATE_DIR" worktree remove --force "$tmp/public/backend/algo/private" 2>/dev/null
           git -C "$PROJECT_DIR" worktree remove --force "$tmp/public" 2>/dev/null
           rm -f "$tmp/out"; rmdir "$tmp"' EXIT  # nothing recursive: only what was made here
     git -C "$PROJECT_DIR" worktree add -q --detach "$tmp/public" origin/main &&
-        git -C "$PRIVATE_DIR" worktree add -q --detach "$tmp/private" origin/main || exit 1
+        git -C "$PRIVATE_DIR" worktree add -q --detach "$tmp/public/backend/algo/private" origin/main || exit 1
     echo "Testing the private algos with the new code (about a minute)..."
-    if ! PRIVATE_ALGOS="$tmp/private" bash "$tmp/public/scripts/private_check.sh" > "$tmp/out" 2>&1; then
+    if ! PRIVATE_ALGOS="$tmp/public/backend/algo/private" bash "$tmp/public/scripts/private_check.sh" > "$tmp/out" 2>&1; then
         tail -n 40 "$tmp/out"
         echo "REFUSED: the private algos' checks fail with the new code."
         exit 1
