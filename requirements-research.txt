@@ -1,2 +1,2 @@
 # pyarrow (Parquet) is in requirements.txt: the analytics data is stored as Parquet.
-numpy>=2.5.5  # the tick judges in research/judges
+numpy>=2.6.0  # the tick judges in research/judges
