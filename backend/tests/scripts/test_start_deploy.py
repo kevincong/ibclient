@@ -88,6 +88,31 @@ def test_names_incoming_files_a_frozen_judge_lists(repos):
     assert "FROZEN: start.sh" not in out  # a comment line doesn't count
 
 
+def test_names_a_frozen_file_that_was_renamed(repos):
+    """git lists a rename under the new name only (the folder plan renamed 287 files)."""
+    here, other = repos
+    frozen = here / "backend" / "backtest" / "results" / "after_close"
+    frozen.mkdir(parents=True)
+    (frozen / "frozen.md5").write_text("0123456789abcdef0123456789abcdef  repo/app.py\n")
+    git(other, "mv", "app.py", "core.py")
+    git(other, "commit", "-qm", "move a frozen file")
+    git(other, "push", "-q", "origin", "main")
+    code, out = check(here)
+    assert code == 0
+    assert "FROZEN: app.py is listed in frozen.md5" in out
+
+
+def test_a_local_edit_blocks_a_pull_that_renames_the_file(repos):
+    here, other = repos
+    (here / "app.py").write_text("x = 1  # a local note\n")
+    git(other, "mv", "app.py", "core.py")
+    git(other, "commit", "-qm", "move it")
+    git(other, "push", "-q", "origin", "main")
+    code, out = check(here)
+    assert code == 1
+    assert "REFUSED: app.py has uncommitted changes and the pull changes it too." in out
+
+
 def test_refuses_a_symlink_at_an_ignored_local_folder(repos):
     here, other = repos
     os.symlink("/somewhere/else", other / "data")

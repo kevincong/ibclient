@@ -43,8 +43,10 @@ def _sessions_to_ask(store: DataStore, symbol: str, end: date, quotes: bool) -> 
     """How many trading days up to ``end`` an update has to ask for (at most CHUNK_DAYS).
 
     From the last day every kind has, that day included: the evening fetch runs while the
-    after-hours session still trades, so the last stored day is an unfinished one. All of
-    CHUNK_DAYS when one of the days before it is missing in a kind."""
+    after-hours session still trades, so the last stored day is an unfinished one. And one day
+    more: with an end at midnight IB counts the night session that began at 21:00 as a day
+    ("2 D" to 12-30 starts on 12-29 at 21:00). All of CHUNK_DAYS when one of the days before
+    the last one is missing in a kind."""
     window, day = [], end
     while len(window) < CHUNK_DAYS:
         if is_trading_day(day):
@@ -63,7 +65,7 @@ def _sessions_to_ask(store: DataStore, symbol: str, end: date, quotes: bool) -> 
     if True not in have:
         return CHUNK_DAYS
     last = have.index(True)
-    return last + 1 if all(have[last:]) else CHUNK_DAYS
+    return min(last + 2, CHUNK_DAYS) if all(have[last:]) else CHUNK_DAYS
 
 
 def _rescaled(store: DataStore, symbol: str, rows: list[dict]) -> bool:
@@ -73,7 +75,7 @@ def _rescaled(store: DataStore, symbol: str, rows: list[dict]) -> bool:
     ratios = sorted(
         b.close / held[b.ts] for b in parse_bars(rows) if held.get(b.ts) and b.close > 0
     )
-    return bool(ratios) and abs(ratios[len(ratios) // 2] - 1) > 0.05
+    return bool(ratios) and abs(ratios[len(ratios) // 2] - 1) > 0.005  # a 5% stock dividend: 4.8%
 
 
 def fetch(
